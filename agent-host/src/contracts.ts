@@ -1,0 +1,138 @@
+/** Spring Boot ↔ 宿主的内部契约。所有入站 JSON 先作为 unknown 校验后再使用。 */
+
+export type UnitPurpose = "CHAT" | "ANALYSIS" | "DISTILL";
+export type TextAdapter = "openai-completions" | "openai-responses" | "anthropic-messages";
+
+export interface UnitRoute {
+  readonly adapter: TextAdapter;
+  readonly model: string;
+  readonly baseUrl: string;
+  readonly apiKeyEnv: string | null;
+  readonly acceptsImages: boolean;
+  readonly reasoningEffort: string | null;
+  readonly supportedReasoningEfforts: readonly string[];
+  readonly contextWindow: number;
+  readonly maxOutputTokens: number;
+  readonly isDev: boolean;
+}
+
+export interface UnitImage {
+  readonly name: string;
+  readonly mimeType: string;
+  readonly base64: string;
+}
+
+export interface UnitRequest {
+  readonly unitId: string;
+  readonly unitToken: string;
+  readonly purpose: UnitPurpose;
+  readonly route: UnitRoute;
+  readonly instructions: string;
+  readonly text: string;
+  readonly images: readonly UnitImage[];
+  readonly skillNames: readonly string[];
+  readonly tools: readonly string[];
+  readonly maxSteps: number;
+}
+
+/** 单次真实模型请求的公开 usage（来自 SDK model-step.completed）。 */
+export interface StepUsage {
+  readonly requestId: string;
+  readonly reported: boolean;
+  readonly input: number | null;
+  readonly output: number | null;
+  readonly cacheRead: number | null;
+  readonly cacheWrite: number | null;
+}
+
+export type UnitStatus = "completed" | "failed" | "cancelled" | "interrupted";
+
+export interface UnitResult {
+  readonly unitId: string;
+  readonly status: UnitStatus;
+  readonly finalText: string;
+  readonly usages: readonly StepUsage[];
+  readonly error: string | null;
+  readonly sdkRunId: string | null;
+  readonly cleaned: boolean;
+}
+
+export class ContractError extends Error {}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function str(record: Record<string, unknown>, key: string, max = 200_000): string {
+  const value = record[key];
+  if (typeof value !== "string" || value.length > max) throw new ContractError(`字段 ${key} 无效`);
+  return value;
+}
+
+function optStr(record: Record<string, unknown>, key: string): string | null {
+  const value = record[key];
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") throw new ContractError(`字段 ${key} 无效`);
+  return value;
+}
+
+function strArray(record: Record<string, unknown>, key: string): string[] {
+  const value = record[key];
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || !value.every((v) => typeof v === "string")) {
+    throw new ContractError(`字段 ${key} 无效`);
+  }
+  return value as string[];
+}
+
+function int(record: Record<string, unknown>, key: string, min: number, max: number): number {
+  const value = record[key];
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+    throw new ContractError(`字段 ${key} 无效`);
+  }
+  return value;
+}
+
+const ADAPTERS: readonly TextAdapter[] = ["openai-completions", "openai-responses", "anthropic-messages"];
+const PURPOSES: readonly UnitPurpose[] = ["CHAT", "ANALYSIS", "DISTILL"];
+
+export function parseUnitRequest(raw: unknown): UnitRequest {
+  if (!isRecord(raw)) throw new ContractError("请求体必须是对象");
+  const routeRaw = raw.route;
+  if (!isRecord(routeRaw)) throw new ContractError("缺少 route");
+  const adapter = str(routeRaw, "adapter");
+  if (!ADAPTERS.includes(adapter as TextAdapter)) throw new ContractError("不支持的文本协议");
+  const purpose = str(raw, "purpose");
+  if (!PURPOSES.includes(purpose as UnitPurpose)) throw new ContractError("不支持的单元用途");
+  const imagesRaw = raw.images;
+  const images: UnitImage[] = [];
+  if (Array.isArray(imagesRaw)) {
+    for (const item of imagesRaw.slice(0, 20)) {
+      if (!isRecord(item)) throw new ContractError("images 无效");
+      images.push({ name: str(item, "name", 180), mimeType: str(item, "mimeType", 60), base64: str(item, "base64", 8_000_000) });
+    }
+  }
+  return {
+    unitId: str(raw, "unitId", 64),
+    unitToken: str(raw, "unitToken", 128),
+    purpose: purpose as UnitPurpose,
+    route: {
+      adapter: adapter as TextAdapter,
+      model: str(routeRaw, "model", 200),
+      baseUrl: str(routeRaw, "baseUrl", 500),
+      apiKeyEnv: optStr(routeRaw, "apiKeyEnv"),
+      acceptsImages: routeRaw.acceptsImages === true,
+      reasoningEffort: optStr(routeRaw, "reasoningEffort"),
+      supportedReasoningEfforts: strArray(routeRaw, "supportedReasoningEfforts"),
+      contextWindow: int(routeRaw, "contextWindow", 512, 10_000_000),
+      maxOutputTokens: int(routeRaw, "maxOutputTokens", 64, 1_000_000),
+      isDev: routeRaw.isDev === true,
+    },
+    instructions: str(raw, "instructions", 100_000),
+    text: str(raw, "text", 100_000),
+    images,
+    skillNames: strArray(raw, "skillNames"),
+    tools: strArray(raw, "tools"),
+    maxSteps: int(raw, "maxSteps", 1, 64),
+  };
+}

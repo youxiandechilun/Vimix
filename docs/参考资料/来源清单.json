@@ -1,0 +1,217 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-10-18",
+  "scope": "固定源码与模型卡的静态调研；未视为 Vimix 功能已实现或生产可用",
+  "agentSdk": {
+    "repo": "youxiandechilun/agent-foundation",
+    "sha": "e096487441c93ca5b9d1bc69aafee01fe825ecf9",
+    "packageVersion": "0.12.1",
+    "source": "https://github.com/youxiandechilun/agent-foundation/tree/e096487441c93ca5b9d1bc69aafee01fe825ecf9",
+    "adoption": "强制 SDK 集成，不 fork、不二开，不迁入第二套 Agent 或 DAG 内核",
+    "details": "../02_开发/Agent内核SDK集成方案.md",
+    "status": "固定源码公开 API 及上游打包报告已静态核对；对应固定 SHA 制品仍待取得、摘要核对与消费者验证"
+  },
+  "douyinSources": [
+    {
+      "repo": "NanmiCoder/MediaCrawler",
+      "branch": "main",
+      "sha": "8f583999006d5b692272c608440e193ca282e73b",
+      "commitDate": "2026-10-15T04:53:36Z",
+      "source": "https://github.com/NanmiCoder/MediaCrawler/tree/8f583999006d5b692272c608440e193ca282e73b",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "licenseAssessment": "非商业学习许可1.1，商业需书面同意",
+      "evidence": "GitHub 原固定提交源码和文档读取；未执行采集、登录或下载媒体"
+    },
+    {
+      "repo": "JoeanAmier/TikTokDownloader",
+      "branch": "master",
+      "sha": "473c90ff70c663cfb69310fff2b8d5192f200661",
+      "commitDate": "2026-09-16T12:44:45Z",
+      "source": "https://github.com/JoeanAmier/TikTokDownloader/tree/473c90ff70c663cfb69310fff2b8d5192f200661",
+      "licenseFiles": [
+        "license"
+      ],
+      "licenseAssessment": "GPLv3；README额外声明与签名停止维护需评审",
+      "evidence": "GitHub 原固定提交源码和文档读取；未执行采集、登录或下载媒体"
+    },
+    {
+      "repo": "Evil0ctal/Douyin_TikTok_Download_API",
+      "branch": "main",
+      "sha": "560b91d370496b12884549f136a3c8480521e707",
+      "commitDate": "2026-10-18T06:48:30Z",
+      "source": "https://github.com/Evil0ctal/Douyin_TikTok_Download_API/tree/560b91d370496b12884549f136a3c8480521e707",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "licenseAssessment": "Apache-2.0；优先初验，未定生产来源",
+      "evidence": "GitHub 原固定提交源码和文档读取；未执行采集、登录或下载媒体"
+    },
+    {
+      "repo": "Johnserf-Seed/f2",
+      "branch": "v0.0.1.8-pw3",
+      "sha": "f6be8c0ffba9a127075bbeafe4838716650b6325",
+      "commitDate": "2026-10-06T03:17:35Z",
+      "source": "https://github.com/Johnserf-Seed/f2/tree/f6be8c0ffba9a127075bbeafe4838716650b6325",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "licenseAssessment": "Apache-2.0，README用途声明需一并确认",
+      "evidence": "GitHub 原固定提交源码和文档读取；未执行采集、登录或下载媒体"
+    }
+  ],
+  "referenceProjects": [
+    {
+      "repo": "xixihhhh/clipforge",
+      "status": "静态源码已读；产品未采用；临时检出不保留",
+      "sha": "1224b73b913963372baf10c089722161510dfbe8",
+      "commitDate": "2026-10-08T11:34:06+08:00",
+      "source": "https://github.com/xixihhhh/clipforge/tree/1224b73b913963372baf10c089722161510dfbe8",
+      "licenseFiles": [
+        "LICENSE",
+        "NOTICE",
+        "mcp/LICENSE"
+      ],
+      "dependenciesInstalled": false,
+      "projectExecuted": false,
+      "licenseAssessment": "AGPL-3.0；含 mcp 子目录。复制、修改、分发或网络使用需核相应义务。"
+    },
+    {
+      "repo": "GML-MMGroup/AdCraft",
+      "status": "静态源码已读；产品未采用；临时检出不保留",
+      "sha": "d4ce3d25e34b62862ae6d92aa98fe8d3772e1c55",
+      "commitDate": "2026-10-16T21:12:36+08:00",
+      "source": "https://github.com/GML-MMGroup/AdCraft/tree/d4ce3d25e34b62862ae6d92aa98fe8d3772e1c55",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "dependenciesInstalled": false,
+      "projectExecuted": false,
+      "licenseAssessment": "自定义非商业许可；Vimix 商业使用需书面授权。"
+    },
+    {
+      "repo": "AKA-liang/one-daihuo",
+      "status": "静态源码已读；产品未采用；临时检出不保留",
+      "sha": "3a9e65f96ed5bdfc83f2e7ddaad2b5975a215f8c",
+      "commitDate": "2026-05-26T11:42:07+08:00",
+      "source": "https://github.com/AKA-liang/one-daihuo/tree/3a9e65f96ed5bdfc83f2e7ddaad2b5975a215f8c",
+      "licenseFiles": [],
+      "dependenciesInstalled": false,
+      "projectExecuted": false,
+      "licenseAssessment": "README 写 MIT，缺独立 LICENSE；签名子文件有 GPLv3／Apache 来源差异。"
+    },
+    {
+      "repo": "francoeur003/replication",
+      "status": "静态源码已读；产品未采用；临时检出不保留",
+      "sha": "80309127a1752316580c7414c917c6bc8cf558bf",
+      "commitDate": "2026-09-08T23:28:57+08:00",
+      "source": "https://github.com/francoeur003/replication/tree/80309127a1752316580c7414c917c6bc8cf558bf",
+      "licenseFiles": [],
+      "dependenciesInstalled": false,
+      "projectExecuted": false,
+      "licenseAssessment": "主 package 标 UNLICENSED/private，未见主代码授权文件。"
+    },
+    {
+      "repo": "hypit-ai/hypit",
+      "status": "静态源码已读；产品未采用；临时检出不保留",
+      "sha": "dc2b7a8f31b1ef1443a79ca448548d69e3ceb6a0",
+      "commitDate": "2026-10-14T23:04:31+08:00",
+      "source": "https://github.com/hypit-ai/hypit/tree/dc2b7a8f31b1ef1443a79ca448548d69e3ceb6a0",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "dependenciesInstalled": false,
+      "projectExecuted": false,
+      "licenseAssessment": "修改 Apache 条款；多租户托管和商业供应等受书面许可限制。"
+    },
+    {
+      "repo": "liangdabiao/video-clone-lite",
+      "status": "静态源码已读；产品未采用；临时检出不保留",
+      "sha": "925a61f0adfe3454a30f54a61af31b7cadd32279",
+      "commitDate": "2026-09-23T07:13:01+08:00",
+      "source": "https://github.com/liangdabiao/video-clone-lite/tree/925a61f0adfe3454a30f54a61af31b7cadd32279",
+      "licenseFiles": [],
+      "dependenciesInstalled": false,
+      "projectExecuted": false,
+      "licenseAssessment": "未见明确代码许可，输出视频商用说明不能覆盖代码和 Skill 资源复制。"
+    },
+    {
+      "repo": "haodongcui/md2card",
+      "status": "静态源码已读；产品未采用；临时检出不保留",
+      "sha": "f672126c5caba634244c34aebcd5c83e11f0cc52",
+      "commitDate": "2026-07-26T13:18:12+08:00",
+      "source": "https://github.com/haodongcui/md2card/tree/f672126c5caba634244c34aebcd5c83e11f0cc52",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "dependenciesInstalled": false,
+      "projectExecuted": false,
+      "licenseAssessment": "完整 MIT；采用仍核字体、渲染依赖和版权保留。"
+    },
+    {
+      "repo": "ygh3279799773/streamer-card",
+      "status": "静态源码已读；产品未采用；临时检出不保留",
+      "sha": "e352f32ba9db98065181b8797628ce2909335009",
+      "commitDate": "2025-03-20T22:42:24+08:00",
+      "source": "https://github.com/ygh3279799773/streamer-card/tree/e352f32ba9db98065181b8797628ce2909335009",
+      "licenseFiles": [],
+      "dependenciesInstalled": false,
+      "projectExecuted": false,
+      "licenseAssessment": "package 写 MIT，未见独立许可证；含外部排版页面依赖。"
+    },
+    {
+      "repo": "pelpeljakob-creator/viral-video-analyzer",
+      "status": "静态源码已读；产品未采用；临时检出不保留",
+      "sha": "e91b291ddd7e135715699e7b6ffdefd4349ccf5e",
+      "commitDate": "2026-03-30T21:10:24+08:00",
+      "source": "https://github.com/pelpeljakob-creator/viral-video-analyzer/tree/e91b291ddd7e135715699e7b6ffdefd4349ccf5e",
+      "licenseFiles": [],
+      "dependenciesInstalled": false,
+      "projectExecuted": false,
+      "licenseAssessment": "README 写 MIT，未见独立许可证。"
+    }
+  ],
+  "modelCards": [
+    {
+      "model": "Wan-AI/Wan2.2-Animate-14B",
+      "sha": "cb93a225fbaf1ca100f54e79da8f994995b689b3",
+      "license": "apache-2.0",
+      "readme": "https://huggingface.co/Wan-AI/Wan2.2-Animate-14B/blob/cb93a225fbaf1ca100f54e79da8f994995b689b3/README.md",
+      "lastModified": "2025-11-05T10:15:40.000Z",
+      "downloadedWeights": false
+    },
+    {
+      "model": "TMElyralab/MuseTalk",
+      "sha": "2bcb936e2fddb4d86db4c62fd45b387d0c061571",
+      "license": "mit",
+      "readme": "https://huggingface.co/TMElyralab/MuseTalk/blob/2bcb936e2fddb4d86db4c62fd45b387d0c061571/README.md",
+      "lastModified": "2026-09-22T03:56:47.000Z",
+      "downloadedWeights": false
+    }
+  ],
+  "workflowPages": [
+    {
+      "url": "https://n8n.io/workflows/6104-clone-viral-tiktok-and-instagram-reels-with-apify-and-gemini-25-pro/",
+      "evidence": "只读模板说明，未导入或执行，不据此承诺自动成片"
+    }
+  ],
+  "researchVerificationAtTime": {
+    "date": "2026-10-18",
+    "fixedReferences": 188,
+    "uniqueFixedReferences": 160,
+    "fixedFilesAndLineBounds": "passed",
+    "researchCloneWorktrees": "9 clean",
+    "projectsExecuted": false,
+    "modelGenerationTests": false,
+    "scopeNote": "数字对应清理前主报告及3份详细草稿的静态核验范围，不是当前精简文档的引用统计。"
+  },
+  "cachePolicy": "临时源码检出、模型卡缓存和重复研究草稿在要点归入两份调研及本清单后移出工作区；按固定 SHA 和原始 URL 复核，不依赖已清理本地路径。",
+  "runtimeValidation": {
+    "douyinLoginAndHistory": "待 DS-V01—DS-V12 实测",
+    "sdkHost": "待 P02 装配与隔离验证",
+    "realTextAndVision": "待 P10",
+    "imageAndVideoGeneration": "待 P11，最后接入测试",
+    "commercialPricing": "待真实用量及交付成本测算后配置"
+  }
+}

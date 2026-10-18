@@ -1,0 +1,161 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import VIcon from "@/components/common/VIcon.vue";
+import ModalDialog from "@/components/common/ModalDialog.vue";
+import { workApi } from "@/api/modules";
+import { errorMessage } from "@/api/http";
+import { useWorkActions } from "@/composables/useWorkActions";
+import { useLibrary } from "@/stores/library";
+import { useToast } from "@/stores/toast";
+import type { Work, WorkEvent } from "@/types/content";
+import { dateTime } from "@/utils/format";
+
+/** UI-19：最终作品详情。移入素材库后永久保留；移动前先检查容量，失败时作品保留原期限。 */
+const route = useRoute();
+const router = useRouter();
+const library = useLibrary();
+const toast = useToast();
+const actions = useWorkActions();
+const work = ref<Work | null>(null);
+const events = ref<WorkEvent[]>([]);
+const removeOpen = ref(false);
+const scriptOpen = ref(false);
+const TYPE_LABEL = { IMAGE: "图片", VIDEO: "视频", TEXT: "文案" } as const;
+const EVENT_LABEL: Record<string, string> = { SAVE: "保存到作品库", EXTEND: "延长保留", RECOVER: "从恢复区恢复", RECOVERABLE: "到期进入恢复区",
+  EXPIRE: "到期进入恢复区", MOVE: "移入素材库", PURGE: "已清理", DELETE: "用户删除" };
+
+async function load(): Promise<void> {
+  const detail = await workApi.get(Number(route.params.workId));
+  work.value = detail.work;
+  events.value = detail.events;
+}
+onMounted(() => void load().catch((e) => toast.error(errorMessage(e))));
+
+const retentionText = computed(() => {
+  const w = work.value;
+  if (!w) return "";
+  if (w.permanent) return "永久保存";
+  if (w.status === "RECOVERABLE") return `已到期，恢复区保留至 ${dateTime(w.purgeAt)}`;
+  const days = w.expiresAt ? Math.max(0, Math.round((new Date(w.expiresAt).getTime() - new Date(w.savedAt).getTime()) / 86_400_000)) : 0;
+  return `当前保留期限 ${days} 天`;
+});
+const scriptLines = computed(() => (work.value?.textContent ?? "").split(/\n+/).map((l) => l.trim()).filter(Boolean));
+const backTo = computed(() => ({ path: "/works", query: { group: work.value?.sourceGroupKey, type: work.value?.workType } }));
+
+async function extend(): Promise<void> {
+  if (!work.value) return;
+  const next = await actions.extend(work.value);
+  if (next) await load();
+}
+async function move(): Promise<void> {
+  if (work.value && await actions.move(work.value)) {
+    await library.refreshWorkGroups().catch(() => undefined);
+    await load().catch(() => router.replace(backTo.value));
+  }
+}
+async function remove(): Promise<void> {
+  try {
+    await workApi.remove(Number(route.params.workId));
+    toast.success("作品已删除");
+    void router.replace(backTo.value);
+  } catch (e) {
+    toast.error(errorMessage(e));
+  }
+}
+</script>
+
+<template>
+  <div class="page">
+    <nav class="crumbs drag" aria-label="位置"><RouterLink to="/works" class="no-drag">作品库</RouterLink><VIcon name="chevron-right" :size="14" />
+      <RouterLink v-if="work" :to="{ path: '/works', query: { group: work.sourceGroupKey } }" class="no-drag">{{ work.sourceGroupName }}</RouterLink><VIcon name="chevron-right" :size="14" />
+      <RouterLink v-if="work" :to="backTo" class="no-drag">{{ TYPE_LABEL[work.workType] }}</RouterLink><VIcon name="chevron-right" :size="14" />
+      <span>{{ work?.title }}</span></nav>
+    <button type="button" class="link-btn back" @click="router.push(backTo)"><VIcon name="arrow-left" />返回该博主作品</button>
+    <div class="head"><h1>{{ work?.title }}</h1>
+      <span v-if="work?.status === 'MOVED'" class="state gray">已移入素材库</span>
+      <span v-else-if="work?.status === 'RECOVERABLE'" class="state warn"><VIcon name="clock" />恢复区</span>
+      <span v-else-if="work" class="state"><VIcon name="check-circle" />已保存</span>
+      <span v-if="work?.isDev" class="state warn">开发模拟</span></div>
+    <div v-if="!work" class="skeleton" style="height: 680px" />
+    <div v-else class="cols">
+      <div class="media">
+        <video v-if="work.workType === 'VIDEO' && work.previewUrl" :src="work.previewUrl" controls />
+        <img v-else-if="work.workType === 'IMAGE' && work.previewUrl" :src="work.previewUrl" :alt="work.title" />
+        <pre v-else-if="work.workType === 'TEXT'" class="txt">{{ work.textContent }}</pre>
+        <div v-else class="gone muted">作品文件已不可用</div>
+      </div>
+      <div class="side">
+        <section class="card box">
+          <h2><VIcon name="file" />作品信息</h2>
+          <dl>
+            <div><dt><VIcon name="user" />所属博主</dt><dd>{{ work.sourceGroupName }}</dd></div>
+            <div><dt><VIcon name="text" />来源项目</dt><dd><RouterLink v-if="work.projectId" :to="`/workbench/${work.projectId}`">{{ work.projectTitle ?? "查看项目" }}</RouterLink><span v-else>—</span></dd></div>
+            <div><dt><VIcon name="clock" />首次保存</dt><dd>{{ dateTime(work.savedAt) }}</dd></div>
+            <div><dt><VIcon name="calendar" />到期时间</dt><dd>{{ work.permanent ? "永久" : dateTime(work.expiresAt) }}</dd></div>
+            <div><dt><VIcon name="gem" />当前保留期限</dt><dd>{{ retentionText }}</dd></div>
+          </dl>
+          <div class="acts">
+            <button type="button" class="btn primary lg" :disabled="!work.previewUrl && work.workType !== 'TEXT'" @click="actions.download(work)"><VIcon name="upload" />导出作品</button>
+            <button v-if="work.workType !== 'TEXT'" type="button" class="btn lg" :disabled="work.status === 'MOVED'" @click="move"><VIcon name="folder" />移入素材库</button>
+            <button v-if="!work.permanent" type="button" class="btn lg" :disabled="work.status === 'MOVED'" @click="extend"><VIcon name="clock" />{{ work.status === "RECOVERABLE" ? "恢复" : "延长保留" }}</button>
+          </div>
+          <div class="acts2">
+            <button type="button" class="btn lg" @click="router.push(backTo)"><VIcon name="arrow-left" />返回该博主作品</button>
+            <button type="button" class="btn danger lg" @click="removeOpen = true"><VIcon name="trash" />删除</button>
+          </div>
+          <div class="tip"><VIcon name="info" />移入素材库后永久保留，先检查容量；移动失败保留原期限。</div>
+        </section>
+        <section v-if="work.workType === 'TEXT' || events.length" class="card box">
+          <template v-if="work.workType === 'TEXT'">
+            <div class="sh"><h2><VIcon name="file" />已保存文案</h2><button type="button" class="link-btn" @click="scriptOpen = true">查看完整文案 <VIcon name="arrow-right" :size="14" /></button></div>
+            <ol class="lines"><li v-for="(l, i) in scriptLines.slice(0, 4)" :key="i">{{ l }}</li></ol>
+          </template>
+          <template v-else>
+            <h2><VIcon name="history" />保留记录</h2>
+            <ul class="ev"><li v-for="e in events" :key="e.id"><span>{{ EVENT_LABEL[e.eventType] ?? e.eventType }}</span>
+              <small class="muted">{{ dateTime(e.createdAt) }}<template v-if="e.newExpiresAt"> · 新到期 {{ dateTime(e.newExpiresAt) }}</template></small></li></ul>
+          </template>
+        </section>
+      </div>
+    </div>
+    <ModalDialog :open="removeOpen" title="删除作品" @close="removeOpen = false">
+      <p>删除后作品文件将被清理，无法在恢复区找回。</p>
+      <template #footer><button type="button" class="btn" @click="removeOpen = false">取消</button><button type="button" class="btn primary" @click="remove">确认删除</button></template>
+    </ModalDialog>
+    <ModalDialog :open="scriptOpen" :title="work?.title ?? ''" :width="680" @close="scriptOpen = false"><pre class="full">{{ work?.textContent }}</pre></ModalDialog>
+  </div>
+</template>
+
+<style scoped>
+.crumbs { display: flex; align-items: center; gap: 14px; padding-top: 44px; font-size: 16px; color: var(--text-2); }
+.crumbs a { color: var(--text-2); text-decoration: none; }
+.crumbs span { color: var(--text); }
+.back { display: inline-flex; gap: 8px; align-items: center; margin-top: 22px; color: var(--text-2); }
+.head { display: flex; align-items: center; gap: 14px; padding: 12px 0 16px; border-bottom: 1px solid var(--border); margin-bottom: 22px; }
+.head h1 { margin: 0; font-size: 30px; }
+.state { display: inline-flex; gap: 6px; align-items: center; padding: 4px 14px; border-radius: 99px; background: var(--primary-soft); color: var(--primary-text); font-weight: 600; }
+.state.warn { background: var(--warning-soft); color: var(--warning); }
+.state.gray { background: #eef1ef; color: var(--text-2); }
+.cols { display: grid; grid-template-columns: 472px 1fr; gap: 64px; padding-left: 28px; }
+.media { height: 738px; border-radius: 14px; overflow: hidden; background: #111; display: grid; place-items: center; }
+.media video, .media img { width: 100%; height: 100%; object-fit: cover; }
+.txt { margin: 0; width: 100%; height: 100%; overflow: auto; background: #fff; padding: 20px; white-space: pre-wrap; font-family: inherit; line-height: 1.7; }
+.gone { background: #f1f4f2; width: 100%; height: 100%; display: grid; place-items: center; }
+.side { display: flex; flex-direction: column; gap: 14px; }
+.box { padding: 18px 20px; box-shadow: none; }
+h2 { display: flex; gap: 10px; align-items: center; margin: 0 0 12px; font-size: 20px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+dl { margin: 0; display: flex; flex-direction: column; gap: 22px; padding: 6px 0 18px; border-bottom: 1px solid var(--border); }
+dl div { display: grid; grid-template-columns: 180px 1fr; }
+dt { display: flex; gap: 14px; align-items: center; color: var(--text-2); }
+dd { margin: 0; color: var(--text-2); }
+.acts { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; margin-top: 18px; }
+.acts2 { display: flex; justify-content: space-between; margin-top: 14px; }
+.tip { display: flex; gap: 10px; align-items: center; margin-top: 14px; padding: 12px 16px; border-radius: 10px; background: var(--bg-mint); color: var(--text-2); }
+.sh { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); margin-bottom: 12px; }
+.sh h2 { border: 0; margin: 0; }
+.lines { margin: 0; padding: 14px 14px 14px 34px; background: #f5f8f6; border-radius: 10px; line-height: 2; color: var(--text-2); }
+.ev { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.ev li { display: flex; justify-content: space-between; }
+.full { white-space: pre-wrap; font-family: inherit; line-height: 1.7; margin: 0; }
+</style>

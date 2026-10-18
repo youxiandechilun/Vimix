@@ -1,0 +1,55 @@
+# Vimix 后端唯一配置文件。非本机环境通过环境变量覆盖 VIMIX_ENV、数据库与密钥，
+# 启动校验会阻止非 local 环境使用本机开发账号 root / "123456"。
+server:
+  port: ${VIMIX_BACKEND_PORT:18080}
+  servlet:
+    encoding:
+      charset: UTF-8
+      force: true
+
+spring:
+  application:
+    name: vimix-backend
+  datasource:
+    url: jdbc:mysql://${VIMIX_DB_HOST:127.0.0.1}:${VIMIX_DB_PORT:3306}/${VIMIX_DB_NAME:vimix}?useUnicode=true&characterEncoding=utf8&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&preserveInstants=true
+    username: ${VIMIX_DB_USER:root}
+    password: ${VIMIX_DB_PASSWORD:123456}
+    hikari:
+      maximum-pool-size: 20
+      connection-timeout: 5000
+  servlet:
+    multipart:
+      max-file-size: 2GB
+      max-request-size: 2GB
+  jackson:
+    time-zone: UTC
+
+mybatis:
+  configuration:
+    map-underscore-to-camel-case: true
+    arg-name-based-constructor-auto-mapping: true
+    default-statement-timeout: 30
+
+logging:
+  file:
+    name: ${VIMIX_LOG_DIR:../logs}/backend.log
+  logback:
+    rollingpolicy:
+      max-file-size: 20MB
+      max-history: 14
+  level:
+    root: INFO
+
+vimix:
+  environment: ${VIMIX_ENV:local}
+  data-dir: ${VIMIX_DATA_DIR:../data}
+  session-ttl-hours: 720
+  candidate-ttl-hours: 24
+  internal-token: ${VIMIX_INTERNAL_TOKEN:local-internal-token-change-me}
+  credential-key: ${VIMIX_CREDENTIAL_KEY:local-credential-key-change-me}
+  dev-payment-secret: ${VIMIX_DEV_PAYMENT_SECRET:local-dev-payment-secret}
+  agent-host-url: ${VIMIX_AGENT_HOST_URL:http://127.0.0.1:18090}
+  source-service-url: ${VIMIX_SOURCE_URL:http://127.0.0.1:18095}
+  public-base-url: ${VIMIX_PUBLIC_BASE_URL:http://127.0.0.1:18080}
+  ffmpeg-dir: ${VIMIX_FFMPEG_DIR:}
+  dev-media-delay-seconds: ${VIMIX_DEV_MEDIA_DELAY:0}

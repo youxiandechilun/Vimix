@@ -1,0 +1,176 @@
+import type { KernelIntegration, ToolDefinition, ToolResult } from "@local/agent-foundation";
+import type { BackendClient } from "./backend-client.js";
+
+/**
+ * Vimix 业务工具：经 SDK 公开 KernelIntegration 注册，由 SDK 负责调度、Schema 校验与执行记录；
+ * 执行体只把参数转给 Spring Boot，由后端按单元令牌绑定的用户、项目和授权校验。
+ */
+interface ToolSpec {
+  readonly name: string;
+  readonly description: string;
+  readonly parameters: Record<string, unknown>;
+  readonly risk: "read" | "write";
+}
+
+const shotSchema = {
+  type: "object",
+  properties: {
+    durationSec: { type: "number", minimum: 1, maximum: 60 },
+    visual: { type: "string", maxLength: 1000 },
+    copy: { type: "string", maxLength: 1000 },
+    subtitle: { type: "string", maxLength: 500 },
+    audioNote: { type: "string", maxLength: 500 },
+    method: { type: "string", enum: ["TEXT_TO_IMAGE", "IMAGE_EDIT", "IMAGE_TO_VIDEO", "VIDEO_TO_VIDEO", "TEXT_TO_VIDEO"] },
+    prompt: { type: "string", maxLength: 4000 },
+    sourceRange: { type: "string", maxLength: 40 },
+    assetIds: { type: "array", items: { type: "integer" }, maxItems: 10 },
+  },
+  required: ["durationSec", "visual", "method", "prompt"],
+  additionalProperties: false,
+};
+
+export const TOOL_SPECS: readonly ToolSpec[] = [
+  {
+    name: "vimix_project_get",
+    description: "读取当前创作项目：模式、所选博主、参考视频、规则版本、已选素材与人物商品资料、最新方案。",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    risk: "read",
+  },
+  {
+    name: "vimix_plan_save",
+    description: "保存一版可编辑的创作方案（文案与逐镜分镜）。只保存方案，不会开始生成，生成需用户确认。",
+    parameters: {
+      type: "object",
+      properties: {
+        title: { type: "string", maxLength: 100 },
+        topic: { type: "string", maxLength: 300 },
+        script: { type: "string", maxLength: 8000 },
+        voicePlan: { type: "string", maxLength: 1000 },
+        subtitlePlan: { type: "string", maxLength: 1000 },
+        keepNotes: { type: "string", maxLength: 1000 },
+        changeNotes: { type: "string", maxLength: 1000 },
+        shots: { type: "array", items: shotSchema, minItems: 1, maxItems: 20 },
+      },
+      required: ["title", "script", "shots"],
+      additionalProperties: false,
+    },
+    risk: "write",
+  },
+  {
+    name: "vimix_analysis_get",
+    description: "读取参考视频已保存的分析版本（可复用就不要重新分析）；省略 referenceId 时读取项目主参考。",
+    parameters: {
+      type: "object",
+      properties: { referenceId: { type: "integer" }, analysisIds: { type: "array", items: { type: "integer" }, maxItems: 20 } },
+      additionalProperties: false,
+    },
+    risk: "read",
+  },
+  {
+    name: "vimix_media_evidence",
+    description: "对参考视频做镜头边界检测与关键帧抽取，返回带时间戳的证据帧和轨道信息。",
+    parameters: {
+      type: "object",
+      properties: { referenceId: { type: "integer" }, maxFrames: { type: "integer", minimum: 1, maximum: 12 } },
+      required: ["referenceId"],
+      additionalProperties: false,
+    },
+    risk: "read",
+  },
+  {
+    name: "vimix_analysis_save",
+    description: "保存经结构化整理的单视频分析报告（来源与覆盖、转写时间轴、镜头时间轴、结构、模板、证据与推断）。",
+    parameters: {
+      type: "object",
+      properties: {
+        referenceId: { type: "integer" },
+        contentType: { type: "string", maxLength: 32 },
+        summary: { type: "string", maxLength: 1000 },
+        coverage: { type: "string", maxLength: 1000 },
+        transcript: {
+          type: "array", maxItems: 200,
+          items: { type: "object", properties: { startSec: { type: "number" }, endSec: { type: "number" }, text: { type: "string" }, source: { type: "string" } }, required: ["startSec", "text"] },
+        },
+        shots: {
+          type: "array", maxItems: 100,
+          items: {
+            type: "object",
+            properties: {
+              startSec: { type: "number" }, endSec: { type: "number" }, framing: { type: "string" }, subject: { type: "string" },
+              action: { type: "string" }, scene: { type: "string" }, subtitle: { type: "string" }, transition: { type: "string" },
+              evidenceFrame: { type: "string" },
+            },
+            required: ["startSec", "endSec"],
+          },
+        },
+        structure: { type: "object", properties: { hook: { type: "string" }, progression: { type: "string" }, sellingPoints: { type: "string" }, ending: { type: "string" } } },
+        template: { type: "string", maxLength: 3000 },
+        findings: {
+          type: "array", maxItems: 50,
+          items: { type: "object", properties: { claim: { type: "string" }, basis: { type: "string", enum: ["OBSERVED", "COMMENT", "INFERRED"] }, evidence: { type: "string" } }, required: ["claim", "basis"] },
+        },
+        uncertainties: { type: "array", items: { type: "string" }, maxItems: 30 },
+      },
+      required: ["referenceId", "summary", "coverage"],
+      additionalProperties: false,
+    },
+    risk: "write",
+  },
+  {
+    name: "vimix_profile_save",
+    description: "保存博主／系列创作规则草案（策略、表达结构、视听方法、模板变量、证据与反例、示例与自检），关联样本分析。",
+    parameters: {
+      type: "object",
+      properties: {
+        creatorId: { type: "integer" },
+        seriesName: { type: "string", maxLength: 64 },
+        strategy: { type: "string", maxLength: 3000 },
+        structure: { type: "string", maxLength: 3000 },
+        audiovisual: { type: "string", maxLength: 3000 },
+        variables: { type: "string", maxLength: 2000 },
+        evidence: { type: "string", maxLength: 3000 },
+        counterExamples: { type: "string", maxLength: 2000 },
+        examples: { type: "string", maxLength: 3000 },
+        checklist: { type: "string", maxLength: 2000 },
+        confidence: { type: "string", enum: ["PRELIMINARY", "STABLE"] },
+        analysisIds: { type: "array", items: { type: "integer" }, minItems: 1, maxItems: 50 },
+      },
+      required: ["creatorId", "seriesName", "strategy", "structure", "analysisIds"],
+      additionalProperties: false,
+    },
+    risk: "write",
+  },
+];
+
+/** 为一个工作单元构造集成；工具执行时携带该单元令牌回调后端。 */
+export function businessIntegration(
+  backend: BackendClient,
+  unitId: string,
+  unitToken: string,
+  allowed: readonly string[],
+): KernelIntegration {
+  const specs = TOOL_SPECS.filter((spec) => allowed.includes(spec.name));
+  return {
+    id: "vimix-business",
+    tools: () =>
+      specs.map((spec): ToolDefinition => ({
+        name: spec.name,
+        description: spec.description,
+        parameters: spec.parameters,
+        risk: spec.risk,
+        // 业务工具经本机 HTTP 调用后端读写业务数据，不触碰 SDK 工作区文件：如实声明 network 能力
+        capabilities: ["network"],
+        scheduling: { parallelSafe: spec.risk === "read" },
+        execute: async (_callId, params, signal): Promise<ToolResult> => {
+          await backend.progress(unitId, unitToken, `正在执行：${spec.name}`);
+          try {
+            const reply = await backend.callTool(unitId, unitToken, spec.name, params, signal);
+            return { content: reply.content, isError: reply.isError };
+          } catch (error) {
+            const message = error instanceof Error ? error.message : "业务工具调用失败";
+            return { content: [{ type: "text", text: message }], isError: true };
+          }
+        },
+      })),
+  };
+}

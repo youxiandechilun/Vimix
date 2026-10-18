@@ -1,0 +1,45 @@
+package com.vimix.asset.mapper;
+
+import com.vimix.asset.model.StorageRows.ObjectRow;
+import com.vimix.common.web.GeneratedId;
+import java.time.Instant;
+import java.util.Optional;
+import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+
+@Mapper
+public interface StorageMapper {
+
+    String COLUMNS = "id, owner_user_id, scope, sha256, size_bytes, mime_type, storage_key, width, height, duration_ms, created_at";
+
+    @Select("SELECT " + COLUMNS + " FROM storage_object WHERE id = #{id}")
+    Optional<ObjectRow> find(@Param("id") long id);
+
+    @Select("SELECT " + COLUMNS + " FROM storage_object WHERE owner_user_id = #{owner} AND scope = #{scope} AND sha256 = #{sha}")
+    Optional<ObjectRow> findByHash(@Param("owner") long ownerUserId, @Param("scope") String scope, @Param("sha") String sha256);
+
+    @Insert("INSERT INTO storage_object (owner_user_id, scope, sha256, size_bytes, mime_type, storage_key, width, height,"
+            + " duration_ms, created_at) VALUES (#{o.ownerUserId}, #{o.scope}, #{o.sha256}, #{o.sizeBytes}, #{o.mimeType},"
+            + " #{o.storageKey}, #{o.width}, #{o.height}, #{o.durationMs}, #{now})")
+    @Options(useGeneratedKeys = true, keyProperty = "key.id")
+    int insert(@Param("key") GeneratedId key, @Param("o") ObjectRow row, @Param("now") Instant now);
+
+    @Delete("DELETE FROM storage_object WHERE id = #{id}")
+    int delete(@Param("id") long id);
+
+    /** 业务对象对该文件的有效引用数；为 0 时才允许物理删除。 */
+    @Select("SELECT (SELECT COUNT(*) FROM asset WHERE object_id = #{id})"
+            + " + (SELECT COUNT(*) FROM final_work WHERE object_id = #{id} AND status NOT IN ('PURGED','USER_DELETED','MOVED'))"
+            + " + (SELECT COUNT(*) FROM candidate WHERE object_id = #{id} AND status IN ('PENDING','AVAILABLE'))"
+            + " + (SELECT COUNT(*) FROM user_account WHERE avatar_object_id = #{id})"
+            + " + (SELECT COUNT(*) FROM creator WHERE avatar_object_id = #{id})"
+            + " + (SELECT COUNT(*) FROM reference_video WHERE cover_object_id = #{id} OR media_object_id = #{id})")
+    int referenceCount(@Param("id") long id);
+
+    @Select("SELECT COALESCE(SUM(size_bytes), 0) FROM storage_object WHERE owner_user_id = #{owner} AND scope = 'PERSISTENT'")
+    long persistentBytes(@Param("owner") long ownerUserId);
+}

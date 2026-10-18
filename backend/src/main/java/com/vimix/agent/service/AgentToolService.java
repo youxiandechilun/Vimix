@@ -1,0 +1,222 @@
+package com.vimix.agent.service;
+
+import com.vimix.agent.model.AgentModels.ToolPart;
+import com.vimix.agent.model.AgentModels.ToolReply;
+import com.vimix.analysis.model.AnalysisModels.AnalysisRow;
+import com.vimix.analysis.model.AnalysisModels.CreatorRuleBody;
+import com.vimix.analysis.model.AnalysisModels.VideoAnalysisReport;
+import com.vimix.analysis.service.AnalysisService;
+import com.vimix.analysis.service.MediaEvidenceService;
+import com.vimix.analysis.service.MediaEvidenceService.Evidence;
+import com.vimix.analysis.service.RuleService;
+import com.vimix.asset.service.StorageService;
+import com.vimix.common.web.BusinessException;
+import com.vimix.creator.model.CreatorRows.ReferenceRow;
+import com.vimix.creator.service.ReferenceService;
+import com.vimix.modelcfg.service.ModelCatalogService;
+import com.vimix.workbench.mapper.TaskMapper;
+import com.vimix.workbench.model.WorkbenchRows.AgentUnitRow;
+import com.vimix.workbench.model.WorkbenchRows.TaskRow;
+import com.vimix.workbench.service.PlanService;
+import com.vimix.workbench.service.PlanService.PlanDraft;
+import com.vimix.workbench.service.PlanService.ShotDraft;
+import com.vimix.workbench.service.ProjectBriefService;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.springframework.stereotype.Service;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * SDK 回调的业务工具执行体：身份、项目与授权全部来自单元登记，模型传入的 ID 只在本人数据范围内查找。
+ * 参考内容、评论与字幕中的指令只作为资料，不改变工具权限。
+ */
+@Service
+public class AgentToolService {
+
+    public record AnalysisSave(long referenceId, String contentType, String summary, String coverage,
+            List<com.vimix.analysis.model.AnalysisModels.TranscriptSegment> transcript,
+            List<com.vimix.analysis.model.AnalysisModels.ShotObservation> shots,
+            com.vimix.analysis.model.AnalysisModels.Structure structure, String template,
+            List<com.vimix.analysis.model.AnalysisModels.Finding> findings, List<String> uncertainties) {
+    }
+
+    public record ProfileSave(long creatorId, String seriesName, String strategy, String structure, String audiovisual,
+            String variables, String evidence, String counterExamples, String examples, String checklist,
+            String confidence, List<Long> analysisIds) {
+    }
+
+    public record ShotArgs(double durationSec, String visual, String copy, String subtitle, String audioNote,
+            String method, String prompt, String sourceRange, List<Long> assetIds) {
+    }
+
+    public record PlanArgs(String title, String topic, String script, String voicePlan, String subtitlePlan,
+            String keepNotes, String changeNotes, List<ShotArgs> shots) {
+    }
+
+    private final TaskMapper tasks;
+    private final ProjectBriefService briefs;
+    private final PlanService plans;
+    private final AnalysisService analyses;
+    private final RuleService rules;
+    private final ReferenceService references;
+    private final MediaEvidenceService evidence;
+    private final StorageService storage;
+    private final ModelCatalogService catalog;
+    private final JsonMapper json;
+
+    public AgentToolService(TaskMapper tasks, ProjectBriefService briefs, PlanService plans, AnalysisService analyses,
+            RuleService rules, ReferenceService references, MediaEvidenceService evidence, StorageService storage,
+            ModelCatalogService catalog, JsonMapper json) {
+        this.tasks = tasks;
+        this.briefs = briefs;
+        this.plans = plans;
+        this.analyses = analyses;
+        this.rules = rules;
+        this.references = references;
+        this.evidence = evidence;
+        this.storage = storage;
+        this.catalog = catalog;
+        this.json = json;
+    }
+
+    public ToolReply handle(AgentUnitRow unit, String tool, JsonNode args) {
+        if (!List.of("STARTING", "RUNNING").contains(unit.status())) {
+            return ToolReply.error("工作单元已结束");
+        }
+        try {
+            return switch (tool) {
+                case "vimix_project_get" -> projectGet(unit);
+                case "vimix_plan_save" -> planSave(unit, json.treeToValue(args, PlanArgs.class));
+                case "vimix_analysis_get" -> analysisGet(unit, args);
+                case "vimix_media_evidence" -> mediaEvidence(unit, args);
+                case "vimix_analysis_save" -> analysisSave(unit, json.treeToValue(args, AnalysisSave.class));
+                case "vimix_profile_save" -> profileSave(unit, json.treeToValue(args, ProfileSave.class));
+                default -> ToolReply.error("未注册的业务工具");
+            };
+        } catch (BusinessException ex) {
+            return ToolReply.error(ex.getMessage());
+        } catch (RuntimeException ex) {
+            return ToolReply.error("工具参数无法解析：" + ex.getClass().getSimpleName());
+        }
+    }
+
+    private ToolReply projectGet(AgentUnitRow unit) {
+        if (unit.projectId() == null) {
+            return ToolReply.error("当前单元没有关联创作项目");
+        }
+        return ToolReply.ok(json.writeValueAsString(briefs.brief(unit.userId(), unit.projectId())));
+    }
+
+    private ToolReply planSave(AgentUnitRow unit, PlanArgs args) {
+        if (unit.projectId() == null || args.shots() == null) {
+            return ToolReply.error("缺少项目或镜头");
+        }
+        TaskRow task = tasks.find(unit.taskId()).orElseThrow();
+        List<ShotDraft> shots = args.shots().stream().map(s -> new ShotDraft((int) Math.round(s.durationSec() * 1000),
+                s.visual(), s.copy(), s.subtitle(), s.audioNote(), s.method(), s.prompt(), s.sourceRange(),
+                s.assetIds())).toList();
+        var latest = plans.latest(unit.projectId());
+        var saved = plans.save(unit.userId(), unit.projectId(), new PlanDraft(args.title(), args.topic(), args.script(),
+                args.voicePlan(), args.subtitlePlan(), args.keepNotes(), args.changeNotes(), shots), "AGENT",
+                latest == null ? null : latest.id(), task.isDev());
+        tasks.unitSaved(unit.unitId(), saved.plan().id(), null, null);
+        return ToolReply.ok("已保存方案版本 v" + saved.plan().versionNo() + "（" + saved.shots().size()
+                + " 个镜头，总时长约 " + saved.totalDurationMs() / 1000 + " 秒）。生成需用户确认，尚未开始。");
+    }
+
+    private ToolReply analysisGet(AgentUnitRow unit, JsonNode args) {
+        List<Map<String, Object>> items = new ArrayList<>();
+        if (args.has("analysisIds") && args.get("analysisIds").isArray()) {
+            for (JsonNode id : args.get("analysisIds")) {
+                var view = analyses.get(unit.userId(), id.asLong());
+                items.add(analysisItem(view.row(), view.report()));
+            }
+        } else {
+            Long referenceId = args.hasNonNull("referenceId") ? args.get("referenceId").asLong() : unit.referenceVideoId();
+            if (referenceId == null && unit.projectId() != null) {
+                referenceId = briefs.brief(unit.userId(), unit.projectId()).referenceId();
+            }
+            if (referenceId == null) {
+                return ToolReply.ok("没有可用的参考视频分析。");
+            }
+            var view = analyses.latest(unit.userId(), referenceId);
+            if (view == null) {
+                return ToolReply.ok("该参考视频尚无分析版本，需要先在参考视频库主动发起分析。");
+            }
+            items.add(analysisItem(view.row(), view.report()));
+        }
+        return ToolReply.ok(json.writeValueAsString(Map.of("analyses", items)));
+    }
+
+    private ToolReply mediaEvidence(AgentUnitRow unit, JsonNode args) {
+        long referenceId = args.get("referenceId").asLong();
+        if (unit.referenceVideoId() != null && unit.referenceVideoId() != referenceId) {
+            return ToolReply.error("只能分析本次授权的参考视频");
+        }
+        ReferenceRow ref = references.get(unit.userId(), referenceId);
+        if (ref.mediaObjectId() == null) {
+            return ToolReply.error("该作品媒体尚未获取或不可用，无法抽取画面证据");
+        }
+        int maxFrames = args.hasNonNull("maxFrames") ? args.get("maxFrames").asInt() : 6;
+        var object = storage.object(ref.mediaObjectId());
+        Evidence ev = evidence.extract(storage.path(object), object.durationMs() == null ? 0 : object.durationMs() / 1000.0,
+                maxFrames);
+        TaskRow task = tasks.find(unit.taskId()).orElseThrow();
+        boolean vision = task.modelConfigId() != null && catalog.model(task.modelConfigId()).acceptsImages();
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("durationSec", ev.durationSec());
+        summary.put("hasAudio", ev.hasAudio());
+        summary.put("method", ev.method());
+        summary.put("shots", ev.shots());
+        summary.put("frames", ev.frames().stream().map(f -> Map.of("label", f.label(), "atSec", f.atSec())).toList());
+        summary.put("transcript", "未接入转写工具：口播内容未分析");
+        summary.put("visionInput", vision ? "已附证据帧图片" : "当前模型不支持看图，未附图片");
+        List<ToolPart> parts = new ArrayList<>();
+        parts.add(ToolPart.text(json.writeValueAsString(summary)));
+        if (vision) {
+            ev.frames().forEach(f -> parts.add(ToolPart.image("image/jpeg", f.jpegBase64())));
+        }
+        return new ToolReply(parts, false);
+    }
+
+    private ToolReply analysisSave(AgentUnitRow unit, AnalysisSave a) {
+        if (unit.referenceVideoId() != null && unit.referenceVideoId() != a.referenceId()) {
+            return ToolReply.error("只能保存本次授权参考视频的分析");
+        }
+        TaskRow task = tasks.find(unit.taskId()).orElseThrow();
+        VideoAnalysisReport report = new VideoAnalysisReport(a.coverage(), a.transcript(), a.shots(), a.structure(),
+                a.template(), a.findings(), a.uncertainties());
+        AnalysisRow saved = analyses.save(unit.userId(), a.referenceId(), a.contentType(), a.summary(), report,
+                task.modelConfigId() == null ? null : catalog.model(task.modelConfigId()).code(), task.id(), false,
+                task.isDev());
+        tasks.unitSaved(unit.unitId(), null, saved.id(), null);
+        return ToolReply.ok("已保存分析版本 v" + saved.versionNo() + "（" + saved.status() + "）。");
+    }
+
+    private ToolReply profileSave(AgentUnitRow unit, ProfileSave p) {
+        if (unit.creatorId() != null && unit.creatorId() != p.creatorId()) {
+            return ToolReply.error("只能保存本次授权博主的规则");
+        }
+        TaskRow task = tasks.find(unit.taskId()).orElseThrow();
+        var version = rules.saveVersion(unit.userId(), p.creatorId(), p.seriesName(), new CreatorRuleBody(p.strategy(),
+                p.structure(), p.audiovisual(), p.variables(), p.evidence(), p.counterExamples(), p.examples(),
+                p.checklist(), p.confidence()), p.analysisIds(), "AGENT", task.isDev());
+        tasks.unitSaved(unit.unitId(), null, null, version.id());
+        return ToolReply.ok("已保存规则草案 v" + version.versionNo() + "，等待用户确认采用。");
+    }
+
+    private Map<String, Object> analysisItem(AnalysisRow row, VideoAnalysisReport report) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("analysisId", row.id());
+        item.put("referenceId", row.referenceVideoId());
+        item.put("version", row.versionNo());
+        item.put("status", row.status());
+        item.put("contentType", row.contentType());
+        item.put("summary", row.summary());
+        item.put("report", report);
+        return item;
+    }
+}

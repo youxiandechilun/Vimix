@@ -1,0 +1,37 @@
+# Vimix
+
+Vimix 是面向抖音博主资料分析、同风格创作和参考视频复刻的桌面工作台。
+
+当前状态：本地业务全链路（P02—P08）与 28 张客户端界面对照（P09）已完成；文本、图片、视频的真实模型适配和核对脚本已就绪，**等待真实模型密钥后联调**（P10、P11）。分析、方案与生成在本机默认使用“开发模拟”模型，界面均有标注。
+
+| 需要了解什么 | 从这里开始 | 完整路径 |
+|---|---|---|
+| 当前做到哪一步、还缺什么 | [开发进度表](docs/02_开发/开发进度表.md) | `E:\Vimix\docs\02_开发\开发进度表.md` |
+| 客户端与设计稿对照 | [对照记录](docs/03_验收/客户端UI对照/对照记录.md) | `E:\Vimix\docs\03_验收\客户端UI对照\对照记录.md` |
+| 接入真实模型 | [真实模型接入](docs/02_开发/真实模型接入.md) | `E:\Vimix\docs\02_开发\真实模型接入.md` |
+| 邮件、短信、易支付 | [通道配置](docs/02_开发/通道配置.md) | `E:\Vimix\docs\02_开发\通道配置.md` |
+| 文档结构与需求覆盖 | [文档导航](docs/README.md) | `E:\Vimix\docs\README.md` |
+
+## 本机运行
+
+依赖：JDK 21、Maven、Node 22、pnpm 8、MySQL 8（root／123456，仅本机）、Python 3.12（`.venv` 内含 F2）、FFmpeg（PATH）。
+
+```
+python scripts\manage.py db migrate --with-dev-seed
+python scripts\manage.py start source host backend admin desktop
+python scripts\manage.py status
+```
+
+| 服务 | 地址 |
+|---|---|
+| 桌面端（Electron，渲染层 Vite） | `http://127.0.0.1:18173` |
+| 管理后台 | `http://127.0.0.1:18174` |
+| 后端 API | `http://127.0.0.1:18080` |
+| Agent 宿主 | `http://127.0.0.1:18090` |
+| 抖音数据源 | `http://127.0.0.1:18095` |
+
+开发账号与管理员只在 `database\seed\002_development_seed.sql` 中记录，仅限本机。检查与构建：`python scripts\manage.py check`、`python scripts\manage.py build`。
+
+业务规则由 PRD 维护，技术栈和实施顺序由开发规划维护。Agent 内核使用固定版本的 agent-foundation SDK，不 fork、不二开。
+
+本文件完整路径：`E:\Vimix\README.md`。

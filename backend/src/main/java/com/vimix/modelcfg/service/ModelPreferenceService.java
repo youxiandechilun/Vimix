@@ -1,0 +1,60 @@
+package com.vimix.modelcfg.service;
+
+import com.vimix.common.web.BusinessException;
+import com.vimix.common.web.ErrorCode;
+import com.vimix.modelcfg.mapper.ModelMapper;
+import com.vimix.modelcfg.model.ModelRows.Kind;
+import com.vimix.modelcfg.model.ModelRows.ModelRow;
+import com.vimix.modelcfg.model.ModelRows.PreferenceRow;
+import com.vimix.modelcfg.service.ModelCatalogService.ModelOption;
+import java.time.Clock;
+import java.util.List;
+import org.springframework.stereotype.Service;
+
+/** 用户模型偏好：图片／视频每类单选或“使用管理员默认”；文本模型与思考强度由工作台底部选择。 */
+@Service
+public class ModelPreferenceService {
+
+    /** status: OK / UNAVAILABLE（已选模型停用或失去权限）/ DEFAULT */
+    public record KindPreference(String kind, Long selectedModelId, String reasoningEffort, String status,
+            ModelOption effective, List<ModelOption> options) {
+    }
+
+    private final ModelMapper mapper;
+    private final ModelCatalogService catalog;
+    private final Clock clock;
+
+    public ModelPreferenceService(ModelMapper mapper, ModelCatalogService catalog, Clock clock) {
+        this.mapper = mapper;
+        this.catalog = catalog;
+        this.clock = clock;
+    }
+
+    public KindPreference preference(long userId, Kind kind) {
+        PreferenceRow pref = catalog.preferences(userId).get(kind.name());
+        List<ModelOption> options = catalog.options(kind);
+        Long selected = pref == null ? null : pref.modelConfigId();
+        String effort = pref == null ? null : pref.reasoningEffort();
+        if (selected == null) {
+            return new KindPreference(kind.name(), null, effort, "DEFAULT", catalog.defaultOption(kind).orElse(null), options);
+        }
+        ModelOption chosen = options.stream().filter(o -> o.id() == selected).findFirst().orElse(null);
+        if (chosen == null) {
+            return new KindPreference(kind.name(), selected, effort, "UNAVAILABLE",
+                    catalog.defaultOption(kind).orElse(null), options);
+        }
+        return new KindPreference(kind.name(), selected, effort, "OK", chosen, options);
+    }
+
+    public KindPreference update(long userId, Kind kind, Long modelId, String reasoningEffort) {
+        if (modelId != null) {
+            ModelRow model = mapper.find(modelId).filter(m -> m.kind().equals(kind.name()) && m.enabled()
+                    && catalog.visible(m)).orElseThrow(() -> new BusinessException(ErrorCode.MODEL_UNAVAILABLE));
+            if (reasoningEffort != null && !model.efforts().contains(reasoningEffort)) {
+                throw new BusinessException(ErrorCode.CAPABILITY_UNSUPPORTED, "该模型不支持所选思考强度");
+            }
+        }
+        mapper.upsertPreference(userId, kind.name(), modelId, reasoningEffort, clock.instant());
+        return preference(userId, kind);
+    }
+}

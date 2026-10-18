@@ -1,0 +1,58 @@
+{
+  "name": "@vimix/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Vimix 桌面客户端（Electron + Vue 3）",
+  "type": "module",
+  "main": "dist-electron/main.js",
+  "scripts": {
+    "dev": "vite --port 18173 --strictPort",
+    "build:renderer": "vite build",
+    "build:electron": "tsc -p tsconfig.electron.json",
+    "build": "pnpm run typecheck && pnpm run build:renderer && pnpm run build:electron",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.electron.json",
+    "start": "pnpm run build:electron && electron .",
+    "dist": "pnpm run build && electron-builder --win nsis --publish never"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "@vitejs/plugin-vue": "6.0.9",
+    "electron": "43.7.7",
+    "electron-builder": "26.0.12",
+    "pinia": "3.0.4",
+    "typescript": "5.9.3",
+    "vite": "7.3.7",
+    "vue": "3.5.43",
+    "vue-router": "4.6.4",
+    "vue-tsc": "3.3.12"
+  },
+  "build": {
+    "appId": "com.vimix.desktop",
+    "productName": "Vimix",
+    "artifactName": "Vimix-Setup-${version}.${ext}",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**",
+      "dist-electron/**",
+      "package.json"
+    ],
+    "asar": true,
+    "npmRebuild": false,
+    "nodeGypRebuild": false,
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "Vimix",
+      "uninstallDisplayName": "Vimix"
+    }
+  }
+}

@@ -1,0 +1,98 @@
+package com.vimix.analysis.mapper;
+
+import com.vimix.analysis.model.AnalysisModels.AnalysisRow;
+import com.vimix.analysis.model.AnalysisModels.RuleRow;
+import com.vimix.analysis.model.AnalysisModels.RuleVersionRow;
+import com.vimix.common.web.GeneratedId;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+@Mapper
+public interface AnalysisMapper {
+
+    String COLUMNS = "id, reference_video_id, user_id, version_no, status, content_type, summary, report_json, model_code,"
+            + " task_id, edited_by_user, is_dev, created_at";
+    String VERSION_COLUMNS = "id, rule_id, version_no, status, body_json, skill_markdown, sample_count, author, is_dev, created_at";
+
+    @Select("SELECT " + COLUMNS + " FROM video_analysis WHERE id = #{id} AND user_id = #{userId}")
+    Optional<AnalysisRow> find(@Param("userId") long userId, @Param("id") long id);
+
+    @Select("SELECT " + COLUMNS + " FROM video_analysis WHERE reference_video_id = #{videoId} AND user_id = #{userId}"
+            + " ORDER BY version_no DESC")
+    List<AnalysisRow> versions(@Param("userId") long userId, @Param("videoId") long referenceVideoId);
+
+    @Select("<script>SELECT a.id, a.reference_video_id, a.user_id, a.version_no, a.status, a.content_type, a.summary,"
+            + " a.report_json, a.model_code, a.task_id, a.edited_by_user, a.is_dev, a.created_at FROM video_analysis a"
+            + " JOIN reference_video r ON r.id = a.reference_video_id WHERE a.user_id = #{userId} AND r.creator_id = #{creatorId}"
+            + " AND a.version_no = (SELECT MAX(x.version_no) FROM video_analysis x WHERE x.reference_video_id = a.reference_video_id)"
+            + " ORDER BY a.id DESC</script>")
+    List<AnalysisRow> latestByCreator(@Param("userId") long userId, @Param("creatorId") long creatorId);
+
+    @Select("SELECT COALESCE(MAX(version_no), 0) FROM video_analysis WHERE reference_video_id = #{videoId}")
+    int maxVersion(@Param("videoId") long referenceVideoId);
+
+    @Insert("INSERT INTO video_analysis (reference_video_id, user_id, version_no, status, content_type, summary, report_json,"
+            + " model_code, task_id, edited_by_user, is_dev, created_at) VALUES (#{a.referenceVideoId}, #{a.userId},"
+            + " #{a.versionNo}, #{a.status}, #{a.contentType}, #{a.summary}, #{a.reportJson}, #{a.modelCode}, #{a.taskId},"
+            + " #{a.editedByUser}, #{a.isDev}, #{now})")
+    @Options(useGeneratedKeys = true, keyProperty = "key.id")
+    int insert(@Param("key") GeneratedId key, @Param("a") AnalysisRow analysis, @Param("now") Instant now);
+
+    @Select("SELECT id, user_id, creator_id, series_name, current_version_id, created_at FROM creator_rule"
+            + " WHERE user_id = #{userId} AND creator_id = #{creatorId} ORDER BY series_name")
+    List<RuleRow> rules(@Param("userId") long userId, @Param("creatorId") long creatorId);
+
+    @Select("SELECT id, user_id, creator_id, series_name, current_version_id, created_at FROM creator_rule"
+            + " WHERE user_id = #{userId} ORDER BY creator_id, series_name")
+    List<RuleRow> allRules(@Param("userId") long userId);
+
+    @Select("SELECT id, user_id, creator_id, series_name, current_version_id, created_at FROM creator_rule WHERE id = #{id}"
+            + " AND user_id = #{userId}")
+    Optional<RuleRow> rule(@Param("userId") long userId, @Param("id") long id);
+
+    @Select("SELECT id, user_id, creator_id, series_name, current_version_id, created_at FROM creator_rule"
+            + " WHERE creator_id = #{creatorId} AND series_name = #{series}")
+    Optional<RuleRow> ruleBySeries(@Param("creatorId") long creatorId, @Param("series") String seriesName);
+
+    @Insert("INSERT IGNORE INTO creator_rule (user_id, creator_id, series_name, created_at) VALUES (#{userId}, #{creatorId},"
+            + " #{series}, #{now})")
+    int insertRule(@Param("userId") long userId, @Param("creatorId") long creatorId, @Param("series") String seriesName,
+            @Param("now") Instant now);
+
+    @Update("UPDATE creator_rule SET current_version_id = #{versionId} WHERE id = #{id}")
+    int setCurrentVersion(@Param("id") long ruleId, @Param("versionId") long versionId);
+
+    @Select("SELECT " + VERSION_COLUMNS + " FROM creator_rule_version WHERE rule_id = #{ruleId} ORDER BY version_no DESC")
+    List<RuleVersionRow> ruleVersions(@Param("ruleId") long ruleId);
+
+    @Select("SELECT " + VERSION_COLUMNS + " FROM creator_rule_version WHERE id = #{id}")
+    Optional<RuleVersionRow> ruleVersion(@Param("id") long id);
+
+    @Select("SELECT COALESCE(MAX(version_no), 0) FROM creator_rule_version WHERE rule_id = #{ruleId}")
+    int maxRuleVersion(@Param("ruleId") long ruleId);
+
+    @Insert("INSERT INTO creator_rule_version (rule_id, version_no, status, body_json, skill_markdown, sample_count, author,"
+            + " is_dev, created_at) VALUES (#{v.ruleId}, #{v.versionNo}, #{v.status}, #{v.bodyJson}, #{v.skillMarkdown},"
+            + " #{v.sampleCount}, #{v.author}, #{v.isDev}, #{now})")
+    @Options(useGeneratedKeys = true, keyProperty = "key.id")
+    int insertRuleVersion(@Param("key") GeneratedId key, @Param("v") RuleVersionRow version, @Param("now") Instant now);
+
+    @Update("UPDATE creator_rule_version SET status = 'SUPERSEDED' WHERE rule_id = #{ruleId} AND status = 'ADOPTED' AND id <> #{keepId}")
+    int supersedeAdopted(@Param("ruleId") long ruleId, @Param("keepId") long keepId);
+
+    @Update("UPDATE creator_rule_version SET status = 'ADOPTED' WHERE id = #{id}")
+    int adopt(@Param("id") long id);
+
+    @Insert("INSERT IGNORE INTO rule_version_sample (rule_version_id, analysis_id) VALUES (#{versionId}, #{analysisId})")
+    int insertSample(@Param("versionId") long versionId, @Param("analysisId") long analysisId);
+
+    @Select("SELECT analysis_id FROM rule_version_sample WHERE rule_version_id = #{versionId}")
+    List<Long> samples(@Param("versionId") long versionId);
+}

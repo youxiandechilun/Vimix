@@ -1,0 +1,54 @@
+package com.vimix.workbench.service.media;
+
+import com.vimix.modelcfg.model.ModelRows.ModelRow;
+import java.nio.file.Path;
+
+/**
+ * 图片／视频供应商适配边界：素材上传、提交、查询、结果提取、错误与用量。
+ * 同协议可复用；参数或任务机制不同的供应商新增实现，不宣称“填 URL 即兼容”。
+ */
+public interface MediaAdapter {
+
+    enum Kind { IMAGE, VIDEO }
+
+    /** inputImage / inputVideo 为受控本地文件；prompt 为方案中用户可编辑的提示词。 */
+    record Input(ModelRow model, Kind kind, String prompt, int durationMs, Path inputImage, Path inputVideo,
+            String aspectRatio, Path workDir) {
+    }
+
+    /** 同步完成时 resultFile 非空；异步时返回 providerTaskId 待查询。 */
+    record Submission(String providerTaskId, Path resultFile) {
+    }
+
+    /** status: RUNNING / SUCCEEDED / FAILED / UNKNOWN */
+    record Poll(String status, Path resultFile, String error) {
+    }
+
+    /**
+     * 请求可能已被供应商受理但结果未知（例如提交超时、响应中断）：不得按失败处理或重新提交，
+     * 由调用方记为 UNKNOWN 并保留该单位预占进入对账。providerTaskId 已知时一并带出。
+     */
+    class UnknownResultException extends RuntimeException {
+        private final String providerTaskId;
+
+        public UnknownResultException(String message, String providerTaskId) {
+            super(message);
+            this.providerTaskId = providerTaskId;
+        }
+
+        public String providerTaskId() {
+            return providerTaskId;
+        }
+    }
+
+    boolean supports(ModelRow model);
+
+    Submission submit(Input input);
+
+    Poll poll(Input input, String providerTaskId);
+
+    /** 供应商自带水印按原结果保留；平台不添加任何水印。 */
+    default boolean supportsCancel() {
+        return false;
+    }
+}

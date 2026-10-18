@@ -1,0 +1,130 @@
+package com.vimix.analysis.controller;
+
+import com.vimix.analysis.model.AnalysisModels.AnalysisRow;
+import com.vimix.analysis.model.AnalysisModels.CreatorRuleBody;
+import com.vimix.analysis.model.AnalysisModels.RuleVersionRow;
+import com.vimix.analysis.model.AnalysisModels.VideoAnalysisReport;
+import com.vimix.analysis.service.AnalysisService;
+import com.vimix.analysis.service.AnalysisService.AnalysisView;
+import com.vimix.analysis.service.AnalysisTaskService;
+import com.vimix.analysis.service.RuleService;
+import com.vimix.analysis.service.RuleService.RuleView;
+import com.vimix.common.auth.CurrentUser;
+import com.vimix.common.web.ApiResponse;
+import com.vimix.workbench.model.WorkbenchRows.TaskRow;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import java.util.List;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/v1")
+public class AnalysisController {
+
+    public record StartAnalysisRequest(Long modelId, Long maxPoints, @NotBlank @Size(max = 64) String idempotencyKey) {
+    }
+
+    public record EditAnalysisRequest(@Size(max = 32) String contentType, @NotBlank @Size(max = 1000) String summary,
+            @NotNull VideoAnalysisReport report) {
+    }
+
+    public record DistillRequest(@Size(max = 64) String seriesName, @NotNull List<Long> analysisIds, Long modelId,
+            Long maxPoints, @NotBlank @Size(max = 64) String idempotencyKey) {
+    }
+
+    public record EditRuleRequest(@NotNull Long creatorId, @NotBlank @Size(max = 64) String seriesName,
+            @NotNull CreatorRuleBody body, List<Long> analysisIds) {
+    }
+
+    public record AnalysisList(List<AnalysisRow> versions, TaskRow latestTask) {
+    }
+
+    public record RuleVersionView(RuleVersionRow version, CreatorRuleBody body, List<Long> sampleAnalysisIds) {
+    }
+
+    private final AnalysisService analyses;
+    private final AnalysisTaskService analysisTasks;
+    private final RuleService rules;
+
+    public AnalysisController(AnalysisService analyses, AnalysisTaskService analysisTasks, RuleService rules) {
+        this.analyses = analyses;
+        this.analysisTasks = analysisTasks;
+        this.rules = rules;
+    }
+
+    @PostMapping("/references/{id}/analysis")
+    public ApiResponse<TaskRow> start(CurrentUser user, @PathVariable long id, @Valid @RequestBody StartAnalysisRequest r) {
+        return ApiResponse.ok(analysisTasks.startAnalysis(user.userId(), id, r.modelId(), r.maxPoints(), r.idempotencyKey()));
+    }
+
+    @GetMapping("/references/{id}/analyses")
+    public ApiResponse<AnalysisList> versions(CurrentUser user, @PathVariable long id) {
+        return ApiResponse.ok(new AnalysisList(analyses.versions(user.userId(), id),
+                analysisTasks.latestAnalysisTask(user.userId(), id)));
+    }
+
+    @GetMapping("/analyses/{id}")
+    public ApiResponse<AnalysisView> get(CurrentUser user, @PathVariable long id) {
+        return ApiResponse.ok(analyses.get(user.userId(), id));
+    }
+
+    /** 用户修正保存为新版本，不覆盖已有依据，不调用模型。 */
+    @PutMapping("/analyses/{id}")
+    public ApiResponse<AnalysisView> edit(CurrentUser user, @PathVariable long id, @Valid @RequestBody EditAnalysisRequest r) {
+        AnalysisRow base = analyses.get(user.userId(), id).row();
+        AnalysisRow saved = analyses.save(user.userId(), base.referenceVideoId(), r.contentType(), r.summary(), r.report(),
+                base.modelCode(), null, true, base.isDev());
+        return ApiResponse.ok(analyses.get(user.userId(), saved.id()));
+    }
+
+    @GetMapping("/tasks/{id}")
+    public ApiResponse<TaskRow> task(CurrentUser user, @PathVariable long id) {
+        return ApiResponse.ok(analysisTasks.task(user.userId(), id));
+    }
+
+    @GetMapping("/rules")
+    public ApiResponse<List<RuleView>> allRules(CurrentUser user) {
+        return ApiResponse.ok(rules.all(user.userId()));
+    }
+
+    @GetMapping("/creators/{id}/rules")
+    public ApiResponse<List<RuleView>> creatorRules(CurrentUser user, @PathVariable long id) {
+        return ApiResponse.ok(rules.byCreator(user.userId(), id));
+    }
+
+    @GetMapping("/creators/{id}/analyses")
+    public ApiResponse<List<AnalysisRow>> creatorAnalyses(CurrentUser user, @PathVariable long id) {
+        return ApiResponse.ok(analyses.latestByCreator(user.userId(), id));
+    }
+
+    @PostMapping("/creators/{id}/rules/distill")
+    public ApiResponse<TaskRow> distill(CurrentUser user, @PathVariable long id, @Valid @RequestBody DistillRequest r) {
+        return ApiResponse.ok(analysisTasks.startDistill(user.userId(), id, r.seriesName(), r.analysisIds(), r.modelId(),
+                r.maxPoints(), r.idempotencyKey()));
+    }
+
+    @GetMapping("/rule-versions/{id}")
+    public ApiResponse<RuleVersionView> ruleVersion(CurrentUser user, @PathVariable long id) {
+        RuleVersionRow version = rules.version(user.userId(), id);
+        return ApiResponse.ok(new RuleVersionView(version, rules.body(version), rules.samples(id)));
+    }
+
+    @PostMapping("/rules/versions")
+    public ApiResponse<RuleVersionRow> editRule(CurrentUser user, @Valid @RequestBody EditRuleRequest r) {
+        return ApiResponse.ok(rules.saveVersion(user.userId(), r.creatorId(), r.seriesName(), r.body(), r.analysisIds(),
+                "USER", false));
+    }
+
+    @PostMapping("/rule-versions/{id}/adopt")
+    public ApiResponse<RuleVersionRow> adopt(CurrentUser user, @PathVariable long id) {
+        return ApiResponse.ok(rules.adopt(user.userId(), id));
+    }
+}

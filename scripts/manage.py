@@ -1,0 +1,195 @@
+"""Vimix 统一运行入口：数据库、各服务启停、检查与构建。
+
+用法：python scripts\\manage.py <命令> [参数]
+  db migrate|reset|status [--with-dev-seed]   数据库维护（reset 仅 local）
+  start [服务...] / stop [服务...] / status    服务：source host backend admin renderer desktop
+  check                                       后端编译测试、前端类型检查与构建、宿主类型检查
+  build                                       构建后端 jar、前端产物与宿主
+  package                                     在 build 基础上生成 Windows 客户端安装包（frontendpps\desktopelease）
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+LOGS = ROOT / "logs"
+RUN = ROOT / "data" / "run"
+VENV_PY = ROOT / ".venv" / "Scripts" / "python.exe"
+IS_WIN = os.name == "nt"
+
+
+@dataclass(frozen=True)
+class ServiceSpec:
+    name: str
+    cwd: Path
+    command: list[str]
+    health_url: str | None
+    env: dict[str, str] = field(default_factory=dict)
+
+
+def tool(name: str) -> str:
+    return f"{name}.cmd" if IS_WIN else name
+
+
+def services() -> dict[str, ServiceSpec]:
+    return {
+        "source": ServiceSpec("source", ROOT / "integrations" / "douyin-source",
+                              [str(VENV_PY), "source_service.py", "--log-file", str(LOGS / "source.log")], None,
+                              {"PYTHONIOENCODING": "utf-8"}),
+        "host": ServiceSpec("host", ROOT / "agent-host", ["node", "dist/main.js"], "http://127.0.0.1:18090/health"),
+        "backend": ServiceSpec("backend", ROOT / "backend", [tool("mvn"), "-q", "spring-boot:run"],
+                               "http://127.0.0.1:18080/api/v1/auth/options"),
+        "admin": ServiceSpec("admin", ROOT / "frontend", [tool("pnpm"), "--filter", "@vimix/admin", "dev"],
+                             "http://127.0.0.1:18174/"),
+        "renderer": ServiceSpec("renderer", ROOT / "frontend", [tool("pnpm"), "--filter", "@vimix/desktop", "dev"],
+                                "http://127.0.0.1:18173/"),
+        "desktop": ServiceSpec("desktop", ROOT / "frontend", [tool("pnpm"), "--filter", "@vimix/desktop", "start"], None),
+    }
+
+
+def pid_file(name: str) -> Path:
+    return RUN / f"{name}.pid"
+
+
+def running_pid(name: str) -> int | None:
+    path = pid_file(name)
+    if not path.exists():
+        return None
+    try:
+        pid = int(path.read_text(encoding="utf-8").strip())
+    except ValueError:
+        return None
+    if IS_WIN:
+        result = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True)
+        alive = str(pid) in result.stdout
+    else:
+        try:
+            os.kill(pid, 0)
+            alive = True
+        except OSError:
+            alive = False
+    return pid if alive else None
+
+
+def start(name: str) -> int:
+    spec = services()[name]
+    if running_pid(name):
+        print(f"{name} 已在运行")
+        return 0
+    LOGS.mkdir(parents=True, exist_ok=True)
+    RUN.mkdir(parents=True, exist_ok=True)
+    log = (LOGS / f"{name}-console.log").open("ab")
+    env = os.environ.copy() | spec.env
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP if IS_WIN else 0
+    process = subprocess.Popen(spec.command, cwd=spec.cwd, stdout=log, stderr=subprocess.STDOUT, env=env,
+                               creationflags=flags)
+    pid_file(name).write_text(str(process.pid), encoding="utf-8")
+    if spec.health_url:
+        for _ in range(90):
+            if process.poll() is not None:
+                print(f"{name} 启动失败，退出码 {process.returncode}，见 {LOGS / (name + '-console.log')}")
+                return 1
+            if healthy(spec.health_url):
+                break
+            time.sleep(2)
+        else:
+            print(f"{name} 健康检查超时，见 {LOGS / (name + '-console.log')}")
+            return 1
+    print(f"{name} 已启动 pid={process.pid}")
+    return 0
+
+
+def stop(name: str) -> int:
+    pid = running_pid(name)
+    if pid is None:
+        pid_file(name).unlink(missing_ok=True)
+        print(f"{name} 未运行")
+        return 0
+    if IS_WIN:
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
+    else:
+        os.kill(pid, 15)
+    pid_file(name).unlink(missing_ok=True)
+    print(f"{name} 已停止")
+    return 0
+
+
+def healthy(url: str) -> bool:
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        request = urllib.request.Request(url, headers={"X-Internal-Token": os.environ.get(
+            "VIMIX_INTERNAL_TOKEN", "local-internal-token-change-me")})
+        with opener.open(request, timeout=3) as response:
+            return response.status == 200
+    except OSError:
+        return False
+
+
+def run_steps(steps: list[tuple[str, list[str], Path]]) -> int:
+    for title, command, cwd in steps:
+        print(f"== {title}")
+        code = subprocess.run(command, cwd=cwd).returncode
+        if code != 0:
+            print(f"{title} 失败，退出码 {code}")
+            return code
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    if not argv:
+        print(__doc__)
+        return 1
+    command, rest = argv[0], argv[1:]
+    order = ["source", "host", "backend", "admin", "renderer", "desktop"]
+    if command == "db":
+        return subprocess.run([str(VENV_PY), str(ROOT / "database" / "manage_db.py"), *rest],
+                              env=os.environ.copy() | {"PYTHONIOENCODING": "utf-8"}).returncode
+    if command == "start":
+        targets = rest or ["source", "host", "backend"]
+        if "desktop" in targets and "renderer" not in targets:
+            targets = [*targets, "renderer"]  # 未打包的 Electron 加载本机 Vite 渲染层
+        return max([start(n) for n in order if n in targets] or [0])
+    if command == "stop":
+        targets = rest or order
+        return max([stop(n) for n in reversed(order) if n in targets] or [0])
+    if command == "status":
+        for name in order:
+            pid = running_pid(name)
+            print(f"{name:8} {'运行中 pid=' + str(pid) if pid else '未运行'}")
+        return 0
+    if command == "check":
+        return run_steps([
+            ("后端编译与测试", [tool("mvn"), "-q", "test"], ROOT / "backend"),
+            ("宿主类型检查", [tool("npm"), "run", "check"], ROOT / "agent-host"),
+            ("前端类型检查", [tool("pnpm"), "-r", "typecheck"], ROOT / "frontend"),
+            ("前端构建", [tool("pnpm"), "-r", "build"], ROOT / "frontend"),
+        ])
+    if command == "build":
+        return run_steps([
+            ("后端打包", [tool("mvn"), "-q", "-DskipTests", "package"], ROOT / "backend"),
+            ("宿主构建", [tool("npm"), "run", "build"], ROOT / "agent-host"),
+            ("前端构建", [tool("pnpm"), "-r", "build"], ROOT / "frontend"),
+        ])
+    if command == "package":
+        return run_steps([
+            ("后端打包", [tool("mvn"), "-q", "-DskipTests", "package"], ROOT / "backend"),
+            ("宿主构建", [tool("npm"), "run", "build"], ROOT / "agent-host"),
+            ("后台构建", [tool("pnpm"), "--filter", "@vimix/admin", "build"], ROOT / "frontend"),
+            ("客户端安装包", [tool("pnpm"), "--filter", "@vimix/desktop", "dist"], ROOT / "frontend"),
+        ])
+    print(__doc__)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

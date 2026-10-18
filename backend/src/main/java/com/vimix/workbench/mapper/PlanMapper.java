@@ -1,0 +1,72 @@
+package com.vimix.workbench.mapper;
+
+import com.vimix.common.web.GeneratedId;
+import com.vimix.workbench.model.WorkbenchRows.PlanRow;
+import com.vimix.workbench.model.WorkbenchRows.ShotAssetRow;
+import com.vimix.workbench.model.WorkbenchRows.ShotRow;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+@Mapper
+public interface PlanMapper {
+
+    String COLUMNS = "id, project_id, version_no, status, title, topic, script_text, voice_plan, subtitle_plan, keep_notes,"
+            + " change_notes, author, is_dev, created_at, confirmed_at";
+    String SHOT_COLUMNS = "id, plan_version_id, shot_no, duration_ms, visual, copy_text, subtitle, audio_note,"
+            + " generation_method, prompt, source_range, needs_update";
+
+    @Select("SELECT " + COLUMNS + " FROM plan_version WHERE id = #{id}")
+    Optional<PlanRow> find(@Param("id") long id);
+
+    @Select("SELECT " + COLUMNS + " FROM plan_version WHERE id = #{id} FOR UPDATE")
+    Optional<PlanRow> lock(@Param("id") long id);
+
+    @Select("SELECT " + COLUMNS + " FROM plan_version WHERE project_id = #{projectId} ORDER BY version_no DESC")
+    List<PlanRow> versions(@Param("projectId") long projectId);
+
+    @Select("SELECT " + COLUMNS + " FROM plan_version WHERE project_id = #{projectId} ORDER BY version_no DESC LIMIT 1")
+    Optional<PlanRow> latest(@Param("projectId") long projectId);
+
+    @Select("SELECT COALESCE(MAX(version_no), 0) FROM plan_version WHERE project_id = #{projectId}")
+    int maxVersion(@Param("projectId") long projectId);
+
+    @Insert("INSERT INTO plan_version (project_id, version_no, status, title, topic, script_text, voice_plan, subtitle_plan,"
+            + " keep_notes, change_notes, author, is_dev, created_at) VALUES (#{p.projectId}, #{p.versionNo}, 'DRAFT',"
+            + " #{p.title}, #{p.topic}, #{p.scriptText}, #{p.voicePlan}, #{p.subtitlePlan}, #{p.keepNotes}, #{p.changeNotes},"
+            + " #{p.author}, #{p.isDev}, #{now})")
+    @Options(useGeneratedKeys = true, keyProperty = "key.id")
+    int insert(@Param("key") GeneratedId key, @Param("p") PlanRow plan, @Param("now") Instant now);
+
+    @Update("UPDATE plan_version SET status = 'CONFIRMED', confirmed_at = #{now} WHERE id = #{id} AND status = 'DRAFT'")
+    int confirm(@Param("id") long id, @Param("now") Instant now);
+
+    @Update("UPDATE plan_version SET status = 'SUPERSEDED' WHERE project_id = #{projectId} AND id <> #{keepId} AND status = 'DRAFT'")
+    int supersedeDrafts(@Param("projectId") long projectId, @Param("keepId") long keepId);
+
+    @Select("SELECT " + SHOT_COLUMNS + " FROM plan_shot WHERE plan_version_id = #{planId} ORDER BY shot_no")
+    List<ShotRow> shots(@Param("planId") long planVersionId);
+
+    @Select("SELECT " + SHOT_COLUMNS + " FROM plan_shot WHERE id = #{id}")
+    Optional<ShotRow> shot(@Param("id") long id);
+
+    @Insert("INSERT INTO plan_shot (plan_version_id, shot_no, duration_ms, visual, copy_text, subtitle, audio_note,"
+            + " generation_method, prompt, source_range, needs_update) VALUES (#{s.planVersionId}, #{s.shotNo}, #{s.durationMs},"
+            + " #{s.visual}, #{s.copyText}, #{s.subtitle}, #{s.audioNote}, #{s.generationMethod}, #{s.prompt},"
+            + " #{s.sourceRange}, #{s.needsUpdate})")
+    @Options(useGeneratedKeys = true, keyProperty = "key.id")
+    int insertShot(@Param("key") GeneratedId key, @Param("s") ShotRow shot);
+
+    @Select("<script>SELECT shot_id, asset_id, role FROM plan_shot_asset WHERE shot_id IN"
+            + "<foreach item='id' collection='shotIds' open='(' separator=',' close=')'>#{id}</foreach></script>")
+    List<ShotAssetRow> shotAssets(@Param("shotIds") List<Long> shotIds);
+
+    @Insert("INSERT IGNORE INTO plan_shot_asset (shot_id, asset_id, role) VALUES (#{shotId}, #{assetId}, #{role})")
+    int insertShotAsset(@Param("shotId") long shotId, @Param("assetId") long assetId, @Param("role") String role);
+}

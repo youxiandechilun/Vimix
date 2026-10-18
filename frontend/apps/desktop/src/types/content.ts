@@ -1,0 +1,404 @@
+import type { IsoTime, MicroString } from "./api";
+
+/** 博主库、参考视频、评论、分析、素材、作品与工作台的接口类型。 */
+
+export interface Creator {
+  id: number;
+  nickname: string;
+  signature: string | null;
+  homeUrl: string;
+  avatarUrl: string | null;
+  followerCount: number | null;
+  videoCount: number | null;
+  category: string | null;
+  syncStatus: string;
+  syncedAt: IsoTime | null;
+  isDev: boolean;
+  referenceCount: number;
+  analyzedCount: number;
+  ruleCount: number;
+  tags: string[];
+}
+
+export interface SyncJob {
+  id: number;
+  status: string;
+  requestedPages: number;
+  fetchedCount: number;
+  newCount: number;
+  earliestPublishedAt: IsoTime | null;
+  latestPublishedAt: IsoTime | null;
+  hasMore: boolean | null;
+  stopReason: string | null;
+  errorMessage: string | null;
+  sourceName: string;
+  startedAt: IsoTime;
+  finishedAt: IsoTime | null;
+}
+
+export interface CreatorDetail {
+  creator: Creator;
+  syncJobs: SyncJob[];
+  series: string[];
+}
+
+export interface CreatorPreview {
+  secUserId: string;
+  nickname: string;
+  signature: string | null;
+  avatarUrl: string | null;
+  followerCount: number | null;
+  videoCount: number | null;
+  guest: boolean;
+  existingCreatorId: number | null;
+  homeUrl: string;
+}
+
+export interface Tag {
+  id: number;
+  name: string;
+  creatorCount: number;
+}
+
+export interface ConnectionStatus {
+  status: "NONE" | "CONNECTED" | "NEEDS_RELOGIN";
+  connectedAt: IsoTime | null;
+  verifiedAt: IsoTime | null;
+}
+
+export interface ReferenceVideo {
+  id: number;
+  creatorId: number | null;
+  sourceVideoId: string;
+  sourceAuthorName: string | null;
+  title: string;
+  description: string | null;
+  shareUrl: string;
+  coverUrl: string | null;
+  mediaUrl: string | null;
+  mediaStatus: "NOT_FETCHED" | "FETCHED" | "FAILED" | "UNAVAILABLE";
+  durationMs: number | null;
+  publishedAt: IsoTime | null;
+  likeCount: number | null;
+  commentCount: number | null;
+  shareCount: number | null;
+  collectCount: number | null;
+  metricsFetchedAt: IsoTime | null;
+  contentType: string | null;
+  seriesName: string | null;
+  analysisStatus: "NONE" | "RUNNING" | "DONE" | "PARTIAL" | "FAILED";
+  isDev: boolean;
+}
+
+export interface Comment {
+  id: number;
+  sourceCommentId: string;
+  parentSourceCommentId: string | null;
+  authorName: string | null;
+  content: string;
+  likeCount: number | null;
+  replyCount: number | null;
+  commentedAt: IsoTime | null;
+  fetchedAt: IsoTime;
+  isCreatorReply: boolean | null;
+  creatorReplyBasis: string;
+}
+
+export interface CommentList {
+  list: Comment[];
+  total: number;
+  coverage: { fetchedCount: number; hasMore: boolean | null; reportedTotal: number | null; sortBasis: string; fetchedAt: IsoTime | null };
+  creatorComments: Comment[];
+}
+
+export interface TaskRow {
+  id: number;
+  taskType: string;
+  status: string;
+  errorCode: string | null;
+  errorMessage: string | null;
+  progressDone: number | null;
+  progressTotal: number | null;
+  isDev: boolean;
+  createdAt: IsoTime;
+}
+
+export interface AnalysisRow {
+  id: number;
+  referenceVideoId: number;
+  versionNo: number;
+  status: "COMPLETE" | "PARTIAL";
+  contentType: string | null;
+  summary: string | null;
+  modelCode: string | null;
+  editedByUser: boolean;
+  isDev: boolean;
+  createdAt: IsoTime;
+}
+
+export interface AnalysisReport {
+  coverage: string;
+  transcript: { startSec: number | null; endSec: number | null; text: string; source: string | null }[] | null;
+  shots: { startSec: number | null; endSec: number | null; framing: string | null; subject: string | null; action: string | null;
+    scene: string | null; subtitle: string | null; transition: string | null; evidenceFrame: string | null }[] | null;
+  structure: { hook: string | null; progression: string | null; sellingPoints: string | null; ending: string | null } | null;
+  template: string | null;
+  findings: { claim: string; basis: "OBSERVED" | "COMMENT" | "INFERRED"; evidence: string | null }[] | null;
+  uncertainties: string[] | null;
+}
+
+export interface RuleBody {
+  strategy: string | null;
+  structure: string | null;
+  audiovisual: string | null;
+  variables: string | null;
+  evidence: string | null;
+  counterExamples: string | null;
+  examples: string | null;
+  checklist: string | null;
+  confidence: "PRELIMINARY" | "STABLE" | null;
+}
+
+export interface RuleVersion {
+  id: number;
+  ruleId: number;
+  versionNo: number;
+  status: "DRAFT" | "ADOPTED" | "SUPERSEDED";
+  skillMarkdown: string;
+  sampleCount: number;
+  author: "AGENT" | "USER";
+  isDev: boolean;
+  createdAt: IsoTime;
+}
+
+export interface RuleView {
+  rule: { id: number; creatorId: number; seriesName: string; currentVersionId: number | null };
+  current: RuleVersion | null;
+  versions: RuleVersion[];
+}
+
+export type AssetType = "IMAGE" | "VIDEO" | "AUDIO" | "TEXT";
+
+export interface Asset {
+  id: number;
+  assetType: AssetType;
+  name: string;
+  description: string | null;
+  url: string | null;
+  textPreview: string | null;
+  source: "UPLOAD" | "WORK_MOVE";
+  sizeBytes: number | null;
+  mimeType: string | null;
+  width: number | null;
+  height: number | null;
+  durationMs: number | null;
+  createdAt: IsoTime;
+}
+
+export interface AssetDetail {
+  asset: Asset;
+  textContent: string | null;
+  references: { kind: "PROJECT" | "SHOT" | "PROFILE"; refId: number; label: string }[];
+}
+
+export interface ProfileView {
+  profile: { id: number; profileType: "PERSON" | "PRODUCT"; name: string; description: string | null; factsText: string | null };
+  items: { assetId: number; angleLabel: string | null; assetType: AssetType; assetName: string; url: string | null }[];
+}
+
+export interface Work {
+  id: number;
+  workType: "IMAGE" | "VIDEO" | "TEXT";
+  title: string;
+  previewUrl: string | null;
+  textContent: string | null;
+  sourceGroupKey: string;
+  sourceGroupName: string;
+  sourceCreatorId: number | null;
+  projectId: number | null;
+  savedAt: IsoTime;
+  expiresAt: IsoTime | null;
+  permanent: boolean;
+  graceDays: number;
+  purgeAt: IsoTime | null;
+  status: "ACTIVE" | "PERMANENT" | "RECOVERABLE" | "PURGE_PENDING" | "PURGED" | "USER_DELETED" | "MOVED";
+  movedAssetId: number | null;
+  isDev: boolean;
+  projectTitle: string | null;
+  durationMs: number | null;
+}
+
+export interface WorkGroup {
+  sourceGroupKey: string;
+  sourceGroupName: string;
+  sourceCreatorId: number | null;
+  imageCount: number;
+  videoCount: number;
+  textCount: number;
+  recoverableCount: number;
+}
+
+export interface WorkEvent {
+  id: number;
+  eventType: string;
+  oldExpiresAt: IsoTime | null;
+  newExpiresAt: IsoTime | null;
+  oldPurgeAt: IsoTime | null;
+  newPurgeAt: IsoTime | null;
+  createdAt: IsoTime;
+}
+
+export interface Notification {
+  id: number;
+  eventType: string;
+  title: string;
+  body: string;
+  createdAt: IsoTime;
+  readAt: IsoTime | null;
+}
+
+export type ProjectMode = "SAME_STYLE" | "REFERENCE";
+export type ReplaceMode = "NONE" | "PERSON" | "PRODUCT" | "BOTH";
+
+export interface Project {
+  id: number;
+  creatorId: number | null;
+  mode: ProjectMode;
+  replaceMode: ReplaceMode;
+  title: string;
+  status: string;
+  referenceVideoId: number | null;
+  ruleVersionId: number | null;
+  draftText: string | null;
+  textModelId: number | null;
+  reasoningEffort: string | null;
+  createdAt: IsoTime;
+  updatedAt: IsoTime;
+}
+
+export interface Selection {
+  projectId: number;
+  itemType: "REFERENCE" | "ANALYSIS" | "RULE" | "ASSET" | "PROFILE";
+  itemId: number;
+}
+
+export interface PlanSummary {
+  id: number;
+  versionNo: number;
+  title: string;
+  status: "DRAFT" | "CONFIRMED" | "SUPERSEDED";
+  shotCount: number;
+  totalDurationMs: number;
+  isDev: boolean;
+}
+
+export interface RepeatConfig {
+  projectId: number;
+  enabled: boolean;
+  planVersionId: number;
+  imageModelId: number | null;
+  videoModelId: number | null;
+  maxMicro: MicroString;
+  pauseOnMissingAsset: boolean;
+  pauseOnCapabilityChange: boolean;
+}
+
+export interface ProjectDetail {
+  project: Project;
+  selections: Selection[];
+  latestPlan: PlanSummary | null;
+  repeatConfig: RepeatConfig | null;
+}
+
+export interface CandidateView {
+  id: number;
+  kind: "IMAGE" | "VIDEO" | "TEXT";
+  title: string;
+  shotNo: number | null;
+  url: string | null;
+  status: "PENDING" | "AVAILABLE" | "DISCARDED" | "EXPIRED" | "SAVED";
+  selectedForCompose: boolean;
+  expiresAt: IsoTime;
+  isDev: boolean;
+}
+
+export interface TaskView {
+  id: number;
+  taskType: string;
+  status: string;
+  progressDone: number | null;
+  progressTotal: number | null;
+  errorMessage: string | null;
+  progressText: string | null;
+  steps: { stepNo: number; stepType: string; shotNo: number | null; status: string; errorMessage: string | null }[];
+  candidates: CandidateView[];
+  isDev: boolean;
+}
+
+export interface MessageView {
+  id: number;
+  role: "USER" | "AGENT";
+  kind: "TEXT" | "PLAN" | "TASK" | "NOTICE";
+  content: string;
+  status: string;
+  createdAt: IsoTime;
+  plan: PlanSummary | null;
+  task: TaskView | null;
+  chatTask: TaskView | null;
+}
+
+export interface Shot {
+  id: number;
+  planVersionId: number;
+  shotNo: number;
+  durationMs: number;
+  visual: string;
+  copyText: string | null;
+  subtitle: string | null;
+  audioNote: string | null;
+  generationMethod: "TEXT_TO_IMAGE" | "IMAGE_EDIT" | "IMAGE_TO_VIDEO" | "VIDEO_TO_VIDEO" | "TEXT_TO_VIDEO";
+  prompt: string;
+  sourceRange: string | null;
+  needsUpdate: boolean;
+}
+
+export interface PlanDetail {
+  plan: { id: number; projectId: number; versionNo: number; status: "DRAFT" | "CONFIRMED" | "SUPERSEDED"; title: string;
+    topic: string | null; scriptText: string; voicePlan: string | null; subtitlePlan: string | null; keepNotes: string | null;
+    changeNotes: string | null; author: string; isDev: boolean; createdAt: IsoTime; confirmedAt: IsoTime | null };
+  shots: Shot[];
+  shotAssets: Record<string, number[]>;
+}
+
+export interface QuoteLine {
+  kind: "IMAGE" | "VIDEO";
+  modelId: number;
+  modelName: string;
+  priceVersionId: number;
+  unitPriceMicro: MicroString;
+  units: number;
+  subtotalMicro: MicroString;
+  isDev: boolean;
+  source: string;
+}
+
+export interface Quote {
+  planVersionId: number;
+  lines: QuoteLine[];
+  totalMicro: MicroString;
+  availableMicro: MicroString;
+  shortfallMicro: MicroString;
+  blockers: string[];
+  units: { stepNo: number; stepType: string; shotNo: number; method: string }[];
+}
+
+export interface ContextEstimate {
+  modelName: string | null;
+  contextWindow: number | null;
+  maxOutputTokens: number | null;
+  estimatedTokens: number | null;
+  estimatedRatio: number | null;
+  basis: string;
+  lastRequest: { inputTokens: number | null; outputTokens: number | null; cacheReadTokens: number | null; at: IsoTime } | null;
+  measuredAt: IsoTime;
+}

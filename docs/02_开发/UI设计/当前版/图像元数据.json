@@ -1,0 +1,763 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-10-18",
+  "baseline": "PRD v0.9",
+  "scope": "28张当前客户端页面、会话状态及控件图；实施以工作区PNG与页面设计规范为准",
+  "mode": "内置 ImageGen",
+  "specification": "../页面设计规范.md",
+  "gallery": "../UI图册.md",
+  "sourcePolicy": "source仅作可选溯源。实施、阅读图册和截图验收只依赖当前版PNG，不要求工作区外工具源仍存在。",
+  "verification": {
+    "date": "2026-10-18",
+    "activeImages": 28,
+    "uniqueIdsAndFilenames": "passed",
+    "workspacePNGSignatureAndChunkCRC": "passed",
+    "declaredDimensions": "passed",
+    "workspaceSHA256": "passed",
+    "sourceCopiesChecked": 28,
+    "sourceCopySHA256": "passed",
+    "actualPrompts": 28,
+    "actualPromptsMatchedCurrentGenerationRecords": 28,
+    "visualReviews": "recorded_for_all_images",
+    "applicationScreenshots": "not_performed",
+    "applicationModelTests": "not_performed",
+    "applicationBillingAndPaymentTests": "not_performed"
+  },
+  "notes": [
+    "UI-07／UI-08为原工作台会话状态；UI-25为局部控件图；UI-26／UI-27为原操作内弹窗，不建立独立主页面。",
+    "原始尺寸逐图记录，不为统一大小拉伸或裁切；设置页统一使用同一外壳组件。",
+    "示例人物、媒体、文案、余额、模型、价格和日期不表示真实采集、生成、支付或效果验收。"
+  ],
+  "images": [
+    {
+      "id": "UI-01",
+      "name": "登录",
+      "filename": "UI-01_登录.png",
+      "kind": "page_or_page_variant",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14dd5-2af0-7430-8219-1258b823881f\\exec-afe17a55-a841-49ad-86af-e63c43498388.png",
+      "prompt": "Use case: ui-mockup. Produce one high-fidelity Chinese Windows Electron desktop client screen for Vimix, approximately 1600x1000 landscape, edge to edge, no browser/device frame. Match the provided approved reference exactly in visual language: pale white/mint background, forest-green selected accents and primary buttons, thin grey-green borders, restrained shadows, rounded 8-10px components, readable Chinese sans serif, outline icons, gold only for a small membership badge. Do not redesign the palette or use generic marketing dashboards. Fictional sample data. No watermark, code, SDK/API/Cookie details or technical admin configuration on client screens. All sample dates 2026-10-18. Keep the brand in the TOP LEFT: small green V symbol, Vimix, subtitle AI 视频创作. Global LEFT sidebar about 230px: primary 工作台 / 博主库 / 素材库 / 作品库. Only active library expands its clearly indented secondary navigation; workbench can show creator groups. Bottom-fixed profile avatar 陈一 with small gold 专业会员 badge and secondary 账号与设置. Other screen content occupies the whole remaining main area. Windows controls are small and consistent top-right. Screen-specific exact main labels take precedence over generic shell instructions. Text names/model tiers/prices are illustrative; do not imply data has really been imported or model calls succeeded. Keep actual photographs for media thumbnails consistent with the reference.\nCURRENT PAGE 01: AUTH PAGE. No logged-in sidebar, profile or library. Brand top left, main warm pale mint spacious two-column composition: left small editorial brand promise \"从参考，到你的下一条作品\" with tasteful photo strip of cleanser / cafe / clothing, no fabricated statistics. Right a focused login form heading \"登录 Vimix\". Three tabs \"账号密码\" active, \"邮箱验证码\", \"手机号验证码\". Visible account / password fields, password visibility icon, green 登录 button, 忘记密码 / 注册账号 links, concise \"仅展示已开放的注册方式\". Footer privacy/terms links. Do not expose developer settings. Auth methods are tabs in ONE form, not three forms at once.",
+      "width": 1586,
+      "height": 992,
+      "sha256": "0DE4FF26B708F2FBEC14F575EA8E70F851F9B46B429BCEFD19404CCE997F25A6",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-02",
+      "name": "注册与找回",
+      "filename": "UI-02_注册与找回.png",
+      "kind": "page_or_page_variant",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14dd5-2af0-7430-8219-1258b823881f\\exec-7a1ddba4-ac3b-420a-b69b-dc713079e784.png",
+      "prompt": "Use case: ui-mockup. Produce one high-fidelity Chinese Windows Electron desktop client screen for Vimix, approximately 1600x1000 landscape, edge to edge, no browser/device frame. Match the provided approved reference exactly in visual language: pale white/mint background, forest-green selected accents and primary buttons, thin grey-green borders, restrained shadows, rounded 8-10px components, readable Chinese sans serif, outline icons, gold only for a small membership badge. Do not redesign the palette or use generic marketing dashboards. Fictional sample data. No watermark, code, SDK/API/Cookie details or technical admin configuration on client screens. All sample dates 2026-10-18. Keep the brand in the TOP LEFT: small green V symbol, Vimix, subtitle AI 视频创作. Global LEFT sidebar about 230px: primary 工作台 / 博主库 / 素材库 / 作品库. Only active library expands its clearly indented secondary navigation; workbench can show creator groups. Bottom-fixed profile avatar 陈一 with small gold 专业会员 badge and secondary 账号与设置. Other screen content occupies the whole remaining main area. Windows controls are small and consistent top-right. Screen-specific exact main labels take precedence over generic shell instructions. Text names/model tiers/prices are illustrative; do not imply data has really been imported or model calls succeeded. Keep actual photographs for media thumbnails consistent with the reference.\nCURRENT PAGE 02: AUTH PAGE matching login style, no logged-in sidebar. Top small Vimix brand, back link \"返回登录\". Focused form \"创建账号\", tabs 账号密码 / 邮箱验证码 / 手机号验证码, account, password, confirm password fields and 注册 button, simple helper \"注册方式由平台开放\". A narrow side panel titled \"找回密码\" appears as the CURRENT SECONDARY DRAWER with email/phone method, identity field, 验证码 and 发送验证码, 新密码, 重置密码. Separate hierarchy shows registration main page + password recovery drawer, not both competing primary CTAs. No paid plan checkout, no auto account creation on login.\nMatch the authentication layout and branding of reference 2 closely; this is registration with a password-recovery drawer, not another logged-in workbench.",
+      "width": 1585,
+      "height": 992,
+      "sha256": "74407C0F9B1CB512AC13BA12CCCE4F5F4DBB46153FD80B81E79A9DAB7F48C3F3",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-03",
+      "name": "工作台新建创作",
+      "filename": "UI-03_工作台新建创作.png",
+      "kind": "page_or_page_variant",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14dd5-2af0-7430-8219-1258b823881f\\exec-4b4222a8-8a30-4c53-8d00-8653fb7b991a.png",
+      "prompt": "Use case: ui-mockup. Produce one high-fidelity Chinese Windows Electron desktop client screen for Vimix, approximately 1600x1000 landscape, edge to edge, no browser/device frame. Match the provided approved reference exactly in visual language: pale white/mint background, forest-green selected accents and primary buttons, thin grey-green borders, restrained shadows, rounded 8-10px components, readable Chinese sans serif, outline icons, gold only for a small membership badge. Do not redesign the palette or use generic marketing dashboards. Fictional sample data. No watermark, code, SDK/API/Cookie details or technical admin configuration on client screens. All sample dates 2026-10-18. Keep the brand in the TOP LEFT: small green V symbol, Vimix, subtitle AI 视频创作. Global LEFT sidebar about 230px: primary 工作台 / 博主库 / 素材库 / 作品库. Only active library expands its clearly indented secondary navigation; workbench can show creator groups. Bottom-fixed profile avatar 陈一 with small gold 专业会员 badge and secondary 账号与设置. Other screen content occupies the whole remaining main area. Windows controls are small and consistent top-right. Screen-specific exact main labels take precedence over generic shell instructions. Text names/model tiers/prices are illustrative; do not imply data has really been imported or model calls succeeded. Keep actual photographs for media thumbnails consistent with the reference.\nCURRENT PAGE 03: WORKBENCH new-creation state, same three-column layout as reference. Brand restored. Left creator list 阿林护肤笔记 selected and 新建创作 active. Center slim header 新建创作, active 同风格创作 / 参考视频复刻 switch. Gentle centered prompt 今天想创作什么？, labelled selector 当前博主：阿林护肤笔记 and 系列与规则：护肤测评, short links 查看博主资料 / 推荐选题. NO dashboard of statistics/recent-project cards. Central mostly clear conversational canvas before first message, bottom composer with small +, text 创作模型 A · 标准 and context 未统计. Right stacked selected creator analyzed videos and own asset grid exactly as reference. No image/video model selectors or resolution controls.",
+      "width": 1586,
+      "height": 992,
+      "sha256": "EF482A611ACA94F49366F45C572C18F1875F952DB70E551DE0F4240942DBEAC5",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-04",
+      "name": "工作台同风格",
+      "filename": "UI-04_工作台同风格.png",
+      "kind": "page_or_page_variant",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14dd5-2af0-7430-8219-1258b823881f\\exec-8cecce0d-2e98-4b6e-a9cc-8ba85332584f.png",
+      "prompt": "Use case: precise-object-edit. EDIT TARGET image1: current Vimix workbench. Image2 is reference ONLY for Codex-style continuing conversation with small inline attachments; do not copy Codex brand, project names, permissions, or file diffs.\nPreserve the approved white/mint/forest-green style, top-left Vimix brand+subtitle, left creator and creation-session navigation, right split source research and own asset pane, user messages RIGHT/agent LEFT, small +, context ring and TEXT model/effort at composer bottom. Keep the top right-pane toggle.\nCRITICAL latest behavior: starting a task DOES NOT replace the chat or open a separate progress/result dashboard. The middle is ALWAYS a conversational transcript with the bottom input fully visible and usable.\nReplace the giant central 4-scene table/large output area with a calm compact conversation:\n- user right bubble: \"参考这个博主的风格，为我的洗面奶准备一条视频。\"\n- agent left text: \"文案与分镜已准备好，确认后开始生成。\"\n- under that reply a SMALL document attachment card, about 420x64, title \"文案与分镜 · 4个镜头\", quiet action \"查看方案\", small \"确认并生成\" button. NOT a full table or big storyboard.\n- next user right bubble: \"可以，开始生成。\"\n- agent left reply: \"任务已开始，进度会在这里更新，你可以继续发消息。\"\n- one slim inline status row about 440x52: spinner + \"生成镜头 · 已完成 2 / 4\" + subtle \"取消任务\". No giant stepper, no ETA.\n- next line tiny two thumbnails (each at most 150x90) with labels \"镜头1.png\", \"镜头2.png\". Small generated media attachments within the conversation, not a big gallery.\n- quiet footer link within message \"最终保存后可在作品库查看\".\nKeep generous breathing room and chat reading order. Dock composer to bottom center with placeholder \"继续对话，或告诉我接下来怎么调整…\", product material chip above, tiny plus left, compact 27% 估算 / 创作模型A · 标准 / green send right. It MUST remain present while task is running. No disabled or replaced input.\nThe RIGHT source/asset pane is unchanged and is not a generated-output showcase. Never use oversized generated-video/photo previews in center; detailed final media viewing belongs to 作品库 after explicit final save. No fifth menu, no media model selectors, no new output specs, no watermark. One complete polished desktop UI.",
+      "width": 1586,
+      "height": 992,
+      "sha256": "6D2558061283246B3FD0F7257D7F45E16674FD57F0451C7F4380E8274D262A7D",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [
+          "历史方案确认按钮在已提交后须标记已确认／已开始并防重复；运行中以UI-07状态及页面规范为准。"
+        ],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-05",
+      "name": "工作台参考视频复刻",
+      "filename": "UI-05_工作台参考视频复刻.png",
+      "kind": "page_or_page_variant",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14dd5-2af0-7430-8219-1258b823881f\\exec-1feac2ac-6c68-4f2b-99b2-ab57ef2e57db.png",
+      "prompt": "Use case: ui-mockup precise edit. Reference1 is the NEW APPROVED conversational Vimix workbench; reference2 contains the previous reference-video workflow content. Preserve reference1's complete brand/sidebar/header/right source+own-assets pane, user RIGHT/Agent LEFT and permanent docked composer. Rebuild ONLY the middle transcript for mode \"参考视频复刻\" active.\nCRITICAL do not use giant side-by-side retained/modified forms, big video previews or a dedicated task page. The center stays ordinary conversation with compact attachments.\nConversation sequence:\nuser right: \"保留原片节奏，把商品换成我的洗面奶。\"\nagent left: \"已选参考视频，先准备改编方案。\"\nSMALL inline reference attachment (about300x82): tiny source thumbnail, 温和洁面测评 / 阿林护肤笔记 / 已分析; text link 更换参考.\nShort one-line chips under reply \"保留：镜头节奏\" \"修改：商品与结尾\", optional tiny \"人物替换 / 商品替换 / 同时替换\" selector, not primary modes.\nA compact document card \"改编方案 · 4个镜头\" with 查看方案 and a quiet 已确认 badge.\nnext user right: \"开始吧，泡沫镜头保持近景。\"\nagent left: \"正在按确认方案生成，你可以继续对话。\"\nSlim status row spinner 生成镜头 · 已完成2/4 and 取消; one compact generated image thumbnail no more than210x118 showing white cleanser bottle, filename 镜头1.png. No huge gallery. Right pane stays source research top and own assets bottom, not generated output.\nBOTTOM COMPOSER fully visible, usable, product-chip, placeholder 继续对话，或告诉我接下来怎么调整…, small+left, context27%估算, 创作模型A · 标准, sendarrowright. Keep right-pane toggle in slim header, correct title 参考视频复刻 not复制. Image/video model selections remain settings only; no output resolution/quality controls. One whole desktop screenshot.",
+      "width": 1585,
+      "height": 992,
+      "sha256": "AFC585ED64270A8F311930F37285E6A51E033F3F1E7EA2526DED008BF837DFA1",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-06",
+      "name": "文案与分镜编辑",
+      "filename": "UI-06_文案与分镜编辑.png",
+      "kind": "page_or_page_variant",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14dd5-2af0-7430-8219-1258b823881f\\exec-ad1d70a5-8532-4243-84f3-56d48f43a6bd.png",
+      "prompt": "Use case: ui-mockup. Produce one high-fidelity Chinese Windows Electron desktop client screen for Vimix, approximately 1600x1000 landscape, edge to edge, no browser/device frame. Match the provided approved reference exactly in visual language: pale white/mint background, forest-green selected accents and primary buttons, thin grey-green borders, restrained shadows, rounded 8-10px components, readable Chinese sans serif, outline icons, gold only for a small membership badge. Do not redesign the palette or use generic marketing dashboards. Fictional sample data. No watermark, code, SDK/API/Cookie details or technical admin configuration on client screens. All sample dates 2026-10-18. Keep the brand in the TOP LEFT: small green V symbol, Vimix, subtitle AI 视频创作. Global LEFT sidebar about 230px: primary 工作台 / 博主库 / 素材库 / 作品库. Only active library expands its clearly indented secondary navigation; workbench can show creator groups. Bottom-fixed profile avatar 陈一 with small gold 专业会员 badge and secondary 账号与设置. Other screen content occupies the whole remaining main area. Windows controls are small and consistent top-right. Screen-specific exact main labels take precedence over generic shell instructions. Text names/model tiers/prices are illustrative; do not imply data has really been imported or model calls succeeded. Keep actual photographs for media thumbnails consistent with the reference.\nCURRENT PAGE 06: ACTIVE 工作台, reference brand/sidebar. Central body a wide detailed editing surface titled 文案与分镜, breadcrumb 阿林护肤笔记 / 洗面奶视频改编, 草稿 status. Header 返回对话 and green 确认方案. Right ancillary pane collapsed via same top-right toggle to gain width. Inside editor left skinny four scene list with times (3rd 泡沫近景 selected); middle editable sections 画面与动作, 文案, 提示词, 使用素材 with product thumbnail; right small subsections 声音与字幕 and 关联修改说明. Top horizontal switch 文案 / 分镜 active. Bottom narrow natural-language bar 告诉我这个镜头怎么改…, small + and send. No resolution/aspect/quality parameter form; no image/video provider selectors. Editable business draft, not generated movie.\nKeep the compact text-Agent model/effort selector and context usage ring in the bottom natural-language toolbar, matching the reference. Restore brand and global sidebar unchanged. The right library pane is collapsed only on this editing screen.",
+      "width": 1586,
+      "height": 992,
+      "sha256": "0633A0650413F1BC01E575318A5300A98E5A699AE526C7E1B5F6B015D330A286",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-07",
+      "name": "任务执行（会话状态）",
+      "filename": "UI-07_创作任务进度.png",
+      "kind": "conversation_state",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14dd5-2af0-7430-8219-1258b823881f\\exec-b9bb45a8-26be-4d10-ac29-24c9afcd0619.png",
+      "prompt": "Precise UI edit / workbench state UI-07. Use reference1 as exact style and layout. This is the RUNNING TASK STATE OF THE SAME CHAT, never a dedicated task dashboard or page. Preserve left Vimix brand, creator/session list, header project breadcrumb, user-right/agent-left, right split creator research and own assets, tiny plus, context and text-model controls.\nMiddle transcript shows compact messages:\nuser right \"方案确认，开始生成。\"\nagent left \"任务已开始。可以继续对话，任务在后台继续。\"\nsmall inline document chip \"方案v3 · 已确认\".\nONE slim status card under that same agent message, max about500x90: \"生成镜头 · 已完成2/4\", smaller subline \"镜头3处理中，镜头4等待中\", quiet links 展开步骤 / 取消任务. No big stepper, no full-page rows, no large circular progress number, no ETA, no task-history sidebar.\nTwo TINY image attachment cards under agent response, each about180x100, labels 镜头1.png and 镜头2.png; do not enlarge them to fill center.\nLater user right \"下一版结尾再简短一点。\"\nagent left \"已记下。当前任务仍按已确认方案继续，完成后可按新要求修改。\"\nEnough empty conversation space so it reads like Codex. DOCKED BOTTOM INPUT fully present and enabled with placeholder \"继续对话…\", attached product chip, small + at left, context27%估算 / 创作模型A·标准 / sendarrow right. Never hide or replace input while processing.\nNo separate 返回创作 button, no automatic route switch, no giant generated-image/video output, no media model choices. Right pane is still reference materials, not output showcase. All data illustrative; keep accurate states. One full desktop screenshot.",
+      "width": 1586,
+      "height": 992,
+      "sha256": "14BFD858F259DC22AE039AF30C967C0813677636B825EA740563DC23A63EFF80",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-08",
+      "name": "图片视频结果（会话状态）",
+      "filename": "UI-08_临时结果预览.png",
+      "kind": "conversation_state",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14dd5-2af0-7430-8219-1258b823881f\\exec-0c49a574-1853-4d79-8f67-1d9a54ff4dcc.png",
+      "prompt": "Edit current Vimix workbench reference into state UI-08: TASK COMPLETED WITH SMALL INLINE MEDIA IN THE SAME CONVERSATION. Preserve exact green/white brand/sidebar/right research+own-materials layout, mode header and toggle, user right/Agent left, bottom input and controls.\nDo not create a standalone preview page, large player, filmstrip, results dashboard or full-height generated photo. Generated results are small message attachments, like Codex chat.\nMiddle transcript:\nuser right \"生成好后先让我看一下。\"\nagent left \"生成完成，图片和视频在下面。只有你选定保存的最终结果会进入作品库。\"\nthin status row checkmark \"本次任务已完成\".\nTwo SMALL inline media attachments below the agent reply, side by side, each no more than240px wide and140px high: first small paused video thumbnail of white cleanser pump/foam, play triangle and duration00:30, filename \"成片A.mp4\", badge \"已保存\"; second image thumbnail of the same cleanser bottle, filename \"封面A.png\", badge \"临时\". This is NOT a large 9:16 phone-shaped player; keep small landscape preview crops.\nBelow a quiet text line \"未保存的候选最多保留24小时\" and compact actions 继续调整 / 丢弃未选结果 (no huge primary CTA).\nnext user right \"保存这条视频。\"\nagent left \"已保存到作品库。可以继续对话，或去作品库查看大尺寸内容。\"\nA compact text link card \"阿林护肤笔记 / 视频 / 洗面奶视频  → 查看作品库\". This explicitly saved video only; image stays temporary, no auto-save all candidates.\nBottom composer ALWAYS visible and enabled, product chip optional, placeholder \"继续对话，或告诉我想改哪一段…\", small +,27%估算,创作模型A·标准,sendarrow. Do not show 返回创作 navigation because it never left chat. Right pane remains creator source materials / own assets, not generated results. No new controls or media model choices, no resolution form or watermark. One full desktop screen.",
+      "width": 1586,
+      "height": 992,
+      "sha256": "E5DC46046D2BBBA5CC0D4ECD9DF87BAF279F9F4D0FD0081921B2CB20D27DB540",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-09",
+      "name": "我的博主",
+      "filename": "UI-09_我的博主.png",
+      "kind": "page_or_page_variant",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14dff-bc42-76d2-b605-3bafb19a4334\\exec-562a78df-c303-437b-9892-f0c731c6e94f.png",
+      "prompt": "Use case: ui-mockup. Produce one high-fidelity Chinese Windows Electron desktop client screen for Vimix, approximately 1600x1000 landscape, edge to edge, no browser/device frame. Match the provided approved reference exactly in visual language: pale white/mint background, forest-green selected accents and primary buttons, thin grey-green borders, restrained shadows, rounded 8-10px components, readable Chinese sans serif, outline icons, gold only for a small membership badge. Do not redesign the palette or use generic marketing dashboards. Fictional sample data. No watermark, code, SDK/API/Cookie details or technical admin configuration on client screens. All sample dates 2026-10-18. Keep the brand in the TOP LEFT: small green V symbol, Vimix, subtitle AI 视频创作. Global LEFT sidebar about 230px: primary 工作台 / 博主库 / 素材库 / 作品库. Only active library expands its clearly indented secondary navigation; workbench can show creator groups. Bottom-fixed profile avatar 陈一 with small gold 专业会员 badge and secondary 账号与设置. Other screen content occupies the whole remaining main area. Windows controls are small and consistent top-right. Screen-specific exact main labels take precedence over generic shell instructions. Text names/model tiers/prices are illustrative; do not imply data has really been imported or model calls succeeded. Keep actual photographs for media thumbnails consistent with the reference.\nCURRENT PAGE 09: ACTIVE 博主库 expanded children 我的博主(active), 参考视频, 创作规则. Main header 我的博主, short explanatory subtitle 统一整理参考博主与创作资料; green 添加博主. Search and 标签 filter. Three compact creator cards/list rows 阿林护肤笔记 (美妆/护肤), 小城探店日记 (探店), 穿搭小葵 (穿搭), with avatar, source主页, 已收录作品 vs 已分析 counts, 最近同步 time and coverage 部分数据. Actions 查看资料 / 以此博主创作 / 更新目录. CURRENT right drawer 添加博主: 抖音主页链接 input, 解析主页 button, modest preview creator avatar/name, 添加到博主库. Small capacity helper 3 / 10 博主 (example). No Cookie text, no claim all historical fetched, no additional top-level library.",
+      "width": 1586,
+      "height": 992,
+      "sha256": "A651E6920FC0C4066AFA4CF07571E13490E957514996499C68F7837366C9B716",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-10",
+      "name": "博主详情",
+      "filename": "UI-10_博主详情.png",
+      "kind": "page_or_page_variant",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14dff-bc42-76d2-b605-3bafb19a4334\\exec-5c8ab929-3aac-44f3-a24a-7414622e5c83.png",
+      "prompt": "Use case: ui-mockup. Produce one high-fidelity Chinese Windows Electron desktop client screen for Vimix, approximately 1600x1000 landscape, edge to edge, no browser/device frame. Match the provided approved reference exactly in visual language: pale white/mint background, forest-green selected accents and primary buttons, thin grey-green borders, restrained shadows, rounded 8-10px components, readable Chinese sans serif, outline icons, gold only for a small membership badge. Do not redesign the palette or use generic marketing dashboards. Fictional sample data. No watermark, code, SDK/API/Cookie details or technical admin configuration on client screens. All sample dates 2026-10-18. Keep the brand in the TOP LEFT: small green V symbol, Vimix, subtitle AI 视频创作. Global LEFT sidebar about 230px: primary 工作台 / 博主库 / 素材库 / 作品库. Only active library expands its clearly indented secondary navigation; workbench can show creator groups. Bottom-fixed profile avatar 陈一 with small gold 专业会员 badge and secondary 账号与设置. Other screen content occupies the whole remaining main area. Windows controls are small and consistent top-right. Screen-specific exact main labels take precedence over generic shell instructions. Text names/model tiers/prices are illustrative; do not imply data has really been imported or model calls succeeded. Keep actual photographs for media thumbnails consistent with the reference.\nCURRENT PAGE 10: ACTIVE 博主库 / 我的博主. Main profile header 阿林护肤笔记 portrait, concise bio, tags 护肤/测评, 主页来源 link, 最近同步与覆盖 部分作品, primary 以此博主创作. Tabs 基本资料 / 作品与评论(active) / 视频分析 / 创作规则. Filters 系列 护肤测评 and 分析状态 全部; grid of six source video cards with human/cleanser thumbnails and titles 温和洁面测评 / 敏感肌护理 / 洗脸常见误区 etc; distinct badges 已分析 / 未分析. Side small source info/sync card. No personal final作品 here. Can manage tags, choose video, analyze selected, open comments. No automatically reanalysis or automatic charge on browse.\nCRITICAL CONTENT CORRECTIONS: This is a DOUYIN-only source creator page. All source labels must say 抖音, 主页来源：抖音, 公开主页, and an illustrative www.douyin.com/user/alin URL. Never show 小红书, xiaohongshu, 博主发现 or 收藏的博主. The left library navigation must show EXACTLY 工作台, 博主库 (expanded), indented 我的博主 (selected), 参考视频, 创作规则, then 素材库, 作品库. No additional library submenu. The right small source panel must label 数据来源 抖音 and 获取范围 部分作品. These exact current-page words override any source labels in photographs or reference.",
+      "width": 1585,
+      "height": 992,
+      "sha256": "92D1E43CEA8E276BCC6266FA3F65847529F0AFB2AF0A30E563CDF09D30834E24",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-11",
+      "name": "参考视频库",
+      "filename": "UI-11_参考视频库.png",
+      "kind": "page_or_page_variant",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14e9a-402b-73c0-b836-72c635b2b4d9\\exec-39d4ea44-8df0-4c6b-855c-67a6b341c841.png",
+      "prompt": "Use case: ui-mockup text-localization. Precisely edit this existing Vimix Chinese 参考视频 library screenshot. Preserve dimensions1586x992, all layout, pale mint/forest-green style, brand/sidebar/profile, portraits/thumbnails, links/search/filters, selected2 rows, existing analysis status/table/data and buttons. No new panel, no watermark.\nOne required wording change in the mint batch selection bar immediately beside 已选择2条参考视频: replace old 分析前将确认消耗次数。 with exact new text 分析前确认预计积分. Make it crisp readable grey text at same place and scale. Keep 分析选中视频 button and its function. Importing or collecting video does NOT automatically start analysis; preserve separate 收录视频 and explicit batch分析 actions.\nExisting row actions stay 查看 and the video recreation action 复刻. If that recreation word is incorrectly rendered 复制 in the original, render the correct word 复刻. No other wording/data/layout changes. Do not add member usage counts or price quotas.",
+      "width": 1585,
+      "height": 992,
+      "sha256": "A8416FC092A1EEC89EA89AB19A4EFA3AAFBBAAF29B1B4E762038B69B148C954B",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [
+          "批量选择栏改为分析前确认预计积分",
+          "已选择2条、收录视频/主动分析分离、查看/复刻保持",
+          "全局壳、表格、数据与筛选未改变",
+          "静态概念图，未执行真实分析与积分扣除"
+        ],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-12",
+      "name": "视频详情与评论",
+      "filename": "UI-12_视频详情与评论.png",
+      "kind": "page_or_page_variant",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14dff-bc42-76d2-b605-3bafb19a4334\\exec-169c090d-53a9-4935-9bec-93edc38fd91f.png",
+      "prompt": "Use case: ui-mockup. Produce one high-fidelity Chinese Windows Electron desktop client screen for Vimix, approximately 1600x1000 landscape, edge to edge, no browser/device frame. Match the provided approved reference exactly in visual language: pale white/mint background, forest-green selected accents and primary buttons, thin grey-green borders, restrained shadows, rounded 8-10px components, readable Chinese sans serif, outline icons, gold only for a small membership badge. Do not redesign the palette or use generic marketing dashboards. Fictional sample data. No watermark, code, SDK/API/Cookie details or technical admin configuration on client screens. All sample dates 2026-10-18. Keep the brand in the TOP LEFT: small green V symbol, Vimix, subtitle AI 视频创作. Global LEFT sidebar about 230px: primary 工作台 / 博主库 / 素材库 / 作品库. Only active library expands its clearly indented secondary navigation; workbench can show creator groups. Bottom-fixed profile avatar 陈一 with small gold 专业会员 badge and secondary 账号与设置. Other screen content occupies the whole remaining main area. Windows controls are small and consistent top-right. Screen-specific exact main labels take precedence over generic shell instructions. Text names/model tiers/prices are illustrative; do not imply data has really been imported or model calls succeeded. Keep actual photographs for media thumbnails consistent with the reference.\nCURRENT PAGE 12: ACTIVE 博主库 / 参考视频. Main breadcrumb 阿林护肤笔记 / 温和洁面测评. Main left half landscape/portrait SOURCE video preview, original title and published description, source链接 and 获取时间, two actions 分析视频 / 复刻这条视频. Main right half 评论 panel with tabs 全部 / 博主评论 / 高赞, 搜索, comment list with author portraits, text, replies indentation and 展开回复. Heading visible \"已获取范围内的评论\", 获取范围：已取得部分评论, 加载更多. A reliable author comment badge 博主 on matching author. No automatic commenting/reply sending. Bottom source transcript summary. No final作品storage buttons on source video.\nREQUIRED NAVIGATION: 博主库 expands exactly 我的博主 / 参考视频(active) / 创作规则. SOURCE is 抖音, an illustrative www.douyin.com/video/ source link. Comments are read-only research. One highlighted comment from 阿林护肤笔记 must have 博主 badge. Show 已取得部分评论 clearly and 获取时间 2026-10-18. Do not show comment input, publish, send, export final work or save final video buttons. Top screen title 视频详情与评论. Keep source video card and comments in two main columns.",
+      "width": 1586,
+      "height": 992,
+      "sha256": "E37EC96EDE04C5BC3A5BF81355FFBBA3AC6E6E881F4BB1A8731D1D2DC50295F8",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-13",
+      "name": "视频分析报告",
+      "filename": "UI-13_视频分析报告.png",
+      "kind": "page_or_page_variant",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14dff-bc42-76d2-b605-3bafb19a4334\\exec-eb90c64d-f191-4201-9490-11ab6dea60ac.png",
+      "prompt": "Use case: ui-mockup. Produce one high-fidelity Chinese Windows Electron desktop client screen for Vimix, approximately 1600x1000 landscape, edge to edge, no browser/device frame. Match the provided approved reference exactly in visual language: pale white/mint background, forest-green selected accents and primary buttons, thin grey-green borders, restrained shadows, rounded 8-10px components, readable Chinese sans serif, outline icons, gold only for a small membership badge. Do not redesign the palette or use generic marketing dashboards. Fictional sample data. No watermark, code, SDK/API/Cookie details or technical admin configuration on client screens. All sample dates 2026-10-18. Keep the brand in the TOP LEFT: small green V symbol, Vimix, subtitle AI 视频创作. Global LEFT sidebar about 230px: primary 工作台 / 博主库 / 素材库 / 作品库. Only active library expands its clearly indented secondary navigation; workbench can show creator groups. Bottom-fixed profile avatar 陈一 with small gold 专业会员 badge and secondary 账号与设置. Other screen content occupies the whole remaining main area. Windows controls are small and consistent top-right. Screen-specific exact main labels take precedence over generic shell instructions. Text names/model tiers/prices are illustrative; do not imply data has really been imported or model calls succeeded. Keep actual photographs for media thumbnails consistent with the reference.\nCURRENT PAGE 13: ACTIVE 博主库 / 参考视频. Main title 视频分析报告, subtitle 温和洁面测评 · 分析版本v2, source/time/覆盖 info and primary 用于创作. Two-column report: left source video still + four-row timestamp timeline and selectable markers; right tabbed structure 总览 / 文案 / 镜头 / 声音 / 评论需求 with 总览 selected. Content sections 内容结构, 开头吸引方式, 画面与声音, 评论中的需求, plus compact 证据引用 cards linking 00:03 / 00:12. Highlight uncertainty \"未获取完整评论，相关结论仅覆盖已取得范围\". Smaller label 观察事实 and 推断 distinguish. Edit analysis and 加入规则 samples secondary actions. Calm readable report, not analytics charts or fabricated performance prediction.\nEXACT NAVIGATION: 博主库 expanded children 我的博主 / 参考视频(active) / 创作规则. DOUYIN source only. Main tabs exactly 总览(active) / 文案 / 镜头 / 声音 / 评论需求. Evidence blocks must show 观察事实 and 推断 as distinct labels with timestamps 00:03 and 00:12. Show the uncertainty sentence 未获取完整评论，相关结论仅覆盖已取得范围. Top primary 用于创作, lower secondary 编辑分析 and 加入规则. Keep the original source video separate from a generated final video; no prediction score or growth dashboard.",
+      "width": 1586,
+      "height": 992,
+      "sha256": "F1B6757BD3FE6803488A94B9075FEA94694841E9BEC419A4751EEB2E875EB145",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-14",
+      "name": "创作规则",
+      "filename": "UI-14_创作规则.png",
+      "kind": "page_or_page_variant",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14dff-bc42-76d2-b605-3bafb19a4334\\exec-6dd3be38-c166-4ab1-91be-d9e73106babc.png",
+      "prompt": "Use case: ui-mockup. Produce one high-fidelity Chinese Windows Electron desktop client screen for Vimix, approximately 1600x1000 landscape, edge to edge, no browser/device frame. Match the provided approved reference exactly in visual language: pale white/mint background, forest-green selected accents and primary buttons, thin grey-green borders, restrained shadows, rounded 8-10px components, readable Chinese sans serif, outline icons, gold only for a small membership badge. Do not redesign the palette or use generic marketing dashboards. Fictional sample data. No watermark, code, SDK/API/Cookie details or technical admin configuration on client screens. All sample dates 2026-10-18. Keep the brand in the TOP LEFT: small green V symbol, Vimix, subtitle AI 视频创作. Global LEFT sidebar about 230px: primary 工作台 / 博主库 / 素材库 / 作品库. Only active library expands its clearly indented secondary navigation; workbench can show creator groups. Bottom-fixed profile avatar 陈一 with small gold 专业会员 badge and secondary 账号与设置. Other screen content occupies the whole remaining main area. Windows controls are small and consistent top-right. Screen-specific exact main labels take precedence over generic shell instructions. Text names/model tiers/prices are illustrative; do not imply data has really been imported or model calls succeeded. Keep actual photographs for media thumbnails consistent with the reference.\nCURRENT PAGE 14: ACTIVE 博主库 / 创作规则. Main title 创作规则. Inside main a three-part document workspace: left list creator and series 护肤测评 v3 selected / 护肤科普 v1; center editable readable rule titled 护肤测评 with version/适用范围, sections 选题与开头, 文案表达, 镜头节奏, 商品展示, 注意事项; right 来源与证据 with 3 analyzed source videos and timestamps plus 样本范围. Primary 用于创作, 保存修改 secondary and 提炼新规则. A slim bottom drawer can show sample selection 从已分析视频选择, 3已选. Clear user可编辑 vs 参考事实, no model training rhetoric, no automatic install code. No images/video generation params.\nEXACT LEFT NAVIGATION: Workbench 工作台, 博主库 expanded children 我的博主 / 参考视频 / 创作规则(active), then 素材库, 作品库. In main rule workspace selected creator is 阿林护肤笔记. Left series list 护肤测评 v3 selected and 护肤科普 v1. Center has editable rule document with light edit controls, must include 适用范围：护肤产品测评, 选题与开头, 文案表达, 镜头节奏, 商品展示, 注意事项. Top actions 用于创作(primary), 保存修改, 提炼新规则. Right column 来源与证据 with three analyzed DOUYIN source video thumbnails and evidence times. Show small sample panel 从已分析视频选择 and 已选 3 条. These are human-editable creation guidelines and referenced source observations; never model training, executable skill installation, configuration code, or video generation parameters.",
+      "width": 1586,
+      "height": 992,
+      "sha256": "4EFB2EFB234B12175801E48707268AD34BF932E0F7B629120C05653630E6EBC6",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-15",
+      "name": "素材库",
+      "filename": "UI-15_素材库.png",
+      "kind": "page_or_page_variant",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14e9a-402b-73c0-b836-72c635b2b4d9\\exec-2b3c2b0b-e4ce-4d16-86ea-24c10bc39dc5.png",
+      "prompt": "Use case: ui-mockup. Produce one high-fidelity Chinese Windows Electron desktop client screen for Vimix, approximately 1600x1000 landscape, edge to edge, no browser/device frame. Match the provided approved reference exactly in visual language: pale white/mint background, forest-green selected accents and primary buttons, thin grey-green borders, restrained shadows, rounded 8-10px components, readable Chinese sans serif, outline icons, gold only for a small membership badge. Do not redesign the palette or use generic marketing dashboards. Fictional sample data. No watermark, code, SDK/API/Cookie details or technical admin configuration on client screens. All sample dates 2026-10-18. Keep the brand in the TOP LEFT: small green V symbol, Vimix, subtitle AI 视频创作. Global LEFT sidebar about 230px: primary 工作台 / 博主库 / 素材库 / 作品库. Only active library expands its clearly indented secondary navigation; workbench can show creator groups. Bottom-fixed profile avatar 陈一 with small gold 专业会员 badge and secondary 账号与设置. Other screen content occupies the whole remaining main area. Windows controls are small and consistent top-right. Screen-specific exact main labels take precedence over generic shell instructions. Text names/model tiers/prices are illustrative; do not imply data has really been imported or model calls succeeded. Keep actual photographs for media thumbnails consistent with the reference.\nCURRENT PAGE 15: ACTIVE 素材库 expanded 图片(active), 视频, 音频, 文本, 人物与商品. Main title 我的素材, helper 永久保留, top 上传素材. Search and 分类/标签, grid/list toggle. Main 3x2 grid of realistic self-owned assets: unbranded cleanser bottle front/back, bathroom, person portrait, simple nature still, product packaging. Each filename/type/size, checkbox/more. Top summary space已用248MB/2GB illustration (not developer storage path). Right small selection summary 选择1项, 加入当前创作. Small link 人物与商品资料. Distinguish permanent user assets from source creator media. No expiration badge on these assets, no misleading buy plan blocking allexistingassets.",
+      "width": 1585,
+      "height": 992,
+      "sha256": "82E80E173E9943CE8F8343E234E99BA190DFCAC0F68249DE8FF7CD1C81050EDB",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-16",
+      "name": "素材详情与上传",
+      "filename": "UI-16_素材详情与上传.png",
+      "kind": "page_or_page_variant",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14e9a-402b-73c0-b836-72c635b2b4d9\\exec-99c6f939-fedd-4e34-bb22-b47d14679646.png",
+      "prompt": "Use case: ui-mockup. Produce one high-fidelity Chinese Windows Electron desktop client screen for Vimix, approximately 1600x1000 landscape, edge to edge, no browser/device frame. Match the provided approved reference exactly in visual language: pale white/mint background, forest-green selected accents and primary buttons, thin grey-green borders, restrained shadows, rounded 8-10px components, readable Chinese sans serif, outline icons, gold only for a small membership badge. Do not redesign the palette or use generic marketing dashboards. Fictional sample data. No watermark, code, SDK/API/Cookie details or technical admin configuration on client screens. All sample dates 2026-10-18. Keep the brand in the TOP LEFT: small green V symbol, Vimix, subtitle AI 视频创作. Global LEFT sidebar about 230px: primary 工作台 / 博主库 / 素材库 / 作品库. Only active library expands its clearly indented secondary navigation; workbench can show creator groups. Bottom-fixed profile avatar 陈一 with small gold 专业会员 badge and secondary 账号与设置. Other screen content occupies the whole remaining main area. Windows controls are small and consistent top-right. Screen-specific exact main labels take precedence over generic shell instructions. Text names/model tiers/prices are illustrative; do not imply data has really been imported or model calls succeeded. Keep actual photographs for media thumbnails consistent with the reference.\nCURRENT PAGE 16: ACTIVE 素材库 / 图片. Main header 素材详情 / 洗面奶.png and 返回素材库. Left large bottle asset preview; right form 名称, 标签 商品/洁面, 素材说明, 来源 自己上传, 保留 永久, file info and 使用中项目2. Actions 加入创作 / 保存修改 / 删除素材 subtle. Current side drawer 上传素材 has dashed drag-drop area, 已上传3文件 and rows 商品背面.png completed, 使用片段.mp4 上传中 with small progress, 配音.mp3 失败+重试/取消. No fake server success beyond labeled design sample. Help 删除前检查关联项目. Types/size validations concise no endpoint or API details.\nCritical corrections override any conflicting instruction above: the sidebar secondary media entry is exactly 文本 (not 文案). 来源：自己上传 and 保留：永久 are static read-only metadata text, never input controls, dropdowns or options; user materials always remain permanent. Upload queue heading is 上传队列（3） because not all uploads succeeded. Do not print any specific hardcoded maximum file size such as 2GB; instead helper 上传要求以当前账号权益为准. Show one completed file, one uploading file and one failed file. No gallery arrow claiming multiple photos within a single PNG; preview the one bottle file with no unrelated thumbnails. Preserve the same shell.",
+      "width": 1586,
+      "height": 992,
+      "sha256": "A864C22BBA03EB6B0B347A05A2DA401AF46D151D7C0CA1317DEB0F0B2BD27778",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-17",
+      "name": "人物与商品资料",
+      "filename": "UI-17_人物与商品资料.png",
+      "kind": "page_or_page_variant",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14e9a-402b-73c0-b836-72c635b2b4d9\\exec-ffcb12da-c7e0-48c0-a2c5-b038072e92cf.png",
+      "prompt": "Use case: ui-mockup. Produce one high-fidelity Chinese Windows Electron desktop client screen for Vimix, approximately 1600x1000 landscape, edge to edge, no browser/device frame. Match the provided approved reference exactly in visual language: pale white/mint background, forest-green selected accents and primary buttons, thin grey-green borders, restrained shadows, rounded 8-10px components, readable Chinese sans serif, outline icons, gold only for a small membership badge. Do not redesign the palette or use generic marketing dashboards. Fictional sample data. No watermark, code, SDK/API/Cookie details or technical admin configuration on client screens. All sample dates 2026-10-18. Keep the brand in the TOP LEFT: small green V symbol, Vimix, subtitle AI 视频创作. Global LEFT sidebar about 230px: primary 工作台 / 博主库 / 素材库 / 作品库. Only active library expands its clearly indented secondary navigation; workbench can show creator groups. Bottom-fixed profile avatar 陈一 with small gold 专业会员 badge and secondary 账号与设置. Other screen content occupies the whole remaining main area. Windows controls are small and consistent top-right. Screen-specific exact main labels take precedence over generic shell instructions. Text names/model tiers/prices are illustrative; do not imply data has really been imported or model calls succeeded. Keep actual photographs for media thumbnails consistent with the reference.\nCURRENT PAGE 17: ACTIVE 素材库 / 人物与商品. Main title 人物与商品. Top segmented 人物 / 商品(active), 新建资料 green, search. Left inner list 温和洁面商品 selected, 日常护肤人物. Main edit sheet header 温和洁面商品, 姓名/商品名称 field, 文字说明 and 特征与使用说明. Multi-angle asset row 正面 / 背面 / 侧面 / 使用展示 with consistent white pump bottle photographs, addexistingasset button. Right 当前关联素材 simple list, secondary 用于创作. Footer 保存资料. This is reusable product/person context, no training/voice cloning controls and no automatic likeness claims, no new top-levelnav.\nCritical navigation constraint: keep the global four primary items 工作台, 博主库, 素材库, 作品库. The expanded 素材库 MUST have exactly FIVE secondary rows 图片, 视频, 音频, 文本, 人物与商品 (active). Do NOT rename these as scenes/backgrounds/audio-material/text-templates, and do not remove media types. There is enough vertical room for all five items. Current关联素材 show exactly three files to match badge3. Main page stays product/person collection list, detail edit form and four-view bottle row. Preserve reference brand/profile unchanged.",
+      "width": 1586,
+      "height": 992,
+      "sha256": "62D2FFFED45D79E484F91DBE285556546BD2F17D9022EBCAD43D43E3CAF1532D",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-18",
+      "name": "作品库",
+      "filename": "UI-18_作品库.png",
+      "kind": "page_or_page_variant",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14dd5-2af0-7430-8219-1258b823881f\\exec-6e0652d9-9f18-45fe-8e3c-79a45d1141e2.png",
+      "prompt": "Use case: ui-mockup, minimal edit. Image1 is the approved Vimix Chinese Works Library. Retain the exact pale-white/mint/forest-green style, creator-first left navigation (全部博主, 阿林护肤笔记 selected, 小城探店日记, 未归属博主), image/video/text tabs with video active, main heading 阿林护肤笔记的作品, six final-work cards with same photos and metadata, global four primary menu entries, brand and profile, same landscape about1586x992. NEW RULE: saved works naturally expire then receive a30-day recovery window. At top right beside existing search and filters add a small unobtrusive text link with clock icon 恢复区, not a new primary navigation. Keep main controls in one orderly header. Replace footer mint notice with exact 默认保留7天；到期后进入30天恢复区，可下载或恢复。 Preserve the clear distinction that only chosen final works appear here, temporary candidates do not. No giant warning or modal, no points store, no counts quotas. Do not change expiry dates on existing active cards, do not show unselected candidates or fake restored success. The administrator may configure future policies but this is the planning default; UI samples only, no watermark. Other than the small recovery entry and footer wording, do not redesign the page.",
+      "width": 1585,
+      "height": 992,
+      "sha256": "E63EC96005E0F5AAF5006A1B741DD4A2EB1908848A33B8392798B616E29A6639",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-19",
+      "name": "最终作品详情",
+      "filename": "UI-19_最终作品详情.png",
+      "kind": "page_or_page_variant",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14e9a-402b-73c0-b836-72c635b2b4d9\\exec-93d074a0-b56f-4969-b758-475606352bd9.png",
+      "prompt": "Use case: ui-mockup. Produce the revised Chinese Vimix final saved work DETAIL screen. Image1 is the current saved final video detail edit target. Image2 is the newly revised Works Library and is the required reference for EXACT sidebar organization and matching typography/palette. Keep same pale white/mint/forest-green Windows Electron desktop style, full canvas approximately1586x992, no browser/device frame, no watermark. Brand green V + Vimix + AI 视频创作 top left, bottom avatar 陈一 with small gold 专业会员 and 账号与设置, small Windows controls top-right. No design experiment.\nCRITICAL NAVIGATION: left sidebar must match Image2. Four primary rows 工作台 / 博主库(collapsed) / 素材库(collapsed) / 作品库(active expanded). Its SECONDARY rows are 全部博主 / 阿林护肤笔记(selected mint) / 小城探店日记 / 未归属博主. Do not put video/image/text type rows under sidebar; types are inside creator groups, shown through main breadcrumb.\nTop main breadcrumb EXACT: 作品库  >  阿林护肤笔记  >  视频  >  洗面奶视频. Below heading 洗面奶视频 and small 已保存 badge; back link 返回该博主作品.\nMain body: one large portrait 9:16 paused final video player on left. IMPORTANT product image: show the SAME unbranded WHITE PUMP BOTTLE seen in Image2 on a beige bathroom counter with folded white towels and soft green plant. No soft tube product, no other packaged product. Paused player controls 00:00/00:30, volume/fullscreen. This is ONE final saved result, not generated candidate comparison.\nRight metadata card 作品信息 contains 所属博主 阿林护肤笔记, 来源项目 洗面奶视频改编, 首次保存 2026-10-18 14:32, 到期时间 2026-10-25 14:32, 当前保留期限 7天. These are read-only text. Buttons 导出作品 (green), 移入素材库 (secondary), 延长保留 (secondary), subtle 删除. Small informative mint strip 移入素材库后永久保留，先检查容量；移动失败保留原期限。\nBelow a compact card 已保存文案, four short lines of final saved cleanser script and 查看完整文案 link. Retain associated final video/text access without any selectable alternate videos, candidate thumbnails, other-version filenames, checked candidate cards or generation parameters. No image/video model picker, output resolution form, complex membership upsell, wallet or paywall. Exact navigation hierarchy is creator first, then type, then final work. Preserve final works7days/extended/permanent design rules.",
+      "width": 1586,
+      "height": 992,
+      "sha256": "A91118614BC3B2F60D06232D65E33A191556443001542994350FC0F61A709E27",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-20",
+      "name": "设置账号资料",
+      "filename": "UI-20_设置账号资料.png",
+      "kind": "page_or_page_variant",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14de7-be6a-75d2-b1ed-896628fd6272\\exec-ba4e5848-9a58-49e0-9ea0-05d3ee135c57.png",
+      "prompt": "Use case: ui-mockup, high-fidelity raster UI edit. Edit the supplied Vimix Chinese Windows Electron settings screenshot, preserving its approved white / pale mint / forest-green visual language, outline icons, thin grey-green borders, 8-10px corners, readable Chinese sans-serif, restrained shadows, small gold membership badges, original account sample data, and 1586x992 landscape canvas. No browser/device frame, watermark, source code, API/SDK/key/endpoint or new settings. Image 1 is the existing page edit target. Additional images are references only.\nCRITICAL SHARED GEOMETRY FOR ALL FIVE SETTINGS SCREENS: a single fixed top header band from y=0 to y=96 across the whole screen. The far-left brand block and right Settings title bar have EXACTLY THE SAME 96px HEIGHT and the SAME BOTTOM HORIZONTAL BASELINE at y=96. Draw one subtle continuous divider on that common horizontal baseline, including under the logo region. Vertically center the existing green V + Vimix + AI 视频创作 brand group in the left block. Vertically center 设置 in the right title bar at x about 282, y about 48; 设置 should be a normal page-title size about 28px, not a huge heading below the band. Put a compact 返回工作台 link in the SAME top bar toward the right, with small existing Windows controls at top right. No extra blank header row, no back-link row above 设置, no stacked double-height header. Main body always begins at y=112 (96px band plus 16px gap).\nKeep far-left sidebar x=0..248, with the four collapsed primary rows 工作台 / 博主库 / 素材库 / 作品库 and the bottom 陈一 专业会员 / 账号与设置 profile; do not expand creator names. Settings body has a fixed inner-menu card x about270..554, y=112..976, and a right-content card x about562..1566, y=112..976. Fixed inner menu item centers y about154,218,282,346,410: 账号资料 / 通用 / 账号安全 / 生成模型 / 会员与订阅. Only current item has pale-mint highlight. Right content page heading always starts x about586, y about138 with helper below. Keep these positions the same on every settings screen. Retain roomy legible form layout inside the right card; do not shift the shared shell according to page content. Fictional example data only. No oversized gold decoration. Return exactly one screen.\nCURRENT PAGE: 账号资料. Keep 账号资料 selected in the fixed inner menu. Preserve portrait and 更换头像, 昵称 陈一, read-only 账号 chenyi, 当前等级 专业会员, 邮箱 已绑定 c***@example.com / 更换邮箱, 手机 未绑定 / 去绑定, 保存修改 and modest 已保存修改 2026-10-18 14:32. DELETE the incorrect 0/20 nickname counter completely; do not add any new count. Do not add account roles, API keys or extra requirements. Preserve all existing content, correcting only shared header/body geometry and removing the count.\nPRECISE GEOMETRY CORRECTION TO THE GENERATED REVISION (Image1): The current shared header divider is too low, approximately y=114. Move that continuous divider UP 18 pixels to y=96. Move both settings body cards UP the same 18 pixels so their top border is y=112, with a 16px gap below the divider. Keep the logo group and 设置 vertically centered at y about48 in this 96px band; slightly move 设置 upward about8px. Move the four global navigation rows up18px too. Retain every account field, portrait and all text exactly, with NO nickname count. Keep x positions, canvas size and bottom profile unchanged. This is a precise correction of vertical geometry only.",
+      "width": 1586,
+      "height": 992,
+      "sha256": "BE2C4045E20EB73B11ABFE0A3C8F9E516E7A056AF6EEB26938739A78EB37C78A",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [
+          "已目视检查。约96px顶部横栏的品牌区和设置标题同高，贯穿底线对齐；内侧栏和右内容卡片从约112px开始；陈一昵称字数计数已删除，原表单及返回工作台保留。"
+        ],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-21",
+      "name": "设置通用",
+      "filename": "UI-21_设置通用.png",
+      "kind": "page_or_page_variant",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14de7-be6a-75d2-b1ed-896628fd6272\\exec-f75bdfd0-3364-4c64-9537-874d9f1da6b6.png",
+      "prompt": "Use case: ui-mockup, high-fidelity raster UI edit. Edit the supplied Vimix Chinese Windows Electron settings screenshot, preserving its approved white / pale mint / forest-green visual language, outline icons, thin grey-green borders, 8-10px corners, readable Chinese sans-serif, restrained shadows, small gold membership badges, original account sample data, and 1586x992 landscape canvas. No browser/device frame, watermark, source code, API/SDK/key/endpoint or new settings. Image 1 is the existing page edit target. Additional images are references only.\nCRITICAL SHARED GEOMETRY FOR ALL FIVE SETTINGS SCREENS: a single fixed top header band from y=0 to y=96 across the whole screen. The far-left brand block and right Settings title bar have EXACTLY THE SAME 96px HEIGHT and the SAME BOTTOM HORIZONTAL BASELINE at y=96. Draw one subtle continuous divider on that common horizontal baseline, including under the logo region. Vertically center the existing green V + Vimix + AI 视频创作 brand group in the left block. Vertically center 设置 in the right title bar at x about 282, y about 48; 设置 should be a normal page-title size about 28px, not a huge heading below the band. Put a compact 返回工作台 link in the SAME top bar toward the right, with small existing Windows controls at top right. No extra blank header row, no back-link row above 设置, no stacked double-height header. Main body always begins at y=112 (96px band plus 16px gap).\nKeep far-left sidebar x=0..248, with the four collapsed primary rows 工作台 / 博主库 / 素材库 / 作品库 and the bottom 陈一 专业会员 / 账号与设置 profile; do not expand creator names. Settings body has a fixed inner-menu card x about270..554, y=112..976, and a right-content card x about562..1566, y=112..976. Fixed inner menu item centers y about154,218,282,346,410: 账号资料 / 通用 / 账号安全 / 生成模型 / 会员与订阅. Only current item has pale-mint highlight. Right content page heading always starts x about586, y about138 with helper below. Keep these positions the same on every settings screen. Retain roomy legible form layout inside the right card; do not shift the shared shell according to page content. Fictional example data only. No oversized gold decoration. Return exactly one screen.\nREFERENCE PRIORITY: Image2 is the newly corrected ACCOUNT settings shell, the exact geometry master. Copy its top divider, all five inner-menu positions, card bounds and right-content heading origin without any shift; change only selected inner-menu item and right-panel contents. Image1 is the existing GENERAL form; Image3 is general app style reference only.\nCURRENT PAGE: 通用. Select 通用 (second item), other items unselected. Preserve main title 通用 and short helper, 下载位置 with 默认下载目录 and 选择文件夹, 桌面通知 toggle 已开启, 完成任务提醒 toggle 已开启, 本地缓存 1.2 GB 可清理缓存 and 清理缓存, helper 不会删除永久素材或已保存作品, 保存设置 with 设置将保存至本地. No raw computer path, no theme marketplace, automation or new options. Preserve content but move it into exactly Image2's shared 96px-header shell.",
+      "width": 1586,
+      "height": 992,
+      "sha256": "65DAF1503E9C1FD40450DE4A48C36025B00D7D097FE99744B71625633D15134A",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [
+          "已目视检查。顶部横栏与UI20一致，品牌与设置标题共用同一底线；body从约112px开始，五项内侧栏位置一致。原四项通用设置与保存操作保留。"
+        ],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-22",
+      "name": "设置账号安全",
+      "filename": "UI-22_设置账号安全.png",
+      "kind": "page_or_page_variant",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14de7-be6a-75d2-b1ed-896628fd6272\\exec-74b52de0-99e5-451c-ba8e-0b215d8bada1.png",
+      "prompt": "Use case: ui-mockup, high-fidelity raster UI edit. Edit the supplied Vimix Chinese Windows Electron settings screenshot, preserving its approved white / pale mint / forest-green visual language, outline icons, thin grey-green borders, 8-10px corners, readable Chinese sans-serif, restrained shadows, small gold membership badges, original account sample data, and 1586x992 landscape canvas. No browser/device frame, watermark, source code, API/SDK/key/endpoint or new settings. Image 1 is the existing page edit target. Additional images are references only.\nCRITICAL SHARED GEOMETRY FOR ALL FIVE SETTINGS SCREENS: a single fixed top header band from y=0 to y=96 across the whole screen. The far-left brand block and right Settings title bar have EXACTLY THE SAME 96px HEIGHT and the SAME BOTTOM HORIZONTAL BASELINE at y=96. Draw one subtle continuous divider on that common horizontal baseline, including under the logo region. Vertically center the existing green V + Vimix + AI 视频创作 brand group in the left block. Vertically center 设置 in the right title bar at x about 282, y about 48; 设置 should be a normal page-title size about 28px, not a huge heading below the band. Put a compact 返回工作台 link in the SAME top bar toward the right, with small existing Windows controls at top right. No extra blank header row, no back-link row above 设置, no stacked double-height header. Main body always begins at y=112 (96px band plus 16px gap).\nKeep far-left sidebar x=0..248, with the four collapsed primary rows 工作台 / 博主库 / 素材库 / 作品库 and the bottom 陈一 专业会员 / 账号与设置 profile; do not expand creator names. Settings body has a fixed inner-menu card x about270..554, y=112..976, and a right-content card x about562..1566, y=112..976. Fixed inner menu item centers y about154,218,282,346,410: 账号资料 / 通用 / 账号安全 / 生成模型 / 会员与订阅. Only current item has pale-mint highlight. Right content page heading always starts x about586, y about138 with helper below. Keep these positions the same on every settings screen. Retain roomy legible form layout inside the right card; do not shift the shared shell according to page content. Fictional example data only. No oversized gold decoration. Return exactly one screen.\nREFERENCE PRIORITY: Image2 is the corrected ACCOUNT settings shell and exact geometry master. Copy its top divider y about96, body top112, five inner-menu positions, card bounds and right heading origin. Image1 is the existing SECURITY form; Image3 is general app style only. Change the inner active item to 账号安全, third item.\nCURRENT PAGE: 账号安全. Preserve 登录密码 已设置 / 修改密码, 邮箱 已绑定 / 更换邮箱, 手机号 未绑定 / 绑定手机. Preserve compact 修改密码 form with 当前密码, 新密码, 确认新密码, 保存修改. IMPORTANT DELETE the unconfirmed numeric 6-20位 password length and any letter/number/symbol requirements from the 新密码 placeholder; use only 请输入新密码. Preserve separate 验证联系方式 card, 邮箱验证 / 手机验证 tabs, masked c***@example.com, 验证码, 发送验证码, 取消 and 确认绑定. Preserve bottom 退出登录. Do not add sessionmanagement or mandatory phone binding. Preserve existing form contents except the explicitly removed password specification, and fit within the identical shared shell.",
+      "width": 1586,
+      "height": 992,
+      "sha256": "6B0D702723E1F79347A9C5C7402049F0DC8A4D3A4C6FAF6E5C92868AB97D0CCF",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [
+          "已目视检查。顶部共用约96px横栏与同一底线，body从约112px开始；账号安全选中，内侧菜单及右标题与UI20对齐。已删除新密码6—20位及字符组成占位要求，仅保留请输入新密码；原验证与退出内容保留。"
+        ],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-23",
+      "name": "设置生成模型",
+      "filename": "UI-23_设置生成模型.png",
+      "kind": "page_or_page_variant",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14dd5-2af0-7430-8219-1258b823881f\\exec-862f8f8b-a8dc-4b76-9a44-ec055b72bf38.png",
+      "prompt": "Use case: ui-mockup, precise text-focused edit. Edit Image 1, the approved Vimix Chinese Windows Electron Settings > 生成模型 screenshot. Preserve the entire layout, shared 96px header aligned with the far-left Vimix brand, body at112px, all five inner menu positions, pale white/mint/forest green palette, text style, icons, model single selectors, open video dropdown with B selected, footer save button and 返回工作台. About1586x992, no watermark. The user has replaced count quotas/currency-like model fee wording with unified POINTS. Change ONLY the two price helper areas and dropdown price labels, keeping a clean readable UI. Under image selector 使用管理员默认 keep 当前默认：图片模型 A, replace its price helper with exact Chinese 图片按成功张数扣积分，单价由后台配置. Under video selector label and open dropdown, every model option right-side helper should say 积分 / 条 · 以提交时确认为准 (no numeric prices yet). Near video card bottom add one short quiet line 视频按成功条数扣积分. Above footer or footer helper retain 工作台底部的模型选择用于文本与方案对话 and add short 文本按输入、输出及缓存用量扣积分. Do not add input boxes, duration, resolution, wallet, membership purchase or extra settings. All models and data are fictional UI samples; no real billing success. Exact user preference remains image single choice or admin default, video single choice or admin default. Keep all existing global navigation and membership badge. Actual point rates are deliberately unconfigured and must not be fabricated.",
+      "width": 1584,
+      "height": 993,
+      "sha256": "EC2D52938F8A5C0A3A509793E2F7AE40F62197753A802EA01189ED9A7CEE79C4",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-24",
+      "name": "设置会员与订阅",
+      "filename": "UI-24_设置会员与订阅.png",
+      "kind": "page_or_page_variant",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14e9a-402b-73c0-b836-72c635b2b4d9\\exec-70c9bc88-f657-4d12-8129-6204162ccb13.png",
+      "prompt": "Use case: ui-mockup. Image1 is the current Vimix membership settings edit target; image2 is the approved account settings shell reference. Revise only the main content for the new membership-plus-points system. Produce one crisp Chinese Windows Electron desktop screen approx1586x992, no outer browser/device, no watermark. Keep exact pale white/mint/forest green style, thin borders, rounded8px cards, readable Chinese typography. CRITICAL settings shell invariant: keep left global sidebar width246px; brand green V + Vimix + AI 视频创作; top \"设置\" title bar96px tall and bottom aligned with brand section; body and internal menu start112px; inner menu width284px, main content startsx562px. SAME menu rows 账号资料/通用/账号安全/生成模型/会员与订阅 (active mint). Profile 陈一 专业会员 账号与设置 bottom. Header返回工作台 remains.\nNEW MAIN CONTENT: heading 会员与订阅; short helper 管理会员权益与积分. Completely DELETE old six category usage bars (视频生成/文案生成/视频分析/素材上传/博主容量/素材空间) and all count quotas. No generation-count/analysis-count/upload-count cards. Membership has ONLY these four benefits: 博主库容量, 素材库容量, 作品保留期, 每周期赠积分. It does not sell a number of generations.\nTop current membership card 专业会员, 有效至2026-11-18, 当前会员周期2026-10-18—2026-11-18; small text 每周期按套餐赠送积分. Beside or below it a compact point-balance row 积分余额 1,280 with subtle 示例; actions 查看明细 (secondary) and 购买积分 (DISABLED grey). Helper 已到账积分默认不过期，会员到期不清零. Avoid huge wallet/dashboard visual.\nBelow present exactly TWO simple membership plan cards 标准会员 / 专业会员. Each lists FOUR rows 博主库容量 / 素材库容量 / 作品保留期 / 每周期赠积分, with values uniformly 以后台配置为准 instead of many invented business numbers. Price 价格待配置. Standard action 订阅 DISABLED; Professional action 续费 DISABLED. Quiet status 支付通道未配置，订阅与购买暂不可用. No coins/wallet/credits bundles/auto-renewals/coupons in this membership page.\nBottom clean information strip with readable policy: 素材永久保留，超容量时暂停新增。作品按保存期限保留；到期后30天内可下载或选择恢复。续费不会自动恢复作品。 Keep normal readable size and fit without scrolling off footer. No confusing '7days forever for alltiers' fixed rule, no old six usagebars, no generated-success claims. Illustrative dates/numbers only; point spending is separate from membership capacity/storage.",
+      "width": 1585,
+      "height": 992,
+      "sha256": "11737A6D2C2CE24B73770ED71DA53FCCAD87CB424545235D5949B93A89391DAB",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [
+          "设置外壳标题与品牌同高，菜单正文从统一起点开始",
+          "六类次数统计已移除；两套餐仅容量、空间、保留期、每周期赠积分",
+          "积分余额与购买入口；到账不过期/会员到期不清零",
+          "支付未配置，订阅/续费/购买均禁用",
+          "素材永久、超量暂停新增、作品到期30天下载/选择恢复、续费不自动恢复均展示",
+          "仅静态图；数值和日期为示例；实际像素由共用布局组件统一实现"
+        ],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-25",
+      "name": "工作台模型控件",
+      "filename": "UI-25_工作台模型控件.png",
+      "kind": "component_state",
+      "mode": "内置 ImageGen",
+      "source": "C:/Users/32761/.codex/generated_images/01a14dd5-2af0-7430-8219-1258b823881f/exec-b9c08870-bc91-42f3-ae0f-cc10672af129.png",
+      "prompt": "Use case: ui-mockup, edit-derived detail view.\nInput image 1 is the updated approved Vimix workbench; image 2 is a visual reference for a compact model dropdown. Produce ONE enlarged detail UI concept of ONLY the LOWER CENTRAL COMPOSER and its opened model/reasoning popover, based on image 1. Keep the same off-white, mint, forest-green borders and typography. Do not show the entire app sidebar, brand or right library; this is a clearly enlarged interaction detail, not a redesigned application screen. Show a small amount of the plan above the composer for grounding.\nThe composer has compact attached item \"商品素材 · 洗面奶.png\" above the placeholder \"继续描述想法，或告诉我想改哪一段…\". Toolbar: tiny 28–32px plus icon at far LEFT; RIGHT side small context ring with \"27%\" (no tooltip open in THIS image), then compact currently active selector \"创作模型 A · 标准 ▾\", then 36px forest-green round send arrow. Do NOT expand attachment plus into a wide text button.\nThe model selector is CLICKED OPEN. A single clean white popover with fine neutral border, subtle shadow and rounded 10px corners is anchored above the selector, not floating randomly:\n- muted small heading \"选择模型\"\n- row \"创作模型 A\" with checkmark at RIGHT (current)\n- row \"创作模型 B\"\n- row \"创作模型 C\"\n- divider\n- heading \"思考强度\"\n- THREE compact selectable options in one row \"低\" / selected \"标准\" / \"高\"; selected standard has pale green background and dark green text\n- small helper \"仅显示此模型支持的选项\"\n- tiny footer \"对下一次发送生效\"\nUse model A/B/C solely as configured-model display-name examples, not Codex model names. The dropdown should be the hero of this detail image, labels readable and strong enough at regular desktop zoom. No provider credentials, API/SDK/admin raw config, subscription upsell or invented pricing. Do not show extra toggles/parameters beyond those specified. Context tooltip was already shown in the full-screen image; keep it closed here. Capture one cohesive popover-open state, no collage or diagram arrows. Do not add explanatory titles outside the actual interface or watermark.",
+      "width": 2146,
+      "height": 733,
+      "sha256": "493E70A8A3F6C5CEEEF5CA10734D59B3C7C1784372047FF68C639F8811C11DBC",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-26",
+      "name": "重复任务配置",
+      "filename": "UI-26_重复任务配置.png",
+      "kind": "dialog_state",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14dd5-2af0-7430-8219-1258b823881f\\exec-c26c4698-842d-487f-b091-e25ae109d856.png",
+      "prompt": "Use case: ui-mockup, precise edit of Chinese Vimix repeated-task settings dialog. Image1 is edit target UI26. Preserve entire pale white/mint/forest-green desktop workbench backdrop, current compact modal, typography, left brand/creator navigation, right stacked research/assets, bottom composer, all existing form controls and OFF toggle. About1586x992 landscape, no watermark or browser frame. Replace the old quota phrase 本次消耗上限：文案1次·视频1次 inside the lower mint notice panel with exact 本次积分上限：200 积分, and keep the subtle 调整上限 link on the right. Directly below add a small neutral helper 积分包含 Agent 对话、图片与视频生成 and keep a warning line 缺少素材、能力变化、积分不足或超出上限时暂停. In the form preserve config name 护肤测评·洗面奶, 当前博主 阿林护肤笔记, 创作规则 护肤测评 v3, 商品素材 洗面奶.png, read-only 使用设置中的图片／视频模型偏好. OFF toggle label 按此配置直接出片, helper 默认先确认方案；仅由你主动开启. Bottom 取消 and 保存配置. This budget is a maximum authorization, saving it must never start a task or buy points. The number200 is fictional UI example, not a final production price. Remove all generation-count quotas; no wallet, new model/quality/duration fields, or extra purchase flow here. Keep original positions and modal scale.",
+      "width": 1585,
+      "height": 992,
+      "sha256": "7F23A6978A2CA5EABEBB8B65428B26BF0AE3AA5EBEB29AB24F53A812592ED216",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-27",
+      "name": "积分不足与购买",
+      "filename": "UI-27_积分不足与购买.png",
+      "kind": "dialog_state",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14e9a-402b-73c0-b836-72c635b2b4d9\\exec-be25a868-1f00-4750-8cf8-71207096ecce.png",
+      "prompt": "Use case: ui-mockup precise-object-edit. Edit this supplied Vimix points-insufficient dialog screenshot with ONE targeted correction only: in the dimmed ORIGINAL CHAT BACKGROUND behind the dialog, any Agent statement currently saying 任务已开始 must instead say 任务待积分补足，补足后由你继续。 The compact task status/progress row in that background must read 待积分补足 rather than an active generation progress, and must have no 2/4 generation progress count or running spinner. Below it no generated image thumbnails for this blocked task; show only a compact outline plan attachment 文案与分镜·4个镜头 if visible. This task has not been submitted to a model because points were insufficient. All front modal content stays EXACTLY unchanged: title 积分不足;120预计/80可用/40还差;积分包A1000积分/积分包B3000积分价格待配置;购买积分无需会员、已到账默认不过期;支付通道未配置;购买按钮禁用;稍后处理/返回修改;保留草稿与原任务，到账手动继续不自动重提. Keep original workbench sidebar, right资料/素材 and fixed bottom input fully present, same palette/fonts and overall1586x992. No watermark, no new content or layout changes.",
+      "width": 1586,
+      "height": 992,
+      "sha256": "917A219EC3B1A06C2D69AD32B056780F66DC5E5CECE1618C059B17FA4F9777D9",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [
+          "原工作台聊天/输入/右侧资料仍在；紧凑购买弹窗",
+          "120预计/80可用/40差额、两积分包与价格待配置",
+          "无需会员购买、到账积分默认不过期",
+          "支付未配置，购买禁用；稍后处理和返回修改",
+          "原草稿/原任务保留，到账后手动继续，不自动重提",
+          "背景已修正待积分补足，无模型运行/已生成结果冒示",
+          "仅静态图；余额/积分包量是示例；弹窗开启时底部输入保留但按模态层交互管理焦点"
+        ],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    },
+    {
+      "id": "UI-28",
+      "name": "作品恢复区",
+      "filename": "UI-28_作品恢复区.png",
+      "kind": "page_or_page_variant",
+      "mode": "内置 ImageGen",
+      "source": "C:\\Users\\32761\\.codex\\generated_images\\01a14dd5-2af0-7430-8219-1258b823881f\\exec-9069be0f-163f-4fee-a30d-af55e12e0329.png",
+      "prompt": "Use case: ui-mockup, exact Chinese text corrections only. Image1 is the otherwise approved Vimix Works Recovery screen. Preserve every pixel of the existing layout, creator sidebar, header, notices, three rows, thumbnails, expiry/purge times, Download/Restore/Move buttons, membership expired label and all styling. TWO corrections: (1) Bottom-left pale mint footer currently incorrectly says 浏览、下载会自动续期. Replace the ENTIRE bottom-left sentence with the exact short text: 浏览和下载不续期；恢复或移库前检查权益与容量。 The character 不 is essential, browsing/download must NEVER renew validity. Keep final deletion warning at bottom right unchanged. (2) In each of the three list rows, replace 发布于 and its date with 首次保存 and a date7days before that row's expiry: row1 首次保存 2026-10-09, row2 首次保存 2026-10-07, row3 首次保存 2026-10-05. These are saved private final works, no publishing function. Do not change expiry or purge dates, do not omit 不 in footer, do not add anything else. Output full original landscape screen no watermark.",
+      "width": 1586,
+      "height": 992,
+      "sha256": "FE8617ABFD67D8F6A01E4842CAF869355FA2482E6871EA6B4BD5CAD0F057C78F",
+      "inspected": true,
+      "copyVerified": true,
+      "qa": {
+        "visualReviewRecorded": true,
+        "notes": [
+          "恢复区保留30天，可下载、明确恢复或移库；浏览下载不续期，最终清理后不可恢复。"
+        ],
+        "staticValidation": {
+          "date": "2026-10-18",
+          "pngSignatureAndChunkCRC": "passed",
+          "declaredDimensions": "matched",
+          "workspaceSHA256": "matched",
+          "sourceCopySHA256": "matched"
+        }
+      }
+    }
+  ]
+}

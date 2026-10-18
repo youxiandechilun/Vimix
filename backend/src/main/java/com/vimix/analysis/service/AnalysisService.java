@@ -1,0 +1,92 @@
+package com.vimix.analysis.service;
+
+import com.vimix.analysis.mapper.AnalysisMapper;
+import com.vimix.analysis.model.AnalysisModels.AnalysisRow;
+import com.vimix.analysis.model.AnalysisModels.VideoAnalysisReport;
+import com.vimix.common.web.BusinessException;
+import com.vimix.common.web.ErrorCode;
+import com.vimix.common.web.GeneratedId;
+import com.vimix.creator.mapper.ReferenceMapper;
+import com.vimix.creator.service.ReferenceService;
+import java.time.Clock;
+import java.util.List;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
+
+/** 单视频分析版本：Agent 保存或用户修正都追加新版本，不覆盖已有项目依赖的分析依据。 */
+@Service
+public class AnalysisService {
+
+    public record AnalysisView(AnalysisRow row, VideoAnalysisReport report) {
+    }
+
+    private final AnalysisMapper mapper;
+    private final ReferenceMapper referenceMapper;
+    private final ReferenceService references;
+    private final JsonMapper json;
+    private final Clock clock;
+
+    public AnalysisService(AnalysisMapper mapper, ReferenceMapper referenceMapper, ReferenceService references,
+            JsonMapper json, Clock clock) {
+        this.mapper = mapper;
+        this.referenceMapper = referenceMapper;
+        this.references = references;
+        this.json = json;
+        this.clock = clock;
+    }
+
+    public List<AnalysisRow> versions(long userId, long referenceId) {
+        references.get(userId, referenceId);
+        return mapper.versions(userId, referenceId);
+    }
+
+    public AnalysisView get(long userId, long analysisId) {
+        AnalysisRow row = mapper.find(userId, analysisId).orElseThrow(BusinessException::notFound);
+        return new AnalysisView(row, parse(row.reportJson()));
+    }
+
+    public AnalysisView latest(long userId, long referenceId) {
+        return mapper.versions(userId, referenceId).stream().findFirst()
+                .map(row -> new AnalysisView(row, parse(row.reportJson()))).orElse(null);
+    }
+
+    public List<AnalysisRow> latestByCreator(long userId, long creatorId) {
+        return mapper.latestByCreator(userId, creatorId);
+    }
+
+    /** status: COMPLETE / PARTIAL（覆盖不全，例如未接入转写或音频解释）。 */
+    @Transactional
+    public AnalysisRow save(long userId, long referenceId, String contentType, String summary, VideoAnalysisReport report,
+            String modelCode, Long taskId, boolean editedByUser, boolean isDev) {
+        references.get(userId, referenceId);
+        if (summary == null || summary.isBlank() || report == null || report.coverage() == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "分析需包含摘要与覆盖说明");
+        }
+        boolean partial = report.uncertainties() != null && !report.uncertainties().isEmpty()
+                || report.transcript() == null || report.transcript().isEmpty();
+        GeneratedId key = new GeneratedId();
+        mapper.insert(key, new AnalysisRow(0, referenceId, userId, mapper.maxVersion(referenceId) + 1,
+                partial ? "PARTIAL" : "COMPLETE", clip(contentType, 32), clip(summary, 1000), json.writeValueAsString(report),
+                modelCode, taskId, editedByUser, isDev, null), clock.instant());
+        referenceMapper.updateAnalysisStatus(referenceId, "DONE");
+        if (contentType != null) {
+            var ref = references.get(userId, referenceId);
+            if (ref.contentType() == null) {
+                referenceMapper.updateClassification(userId, referenceId, clip(contentType, 32), ref.seriesName());
+            }
+        }
+        return mapper.find(userId, key.value()).orElseThrow();
+    }
+
+    public VideoAnalysisReport parse(String reportJson) {
+        if (reportJson == null) {
+            return null;
+        }
+        return json.readValue(reportJson, VideoAnalysisReport.class);
+    }
+
+    private static String clip(String value, int max) {
+        return value == null || value.length() <= max ? value : value.substring(0, max);
+    }
+}

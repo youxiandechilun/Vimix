@@ -1,0 +1,1 @@
+1afed89e2b4c07ab1a7c10a2e85e43ed7c1868580b77f2a4c765e764c21db186  local-agent-foundation-0.12.1.tgz

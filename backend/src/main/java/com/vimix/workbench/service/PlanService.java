@@ -1,0 +1,156 @@
+package com.vimix.workbench.service;
+
+import com.vimix.asset.service.AssetService;
+import com.vimix.common.web.BusinessException;
+import com.vimix.common.web.ErrorCode;
+import com.vimix.common.web.GeneratedId;
+import com.vimix.workbench.mapper.PlanMapper;
+import com.vimix.workbench.model.WorkbenchRows.PlanRow;
+import com.vimix.workbench.model.WorkbenchRows.ShotAssetRow;
+import com.vimix.workbench.model.WorkbenchRows.ShotRow;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 方案版本：对话修改与直接编辑都写入同一项目的新版本；已确认版本不可修改，生成中继续编辑形成新版本。
+ * 修改文案／镜头时标记关联内容需更新，由用户确认重做范围。
+ */
+@Service
+public class PlanService {
+
+    public static final Set<String> METHODS = Set.of("TEXT_TO_IMAGE", "IMAGE_EDIT", "IMAGE_TO_VIDEO", "VIDEO_TO_VIDEO",
+            "TEXT_TO_VIDEO");
+
+    public record ShotDraft(int durationMs, String visual, String copyText, String subtitle, String audioNote,
+            String generationMethod, String prompt, String sourceRange, List<Long> assetIds) {
+    }
+
+    public record PlanDraft(String title, String topic, String scriptText, String voicePlan, String subtitlePlan,
+            String keepNotes, String changeNotes, List<ShotDraft> shots) {
+    }
+
+    public record PlanDetail(PlanRow plan, List<ShotRow> shots, Map<Long, List<Long>> shotAssets) {
+
+        public int totalDurationMs() {
+            return shots.stream().mapToInt(ShotRow::durationMs).sum();
+        }
+    }
+
+    private final PlanMapper mapper;
+    private final ProjectService projects;
+    private final AssetService assets;
+    private final Clock clock;
+
+    public PlanService(PlanMapper mapper, ProjectService projects, AssetService assets, Clock clock) {
+        this.mapper = mapper;
+        this.projects = projects;
+        this.assets = assets;
+        this.clock = clock;
+    }
+
+    public List<PlanRow> versions(long userId, long projectId) {
+        projects.get(userId, projectId);
+        return mapper.versions(projectId);
+    }
+
+    public PlanDetail detail(long userId, long planId) {
+        PlanRow plan = mapper.find(planId).orElseThrow(BusinessException::notFound);
+        projects.get(userId, plan.projectId());
+        return detail(plan);
+    }
+
+    public PlanDetail detail(PlanRow plan) {
+        List<ShotRow> shots = mapper.shots(plan.id());
+        Map<Long, List<Long>> links = shots.isEmpty() ? Map.of()
+                : mapper.shotAssets(shots.stream().map(ShotRow::id).toList()).stream()
+                        .collect(Collectors.groupingBy(ShotAssetRow::shotId,
+                                Collectors.mapping(ShotAssetRow::assetId, Collectors.toList())));
+        return new PlanDetail(plan, shots, links);
+    }
+
+    /**
+     * 保存一个新方案版本。basedOnPlanId 不为空时比较差异，标记文案／时长改变的镜头 needsUpdate。
+     * author: AGENT / USER。
+     */
+    @Transactional
+    public PlanDetail save(long userId, long projectId, PlanDraft draft, String author, Long basedOnPlanId, boolean isDev) {
+        projects.get(userId, projectId);
+        if (draft.shots() == null || draft.shots().isEmpty() || draft.shots().size() > 20) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "方案需包含 1—20 个镜头");
+        }
+        List<ShotRow> previous = basedOnPlanId == null ? List.of() : mapper.shots(basedOnPlanId);
+        int version = mapper.maxVersion(projectId) + 1;
+        GeneratedId key = new GeneratedId();
+        Instant now = clock.instant();
+        mapper.insert(key, new PlanRow(0, projectId, version, "DRAFT", clip(draft.title(), 100, "未命名方案"),
+                clip(draft.topic(), 300, null), clip(draft.scriptText(), 8000, ""), clip(draft.voicePlan(), 1000, null),
+                clip(draft.subtitlePlan(), 1000, null), clip(draft.keepNotes(), 1000, null),
+                clip(draft.changeNotes(), 1000, null), author, isDev, now, null), now);
+        int shotNo = 1;
+        for (ShotDraft s : draft.shots()) {
+            String method = s.generationMethod() == null ? "TEXT_TO_VIDEO" : s.generationMethod();
+            if (!METHODS.contains(method)) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "镜头生成方式无效");
+            }
+            int duration = Math.max(1000, Math.min(s.durationMs(), 60_000));
+            ShotRow prior = shotNo <= previous.size() ? previous.get(shotNo - 1) : null;
+            boolean changed = prior != null && (!java.util.Objects.equals(prior.copyText(), s.copyText())
+                    || prior.durationMs() != duration || !java.util.Objects.equals(prior.visual(), s.visual()));
+            GeneratedId shotKey = new GeneratedId();
+            mapper.insertShot(shotKey, new ShotRow(0, key.value(), shotNo, duration, clip(s.visual(), 1000, "（未描述）"),
+                    clip(s.copyText(), 1000, null), clip(s.subtitle(), 500, null), clip(s.audioNote(), 500, null), method,
+                    clip(s.prompt(), 4000, ""), clip(s.sourceRange(), 40, null), changed));
+            if (s.assetIds() != null) {
+                for (Long assetId : s.assetIds().stream().distinct().limit(10).toList()) {
+                    assets.get(userId, assetId);
+                    mapper.insertShotAsset(shotKey.value(), assetId, "INPUT");
+                }
+            }
+            shotNo++;
+        }
+        mapper.supersedeDrafts(projectId, key.value());
+        projects.touch(projectId);
+        return detail(mapper.find(key.value()).orElseThrow());
+    }
+
+    /** 确认用于生成：同一版本只确认一次，防止重复启动原任务。 */
+    @Transactional
+    public PlanRow confirm(long userId, long planId) {
+        PlanRow plan = mapper.lock(planId).orElseThrow(BusinessException::notFound);
+        projects.get(userId, plan.projectId());
+        if ("CONFIRMED".equals(plan.status())) {
+            throw new BusinessException(ErrorCode.TASK_ALREADY_SUBMITTED);
+        }
+        if (!"DRAFT".equals(plan.status())) {
+            throw new BusinessException(ErrorCode.VERSION_CONFLICT, "该方案已被新版本替代，请基于最新版本确认");
+        }
+        mapper.confirm(planId, clock.instant());
+        return mapper.find(planId).orElseThrow();
+    }
+
+    /** 内部读取：调用方已校验项目归属。 */
+    public PlanRow planRow(long planId) {
+        return mapper.find(planId).orElseThrow(BusinessException::notFound);
+    }
+
+    public PlanRow latest(long projectId) {
+        return mapper.latest(projectId).orElse(null);
+    }
+
+    public ShotRow shot(long shotId) {
+        return mapper.shot(shotId).orElseThrow(BusinessException::notFound);
+    }
+
+    private static String clip(String value, int max, String fallback) {
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        return value.length() > max ? value.substring(0, max) : value;
+    }
+}

@@ -1,0 +1,275 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import ChatHeader from "@/components/workbench/ChatHeader.vue";
+import ChatComposer from "@/components/workbench/ChatComposer.vue";
+import MessageList from "@/components/workbench/MessageList.vue";
+import NewCreationHero from "@/components/workbench/NewCreationHero.vue";
+import SidePanel from "@/components/workbench/SidePanel.vue";
+import ConfirmGenerateDialog from "@/components/workbench/ConfirmGenerateDialog.vue";
+import RepeatConfigDialog from "@/components/workbench/RepeatConfigDialog.vue";
+import ReferenceBrief from "@/components/workbench/ReferenceBrief.vue";
+import ReplaceModeBar from "@/components/workbench/ReplaceModeBar.vue";
+import { assetApi, workbenchApi } from "@/api/modules";
+import { errorMessage, newKey } from "@/api/http";
+import { useWorkbench } from "@/composables/useWorkbench";
+import { useShortfall } from "@/composables/useShortfall";
+import { useLibrary } from "@/stores/library";
+import { useSession } from "@/stores/session";
+import { useToast } from "@/stores/toast";
+import { useUi } from "@/stores/ui";
+import type { CandidateView, ProjectMode, Quote, ReplaceMode, TaskView } from "@/types/content";
+
+/** UI-03／04／05／07／08：同一工作台内的连续创作；任务与结果都留在原会话，输入常驻。 */
+const route = useRoute();
+const router = useRouter();
+const library = useLibrary();
+const session = useSession();
+const toast = useToast();
+const ui = useUi();
+const handleShortfall = useShortfall();
+const projectId = computed(() => (route.params.projectId ? Number(route.params.projectId) : null));
+const wb = useWorkbench(projectId);
+
+const text = ref("");
+const sending = ref(false);
+const draftMode = ref<ProjectMode>("SAME_STYLE");
+const draftCreatorId = ref<number | null>(route.query.creator ? Number(route.query.creator) : null);
+const draftRule = ref<number | null>(null);
+const draftReference = ref<number | null>(route.query.reference ? Number(route.query.reference) : null);
+const modelId = ref<number | null>(null);
+const effort = ref<string | null>(null);
+const confirmPlanId = ref<number | null>(null);
+const repeatOpen = ref(false);
+
+if (draftReference.value) draftMode.value = "REFERENCE";
+const project = computed(() => wb.detail.value?.project ?? null);
+const mode = computed<ProjectMode>(() => project.value?.mode ?? draftMode.value);
+const creatorId = computed(() => (project.value ? project.value.creatorId : draftCreatorId.value));
+const creator = computed(() => library.creator(creatorId.value) ?? null);
+const selections = computed(() => wb.detail.value?.selections ?? []);
+const ruleVersionId = computed(() => selections.value.find((s) => s.itemType === "RULE")?.itemId ?? project.value?.ruleVersionId ?? draftRule.value);
+const referenceVideoId = computed(() => project.value ? project.value.referenceVideoId : draftReference.value);
+const crumbs = computed(() => [creator.value?.nickname ?? "未选博主", project.value?.title ?? "新建创作"]);
+const focusMessageId = computed(() => {
+  if (route.query.message) return Number(route.query.message);
+  const taskId = Number(route.query.task ?? 0);
+  return taskId ? wb.messages.value.find((m) => m.task?.id === taskId)?.id ?? null : null;
+});
+
+watch(() => wb.detail.value?.project, (p) => {
+  if (!p) return;
+  modelId.value = p.textModelId;
+  effort.value = p.reasoningEffort;
+  if (p.draftText && !text.value) text.value = p.draftText;
+}, { immediate: true });
+
+let draftTimer: ReturnType<typeof setTimeout> | null = null;
+watch(text, (value) => {
+  if (!projectId.value) return;
+  if (draftTimer) clearTimeout(draftTimer);
+  draftTimer = setTimeout(() => void workbenchApi.draft(projectId.value!, value).catch(() => undefined), 800);
+});
+const unregister = ui.registerGuard(() => !projectId.value && text.value.trim().length > 0);
+onBeforeUnmount(() => {
+  unregister();
+  if (draftTimer) clearTimeout(draftTimer);
+  if (projectId.value) void workbenchApi.draft(projectId.value, text.value).catch(() => undefined);
+});
+
+async function ensureProject(title?: string): Promise<number> {
+  if (projectId.value) return projectId.value;
+  const created = await workbenchApi.create({ creatorId: draftCreatorId.value, mode: draftMode.value,
+    title: title ? title.slice(0, 24) : undefined, referenceVideoId: draftReference.value, ruleVersionId: draftRule.value });
+  if (draftRule.value) await workbenchApi.select(created.project.id, "RULE", draftRule.value, true);
+  return created.project.id;
+}
+
+async function send(): Promise<void> {
+  const content = text.value.trim();
+  if (!content || sending.value) return;
+  sending.value = true;
+  const isNew = !projectId.value;
+  try {
+    const id = await ensureProject(content);
+    await workbenchApi.send(id, { text: content, clientMessageId: newKey(), textModelId: modelId.value,
+      reasoningEffort: effort.value, maxPoints: 20 });
+    text.value = "";
+    if (isNew) {
+      await library.refresh();
+      void router.replace(`/workbench/${id}`);
+    } else {
+      await wb.refreshMessages();
+      void wb.refreshEstimate();
+    }
+  } catch (error) {
+    if (!handleShortfall(error, route.fullPath, () => void send())) toast.error(errorMessage(error));
+  } finally {
+    sending.value = false;
+  }
+}
+
+async function toggleSelection(type: string, id: number, selected: boolean): Promise<void> {
+  try {
+    const pid = await ensureProject();
+    if (type === "RULE" && selected) {
+      for (const s of selections.value.filter((x) => x.itemType === "RULE")) await workbenchApi.select(pid, "RULE", s.itemId, false);
+    }
+    await workbenchApi.select(pid, type, id, selected);
+    if (!projectId.value) {
+      await library.refresh();
+      void router.replace(`/workbench/${pid}`);
+      return;
+    }
+    await wb.refreshDetail();
+    void wb.refreshEstimate();
+  } catch (error) {
+    toast.error(errorMessage(error));
+  }
+}
+
+async function changeSetup(next: { mode?: ProjectMode; replaceMode?: ReplaceMode; referenceVideoId?: number | null; creatorId?: number | null }): Promise<void> {
+  if (!project.value) {
+    if (next.mode) draftMode.value = next.mode;
+    if (next.creatorId !== undefined) draftCreatorId.value = next.creatorId;
+    if (next.referenceVideoId !== undefined) draftReference.value = next.referenceVideoId || null;
+    return;
+  }
+  const p = project.value;
+  const nextMode = next.mode ?? p.mode;
+  try {
+    await workbenchApi.setup(p.id, { creatorId: next.creatorId !== undefined ? next.creatorId : p.creatorId, mode: nextMode,
+      replaceMode: nextMode === "REFERENCE" ? next.replaceMode ?? p.replaceMode : "NONE", title: p.title,
+      referenceVideoId: next.referenceVideoId !== undefined ? next.referenceVideoId || null : p.referenceVideoId, ruleVersionId: p.ruleVersionId });
+    await wb.refreshDetail();
+  } catch (error) {
+    toast.error(errorMessage(error));
+  }
+}
+
+async function confirmGenerate(quote: Quote): Promise<void> {
+  const planId = confirmPlanId.value;
+  confirmPlanId.value = null;
+  if (!planId) return;
+  try {
+    await workbenchApi.confirm(planId, newKey(), quote.totalMicro);
+    await wb.refreshDetail();
+    await wb.refreshMessages();
+  } catch (error) {
+    if (!handleShortfall(error, route.fullPath, () => { confirmPlanId.value = planId; })) toast.error(errorMessage(error));
+  }
+}
+
+async function candidateAction(action: "save" | "discard" | "select", c: CandidateView, selected = false): Promise<void> {
+  try {
+    if (action === "save") {
+      await workbenchApi.saveCandidate(c.id);
+      toast.success("已保存到作品库");
+    } else if (action === "discard") await workbenchApi.discard(c.id);
+    else await workbenchApi.selectCandidate(c.id, selected);
+    await wb.refreshMessages();
+  } catch (error) {
+    toast.error(errorMessage(error));
+  }
+}
+
+async function cancelTask(task: { id: number }): Promise<void> {
+  await workbenchApi.cancelTask(task.id);
+  await wb.refreshMessages();
+}
+
+async function discardRest(task: TaskView): Promise<void> {
+  for (const c of task.candidates.filter((x) => x.status === "AVAILABLE" && !x.selectedForCompose)) await workbenchApi.discard(c.id).catch(() => undefined);
+  await wb.refreshMessages();
+}
+
+async function compose(): Promise<void> {
+  if (!projectId.value) return;
+  try {
+    await workbenchApi.compose(projectId.value, newKey());
+    await wb.refreshMessages();
+  } catch (error) {
+    toast.error(errorMessage(error));
+  }
+}
+
+async function uploadAsset(file: File): Promise<void> {
+  const type = file.type.startsWith("image/") ? "IMAGE" : file.type.startsWith("video/") ? "VIDEO" : file.type.startsWith("audio/") ? "AUDIO" : null;
+  if (!type) { toast.error("仅支持 JPEG／PNG／WebP、MP4／MOV、MP3／WAV／M4A"); return; }
+  try {
+    const detail = await assetApi.upload(type, file);
+    await toggleSelection("ASSET", detail.asset.id, true);
+    toast.success(`已上传并加入：${detail.asset.name}`);
+  } catch (error) {
+    toast.error(errorMessage(error));
+  }
+}
+
+async function removeProject(): Promise<void> {
+  if (!projectId.value || !window.confirm("删除本会话及其方案与临时候选？已保存到作品库的作品不受影响。")) return;
+  await workbenchApi.remove(projectId.value);
+  await library.refresh();
+  void router.replace("/workbench/new");
+}
+
+async function saveScript(): Promise<void> {
+  const plan = wb.detail.value?.latestPlan;
+  if (!plan) return;
+  try {
+    await workbenchApi.saveScript(plan.id);
+    toast.success("最终文案已保存到作品库");
+    await wb.refreshMessages();
+  } catch (error) {
+    toast.error(errorMessage(error));
+  }
+}
+
+const placeholder = computed(() => wb.messages.value.length ? "继续对话，或告诉我接下来怎么调整…"
+  : mode.value === "REFERENCE" ? "说明想保留和修改的内容，例如：保留原片节奏，把商品换成我的洗面奶" : "描述你的视频想法，例如：测评这款洗面奶的清洁力…");
+const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
+</script>
+
+<template>
+  <div class="wb">
+    <section class="center">
+      <ChatHeader :crumbs="crumbs" :plan="wb.detail.value?.latestPlan ?? null" :mode="mode" :panel-open="ui.sidePanelOpen" :has-project="Boolean(project)"
+                  @mode="(m) => changeSetup({ mode: m })" @toggle-panel="ui.toggleSidePanel()" @repeat="repeatOpen = true" @remove="removeProject"
+                  @save-script="saveScript" @open-plan="projectId && router.push(`/workbench/${projectId}/plan`)" />
+      <MessageList :messages="wb.messages.value" :user-name="session.profile?.nickname ?? '我'" :user-avatar="session.profile?.avatarUrl ?? null"
+                   :latest-plan-id="wb.detail.value?.latestPlan?.id ?? null" :focus-message-id="focusMessageId"
+                   @open-plan="(id) => router.push({ path: `/workbench/${projectId}/plan`, query: { plan: String(id) } })"
+                   @confirm-plan="(id) => (confirmPlanId = id)" @cancel-task="cancelTask"
+                   @save="(c) => candidateAction('save', c)" @discard="(c) => candidateAction('discard', c)" @select="(c, v) => candidateAction('select', c, v)"
+                   @discard-rest="discardRest" @compose="compose" @adjust="text = text || '这一版需要调整：'" @open-work="(id) => router.push(`/works/${id}`)">
+        <template v-if="mode === 'REFERENCE' && project" #top>
+          <ReferenceBrief :reference-video-id="referenceVideoId" :replace-mode="project.replaceMode" @replace="(r) => changeSetup({ replaceMode: r })"
+                          @change-reference="!ui.sidePanelOpen && ui.toggleSidePanel()" />
+        </template>
+        <template #empty>
+          <NewCreationHero :creators="library.creators" :creator-id="creatorId" :rule-version-id="ruleVersionId" :mode="mode"
+                           @creator="(id) => changeSetup({ creatorId: id })" @rule="(id) => (project ? toggleSelection('RULE', id ?? 0, Boolean(id)) : (draftRule = id))"
+                           @suggest="text = '请根据这个博主的风格推荐 3 个适合我的选题方向，每个说明亮点。'" />
+        </template>
+      </MessageList>
+      <div class="bottom">
+        <ReplaceModeBar v-if="mode === 'REFERENCE' && !project" :value="'NONE'" @change="(r) => changeSetup({ replaceMode: r })" />
+        <ChatComposer v-model="text" :placeholder="placeholder" :sending="sending" :assets="wb.selectedAssets.value"
+                      :models="wb.textPref.value?.options ?? []" :default-model="wb.textPref.value?.effective ?? null" :model-id="modelId" :effort="effort"
+                      :estimate="wb.estimate.value" @send="send" @remove-asset="(a) => toggleSelection('ASSET', a.id, false)"
+                      @pick-assets="!ui.sidePanelOpen && ui.toggleSidePanel()" @upload="uploadAsset"
+                      @model-change="(m, e) => { modelId = m; effort = e; }" />
+      </div>
+    </section>
+    <SidePanel v-if="ui.sidePanelOpen" :creator="creator" :mode="mode" :selections="selections" :reference-video-id="referenceVideoId"
+               :rule-version-id="ruleVersionId" @toggle="toggleSelection" @pick-reference="(id) => changeSetup({ referenceVideoId: id })" />
+    <ConfirmGenerateDialog :open="confirmPlanId !== null" :plan-id="confirmPlanId" @close="confirmPlanId = null" @confirm="confirmGenerate" />
+    <RepeatConfigDialog :open="repeatOpen" :project="project" :creator="creator" :rule-name="null" :asset-names="assetNames"
+                        @close="repeatOpen = false" @saved="wb.refreshDetail()" />
+  </div>
+</template>
+
+<style scoped>
+.wb { display: flex; height: 100%; }
+.center { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.bottom { padding: 0 14px 14px 14px; display: flex; flex-direction: column; gap: 10px; }
+</style>

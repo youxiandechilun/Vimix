@@ -1,0 +1,107 @@
+<script setup lang="ts">
+import { nextTick, ref, watch } from "vue";
+import BrandMark from "@/components/common/BrandMark.vue";
+import UserAvatar from "@/components/common/UserAvatar.vue";
+import VIcon from "@/components/common/VIcon.vue";
+import PlanCard from "./PlanCard.vue";
+import TaskCard from "./TaskCard.vue";
+import type { CandidateView, MessageView, TaskView } from "@/types/content";
+import { chatTime } from "@/utils/format";
+
+/** 用户消息靠右、Agent 回复靠左；执行状态与错误不冒充已完成回复。 */
+const props = defineProps<{ messages: MessageView[]; userName: string; userAvatar: string | null; latestPlanId: number | null;
+  focusMessageId: number | null }>();
+const emit = defineEmits<{
+  openPlan: [planId: number]; confirmPlan: [planId: number]; cancelTask: [task: TaskView];
+  save: [c: CandidateView]; discard: [c: CandidateView]; select: [c: CandidateView, selected: boolean];
+  discardRest: [task: TaskView]; compose: []; adjust: []; openWork: [workId: number];
+}>();
+const scroller = ref<HTMLElement | null>(null);
+let lastCount = 0;
+
+watch(() => props.messages.length, async (count) => {
+  if (count === lastCount) return;
+  lastCount = count;
+  await nextTick();
+  const focus = props.focusMessageId ? scroller.value?.querySelector(`[data-mid="${props.focusMessageId}"]`) : null;
+  if (focus) focus.scrollIntoView({ block: "center" });
+  else scroller.value?.scrollTo({ top: scroller.value.scrollHeight, behavior: "smooth" });
+}, { immediate: true });
+
+function workId(m: MessageView): number | null {
+  const match = /作品ID：(\d+)/.exec(m.content);
+  return match ? Number(match[1]) : null;
+}
+</script>
+
+<template>
+  <div ref="scroller" class="list" role="log" aria-live="polite" aria-label="创作对话">
+    <slot name="top" />
+    <template v-for="m in messages" :key="m.id">
+      <div v-if="m.role === 'USER'" class="row user" :data-mid="m.id">
+        <div class="col-end">
+          <div class="bubble user-bubble">{{ m.content }}</div>
+          <time class="time">{{ chatTime(m.createdAt) }}</time>
+        </div>
+        <UserAvatar :src="userAvatar" :name="userName" :size="48" />
+      </div>
+      <div v-else class="row agent" :data-mid="m.id" :class="{ focused: focusMessageId === m.id }">
+        <span class="agent-avatar"><BrandMark compact class="mark-only" /></span>
+        <div class="col-start">
+          <div class="line">
+            <div v-if="m.kind === 'TEXT'" class="bubble agent-bubble" :class="{ failed: m.status === 'FAILED' }">
+              <template v-if="m.status === 'RUNNING'">
+                <span class="typing"><i /><i /><i /></span>
+                <span class="muted">{{ m.chatTask?.progressText ?? "正在思考…" }}</span>
+              </template>
+              <template v-else>{{ m.content }}</template>
+            </div>
+            <div v-else-if="m.kind === 'NOTICE'" class="bubble agent-bubble notice">
+              <template v-if="workId(m)">已保存到作品库。可以继续对话，或去作品库查看大尺寸内容。</template>
+              <template v-else><VIcon name="info" :size="16" />{{ m.content }}</template>
+            </div>
+            <div v-else class="bubble agent-bubble">{{ m.content }}</div>
+            <time class="time">{{ chatTime(m.createdAt) }}</time>
+          </div>
+          <div v-if="m.kind === 'TEXT' && m.chatTask?.isDev && m.status !== 'RUNNING'" class="dev-note"><span class="tag dev">开发模拟模型</span>非真实模型回复</div>
+          <PlanCard v-if="m.kind === 'PLAN' && m.plan" :plan="m.plan" :latest="m.plan.id === latestPlanId"
+                    @open="emit('openPlan', m.plan.id)" @confirm="emit('confirmPlan', m.plan.id)" />
+          <TaskCard v-if="m.kind === 'TASK' && m.task" :task="m.task" @cancel="emit('cancelTask', m.task)"
+                    @save="(c) => emit('save', c)" @discard="(c) => emit('discard', c)" @select="(c, v) => emit('select', c, v)"
+                    @discard-rest="emit('discardRest', m.task)" @compose="emit('compose')" @adjust="emit('adjust')" />
+          <button v-if="m.kind === 'NOTICE' && workId(m)" type="button" class="work-link card" @click="emit('openWork', workId(m)!)">
+            <VIcon name="play" :size="22" /><span class="grow">{{ m.content.split("（")[0] }}</span>
+            <span class="link-btn">查看作品库 <VIcon name="arrow-right" :size="16" /></span>
+          </button>
+        </div>
+      </div>
+    </template>
+    <slot name="empty" v-if="!messages.length" />
+  </div>
+</template>
+
+<style scoped>
+.list { flex: 1; overflow: auto; padding: 24px 28px 16px; display: flex; flex-direction: column; gap: 22px; }
+.row { display: flex; gap: 14px; }
+.row.user { justify-content: flex-end; }
+.col-end { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: 70%; }
+.col-start { display: flex; flex-direction: column; gap: 10px; flex: 1; min-width: 0; }
+.line { display: flex; align-items: flex-end; gap: 12px; }
+.bubble { padding: 14px 18px; border-radius: 12px; font-size: 16px; line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
+.user-bubble { background: #e3f3e8; }
+.agent-bubble { background: #f0f3f1; max-width: 680px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.agent-bubble.failed { background: var(--danger-soft); color: var(--danger); }
+.notice { background: #f0f3f1; }
+.time { font-size: 13px; color: var(--faint); white-space: nowrap; }
+.agent-avatar { width: 48px; height: 48px; border-radius: 50%; border: 1px solid var(--border); background: #fff; display: grid; place-items: center; flex: none; overflow: hidden; }
+.mark-only :deep(.words) { display: none; }
+.mark-only :deep(.mark) { width: 28px; height: 28px; }
+.focused .agent-bubble { box-shadow: 0 0 0 2px var(--accent); }
+.typing { display: inline-flex; gap: 4px; }
+.typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--primary); opacity: .4; animation: blink 1.2s infinite; }
+.typing i:nth-child(2) { animation-delay: .2s; }
+.typing i:nth-child(3) { animation-delay: .4s; }
+@keyframes blink { 50% { opacity: 1; } }
+.dev-note { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); margin-top: -4px; }
+.work-link { display: flex; align-items: center; gap: 14px; padding: 16px 20px; max-width: 610px; border-radius: 12px; box-shadow: none; text-align: left; font-size: 15px; font-weight: 600; }
+</style>

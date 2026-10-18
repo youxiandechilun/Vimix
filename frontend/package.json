@@ -1,0 +1,15 @@
+{
+  "name": "vimix-frontend",
+  "private": true,
+  "packageManager": "pnpm@8.15.4",
+  "scripts": {
+    "typecheck": "pnpm -r typecheck",
+    "build": "pnpm -r build"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "electron",
+      "esbuild"
+    ]
+  }
+}

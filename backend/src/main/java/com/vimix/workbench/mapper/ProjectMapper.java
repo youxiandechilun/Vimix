@@ -1,0 +1,107 @@
+package com.vimix.workbench.mapper;
+
+import com.vimix.common.web.GeneratedId;
+import com.vimix.workbench.model.WorkbenchRows.MessageRow;
+import com.vimix.workbench.model.WorkbenchRows.ProjectRow;
+import com.vimix.workbench.model.WorkbenchRows.RepeatConfigRow;
+import com.vimix.workbench.model.WorkbenchRows.SelectionRow;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+@Mapper
+public interface ProjectMapper {
+
+    String COLUMNS = "id, user_id, creator_id, mode, replace_mode, title, status, reference_video_id, rule_version_id,"
+            + " draft_text, text_model_id, reasoning_effort, created_at, updated_at";
+    String MESSAGE_COLUMNS = "id, project_id, role, kind, content, payload_json, client_message_id, status, created_at";
+
+    @Select("SELECT " + COLUMNS + " FROM project WHERE id = #{id} AND user_id = #{userId}")
+    Optional<ProjectRow> find(@Param("userId") long userId, @Param("id") long id);
+
+    @Select("SELECT " + COLUMNS + " FROM project WHERE id = #{id} FOR UPDATE")
+    Optional<ProjectRow> lock(@Param("id") long id);
+
+    @Select("SELECT " + COLUMNS + " FROM project WHERE user_id = #{userId} ORDER BY updated_at DESC, id DESC LIMIT 200")
+    List<ProjectRow> list(@Param("userId") long userId);
+
+    @Insert("INSERT INTO project (user_id, creator_id, mode, replace_mode, title, status, reference_video_id,"
+            + " rule_version_id, created_at, updated_at) VALUES (#{p.userId}, #{p.creatorId}, #{p.mode}, #{p.replaceMode},"
+            + " #{p.title}, 'DRAFT', #{p.referenceVideoId}, #{p.ruleVersionId}, #{now}, #{now})")
+    @Options(useGeneratedKeys = true, keyProperty = "key.id")
+    int insert(@Param("key") GeneratedId key, @Param("p") ProjectRow project, @Param("now") Instant now);
+
+    @Update("UPDATE project SET creator_id = #{p.creatorId}, mode = #{p.mode}, replace_mode = #{p.replaceMode},"
+            + " title = #{p.title}, reference_video_id = #{p.referenceVideoId}, rule_version_id = #{p.ruleVersionId},"
+            + " updated_at = #{now} WHERE id = #{p.id} AND user_id = #{p.userId}")
+    int updateSetup(@Param("p") ProjectRow project, @Param("now") Instant now);
+
+    @Update("UPDATE project SET draft_text = #{draft}, updated_at = updated_at WHERE id = #{id} AND user_id = #{userId}")
+    int updateDraft(@Param("userId") long userId, @Param("id") long id, @Param("draft") String draft);
+
+    @Update("UPDATE project SET text_model_id = #{modelId}, reasoning_effort = #{effort} WHERE id = #{id} AND user_id = #{userId}")
+    int updateTextModel(@Param("userId") long userId, @Param("id") long id, @Param("modelId") Long modelId,
+            @Param("effort") String effort);
+
+    @Update("UPDATE project SET status = #{status}, updated_at = #{now} WHERE id = #{id}")
+    int updateStatus(@Param("id") long id, @Param("status") String status, @Param("now") Instant now);
+
+    @Update("UPDATE project SET updated_at = #{now} WHERE id = #{id}")
+    int touch(@Param("id") long id, @Param("now") Instant now);
+
+    @Delete("DELETE FROM project WHERE id = #{id} AND user_id = #{userId}")
+    int delete(@Param("userId") long userId, @Param("id") long id);
+
+    @Select("SELECT project_id, item_type, item_id FROM project_selection WHERE project_id = #{projectId} ORDER BY created_at")
+    List<SelectionRow> selections(@Param("projectId") long projectId);
+
+    @Insert("INSERT IGNORE INTO project_selection (project_id, item_type, item_id, created_at)"
+            + " VALUES (#{projectId}, #{type}, #{itemId}, #{now})")
+    int addSelection(@Param("projectId") long projectId, @Param("type") String type, @Param("itemId") long itemId,
+            @Param("now") Instant now);
+
+    @Delete("DELETE FROM project_selection WHERE project_id = #{projectId} AND item_type = #{type} AND item_id = #{itemId}")
+    int removeSelection(@Param("projectId") long projectId, @Param("type") String type, @Param("itemId") long itemId);
+
+    @Select("SELECT " + MESSAGE_COLUMNS + " FROM project_message WHERE project_id = #{projectId} ORDER BY id DESC LIMIT #{limit}")
+    List<MessageRow> recentMessages(@Param("projectId") long projectId, @Param("limit") int limit);
+
+    @Select("SELECT " + MESSAGE_COLUMNS + " FROM project_message WHERE id = #{id}")
+    Optional<MessageRow> message(@Param("id") long id);
+
+    @Select("SELECT " + MESSAGE_COLUMNS + " FROM project_message WHERE project_id = #{projectId} AND client_message_id = #{clientId}")
+    Optional<MessageRow> messageByClientId(@Param("projectId") long projectId, @Param("clientId") String clientMessageId);
+
+    @Insert("INSERT INTO project_message (project_id, role, kind, content, payload_json, client_message_id, status, created_at)"
+            + " VALUES (#{projectId}, #{role}, #{kind}, #{content}, #{payload}, #{clientId}, #{status}, #{now})")
+    @Options(useGeneratedKeys = true, keyProperty = "key.id")
+    int insertMessage(@Param("key") GeneratedId key, @Param("projectId") long projectId, @Param("role") String role,
+            @Param("kind") String kind, @Param("content") String content, @Param("payload") String payloadJson,
+            @Param("clientId") String clientMessageId, @Param("status") String status, @Param("now") Instant now);
+
+    @Update("UPDATE project_message SET content = #{content}, status = #{status}, payload_json = COALESCE(#{payload}, payload_json)"
+            + " WHERE id = #{id}")
+    int updateMessage(@Param("id") long id, @Param("content") String content, @Param("status") String status,
+            @Param("payload") String payloadJson);
+
+    @Select("SELECT project_id, enabled, plan_version_id, image_model_id, video_model_id, max_micro, pause_on_missing_asset,"
+            + " pause_on_capability_change, updated_at FROM repeat_config WHERE project_id = #{projectId}")
+    Optional<RepeatConfigRow> repeatConfig(@Param("projectId") long projectId);
+
+    @Insert("INSERT INTO repeat_config (project_id, enabled, plan_version_id, image_model_id, video_model_id, max_micro,"
+            + " pause_on_missing_asset, pause_on_capability_change, updated_at) VALUES (#{c.projectId}, #{c.enabled},"
+            + " #{c.planVersionId}, #{c.imageModelId}, #{c.videoModelId}, #{c.maxMicro}, #{c.pauseOnMissingAsset},"
+            + " #{c.pauseOnCapabilityChange}, #{now}) ON DUPLICATE KEY UPDATE enabled = VALUES(enabled),"
+            + " plan_version_id = VALUES(plan_version_id), image_model_id = VALUES(image_model_id),"
+            + " video_model_id = VALUES(video_model_id), max_micro = VALUES(max_micro),"
+            + " pause_on_missing_asset = VALUES(pause_on_missing_asset),"
+            + " pause_on_capability_change = VALUES(pause_on_capability_change), updated_at = VALUES(updated_at)")
+    int upsertRepeatConfig(@Param("c") RepeatConfigRow config, @Param("now") Instant now);
+}

@@ -1,0 +1,161 @@
+package com.vimix.workbench.mapper;
+
+import com.vimix.common.web.GeneratedId;
+import com.vimix.workbench.model.WorkbenchRows.AgentUnitRow;
+import com.vimix.workbench.model.WorkbenchRows.CandidateRow;
+import com.vimix.workbench.model.WorkbenchRows.StepRow;
+import com.vimix.workbench.model.WorkbenchRows.TaskRow;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+@Mapper
+public interface TaskMapper {
+
+    String COLUMNS = "id, user_id, project_id, message_id, task_type, status, idempotency_key, plan_version_id,"
+            + " reference_video_id, authorization_id, model_config_id, price_version_id, progress_done, progress_total,"
+            + " sdk_unit_id, sdk_run_id, error_code, error_message, is_dev, created_at, updated_at";
+    String STEP_COLUMNS = "id, task_id, step_no, step_type, shot_id, status, provider_code, provider_task_id, error_code,"
+            + " error_message, started_at, finished_at";
+    String CANDIDATE_COLUMNS = "id, user_id, project_id, task_id, step_id, shot_no, kind, title, object_id, text_content,"
+            + " status, selected_for_compose, is_dev, generated_at, expires_at";
+    String UNIT_COLUMNS = "unit_id, user_id, task_id, project_id, purpose, token_hash, status, reference_video_id, creator_id,"
+            + " saved_plan_id, saved_analysis_id, saved_rule_version_id, agent_message_id, sdk_run_id, cleaned, progress_text,"
+            + " created_at, finished_at";
+
+    @Select("SELECT " + COLUMNS + " FROM business_task WHERE id = #{id}")
+    Optional<TaskRow> find(@Param("id") long id);
+
+    @Select("SELECT " + COLUMNS + " FROM business_task WHERE user_id = #{userId} AND idempotency_key = #{key}")
+    Optional<TaskRow> findByKey(@Param("userId") long userId, @Param("key") String key);
+
+    @Select("SELECT " + COLUMNS + " FROM business_task WHERE project_id = #{projectId} ORDER BY id")
+    List<TaskRow> byProject(@Param("projectId") long projectId);
+
+    @Select("SELECT " + COLUMNS + " FROM business_task WHERE reference_video_id = #{videoId} AND task_type = 'ANALYSIS'"
+            + " ORDER BY id DESC LIMIT 1")
+    Optional<TaskRow> latestAnalysis(@Param("videoId") long referenceVideoId);
+
+    @Insert("INSERT INTO business_task (user_id, project_id, message_id, task_type, status, idempotency_key, plan_version_id,"
+            + " reference_video_id, authorization_id, model_config_id, price_version_id, progress_done, progress_total,"
+            + " is_dev, created_at, updated_at) VALUES (#{t.userId}, #{t.projectId}, #{t.messageId}, #{t.taskType},"
+            + " #{t.status}, #{t.idempotencyKey}, #{t.planVersionId}, #{t.referenceVideoId}, #{t.authorizationId},"
+            + " #{t.modelConfigId}, #{t.priceVersionId}, #{t.progressDone}, #{t.progressTotal}, #{t.isDev}, #{now}, #{now})")
+    @Options(useGeneratedKeys = true, keyProperty = "key.id")
+    int insert(@Param("key") GeneratedId key, @Param("t") TaskRow task, @Param("now") Instant now);
+
+    @Update("UPDATE business_task SET status = #{status}, error_code = #{errorCode}, error_message = #{errorMessage},"
+            + " updated_at = #{now} WHERE id = #{id}")
+    int updateStatus(@Param("id") long id, @Param("status") String status, @Param("errorCode") String errorCode,
+            @Param("errorMessage") String errorMessage, @Param("now") Instant now);
+
+    @Update("UPDATE business_task SET progress_done = #{done}, progress_total = #{total}, updated_at = #{now} WHERE id = #{id}")
+    int updateProgress(@Param("id") long id, @Param("done") int done, @Param("total") int total, @Param("now") Instant now);
+
+    @Update("UPDATE business_task SET message_id = #{messageId}, sdk_unit_id = COALESCE(#{unitId}, sdk_unit_id),"
+            + " sdk_run_id = COALESCE(#{runId}, sdk_run_id), authorization_id = COALESCE(#{authId}, authorization_id),"
+            + " updated_at = #{now} WHERE id = #{id}")
+    int link(@Param("id") long id, @Param("messageId") Long messageId, @Param("unitId") String unitId,
+            @Param("runId") String runId, @Param("authId") Long authorizationId, @Param("now") Instant now);
+
+    /** 结果未知、已有供应商任务号的媒体步骤（用于按原任务继续查询）。 */
+    @Select("SELECT " + STEP_COLUMNS + " FROM task_step WHERE status = 'UNKNOWN' AND provider_task_id IS NOT NULL"
+            + " AND step_type IN ('IMAGE','VIDEO') AND finished_at >= #{since} ORDER BY id LIMIT #{limit}")
+    List<StepRow> unknownMediaSteps(@Param("since") Instant since, @Param("limit") int limit);
+
+    @Select("SELECT " + STEP_COLUMNS + " FROM task_step WHERE task_id = #{taskId} ORDER BY step_no")
+    List<StepRow> steps(@Param("taskId") long taskId);
+
+    @Insert("INSERT INTO task_step (task_id, step_no, step_type, shot_id, status, provider_code) VALUES"
+            + " (#{taskId}, #{stepNo}, #{type}, #{shotId}, 'QUEUED', #{provider})")
+    @Options(useGeneratedKeys = true, keyProperty = "key.id")
+    int insertStep(@Param("key") GeneratedId key, @Param("taskId") long taskId, @Param("stepNo") int stepNo,
+            @Param("type") String stepType, @Param("shotId") Long shotId, @Param("provider") String providerCode);
+
+    @Update("UPDATE task_step SET status = #{status}, provider_task_id = COALESCE(#{providerTaskId}, provider_task_id),"
+            + " error_code = #{errorCode}, error_message = #{errorMessage},"
+            + " started_at = COALESCE(started_at, IF(#{status} = 'RUNNING', #{now}, NULL)),"
+            + " finished_at = IF(#{status} IN ('SUCCEEDED','FAILED','UNKNOWN','CANCELLED'), #{now}, finished_at) WHERE id = #{id}")
+    int updateStep(@Param("id") long id, @Param("status") String status, @Param("providerTaskId") String providerTaskId,
+            @Param("errorCode") String errorCode, @Param("errorMessage") String errorMessage, @Param("now") Instant now);
+
+    @Select("SELECT " + CANDIDATE_COLUMNS + " FROM candidate WHERE task_id = #{taskId} ORDER BY id")
+    List<CandidateRow> candidatesByTask(@Param("taskId") long taskId);
+
+    @Select("SELECT " + CANDIDATE_COLUMNS + " FROM candidate WHERE id = #{id} AND user_id = #{userId}")
+    Optional<CandidateRow> candidate(@Param("userId") long userId, @Param("id") long id);
+
+    @Select("SELECT " + CANDIDATE_COLUMNS + " FROM candidate WHERE project_id = #{projectId} AND selected_for_compose = 1"
+            + " AND status = 'AVAILABLE' AND kind = 'VIDEO' AND expires_at > #{now} ORDER BY shot_no, id")
+    List<CandidateRow> selectedForCompose(@Param("projectId") long projectId, @Param("now") Instant now);
+
+    @Insert("INSERT INTO candidate (user_id, project_id, task_id, step_id, shot_no, kind, title, object_id, text_content,"
+            + " status, is_dev, generated_at, expires_at) VALUES (#{c.userId}, #{c.projectId}, #{c.taskId}, #{c.stepId},"
+            + " #{c.shotNo}, #{c.kind}, #{c.title}, #{c.objectId}, #{c.textContent}, #{c.status}, #{c.isDev},"
+            + " #{c.generatedAt}, #{c.expiresAt})")
+    @Options(useGeneratedKeys = true, keyProperty = "key.id")
+    int insertCandidate(@Param("key") GeneratedId key, @Param("c") CandidateRow candidate);
+
+    @Update("UPDATE candidate SET status = #{status} WHERE id = #{id} AND status = #{expected}")
+    int transitionCandidate(@Param("id") long id, @Param("expected") String expected, @Param("status") String status);
+
+    @Update("UPDATE candidate SET selected_for_compose = #{selected} WHERE id = #{id} AND status = 'AVAILABLE'")
+    int selectCandidate(@Param("id") long id, @Param("selected") boolean selected);
+
+    @Update("UPDATE candidate SET selected_for_compose = 0 WHERE project_id = #{projectId} AND shot_no = #{shotNo}"
+            + " AND id <> #{keepId}")
+    int unselectSiblings(@Param("projectId") long projectId, @Param("shotNo") int shotNo, @Param("keepId") long keepId);
+
+    @Update("UPDATE candidate SET status = 'AVAILABLE' WHERE task_id = #{taskId} AND status = 'PENDING'")
+    int publishCandidates(@Param("taskId") long taskId);
+
+    @Select("SELECT " + CANDIDATE_COLUMNS + " FROM candidate WHERE status IN ('PENDING','AVAILABLE') AND expires_at <= #{now}"
+            + " LIMIT #{limit}")
+    List<CandidateRow> expired(@Param("now") Instant now, @Param("limit") int limit);
+
+    @Select("SELECT " + UNIT_COLUMNS + " FROM agent_unit WHERE unit_id = #{unitId}")
+    Optional<AgentUnitRow> unit(@Param("unitId") String unitId);
+
+    @Select("SELECT " + UNIT_COLUMNS + " FROM agent_unit WHERE task_id = #{taskId} ORDER BY created_at DESC LIMIT 1")
+    Optional<AgentUnitRow> unitByTask(@Param("taskId") long taskId);
+
+    @Insert("INSERT INTO agent_unit (unit_id, user_id, task_id, project_id, purpose, token_hash, status, reference_video_id,"
+            + " creator_id, agent_message_id, created_at) VALUES (#{u.unitId}, #{u.userId}, #{u.taskId}, #{u.projectId},"
+            + " #{u.purpose}, #{u.tokenHash}, 'STARTING', #{u.referenceVideoId}, #{u.creatorId}, #{u.agentMessageId}, #{now})")
+    int insertUnit(@Param("u") AgentUnitRow unit, @Param("now") Instant now);
+
+    @Update("UPDATE agent_unit SET status = #{status}, sdk_run_id = COALESCE(#{runId}, sdk_run_id), cleaned = #{cleaned},"
+            + " finished_at = #{now} WHERE unit_id = #{unitId} AND status IN ('STARTING','RUNNING')")
+    int finishUnit(@Param("unitId") String unitId, @Param("status") String status, @Param("runId") String runId,
+            @Param("cleaned") boolean cleaned, @Param("now") Instant now);
+
+    @Update("UPDATE agent_unit SET status = 'RUNNING' WHERE unit_id = #{unitId} AND status = 'STARTING'")
+    int markUnitRunning(@Param("unitId") String unitId);
+
+    @Update("UPDATE agent_unit SET progress_text = #{text} WHERE unit_id = #{unitId}")
+    int unitProgress(@Param("unitId") String unitId, @Param("text") String text);
+
+    @Update("UPDATE agent_unit SET saved_plan_id = COALESCE(#{planId}, saved_plan_id),"
+            + " saved_analysis_id = COALESCE(#{analysisId}, saved_analysis_id),"
+            + " saved_rule_version_id = COALESCE(#{ruleVersionId}, saved_rule_version_id) WHERE unit_id = #{unitId}")
+    int unitSaved(@Param("unitId") String unitId, @Param("planId") Long planId, @Param("analysisId") Long analysisId,
+            @Param("ruleVersionId") Long ruleVersionId);
+
+    @Select("SELECT " + UNIT_COLUMNS + " FROM agent_unit WHERE status IN ('STARTING','RUNNING') AND created_at < #{before}")
+    List<AgentUnitRow> staleUnits(@Param("before") Instant before);
+
+    @Insert("INSERT INTO task_authorization (task_id, media_kind, authorization_id) VALUES (#{taskId}, #{kind}, #{authId})")
+    int insertTaskAuthorization(@Param("taskId") long taskId, @Param("kind") String kind, @Param("authId") long authorizationId);
+
+    @Select("SELECT authorization_id FROM task_authorization WHERE task_id = #{taskId} AND media_kind = #{kind}")
+    Optional<Long> taskAuthorization(@Param("taskId") long taskId, @Param("kind") String kind);
+
+    @Select("SELECT " + COLUMNS + " FROM business_task WHERE task_type IN ('GENERATE','REDO_SHOT') AND status IN ('QUEUED','RUNNING')")
+    List<TaskRow> unfinishedGeneration();
+}

@@ -1,0 +1,64 @@
+{
+  "checkedAt": "2026-10-18T12:44:06.868Z",
+  "status": "passed",
+  "published": false,
+  "checks": [
+    {
+      "binary": "C:\\Program Files\\nodejs\\node.exe",
+      "node": "v22.22.0",
+      "consumer": "C:\\WINDOWS\\TEMP\\agent-foundation-sdk-nwT3Qv\\1",
+      "status": "passed",
+      "portableClientWithoutNodeBuiltins": true,
+      "exampleSyntaxChecks": [
+        "embedded.mjs",
+        "http-client.mjs",
+        "team-service.mjs"
+      ],
+      "strictTypes": true,
+      "runtime": {
+        "node": "v22.22.0",
+        "version": "0.12.1",
+        "packageRoot": "C:\\WINDOWS\\TEMP\\agent-foundation-sdk-nwT3Qv\\1\\node_modules\\@local\\agent-foundation\\",
+        "checks": {
+          "modelAndFileWrite": true,
+          "httpAndSseClient": true,
+          "sourcePluginWorker": true,
+          "persistentExecTools": [
+            "exec_start",
+            "exec_write",
+            "exec_read",
+            "exec_stop"
+          ],
+          "packagedOfficeWorkerCsv": true,
+          "optionalOfficeMissing": "500: Cannot find module 'docx'\nRequire stack:\n- C:\\WINDOWS\\TEMP\\agent-foundation-sdk-nwT3Qv\\1\\node_modules\\@local\\agent-foundation\\package.json",
+          "cli": {
+            "started": true,
+            "runtime": "v22.22.0",
+            "command": "agent-foundation serve --config <file>",
+            "installedBin": "C:\\WINDOWS\\TEMP\\agent-foundation-sdk-nwT3Qv\\1\\node_modules\\.bin\\agent-foundation.cmd"
+          }
+        },
+        "status": "passed"
+      }
+    }
+  ],
+  "package": "C:\\Windows\\Temp\\claude\\E--Vimix\\2794909a-3040-4afc-b7a5-d47cd0e528d9\\scratchpad\\af\\releases\\0.12.1\\local-agent-foundation-0.12.1.tgz",
+  "sha256": "1afed89e2b4c07ab1a7c10a2e85e43ed7c1868580b77f2a4c765e764c21db186",
+  "version": "0.12.1",
+  "consumerDirectory": "C:\\WINDOWS\\TEMP\\agent-foundation-sdk-nwT3Qv",
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  },
+  "validationBoundary": {
+    "supportedRuntimeVersions": [
+      "v22.22.0"
+    ],
+    "unsupportedRuntimeVersions": [],
+    "minimumExactRuntimeTested": false,
+    "externalProviders": false,
+    "remoteServers": false,
+    "dockerRuntime": false,
+    "optionalDependencies": "Deliberately omitted; core, lazy host import, CSV worker and missing DOCX dependency diagnostic checked locally.",
+    "typescriptCompiler": "Repository development compiler; package and all referenced declaration dependencies resolved from isolated consumer node_modules."
+  }
+}

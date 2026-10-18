@@ -1,0 +1,192 @@
+import { http } from "./http";
+import type {
+  AuthOptions, Channel, CreditOverview, KindPreference, LedgerEntry, LoginResult, MembershipView, ModelKind, Order,
+  PageResult, Profile, Purpose, SendResult, UserSetting,
+} from "@/types/api";
+import type {
+  AnalysisReport, AnalysisRow, Asset, AssetDetail, AssetType, CommentList, ConnectionStatus, ContextEstimate, Creator,
+  CreatorDetail, CreatorPreview, MessageView, Notification, PlanDetail, ProfileView, ProjectDetail, Project, Quote,
+  ReferenceVideo, RepeatConfig, RuleBody, RuleVersion, RuleView, Selection, SyncJob, Tag, TaskRow, Work, WorkEvent,
+  WorkGroup,
+} from "@/types/content";
+
+/** 各业务模块接口；页面只调用这里，不拼接地址。 */
+export const authApi = {
+  options: () => http.get<AuthOptions>("/api/v1/auth/options"),
+  sendCode: (channel: Channel, target: string, purpose: Purpose) =>
+    http.post<SendResult>("/api/v1/auth/codes", { channel, target, purpose }),
+  loginPassword: (identifier: string, password: string) =>
+    http.post<LoginResult>("/api/v1/auth/login/password", { identifier, password }),
+  loginCode: (channel: Channel, target: string, code: string) =>
+    http.post<LoginResult>("/api/v1/auth/login/code", { channel, target, code }),
+  registerPassword: (accountName: string, password: string, nickname: string) =>
+    http.post<LoginResult>("/api/v1/auth/register/password", { accountName, password, nickname }),
+  registerCode: (channel: Channel, target: string, code: string, password: string, nickname: string) =>
+    http.post<LoginResult>("/api/v1/auth/register/code", { channel, target, code, password, nickname }),
+  recover: (channel: Channel, target: string, code: string, newPassword: string) =>
+    http.post<null>("/api/v1/auth/recover", { channel, target, code, newPassword }),
+};
+
+export const accountApi = {
+  profile: () => http.get<Profile>("/api/v1/me"),
+  nickname: (nickname: string) => http.put<Profile>("/api/v1/me/nickname", { nickname }),
+  avatar: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return http.upload<Profile>("/api/v1/me/avatar", form);
+  },
+  bindCode: (channel: Channel, target: string) => http.post<SendResult>("/api/v1/me/bindings/codes", { channel, target }),
+  bind: (channel: Channel, target: string, code: string) => http.post<Profile>("/api/v1/me/bindings", { channel, target, code }),
+  unbind: (channel: Channel) => http.del<Profile>(`/api/v1/me/bindings/${channel}`),
+  password: (oldPassword: string | null, newPassword: string) => http.put<null>("/api/v1/me/password", { oldPassword, newPassword }),
+  settings: () => http.get<UserSetting>("/api/v1/me/settings"),
+  saveSettings: (s: UserSetting) => http.put<UserSetting>("/api/v1/me/settings", s),
+  logout: () => http.post<null>("/api/v1/me/logout"),
+  logoutOthers: () => http.post<null>("/api/v1/me/logout-others"),
+  notifications: () => http.get<{ list: Notification[]; unread: number }>("/api/v1/notifications"),
+  markRead: () => http.post<null>("/api/v1/notifications/read"),
+};
+
+export const billingApi = {
+  membership: () => http.get<MembershipView>("/api/v1/membership"),
+  credits: () => http.get<CreditOverview>("/api/v1/credits"),
+  ledger: (page: number, types: string[] = []) =>
+    http.get<PageResult<LedgerEntry>>(`/api/v1/credits/ledger?page=${page}&pageSize=20${types.map((t) => `&types=${t}`).join("")}`),
+  buyPackage: (skuVersionId: number, returnContext: string) =>
+    http.post<Order>("/api/v1/orders/credit-package", { skuVersionId, returnContext }),
+  buyMembership: (skuVersionId: number, returnContext: string) =>
+    http.post<Order>("/api/v1/orders/membership", { skuVersionId, returnContext }),
+  order: (orderNo: string) => http.get<Order>(`/api/v1/orders/${orderNo}`),
+  pay: (orderNo: string, type: string) => http.post<{ orderNo: string; payUrl: string }>(`/api/v1/orders/${orderNo}/pay`, { type }),
+  devPay: (orderNo: string) => http.post<{ outcome: string; orderStatus: string }>(`/api/v1/orders/${orderNo}/dev-sandbox-pay`),
+};
+
+export const modelApi = {
+  preferences: () => http.get<KindPreference[]>("/api/v1/models/preferences"),
+  update: (kind: ModelKind, modelId: number | null, reasoningEffort: string | null) =>
+    http.put<KindPreference>(`/api/v1/models/preferences/${kind}`, { modelId, reasoningEffort }),
+};
+
+export const creatorApi = {
+  list: (keyword?: string, tagId?: number | null) =>
+    http.get<Creator[]>(`/api/v1/creators?${keyword ? `keyword=${encodeURIComponent(keyword)}&` : ""}${tagId ? `tagId=${tagId}` : ""}`),
+  tags: () => http.get<Tag[]>("/api/v1/creators/tags"),
+  preview: (url: string) => http.post<CreatorPreview>("/api/v1/creators/preview", { url }),
+  add: (url: string, tags: string[], initialPages: number) => http.post<CreatorDetail>("/api/v1/creators", { url, tags, initialPages }),
+  get: (id: number) => http.get<CreatorDetail>(`/api/v1/creators/${id}`),
+  updateTags: (id: number, tags: string[], category: string | null) => http.put<CreatorDetail>(`/api/v1/creators/${id}/tags`, { tags, category }),
+  sync: (id: number, pages: number) => http.post<SyncJob>(`/api/v1/creators/${id}/sync`, { pages }),
+  remove: (id: number) => http.del<null>(`/api/v1/creators/${id}`),
+  connection: () => http.get<ConnectionStatus>("/api/v1/source-connection"),
+  revokeConnection: () => http.del<ConnectionStatus>("/api/v1/source-connection"),
+  rules: (id: number) => http.get<RuleView[]>(`/api/v1/creators/${id}/rules`),
+  analyses: (id: number) => http.get<AnalysisRow[]>(`/api/v1/creators/${id}/analyses`),
+  distill: (id: number, seriesName: string, analysisIds: number[], idempotencyKey: string, maxPoints?: number) =>
+    http.post<TaskRow>(`/api/v1/creators/${id}/rules/distill`, { seriesName, analysisIds, idempotencyKey, maxPoints }),
+};
+
+export const referenceApi = {
+  list: (q: { creatorId?: number | null; analysisStatus?: string; seriesName?: string; keyword?: string; sort?: string; page?: number; pageSize?: number }) => {
+    const params = new URLSearchParams();
+    Object.entries(q).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== "") params.set(k, String(v)); });
+    return http.get<PageResult<ReferenceVideo>>(`/api/v1/references?${params.toString()}`);
+  },
+  add: (url: string) => http.post<ReferenceVideo>("/api/v1/references", { url }),
+  get: (id: number) => http.get<ReferenceVideo>(`/api/v1/references/${id}`),
+  fetchMedia: (id: number) => http.post<ReferenceVideo>(`/api/v1/references/${id}/media`),
+  classify: (id: number, contentType: string | null, seriesName: string | null) =>
+    http.put<ReferenceVideo>(`/api/v1/references/${id}/classification`, { contentType, seriesName }),
+  comments: (id: number, parentId: string | null, creatorOnly: boolean, sort: string, page = 1) =>
+    http.get<CommentList>(`/api/v1/references/${id}/comments?creatorOnly=${creatorOnly}&sort=${sort}&page=${page}${parentId ? `&parentId=${parentId}` : ""}`),
+  fetchComments: (id: number, parentId: string | null) =>
+    http.post<CommentList>(`/api/v1/references/${id}/comments/fetch${parentId ? `?parentId=${parentId}` : ""}`),
+  analyses: (id: number) => http.get<{ versions: AnalysisRow[]; latestTask: TaskRow | null }>(`/api/v1/references/${id}/analyses`),
+  startAnalysis: (id: number, idempotencyKey: string, maxPoints?: number) =>
+    http.post<TaskRow>(`/api/v1/references/${id}/analysis`, { idempotencyKey, maxPoints }),
+  analysis: (id: number) => http.get<{ row: AnalysisRow; report: AnalysisReport }>(`/api/v1/analyses/${id}`),
+  editAnalysis: (id: number, contentType: string | null, summary: string, report: AnalysisReport) =>
+    http.put<{ row: AnalysisRow; report: AnalysisReport }>(`/api/v1/analyses/${id}`, { contentType, summary, report }),
+  task: (id: number) => http.get<TaskRow>(`/api/v1/tasks/${id}`),
+  frames: (id: number, at: number[]) =>
+    http.get<{ atMs: number; url: string }[]>(`/api/v1/references/${id}/frames?${at.map((t) => `at=${t.toFixed(3)}`).join("&")}`),
+};
+
+export const ruleApi = {
+  all: () => http.get<RuleView[]>("/api/v1/rules"),
+  version: (id: number) => http.get<{ version: RuleVersion; body: RuleBody; sampleAnalysisIds: number[] }>(`/api/v1/rule-versions/${id}`),
+  edit: (creatorId: number, seriesName: string, body: RuleBody, analysisIds: number[]) =>
+    http.post<RuleVersion>("/api/v1/rules/versions", { creatorId, seriesName, body, analysisIds }),
+  adopt: (id: number) => http.post<RuleVersion>(`/api/v1/rule-versions/${id}/adopt`),
+};
+
+export const assetApi = {
+  list: (type: AssetType | null, keyword = "", page = 1, pageSize = 30) =>
+    http.get<PageResult<Asset>>(`/api/v1/assets?page=${page}&pageSize=${pageSize}${type ? `&type=${type}` : ""}${keyword ? `&keyword=${encodeURIComponent(keyword)}` : ""}`),
+  spec: () => http.get<{ usage: MembershipView["usage"]; plan: MembershipView["plan"]; imageFormats: string[]; videoFormats: string[]; audioFormats: string[] }>("/api/v1/assets/spec"),
+  upload: (type: AssetType, file: File, name?: string) => {
+    const form = new FormData();
+    form.append("file", file);
+    if (name) form.append("name", name);
+    return http.upload<AssetDetail>(`/api/v1/assets/upload?type=${type}`, form);
+  },
+  createText: (name: string, content: string) => http.post<AssetDetail>("/api/v1/assets/text", { name, content }),
+  get: (id: number) => http.get<AssetDetail>(`/api/v1/assets/${id}`),
+  update: (id: number, name: string, description: string | null, textContent: string | null) =>
+    http.put<AssetDetail>(`/api/v1/assets/${id}`, { name, description, textContent }),
+  remove: (id: number) => http.del<null>(`/api/v1/assets/${id}`),
+  profiles: (type?: "PERSON" | "PRODUCT") => http.get<ProfileView[]>(`/api/v1/assets/profiles${type ? `?type=${type}` : ""}`),
+  profile: (id: number) => http.get<ProfileView>(`/api/v1/assets/profiles/${id}`),
+  saveProfile: (id: number | null, body: { profileType: "PERSON" | "PRODUCT"; name: string; description: string | null; factsText: string | null; items: { assetId: number; angleLabel: string | null }[] }) =>
+    id ? http.put<ProfileView>(`/api/v1/assets/profiles/${id}`, body) : http.post<ProfileView>("/api/v1/assets/profiles", body),
+  removeProfile: (id: number) => http.del<null>(`/api/v1/assets/profiles/${id}`),
+};
+
+export const workApi = {
+  groups: () => http.get<WorkGroup[]>("/api/v1/works/groups"),
+  list: (q: { group?: string | null; type?: string | null; recovery?: boolean; keyword?: string; retention?: string; sort?: string; page?: number }) => {
+    const p = new URLSearchParams({ page: String(q.page ?? 1), pageSize: "60", recovery: String(q.recovery ?? false), retention: q.retention ?? "ALL", sort: q.sort ?? "SAVED" });
+    if (q.group) p.set("group", q.group);
+    if (q.type) p.set("type", q.type);
+    if (q.keyword?.trim()) p.set("keyword", q.keyword.trim());
+    return http.get<PageResult<Work>>(`/api/v1/works?${p.toString()}`);
+  },
+  get: (id: number) => http.get<{ work: Work; events: WorkEvent[] }>(`/api/v1/works/${id}`),
+  download: (id: number) => http.post<{ url: string | null }>(`/api/v1/works/${id}/download`),
+  extend: (id: number) => http.post<Work>(`/api/v1/works/${id}/extend`),
+  move: (id: number) => http.post<{ id: number }>(`/api/v1/works/${id}/move-to-assets`),
+  remove: (id: number) => http.del<null>(`/api/v1/works/${id}`),
+};
+
+export const workbenchApi = {
+  projects: () => http.get<Project[]>("/api/v1/projects"),
+  create: (setup: { creatorId: number | null; mode: string; replaceMode?: string; title?: string; referenceVideoId?: number | null; ruleVersionId?: number | null }) =>
+    http.post<ProjectDetail>("/api/v1/projects", setup),
+  get: (id: number) => http.get<ProjectDetail>(`/api/v1/projects/${id}`),
+  setup: (id: number, setup: { creatorId: number | null; mode: string; replaceMode: string; title: string; referenceVideoId: number | null; ruleVersionId: number | null }) =>
+    http.put<ProjectDetail>(`/api/v1/projects/${id}/setup`, setup),
+  draft: (id: number, draft: string) => http.put<null>(`/api/v1/projects/${id}/draft`, { draft }),
+  select: (id: number, itemType: string, itemId: number, selected: boolean) =>
+    http.post<Selection[]>(`/api/v1/projects/${id}/selections`, { itemType, itemId, selected }),
+  remove: (id: number) => http.del<null>(`/api/v1/projects/${id}`),
+  messages: (id: number, signal?: AbortSignal) => http.get<MessageView[]>(`/api/v1/projects/${id}/messages`, signal),
+  send: (id: number, body: { text: string; clientMessageId: string; textModelId: number | null; reasoningEffort: string | null; maxPoints: number }) =>
+    http.post<MessageView[]>(`/api/v1/projects/${id}/messages`, body),
+  context: (id: number) => http.get<ContextEstimate>(`/api/v1/projects/${id}/context`),
+  plan: (id: number) => http.get<PlanDetail>(`/api/v1/plans/${id}`),
+  editPlan: (id: number, draft: unknown) => http.put<PlanDetail>(`/api/v1/plans/${id}`, draft),
+  quote: (id: number) => http.get<Quote>(`/api/v1/plans/${id}/quote`),
+  confirm: (id: number, idempotencyKey: string, expectedTotalMicro: string) =>
+    http.post<TaskRow>(`/api/v1/plans/${id}/confirm`, { idempotencyKey, expectedTotalMicro: Number(expectedTotalMicro) }),
+  shotQuote: (shotId: number) => http.get<Quote>(`/api/v1/shots/${shotId}/quote`),
+  redo: (shotId: number, idempotencyKey: string, expectedTotalMicro: string) =>
+    http.post<TaskRow>(`/api/v1/shots/${shotId}/redo`, { idempotencyKey, expectedTotalMicro: Number(expectedTotalMicro) }),
+  discard: (candidateId: number) => http.post<null>(`/api/v1/candidates/${candidateId}/discard`),
+  selectCandidate: (candidateId: number, selected: boolean) => http.post<null>(`/api/v1/candidates/${candidateId}/select`, { selected }),
+  saveCandidate: (candidateId: number) => http.post<Work>(`/api/v1/candidates/${candidateId}/save`),
+  saveScript: (planId: number) => http.post<Work>(`/api/v1/plans/${planId}/save-script`),
+  compose: (id: number, idempotencyKey: string) => http.post<TaskRow>(`/api/v1/projects/${id}/compose`, { idempotencyKey }),
+  cancelTask: (taskId: number) => http.post<boolean>(`/api/v1/tasks/${taskId}/cancel`),
+  repeatConfig: (id: number) => http.get<RepeatConfig | null>(`/api/v1/projects/${id}/repeat-config`),
+  saveRepeatConfig: (id: number, body: { enabled: boolean; planVersionId: number | null; imageModelId: number | null; videoModelId: number | null; maxPoints: number; pauseOnMissingAsset: boolean; pauseOnCapabilityChange: boolean }) =>
+    http.put<RepeatConfig>(`/api/v1/projects/${id}/repeat-config`, body),
+};

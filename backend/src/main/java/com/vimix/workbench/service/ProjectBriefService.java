@@ -1,0 +1,106 @@
+package com.vimix.workbench.service;
+
+import com.vimix.analysis.model.AnalysisModels.CreatorRuleBody;
+import com.vimix.analysis.service.AnalysisService;
+import com.vimix.analysis.service.RuleService;
+import com.vimix.asset.model.AssetRows.AssetListRow;
+import com.vimix.asset.service.AssetService;
+import com.vimix.asset.service.ProfileService;
+import com.vimix.creator.service.CreatorService;
+import com.vimix.creator.service.ReferenceService;
+import com.vimix.workbench.model.WorkbenchRows.PlanRow;
+import com.vimix.workbench.model.WorkbenchRows.ProjectRow;
+import com.vimix.workbench.model.WorkbenchRows.SelectionRow;
+import java.util.ArrayList;
+import java.util.List;
+import org.springframework.stereotype.Service;
+
+/**
+ * 交给 Agent 的项目资料：只包含用户明确选用的参考、规则与素材，不整库注入。
+ * 也用于上下文用量估算（同一份资料）。
+ */
+@Service
+public class ProjectBriefService {
+
+    public record ReferenceBrief(long id, String title, String author, String description, Long durationMs,
+            String analysisSummary) {
+    }
+
+    public record AssetBrief(long id, String type, String name, String description) {
+    }
+
+    public record ProfileBrief(long id, String type, String name, String description, String facts, List<Long> assetIds) {
+    }
+
+    public record Brief(long projectId, String mode, String replaceMode, String title, Long creatorId, String creatorName,
+            Long referenceId, ReferenceBrief reference, List<ReferenceBrief> otherReferences, Long ruleVersionId,
+            CreatorRuleBody rule, List<AssetBrief> assets, List<ProfileBrief> profiles, String latestPlanTitle,
+            Integer latestPlanVersion, String latestPlanStatus, String factPolicy) {
+    }
+
+    private final ProjectService projects;
+    private final PlanService plans;
+    private final CreatorService creators;
+    private final ReferenceService references;
+    private final AnalysisService analyses;
+    private final RuleService rules;
+    private final AssetService assets;
+    private final ProfileService profiles;
+
+    public ProjectBriefService(ProjectService projects, PlanService plans, CreatorService creators,
+            ReferenceService references, AnalysisService analyses, RuleService rules, AssetService assets,
+            ProfileService profiles) {
+        this.projects = projects;
+        this.plans = plans;
+        this.creators = creators;
+        this.references = references;
+        this.analyses = analyses;
+        this.rules = rules;
+        this.assets = assets;
+        this.profiles = profiles;
+    }
+
+    public Brief brief(long userId, long projectId) {
+        ProjectRow p = projects.get(userId, projectId);
+        List<SelectionRow> selections = projects.selections(userId, projectId);
+        String creatorName = p.creatorId() == null ? null : creators.get(userId, p.creatorId()).nickname();
+        ReferenceBrief main = p.referenceVideoId() == null ? null : reference(userId, p.referenceVideoId());
+        List<ReferenceBrief> others = new ArrayList<>();
+        List<Long> assetIds = new ArrayList<>();
+        List<ProfileBrief> profileBriefs = new ArrayList<>();
+        Long ruleVersionId = p.ruleVersionId();
+        for (SelectionRow s : selections) {
+            switch (s.itemType()) {
+                case "REFERENCE" -> {
+                    if (p.referenceVideoId() == null || s.itemId() != p.referenceVideoId()) {
+                        others.add(reference(userId, s.itemId()));
+                    }
+                }
+                case "ASSET" -> assetIds.add(s.itemId());
+                case "PROFILE" -> {
+                    var d = profiles.get(userId, s.itemId());
+                    profileBriefs.add(new ProfileBrief(d.profile().id(), d.profile().profileType(), d.profile().name(),
+                            d.profile().description(), d.profile().factsText(),
+                            d.items().stream().map(i -> i.assetId()).toList()));
+                }
+                case "RULE" -> ruleVersionId = s.itemId();
+                default -> { }
+            }
+        }
+        CreatorRuleBody rule = ruleVersionId == null ? null : rules.body(rules.version(userId, ruleVersionId));
+        List<AssetBrief> assetBriefs = assets.byIds(userId, assetIds).stream()
+                .map((AssetListRow a) -> new AssetBrief(a.id(), a.assetType(), a.name(), a.description())).toList();
+        PlanRow latest = plans.latest(projectId);
+        return new Brief(p.id(), p.mode(), p.replaceMode(), p.title(), p.creatorId(), creatorName, p.referenceVideoId(),
+                main, others, ruleVersionId, rule, assetBriefs, profileBriefs, latest == null ? null : latest.title(),
+                latest == null ? null : latest.versionNo(), latest == null ? null : latest.status(),
+                "商品与人物事实只以 profiles.facts 与用户输入为准；参考文案中的卖点不是用户商品事实。");
+    }
+
+    private ReferenceBrief reference(long userId, long id) {
+        var r = references.get(userId, id);
+        var latest = analyses.latest(userId, id);
+        return new ReferenceBrief(r.id(), r.title(), r.sourceAuthorName(), r.description(), r.durationMs(),
+                latest == null ? null : latest.row().summary());
+    }
+}
