@@ -97,7 +97,8 @@ public interface CreatorMapper {
             + " FROM creator_tag t WHERE t.user_id = #{userId} ORDER BY t.name")
     List<TagRow> tags(@Param("userId") long userId);
 
-    @Insert("INSERT IGNORE INTO creator_tag (user_id, name) VALUES (#{userId}, #{name})")
+    @Insert("INSERT IGNORE INTO creator_tag (user_id, name) SELECT #{userId}, #{name}"
+            + " FROM user_account WHERE id = #{userId} FOR SHARE")
     int insertTag(@Param("userId") long userId, @Param("name") String name);
 
     @Select("SELECT id FROM creator_tag WHERE user_id = #{userId} AND name = #{name}")

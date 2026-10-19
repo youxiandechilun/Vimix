@@ -4,6 +4,8 @@ import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
 import com.vimix.common.web.GeneratedId;
 import com.vimix.credit.model.CreditModels;
+import com.vimix.modelcfg.model.ModelRows.Kind;
+import com.vimix.modelcfg.service.ModelCatalogService;
 import com.vimix.workbench.mapper.ProjectMapper;
 import com.vimix.workbench.model.WorkbenchRows.RepeatConfigRow;
 import com.vimix.workbench.service.GenerationPlanner.Quote;
@@ -11,6 +13,7 @@ import com.vimix.workbench.service.GenerationService.ConfirmRequest;
 import java.time.Clock;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 重复任务“按此配置直接出片”：只能由用户主动开启，并明确模型、积分上限与暂停条件。
@@ -28,14 +31,16 @@ public class RepeatConfigService {
     private final PlanService plans;
     private final GenerationService generation;
     private final Clock clock;
+    private final ModelCatalogService catalog;
 
     public RepeatConfigService(ProjectMapper mapper, ProjectService projects, PlanService plans,
-            @Lazy GenerationService generation, Clock clock) {
+            @Lazy GenerationService generation, Clock clock, ModelCatalogService catalog) {
         this.mapper = mapper;
         this.projects = projects;
         this.plans = plans;
         this.generation = generation;
         this.clock = clock;
+        this.catalog = catalog;
     }
 
     public RepeatConfigRow find(long projectId) {
@@ -47,6 +52,7 @@ public class RepeatConfigService {
         return find(projectId);
     }
 
+    @Transactional
     public RepeatConfigRow save(long userId, long projectId, RepeatRequest r) {
         projects.get(userId, projectId);
         Long planId = r.planVersionId();
@@ -58,6 +64,8 @@ public class RepeatConfigService {
             planId = latest.id();
         }
         plans.detail(userId, planId);
+        if (r.imageModelId() != null) catalog.lockSelection(r.imageModelId(), Kind.IMAGE);
+        if (r.videoModelId() != null) catalog.lockSelection(r.videoModelId(), Kind.VIDEO);
         long points = r.maxPoints() == null ? 100 : Math.max(1, Math.min(r.maxPoints(), 100_000));
         mapper.upsertRepeatConfig(new RepeatConfigRow(projectId, r.enabled(), planId, r.imageModelId(), r.videoModelId(),
                 points * CreditModels.MICRO, !Boolean.FALSE.equals(r.pauseOnMissingAsset()),

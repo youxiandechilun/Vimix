@@ -151,7 +151,11 @@ public class CreatorService {
         }
         for (String name : names) {
             mapper.insertTag(userId, name);
-            mapper.linkTag(creatorId, mapper.tagId(userId, name));
+            Long tagId = mapper.tagId(userId, name);
+            if (tagId == null) {
+                throw new BusinessException(ErrorCode.NOT_FOUND, "用户已不存在，无法保存标签");
+            }
+            mapper.linkTag(creatorId, tagId);
         }
     }
 

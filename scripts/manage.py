@@ -4,6 +4,7 @@
   db migrate|reset|status [--with-dev-seed]   数据库维护（reset 仅 local）
   start [服务...] / stop [服务...] / status    服务：source host backend admin renderer desktop
   check                                       后端编译测试、前端类型检查与构建、宿主类型检查
+  check backend                               后端编译与回归测试
   check admin                                 后台回归测试、类型检查与构建
   check frontend                              客户端与后台回归测试、类型检查与构建
   build                                       构建后端 jar、前端产物与宿主
@@ -170,6 +171,10 @@ def main(argv: list[str]) -> int:
             print(f"{name:8} {'运行中 pid=' + str(pid) if pid else '未运行'}")
         return 0
     if command == "check":
+        if rest == ["backend"]:
+            return run_steps([
+                ("后端编译与测试", [tool("mvn"), "-q", "test"], ROOT / "backend"),
+            ])
         if rest == ["frontend"]:
             return run_steps([
                 ("后台回归测试", ["node", "--test"], ROOT / "frontend" / "apps" / "admin"),

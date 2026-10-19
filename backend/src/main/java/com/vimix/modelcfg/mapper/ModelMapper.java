@@ -26,6 +26,17 @@ public interface ModelMapper {
     @Select("SELECT " + COLUMNS + " FROM model_config WHERE id = #{id}")
     Optional<ModelRow> find(@Param("id") long id);
 
+    /** 创建引用时由服务事务持有共享锁，直到引用写入完成。 */
+    @Select("SELECT " + COLUMNS + " FROM model_config WHERE id = #{id} FOR SHARE")
+    Optional<ModelRow> lock(@Param("id") long id);
+
+    @Select("SELECT " + COLUMNS + " FROM model_config WHERE id = #{id} FOR UPDATE")
+    Optional<ModelRow> lockForUpdate(@Param("id") long id);
+
+    /** 默认模型会更新同类所有行，先统一按主键顺序锁定，避免交叉升级共享锁。 */
+    @Select("SELECT id FROM model_config WHERE kind = #{kind} ORDER BY id FOR UPDATE")
+    List<Long> lockKind(@Param("kind") String kind);
+
     @Select("SELECT " + COLUMNS + " FROM model_config WHERE code = #{code}")
     Optional<ModelRow> findByCode(@Param("code") String code);
 
@@ -64,6 +75,9 @@ public interface ModelMapper {
 
     @Select("SELECT " + PRICE_COLUMNS + " FROM model_price_version WHERE id = #{id}")
     Optional<PriceRow> price(@Param("id") long id);
+
+    @Select("SELECT " + PRICE_COLUMNS + " FROM model_price_version WHERE id = #{id} FOR SHARE")
+    Optional<PriceRow> lockPrice(@Param("id") long id);
 
     @Select("SELECT " + PRICE_COLUMNS + " FROM model_price_version WHERE model_config_id = #{modelId} AND enabled = 1"
             + " AND effective_at <= #{now} ORDER BY version_no DESC LIMIT 1")

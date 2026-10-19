@@ -8,6 +8,7 @@ export const listingApi = {
   users: (keyword: string, page: number, signal: AbortSignal, pageSize = 20) => api.get<PageResult<UserSummary>>(`/users${query({ keyword: keyword.trim(), page, pageSize })}`, { signal, parse: parseUserPage }),
   user: (id: number, signal: AbortSignal) => api.get<UserDetail>(`/users/${id}`, { signal, parse: parseUserDetail }),
   userStatus: (id: number, status: "ACTIVE" | "DISABLED", reason: string) => api.post<UserDetail>(`/users/${id}/status`, { status, reason }, { parse: parseUserDetail }),
+  deleteUser: (id: number, reason: string): Promise<void> => api.delete(`/users/${id}`, { reason }, { parse: parseVoid }),
   grant: (id: number, points: number, reason: string) => api.post<UserDetail>(`/users/${id}/credits`, { points, reason }, { parse: parseUserDetail }),
   tasks: (status: string, type: string, page: number, signal: AbortSignal, pageSize = 20) => api.get<PageResult<TaskRow>>(`/tasks${query({ status, type, page, pageSize })}`, { signal, parse: parseTaskPage }),
   audits: (page: number, signal: AbortSignal, pageSize = 20) => api.get<PageResult<AuditRow>>(`/audits${query({ page, pageSize })}`, { signal, parse: parseAuditPage }),
@@ -16,6 +17,8 @@ export const listingApi = {
   creditStats: (signal: AbortSignal) => api.get<CreditStat[]>("/credit-stats", { signal, parse: parseCreditStats }),
   plans: (signal: AbortSignal) => api.get<PlanVersion[]>("/plans", { signal, parse: parsePlans }),
   packages: (signal: AbortSignal) => api.get<PackageRow[]>("/packages", { signal, parse: parsePackages }),
+  deletePlanVersion: (id: number, reason: string): Promise<void> => api.delete(`/plan-versions/${id}`, { reason }, { parse: parseVoid }),
+  deletePackageVersion: (id: number, reason: string): Promise<void> => api.delete(`/package-versions/${id}`, { reason }, { parse: parseVoid }),
   async planEnabled(id: number, enabled: boolean, reason: string): Promise<boolean> {
     await api.post<void>(`/plan-versions/${id}/enabled`, { enabled, reason }, { parse: parseVoid });
     return true;

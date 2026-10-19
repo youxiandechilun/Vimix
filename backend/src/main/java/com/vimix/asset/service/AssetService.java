@@ -77,7 +77,10 @@ public class AssetService {
         long uploadId = transactions.execute(status -> {
             capacity.requireAssetSlot(userId, expected, source.declaredBytes(), null, true);
             GeneratedId key = new GeneratedId();
-            mapper.insertUpload(key, userId, expected.name(), truncate(fileName, 200), source.declaredBytes(), clock.instant());
+            if (mapper.insertUpload(key, userId, expected.name(), truncate(fileName, 200), source.declaredBytes(),
+                    clock.instant()) != 1) {
+                throw new BusinessException(ErrorCode.NOT_FOUND, "用户已不存在，无法开始上传");
+            }
             return key.value();
         });
         StorageService.Staged staged = null;

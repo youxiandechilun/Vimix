@@ -5,11 +5,14 @@ import com.vimix.account.model.AuthModels.DevMailRow;
 import com.vimix.account.model.AuthModels.MethodRow;
 import com.vimix.account.model.AuthModels.PolicyRow;
 import com.vimix.account.model.AuthModels.VerificationRow;
+import com.vimix.common.web.GeneratedId;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
@@ -17,17 +20,38 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 public interface VerificationMapper {
 
+    @Select("SELECT id FROM user_account WHERE id = #{id} FOR SHARE")
+    Optional<Long> lockUser(@Param("id") long id);
+
     @Select("SELECT id, channel, target, purpose, user_id, code_hash, attempts, created_at, expires_at,"
             + " consumed_at, invalidated_at FROM verification_code WHERE channel = #{channel}"
             + " AND target = #{target} AND purpose = #{purpose} ORDER BY id DESC LIMIT 1")
     Optional<VerificationRow> latest(@Param("channel") String channel, @Param("target") String target,
             @Param("purpose") String purpose);
 
-    @Insert("INSERT INTO verification_code (channel, target, purpose, user_id, code_hash, created_at, expires_at)"
-            + " VALUES (#{channel}, #{target}, #{purpose}, #{userId}, #{codeHash}, #{now}, #{expiresAt})")
-    int insert(@Param("channel") String channel, @Param("target") String target, @Param("purpose") String purpose,
+    @Select("SELECT id, channel, target, purpose, user_id, code_hash, attempts, created_at, expires_at,"
+            + " consumed_at, invalidated_at FROM verification_code WHERE channel = #{channel}"
+            + " AND target = #{target} AND purpose = #{purpose} ORDER BY id DESC LIMIT 1 FOR UPDATE")
+    Optional<VerificationRow> lockLatest(@Param("channel") String channel, @Param("target") String target,
+            @Param("purpose") String purpose);
+
+    @Insert("<script>INSERT INTO verification_code (channel, target, purpose, user_id, code_hash, created_at, expires_at)"
+            + " SELECT #{channel}, #{target}, #{purpose}, #{userId}, #{codeHash}, #{now}, #{expiresAt}"
+            + "<if test='userId != null'> FROM user_account WHERE id = #{userId} FOR SHARE</if></script>")
+    @Options(useGeneratedKeys = true, keyProperty = "key.id")
+    int insert(@Param("key") GeneratedId key, @Param("channel") String channel, @Param("target") String target, @Param("purpose") String purpose,
             @Param("userId") Long userId, @Param("codeHash") String codeHash, @Param("now") Instant now,
             @Param("expiresAt") Instant expiresAt);
+
+    /** 投递失败只移除本次生成的验证码，使用户可立即重试；不会影响其他请求。 */
+    @Delete("DELETE FROM verification_code WHERE id = #{id} AND consumed_at IS NULL")
+    int deleteFailedDelivery(@Param("id") long id);
+
+    /** 仅恢复该次失败投递确实作废、尚未消费且仍有效的上一验证码。 */
+    @Update("UPDATE verification_code SET invalidated_at = NULL WHERE id = #{id}"
+            + " AND invalidated_at = #{invalidatedAt} AND consumed_at IS NULL AND expires_at > #{now}")
+    int restoreAfterFailedDelivery(@Param("id") long id, @Param("invalidatedAt") Instant invalidatedAt,
+            @Param("now") Instant now);
 
     @Update("UPDATE verification_code SET invalidated_at = #{now} WHERE channel = #{channel} AND target = #{target}"
             + " AND purpose = #{purpose} AND consumed_at IS NULL AND invalidated_at IS NULL")

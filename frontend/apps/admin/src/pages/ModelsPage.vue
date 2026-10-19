@@ -7,12 +7,13 @@ import { points, run } from "@/api";
 import PageState from "@/components/PageState.vue";
 import { askReason } from "@/components/ReasonDialog";
 import { useResource } from "@/composables/use-resource";
-import { getModels, setModelDefault, setModelEnabled } from "@/modules/models/api";
+import { deleteModel, getModels, setModelDefault, setModelEnabled } from "@/modules/models/api";
 import ModelFormDialog from "@/modules/models/ModelFormDialog.vue";
 import PriceFormDialog from "@/modules/models/PriceFormDialog.vue";
 import { blankModel, kindLabels } from "@/modules/models/types";
 import { providerLabel } from "@/modules/models/model-form";
 import type { ModelKind, ModelRow, ModelView } from "@/modules/models/types";
+import DeleteRecordDialog from "@/components/deletion/DeleteRecordDialog.vue";
 
 interface Filters { keyword: string; kind: ModelKind | ""; enabled: "" | "enabled" | "disabled" }
 const emptyFilters = (): Filters => ({ keyword: "", kind: "", enabled: "" });
@@ -22,6 +23,7 @@ const { data, loading, error, reload } = useResource(getModels);
 const editing = ref<ModelRow | null>(null);
 const pricing = ref<ModelView | null>(null);
 const pending = ref<number | null>(null);
+const deleting = ref<ModelView | null>(null);
 const editController = new AbortController();
 onScopeDispose(() => editController.abort());
 const shown = computed(() => (data.value ?? []).filter(({ model }) => {
@@ -67,6 +69,15 @@ function saved(next: ModelView): void {
   data.value = index < 0 ? [...rows, next] : rows.map((item) => item.model.id === next.model.id ? next : item);
   editing.value = null; pricing.value = null;
 }
+function removeModel(reason: string): Promise<void> {
+  if (!deleting.value) return Promise.reject(new Error("未选择模型"));
+  return deleteModel(deleting.value.model.id, reason);
+}
+async function deleted(): Promise<void> {
+  deleting.value = null;
+  clearSelection();
+  await reload();
+}
 const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableSelection(() => shown.value);
 </script>
 
@@ -88,11 +99,12 @@ const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableS
         <el-table-column label="模型服务" min-width="160"><template #default="{ row }">{{ providerLabel(row.model) }}</template></el-table-column>
         <el-table-column label="当前价格（积分）" min-width="260"><template #default="{ row }"><template v-if="row.prices[0]"><span v-if="row.model.kind === 'TEXT'">输入 {{ row.prices[0].rateUncachedInput }} · 输出 {{ row.prices[0].rateOutput }}<br />缓存读 {{ row.prices[0].rateCacheRead }} · 缓存写 {{ row.prices[0].rateCacheWrite }}<span class="muted">／百万计量单位</span></span><span v-else>{{ points(row.prices[0].unitPriceMicro) }}／{{ row.model.kind === 'IMAGE' ? '张' : '条' }}</span><div class="muted">版本 {{ row.prices[0].versionNo }}</div></template><el-tag v-else type="warning">未配置价格</el-tag></template></el-table-column>
         <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag :type="row.model.enabled ? 'success' : 'info'">{{ row.model.enabled ? "启用" : "停用" }}</el-tag></template></el-table-column>
-        <el-table-column label="操作" width="270" fixed="right"><template #default="{ row }"><el-button link type="primary" :disabled="pending !== null" @click="edit(row)">编辑</el-button><el-button link type="primary" :disabled="pending !== null" @click="edit(row, true)">价格</el-button><el-button link :type="row.model.enabled ? 'danger' : 'success'" :disabled="pending !== null" @click="change(row)">{{ row.model.enabled ? "停用" : "启用" }}</el-button><el-button v-if="!row.model.isDefault" link :disabled="!row.model.enabled || pending !== null" @click="change(row, true)">设为默认</el-button><span v-if="pending === row.model.id" class="muted">处理中</span></template></el-table-column>
+        <el-table-column label="操作" width="330" fixed="right"><template #default="{ row }"><el-button link type="primary" :disabled="pending !== null || deleting !== null" @click="edit(row)">编辑</el-button><el-button link type="primary" :disabled="pending !== null || deleting !== null" @click="edit(row, true)">价格</el-button><el-button link :type="row.model.enabled ? 'danger' : 'success'" :disabled="pending !== null || deleting !== null" @click="change(row)">{{ row.model.enabled ? "停用" : "启用" }}</el-button><el-button v-if="!row.model.isDefault" link :disabled="!row.model.enabled || pending !== null || deleting !== null" @click="change(row, true)">设为默认</el-button><span v-if="pending === row.model.id" class="muted">处理中</span><el-button link type="danger" aria-haspopup="dialog" :aria-label="`删除模型${row.model.displayName}`" :disabled="pending !== null || deleting !== null || loading" @click="deleting = row">删除</el-button></template></el-table-column>
       </el-table>
       <p class="muted">共 {{ shown.length }} 个模型。新增时选择已配置的服务连接，发布价格并确认配置后再启用。</p>
     </PageState>
     <ModelFormDialog v-if="editing" :initial="editing" :connections="(data ?? []).map(row => row.model)" @close="editing = null" @saved="saved" />
     <PriceFormDialog v-if="pricing" :model="pricing" @close="pricing = null" @saved="saved" />
+    <DeleteRecordDialog v-if="deleting" title="删除模型" :object-name="deleting.model.displayName" impact="删除模型会一并清理其未使用价格和用户模型偏好。默认模型需先将同类型的其他模型设为默认；若模型与任务、使用记录等关联，系统会说明无法删除的具体原因。" :remove="removeModel" @close="deleting = null" @deleted="deleted" />
   </div>
 </template>

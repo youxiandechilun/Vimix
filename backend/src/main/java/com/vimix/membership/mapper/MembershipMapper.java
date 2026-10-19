@@ -25,11 +25,11 @@ public interface MembershipMapper {
     String ENT_COLUMNS = "id, user_id, plan_version_id, order_id, starts_at, ends_at, status, upgraded_from_id, created_at";
 
     @Select("SELECT " + VERSION_COLUMNS + " FROM membership_plan_version v JOIN membership_plan p ON p.id = v.plan_id"
-            + " WHERE v.id = #{id}")
+            + " WHERE v.id = #{id} FOR SHARE")
     Optional<PlanVersionRow> version(@Param("id") long id);
 
     @Select("SELECT " + VERSION_COLUMNS + " FROM membership_plan_version v JOIN membership_plan p ON p.id = v.plan_id"
-            + " WHERE p.is_base = 1 AND v.enabled = 1 ORDER BY v.version_no DESC LIMIT 1")
+            + " WHERE p.is_base = 1 AND v.enabled = 1 ORDER BY v.version_no DESC LIMIT 1 FOR SHARE")
     Optional<PlanVersionRow> baseVersion();
 
     /** 每个套餐当前最新的启用版本。 */

@@ -12,6 +12,7 @@ import { listingApi } from "./listing/api";
 import { useEditorClose } from "./listing/use-editor-close";
 import { createProductCode, productCurrencyName } from "./listing/product-form";
 import type { PackageDraft, PackageRow } from "./listing/types";
+import DeleteRecordDialog from "@/components/deletion/DeleteRecordDialog.vue";
 
 const { data, loading, error, reload } = useResource(listingApi.packages);
 const keyword = ref("");
@@ -24,6 +25,7 @@ watch(() => [filtered.value.length, pageSize.value] as const, ([count, size]) =>
 const open = ref(false);
 const busy = ref(false);
 const editingId = ref<number | null>(null);
+const deleting = ref<PackageRow | null>(null);
 let isAlive = true;
 onScopeDispose(() => { isAlive = false; });
 const formRef = ref<FormInstance>();
@@ -79,6 +81,15 @@ async function toggle(p: PackageRow): Promise<void> {
     if (await run(() => listingApi.packageEnabled(p.id, !p.enabled, reason), "积分包状态已更新")) await reload();
   } finally { busy.value = false; }
 }
+function removeVersion(reason: string): Promise<void> {
+  if (!deleting.value) return Promise.reject(new Error("未选择积分包版本"));
+  return listingApi.deletePackageVersion(deleting.value.id, reason);
+}
+async function deleted(): Promise<void> {
+  deleting.value = null;
+  clearSelection();
+  await reload();
+}
 const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableSelection(() => rows.value);
 </script>
 
@@ -97,13 +108,15 @@ const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableS
         <el-table-column label="价格" min-width="130" align="right"><template #default="{ row }">{{ money(row.priceMinor, row.currency) }}</template></el-table-column>
         <el-table-column label="积分" min-width="120" align="right"><template #default="{ row }">{{ points(row.creditMicro, 0) }}</template></el-table-column>
         <el-table-column label="销售状态" width="120"><template #default="{ row }"><el-tag :type="row.enabled ? 'success' : 'info'">{{ row.enabled ? "在售" : "停售" }}</el-tag></template></el-table-column>
-        <el-table-column label="操作" fixed="right" width="200"><template #default="{ row }">
-          <el-button link type="primary" :disabled="busy" :loading="editingId === row.id" @click="edit(row)">发布新版本</el-button>
-          <el-button link :type="row.enabled ? 'danger' : 'success'" :disabled="busy" @click="toggle(row)">{{ row.enabled ? "停售" : "启用" }}</el-button>
+        <el-table-column label="操作" fixed="right" width="250"><template #default="{ row }">
+          <el-button link type="primary" :disabled="busy || deleting !== null" :loading="editingId === row.id" @click="edit(row)">发布新版本</el-button>
+          <el-button link :type="row.enabled ? 'danger' : 'success'" :disabled="busy || deleting !== null" @click="toggle(row)">{{ row.enabled ? "停售" : "启用" }}</el-button>
+          <el-button link type="danger" aria-haspopup="dialog" :aria-label="`删除积分包${row.name}第${row.versionNo}版`" :disabled="busy || deleting !== null || loading" @click="deleting = row">删除</el-button>
         </template></el-table-column>
       </el-table>
       <div class="pager"><AdminPagination v-model:current-page="page" v-model:page-size="pageSize" :total="filtered.length" :disabled="loading || busy" /></div>
     </PageState>
+    <DeleteRecordDialog v-if="deleting" title="删除积分包版本" :object-name="`${deleting.name} · 第 ${deleting.versionNo} 版`" impact="仅删除当前积分包版本。已被订单使用的版本无法删除，系统会说明具体原因。" :remove="removeVersion" @close="deleting = null" @deleted="deleted" />
     <el-dialog v-model="open" :title="form.packageId ? '发布积分包新版本' : '新建积分包'" align-center :transition="{ name: 'admin-fade', duration: { enter: 180, leave: 120 } }" width="min(640px, calc(100vw - 32px))" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" :before-close="closeEditor" @closed="afterClosed">
       <el-form ref="formRef" :model="form" :rules="rules" label-position="top" :disabled="busy" status-icon>
         <section class="form-section">

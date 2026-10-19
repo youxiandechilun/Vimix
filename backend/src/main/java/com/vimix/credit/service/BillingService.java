@@ -67,6 +67,7 @@ public class BillingService {
             }
             return row;
         }
+        catalog.lockForAuthorization(req.modelConfigId(), req.priceVersionId());
         Instant now = clock.instant();
         AccountRow account = creditMapper.lockAccount(req.userId()).orElseThrow(BusinessException::notFound);
         if (account.availableMicro() < req.maxMicro()) {

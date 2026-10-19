@@ -61,7 +61,7 @@ public class AdminModelService {
             mapper.insert(key, input, now);
             id = key.value();
         } else {
-            mapper.find(input.id()).orElseThrow(BusinessException::notFound);
+            mapper.lockForUpdate(input.id()).orElseThrow(BusinessException::notFound);
             mapper.update(input, now);
             id = input.id();
         }
@@ -69,17 +69,21 @@ public class AdminModelService {
         return new ModelView(mapper.find(id).orElseThrow(), mapper.prices(id));
     }
 
+    @Transactional
     public ModelView setEnabled(AdminPrincipal admin, long id, boolean enabled, String reason) {
         admin.require("models");
-        mapper.find(id).orElseThrow(BusinessException::notFound);
+        mapper.lockForUpdate(id).orElseThrow(BusinessException::notFound);
         mapper.setEnabled(id, enabled, clock.instant());
         audit.audit(admin.adminId(), "MODEL_ENABLE", "model", String.valueOf(id), reason, String.valueOf(enabled));
         return new ModelView(mapper.find(id).orElseThrow(), mapper.prices(id));
     }
 
+    @Transactional
     public ModelView setDefault(AdminPrincipal admin, long id, String reason) {
         admin.require("models");
-        ModelRow model = mapper.find(id).orElseThrow(BusinessException::notFound);
+        ModelRow selected = mapper.find(id).orElseThrow(BusinessException::notFound);
+        mapper.lockKind(selected.kind());
+        ModelRow model = mapper.lockForUpdate(id).orElseThrow(BusinessException::notFound);
         if (!model.enabled()) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "请先启用该模型再设为默认");
         }
@@ -91,7 +95,7 @@ public class AdminModelService {
     @Transactional
     public ModelView addPrice(AdminPrincipal admin, long modelId, PriceInput in) {
         admin.require("models");
-        ModelRow model = mapper.find(modelId).orElseThrow(BusinessException::notFound);
+        ModelRow model = mapper.lockForUpdate(modelId).orElseThrow(BusinessException::notFound);
         if (in.costEvidence() == null || in.costEvidence().isBlank()) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "请填写成本依据（真实成本测试记录）");
         }

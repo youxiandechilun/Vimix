@@ -36,6 +36,8 @@ python scripts\manage.py status
 
 客户端与后台联合检查：`python scripts\manage.py check frontend`（两端回归测试、类型检查、渲染进程及 Electron 构建）。分页条数与滚动条调整的实际验证见 [分页与滚动条验收](docs/03_验收/分页与滚动条/验收记录.md)，完整路径：`E:\Vimix\docs\03_验收\分页与滚动条\验收记录.md`。
 
+后端专项检查：`python scripts\manage.py check backend`。编译检查前先停止本机后端，完成后再启动，避免运行中的服务读取到正在替换的类文件。后台删除能力与关联保护的实际验证见 [管理删除验收](docs/03_验收/管理删除/验收记录.md)，完整路径：`E:\Vimix\docs\03_验收\管理删除\验收记录.md`。
+
 管理后台默认首页：`http://127.0.0.1:18174/#/dashboard`，展示真实聚合指标、六类图表和客户端共享品牌 Logo，支持周期与开发数据筛选。增量记录见 [首页与品牌验收](docs/03_验收/2026-10-19_首页与品牌验收.md)，完整路径：`E:\Vimix\docs\03_验收\2026-10-19_首页与品牌验收.md`。
 
 业务规则由 PRD 维护，技术栈和实施顺序由开发规划维护。Agent 内核使用固定版本的 agent-foundation SDK，不 fork、不二开。

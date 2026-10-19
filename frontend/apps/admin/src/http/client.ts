@@ -31,6 +31,8 @@ export interface HttpClient {
   post(path: string, body?: unknown, options?: RequestOptions): Promise<unknown>;
   put<T>(path: string, body: unknown, options: ParsedRequestOptions<T>): Promise<T>;
   put(path: string, body?: unknown, options?: RequestOptions): Promise<unknown>;
+  delete<T>(path: string, body: unknown, options: ParsedRequestOptions<T>): Promise<T>;
+  delete(path: string, body?: unknown, options?: RequestOptions): Promise<unknown>;
 }
 
 let onUnauthorized: (() => void) | null = null;
@@ -131,5 +133,11 @@ export function createHttpClient(options: ClientOptions): HttpClient {
     return request("PUT", path, body, settings);
   }
 
-  return { get, post, put };
+  function remove<T>(path: string, body: unknown, settings: ParsedRequestOptions<T>): Promise<T>;
+  function remove(path: string, body?: unknown, settings?: RequestOptions): Promise<unknown>;
+  function remove(path: string, body: unknown = {}, settings: RequestOptions = {}): Promise<unknown> {
+    return request("DELETE", path, body, settings);
+  }
+
+  return { get, post, put, delete: remove };
 }

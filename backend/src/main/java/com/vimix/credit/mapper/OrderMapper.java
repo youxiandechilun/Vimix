@@ -33,7 +33,7 @@ public interface OrderMapper {
     List<PackageRow> allPackages();
 
     @Select("SELECT " + PACKAGE_COLUMNS + " FROM credit_package_version v JOIN credit_package p ON p.id = v.package_id"
-            + " WHERE v.id = #{id}")
+            + " WHERE v.id = #{id} FOR SHARE")
     Optional<PackageRow> packageVersion(@Param("id") long id);
 
     @Select("SELECT channel, provider, status, merchant_id, secret_ciphertext, config_json FROM payment_channel WHERE channel = #{channel}")

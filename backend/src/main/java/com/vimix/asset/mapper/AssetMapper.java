@@ -67,7 +67,8 @@ public interface AssetMapper {
     List<AssetReference> references(@Param("userId") long userId, @Param("assetId") long assetId);
 
     @Insert("INSERT INTO upload_session (user_id, asset_type, file_name, declared_bytes, status, created_at, updated_at)"
-            + " VALUES (#{userId}, #{type}, #{fileName}, #{bytes}, 'UPLOADING', #{now}, #{now})")
+            + " SELECT #{userId}, #{type}, #{fileName}, #{bytes}, 'UPLOADING', #{now}, #{now}"
+            + " FROM user_account WHERE id = #{userId} FOR SHARE")
     @Options(useGeneratedKeys = true, keyProperty = "key.id")
     int insertUpload(@Param("key") GeneratedId key, @Param("userId") long userId, @Param("type") String type,
             @Param("fileName") String fileName, @Param("bytes") long bytes, @Param("now") Instant now);

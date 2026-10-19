@@ -16,6 +16,8 @@ import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 模型目录、价格版本与“用户偏好／管理员默认”解析。提交时固定实际模型与价格快照；
@@ -51,6 +53,22 @@ public class ModelCatalogService {
 
     public PriceRow price(long priceVersionId) {
         return mapper.price(priceVersionId).orElseThrow(BusinessException::notFound);
+    }
+
+    /** 由计费授权事务调用：报价生成后可能发生删除，写授权前必须重新锁定并核对。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockForAuthorization(long modelId, long priceId) {
+        ModelRow model = mapper.lock(modelId).filter(m -> m.enabled() && visible(m))
+                .orElseThrow(() -> new BusinessException(ErrorCode.AUTHORIZATION_CHANGED, "模型已变化，请重新选择并确认"));
+        mapper.lockPrice(priceId).filter(p -> p.modelConfigId() == model.id() && p.enabled())
+                .orElseThrow(() -> new BusinessException(ErrorCode.AUTHORIZATION_CHANGED, "模型价格已变化，请重新确认"));
+    }
+
+    /** 由重复任务配置事务调用，不允许保存已删除或类型不符的模型。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockSelection(long modelId, Kind kind) {
+        mapper.lock(modelId).filter(m -> m.enabled() && m.kind().equals(kind.name()) && visible(m))
+                .orElseThrow(() -> new BusinessException(ErrorCode.MODEL_UNAVAILABLE, "所选模型不可用，请重新选择"));
     }
 
     public List<ModelOption> options(Kind kind) {

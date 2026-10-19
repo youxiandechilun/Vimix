@@ -23,8 +23,9 @@ public interface StorageMapper {
     Optional<ObjectRow> findByHash(@Param("owner") long ownerUserId, @Param("scope") String scope, @Param("sha") String sha256);
 
     @Insert("INSERT INTO storage_object (owner_user_id, scope, sha256, size_bytes, mime_type, storage_key, width, height,"
-            + " duration_ms, created_at) VALUES (#{o.ownerUserId}, #{o.scope}, #{o.sha256}, #{o.sizeBytes}, #{o.mimeType},"
-            + " #{o.storageKey}, #{o.width}, #{o.height}, #{o.durationMs}, #{now})")
+            + " duration_ms, created_at) SELECT #{o.ownerUserId}, #{o.scope}, #{o.sha256}, #{o.sizeBytes}, #{o.mimeType},"
+            + " #{o.storageKey}, #{o.width}, #{o.height}, #{o.durationMs}, #{now}"
+            + " FROM user_account WHERE id = #{o.ownerUserId} FOR SHARE")
     @Options(useGeneratedKeys = true, keyProperty = "key.id")
     int insert(@Param("key") GeneratedId key, @Param("o") ObjectRow row, @Param("now") Instant now);
 

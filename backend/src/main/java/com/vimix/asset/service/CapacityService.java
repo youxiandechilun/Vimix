@@ -53,7 +53,7 @@ public class CapacityService {
     /** 新增博主前核验；已有博主超额时仍可读，只阻止新增。 */
     @Transactional(propagation = Propagation.MANDATORY)
     public void requireCreatorSlot(long userId) {
-        mapper.lockUser(userId);
+        requireExistingUser(userId);
         PlanVersionRow plan = plan(userId);
         if (mapper.creatorCount(userId) >= plan.creatorLimit()) {
             throw new BusinessException(ErrorCode.CAPACITY_EXCEEDED,
@@ -69,7 +69,7 @@ public class CapacityService {
     /** 新增素材（上传或作品移入）前核验数量、单文件大小、时长和总空间。 */
     @Transactional(propagation = Propagation.MANDATORY)
     public void requireAssetSlot(long userId, AssetType type, long sizeBytes, Long durationMs, boolean newPhysicalFile) {
-        mapper.lockUser(userId);
+        requireExistingUser(userId);
         PlanVersionRow plan = plan(userId);
         int count = mapper.assetCount(userId, type.name()) + mapper.uploadingCount(userId, type.name());
         int limit = switch (type) {
@@ -115,6 +115,12 @@ public class CapacityService {
             case AUDIO -> plan.maxAudioBytes();
             case TEXT -> 2L * 1024 * 1024;
         };
+    }
+
+    private void requireExistingUser(long userId) {
+        if (mapper.lockUser(userId) == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "用户已不存在，无法新增内容");
+        }
     }
 
     public static String label(AssetType type) {

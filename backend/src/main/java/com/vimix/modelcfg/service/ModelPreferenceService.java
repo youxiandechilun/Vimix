@@ -10,6 +10,7 @@ import com.vimix.modelcfg.service.ModelCatalogService.ModelOption;
 import java.time.Clock;
 import java.util.List;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /** 用户模型偏好：图片／视频每类单选或“使用管理员默认”；文本模型与思考强度由工作台底部选择。 */
 @Service
@@ -46,9 +47,10 @@ public class ModelPreferenceService {
         return new KindPreference(kind.name(), selected, effort, "OK", chosen, options);
     }
 
+    @Transactional
     public KindPreference update(long userId, Kind kind, Long modelId, String reasoningEffort) {
         if (modelId != null) {
-            ModelRow model = mapper.find(modelId).filter(m -> m.kind().equals(kind.name()) && m.enabled()
+            ModelRow model = mapper.lock(modelId).filter(m -> m.kind().equals(kind.name()) && m.enabled()
                     && catalog.visible(m)).orElseThrow(() -> new BusinessException(ErrorCode.MODEL_UNAVAILABLE));
             if (reasoningEffort != null && !model.efforts().contains(reasoningEffort)) {
                 throw new BusinessException(ErrorCode.CAPABILITY_UNSUPPORTED, "该模型不支持所选思考强度");

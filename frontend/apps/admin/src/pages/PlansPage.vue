@@ -12,6 +12,7 @@ import { listingApi } from "./listing/api";
 import { useEditorClose } from "./listing/use-editor-close";
 import { createProductCode, planColors, planPeriods, productCurrencyName } from "./listing/product-form";
 import type { PlanDraft, PlanVersion } from "./listing/types";
+import DeleteRecordDialog from "@/components/deletion/DeleteRecordDialog.vue";
 
 const mb = 1024 * 1024;
 const { data, loading, error, reload } = useResource(listingApi.plans);
@@ -25,6 +26,7 @@ watch(() => [filtered.value.length, pageSize.value] as const, ([count, size]) =>
 const open = ref(false);
 const busy = ref(false);
 const editingId = ref<number | null>(null);
+const deleting = ref<PlanVersion | null>(null);
 let isAlive = true;
 onScopeDispose(() => { isAlive = false; });
 const formRef = ref<FormInstance>();
@@ -106,6 +108,15 @@ async function toggle(p: PlanVersion): Promise<void> {
     if (await run(() => listingApi.planEnabled(p.id, !p.enabled, reason), "套餐状态已更新")) await reload();
   } finally { busy.value = false; }
 }
+function removeVersion(reason: string): Promise<void> {
+  if (!deleting.value) return Promise.reject(new Error("未选择套餐版本"));
+  return listingApi.deletePlanVersion(deleting.value.id, reason);
+}
+async function deleted(): Promise<void> {
+  deleting.value = null;
+  clearSelection();
+  await reload();
+}
 const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableSelection(() => plans.value);
 </script>
 <template>
@@ -124,10 +135,13 @@ const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableS
       <el-table-column label="周期赠送" width="110"><template #default="{ row }">{{ points(row.cycleGrantMicro, 0) }}</template></el-table-column>
       <el-table-column label="可购买" width="80"><template #default="{ row }">{{ row.purchasable ? "是" : "否" }}</template></el-table-column>
       <el-table-column label="状态" width="80"><template #default="{ row }"><el-tag :type="row.enabled ? 'success' : 'info'" size="small">{{ row.enabled ? "启用" : "停用" }}</el-tag></template></el-table-column>
-      <el-table-column label="操作" fixed="right" width="190"><template #default="{ row }">
-        <el-button link type="primary" :disabled="busy" :loading="editingId === row.id" @click="edit(row)">发布新版本</el-button>
-        <el-button v-if="!row.isBase" link :type="row.enabled ? 'danger' : 'success'" :disabled="busy" @click="toggle(row)">{{ row.enabled ? "停用" : "启用" }}</el-button></template></el-table-column>
+      <el-table-column label="操作" fixed="right" width="250"><template #default="{ row }">
+        <el-button link type="primary" :disabled="busy || deleting !== null" :loading="editingId === row.id" @click="edit(row)">发布新版本</el-button>
+        <el-button v-if="!row.isBase" link :type="row.enabled ? 'danger' : 'success'" :disabled="busy || deleting !== null" @click="toggle(row)">{{ row.enabled ? "停用" : "启用" }}</el-button>
+        <el-button link type="danger" aria-haspopup="dialog" :aria-label="`删除套餐${row.planName}第${row.versionNo}版`" :disabled="busy || deleting !== null || loading" @click="deleting = row">删除</el-button>
+      </template></el-table-column>
     </el-table><div class="pager"><AdminPagination v-model:current-page="page" v-model:page-size="pageSize" :total="filtered.length" :disabled="loading || busy" /></div></PageState>
+    <DeleteRecordDialog v-if="deleting" title="删除套餐版本" :object-name="`${deleting.planName} · 第 ${deleting.versionNo} 版`" impact="仅删除当前套餐版本，基础套餐需保留至少一个启用版本。若当前版本与订单、会员或作品权益等记录关联，系统会说明无法删除的具体原因。" :remove="removeVersion" @close="deleting = null" @deleted="deleted" />
     <el-dialog v-model="open" :title="form.planId ? '发布套餐新版本' : '新建套餐'" align-center :transition="{ name: 'admin-fade', duration: { enter: 180, leave: 120 } }" width="min(900px, calc(100vw - 32px))" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" :before-close="closeEditor" @closed="afterClosed">
       <el-form ref="formRef" :model="form" :rules="rules" label-position="top" :disabled="busy" status-icon>
         <section class="form-section">

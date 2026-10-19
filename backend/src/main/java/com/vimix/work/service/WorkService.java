@@ -25,6 +25,7 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -99,6 +100,7 @@ public class WorkService {
     }
 
     /** 同一候选重复保存返回原作品，不刷新 savedAt 或期限。 */
+    @Transactional
     public WorkRow save(SaveCommand cmd) {
         if (cmd.candidateId() != null) {
             var existing = mapper.findByCandidate(cmd.userId(), cmd.candidateId());

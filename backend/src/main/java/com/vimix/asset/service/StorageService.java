@@ -108,7 +108,11 @@ public class StorageService {
                 key, p.width(), p.height(), p.durationMs(), null);
         try {
             GeneratedId id = new GeneratedId();
-            mapper.insert(id, row, clock.instant());
+            if (mapper.insert(id, row, clock.instant()) != 1) {
+                // 没有建立元数据且所有者已删除；此次移动的文件没有可复用的既有对象。
+                discard(target);
+                throw new BusinessException(ErrorCode.NOT_FOUND, "用户已不存在，文件未保存");
+            }
             return mapper.find(id.value()).orElseThrow();
         } catch (DuplicateKeyException ex) {
             return mapper.findByHash(ownerUserId, scope.name(), staged.sha256()).orElseThrow();
