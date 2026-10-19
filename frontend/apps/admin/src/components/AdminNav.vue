@@ -21,8 +21,8 @@ watch(activeGroup, async (group) => {
 
 <template>
   <nav aria-label="后台导航">
-    <el-menu ref="menu" :default-active="route.path" :default-openeds="activeGroup ? [activeGroup] : []"
-      router unique-opened class="admin-menu" @select="$emit('select')">
+    <el-menu ref="menu" :default-active="route.path"
+      router class="admin-menu" @select="$emit('select')">
       <template v-for="group in groups" :key="group.key">
       <el-menu-item v-if="group.standalone && group.items[0]" :index="group.items[0].path" class="standalone-menu">
         <el-icon aria-hidden="true"><component :is="group.icon" /></el-icon><span>{{ group.title }}</span>
