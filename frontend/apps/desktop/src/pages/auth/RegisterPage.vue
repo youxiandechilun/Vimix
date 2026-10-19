@@ -114,7 +114,7 @@ async function recover(): Promise<void> {
           <p class="sub">加入 Vimix，开启 AI 视频创作之旅</p>
           <div v-if="options && !methods.length" class="closed" role="note">当前平台未开放注册，请联系管理员。</div>
           <template v-else>
-            <div class="tabs" role="tablist">
+            <div v-if="methods.length > 1" class="tabs" role="tablist">
               <button v-for="m in methods" :key="m" type="button" role="tab" :aria-selected="method === m" :class="{ on: method === m }"
                       @click="method = m; error = null">{{ m === "PASSWORD" ? "账号密码" : m === "EMAIL" ? "邮箱验证码" : "手机号验证码" }}</button>
             </div>

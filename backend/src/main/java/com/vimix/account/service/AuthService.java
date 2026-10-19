@@ -69,7 +69,10 @@ public class AuthService {
                 .filter(m -> !m.equals("EMAIL") || email)
                 .filter(m -> !m.equals("PHONE") || sms)
                 .toList();
-        return new AuthOptions(methods, email, sms, email && devChannel(Channel.EMAIL), sms && devChannel(Channel.SMS));
+        // 后台“登录注册方式”开关同时控制对应的验证码注册与验证码登录；账号密码登录始终可用（避免已有账号无法登录）
+        boolean emailLogin = email && methodOpen(RegistrationMethod.EMAIL);
+        boolean phoneLogin = sms && methodOpen(RegistrationMethod.PHONE);
+        return new AuthOptions(methods, emailLogin, phoneLogin, email && devChannel(Channel.EMAIL), sms && devChannel(Channel.SMS));
     }
 
     public VerificationService.SendResult sendCode(Channel channel, String rawTarget, Purpose purpose) {
@@ -83,6 +86,9 @@ public class AuthService {
                 }
             }
             case LOGIN, RECOVER -> {
+                if (purpose == Purpose.LOGIN) {
+                    requireCodeLoginOpen(channel);
+                }
                 if (existing.isEmpty()) {
                     throw new BusinessException(ErrorCode.ACCOUNT_NOT_REGISTERED);
                 }
@@ -142,6 +148,7 @@ public class AuthService {
     }
 
     public LoginResult loginWithCode(Channel channel, String rawTarget, String code) {
+        requireCodeLoginOpen(channel);
         String target = normalize(channel, rawTarget);
         UserRow row = findByTarget(channel, target)
                 .filter(u -> channel == Channel.EMAIL ? u.hasVerifiedEmail() : u.hasVerifiedPhone())
@@ -207,10 +214,18 @@ public class AuthService {
     }
 
     private void requireMethodOpen(RegistrationMethod method) {
-        boolean open = verificationMapper.methods().stream()
-                .anyMatch(row -> row.method().equals(method.name()) && row.enabled());
-        if (!open) {
+        if (!methodOpen(method)) {
             throw new BusinessException(ErrorCode.REGISTRATION_CLOSED);
+        }
+    }
+
+    private boolean methodOpen(RegistrationMethod method) {
+        return verificationMapper.methods().stream().anyMatch(row -> row.method().equals(method.name()) && row.enabled());
+    }
+
+    private void requireCodeLoginOpen(Channel channel) {
+        if (!methodOpen(channel == Channel.EMAIL ? RegistrationMethod.EMAIL : RegistrationMethod.PHONE)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, (channel == Channel.EMAIL ? "邮箱" : "手机号") + "验证码登录已关闭，请使用账号密码登录");
         }
     }
 

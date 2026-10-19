@@ -12,7 +12,7 @@ interface PolicyRow { codeLength: number; ttlSeconds: number; resendSeconds: num
 interface AccessConfig { methods: MethodRow[]; channels: ChannelRow[]; policy: PolicyRow }
 interface DevMail { id: number; channel: string; target: string; content: string; createdAt: string }
 
-const LABEL: Record<string, string> = { PASSWORD: "账号密码注册", EMAIL: "邮箱验证码注册", PHONE: "手机号验证码注册" };
+const LABEL: Record<string, string> = { PASSWORD: "账号密码注册", EMAIL: "邮箱验证码注册与登录", PHONE: "手机号验证码注册与登录" };
 const tab = ref("methods");
 const config = ref<AccessConfig | null>(null);
 const mails = ref<DevMail[]>([]);
@@ -32,7 +32,9 @@ async function load(): Promise<void> {
 onMounted(load);
 
 async function toggleMethod(m: MethodRow): Promise<void> {
-  const reason = await askReason(`${m.enabled ? "关闭" : "开启"}${LABEL[m.method]}`, "关闭不影响已有账号登录；请填写原因");
+  const hint = m.method === "PASSWORD" ? "只停止新的账号密码注册，已有账号仍可用密码登录；请填写原因"
+    : m.enabled ? "关闭后客户端将不再显示该验证码注册与登录方式（账号密码登录不受影响）；请填写原因" : "开放前请确认对应通道已测试通过；请填写原因";
+  const reason = await askReason(`${m.enabled ? "关闭" : "开启"}${LABEL[m.method]}`, hint);
   if (!reason) return;
   const next = await run(() => api.post<AccessConfig>(`/access/methods/${m.method}`, { enabled: !m.enabled, reason }), "已更新");
   if (next) config.value = next;
@@ -94,13 +96,13 @@ async function savePolicy(): Promise<void> {
   <div class="page">
     <div class="page-head"><h2>登录注册与通道</h2><el-button @click="load">刷新</el-button></div>
     <el-tabs v-model="tab">
-      <el-tab-pane label="注册方式" name="methods">
+      <el-tab-pane label="登录注册方式" name="methods">
         <el-table :data="config?.methods ?? []" border style="max-width: 640px">
           <el-table-column label="方式"><template #default="{ row }">{{ LABEL[row.method] }}</template></el-table-column>
           <el-table-column label="状态" width="120"><template #default="{ row }"><el-tag :type="row.enabled ? 'success' : 'info'" size="small">{{ row.enabled ? "开放" : "关闭" }}</el-tag></template></el-table-column>
           <el-table-column label="操作" width="120"><template #default="{ row }"><el-button link type="primary" @click="toggleMethod(row)">{{ row.enabled ? "关闭" : "开放" }}</el-button></template></el-table-column>
         </el-table>
-        <p class="muted">邮箱／手机号注册需对应通道测试通过才可开放；登录始终只登录已有账号，不隐式注册。</p>
+        <p class="muted">关闭邮箱／手机号后，客户端同时隐藏对应的验证码注册与验证码登录；账号密码登录始终保留（关闭“账号密码注册”只停止新注册）。邮箱／手机号需对应通道测试通过才可开放；登录只登录已有账号，不隐式注册。</p>
       </el-tab-pane>
       <el-tab-pane label="邮件与短信通道" name="channels">
         <el-table :data="config?.channels ?? []" border>

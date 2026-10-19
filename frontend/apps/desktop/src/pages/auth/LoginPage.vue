@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import AuthHero from "./AuthHero.vue";
 import AuthInput from "@/components/auth/AuthInput.vue";
@@ -27,6 +27,14 @@ const options = ref<AuthOptions | null>(null);
 
 const channel = computed<Channel>(() => (method.value === "EMAIL" ? "EMAIL" : "SMS"));
 const codeAvailable = computed(() => method.value === "EMAIL" ? options.value?.emailLoginAvailable : options.value?.phoneLoginAvailable);
+/** 只显示后台开放且通道可用的登录方式；账号密码始终可用。 */
+const loginMethods = computed<Method[]>(() => {
+  const list: Method[] = ["PASSWORD"];
+  if (options.value?.emailLoginAvailable) list.push("EMAIL");
+  if (options.value?.phoneLoginAvailable) list.push("PHONE");
+  return list;
+});
+watch(loginMethods, (list) => { if (!list.includes(method.value)) method.value = "PASSWORD"; });
 const devChannel = computed(() => method.value === "EMAIL" ? options.value?.emailDevChannel : options.value?.phoneDevChannel);
 
 onMounted(async () => {
@@ -83,8 +91,8 @@ function onSent(delivery: string): void {
     <section class="panel card" aria-labelledby="login-title">
       <h2 id="login-title">登录 Vimix</h2>
       <p class="sub">开启 AI 视频创作之旅</p>
-      <div class="tabs" role="tablist">
-        <button v-for="m in (['PASSWORD', 'EMAIL', 'PHONE'] as const)" :key="m" type="button" role="tab" :aria-selected="method === m"
+      <div v-if="loginMethods.length > 1" class="tabs" role="tablist">
+        <button v-for="m in loginMethods" :key="m" type="button" role="tab" :aria-selected="method === m"
                 :class="{ on: method === m }" @click="switchMethod(m)">
           {{ m === "PASSWORD" ? "账号密码" : m === "EMAIL" ? "邮箱验证码" : "手机号验证码" }}
         </button>
