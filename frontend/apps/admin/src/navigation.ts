@@ -1,0 +1,44 @@
+import type { RouteComponent } from "vue-router";
+import type { Component } from "vue";
+import { UserFilled, User, Tickets, Coin, ShoppingCart, Wallet, DataAnalysis, DocumentChecked, Connection, List, Monitor, Key, Message, Lock, MessageBox, CreditCard, Setting, Notebook } from "@element-plus/icons-vue";
+
+interface NavigationItem {
+  path: string;
+  title: string;
+  permission: string;
+  icon: Component;
+  component: () => Promise<RouteComponent>;
+}
+interface NavigationGroup { key: string; title: string; icon: Component; items: NavigationItem[] }
+
+/** 路由、菜单、面包屑与权限展示的同一来源。服务端仍校验每次操作。 */
+export const navigation: NavigationGroup[] = [
+  { key: "accounts", title: "用户与商品", icon: UserFilled, items: [
+    { path: "/users", title: "用户管理", permission: "users", icon: User, component: () => import("./pages/UsersPage.vue") },
+    { path: "/plans", title: "会员套餐", permission: "plans", icon: Tickets, component: () => import("./pages/PlansPage.vue") },
+    { path: "/packages", title: "积分包", permission: "plans", icon: Coin, component: () => import("./pages/PackagesPage.vue") },
+  ] },
+  { key: "billing", title: "订单与计费", icon: Wallet, items: [
+    { path: "/orders", title: "订单管理", permission: "credits", icon: ShoppingCart, component: () => import("./pages/OrdersPage.vue") },
+    { path: "/costs", title: "计费记录", permission: "credits", icon: Notebook, component: () => import("./pages/CostsPage.vue") },
+    { path: "/credit-stats", title: "积分流水汇总", permission: "credits", icon: DataAnalysis, component: () => import("./pages/CreditStatsPage.vue") },
+    { path: "/reconcile", title: "计费对账", permission: "credits", icon: DocumentChecked, component: () => import("./pages/ReconcilePage.vue") },
+  ] },
+  { key: "models", title: "模型与任务", icon: Connection, items: [
+    { path: "/models", title: "模型与价格", permission: "models", icon: Connection, component: () => import("./pages/ModelsPage.vue") },
+    { path: "/tasks", title: "任务管理", permission: "tasks", icon: List, component: () => import("./pages/TasksPage.vue") },
+    { path: "/host", title: "Agent 宿主", permission: "models", icon: Monitor, component: () => import("./pages/HostPage.vue") },
+  ] },
+  { key: "channels", title: "登录与通道", icon: Key, items: [
+    { path: "/access", title: "登录注册方式", permission: "channels", icon: Key, component: () => import("./pages/AccessPage.vue") },
+    { path: "/message-channels", title: "消息通道", permission: "channels", icon: Message, component: () => import("./pages/MessageChannelsPage.vue") },
+    { path: "/verification-policy", title: "验证码策略", permission: "channels", icon: Lock, component: () => import("./pages/VerificationPolicyPage.vue") },
+    { path: "/dev-mailbox", title: "开发信箱", permission: "channels", icon: MessageBox, component: () => import("./pages/DevMailboxPage.vue") },
+    { path: "/payments", title: "支付通道", permission: "channels", icon: CreditCard, component: () => import("./pages/PaymentsPage.vue") },
+  ] },
+  { key: "system", title: "系统管理", icon: Setting, items: [
+    { path: "/audits", title: "审计日志", permission: "audit", icon: Notebook, component: () => import("./pages/AuditsPage.vue") },
+  ] },
+];
+
+export const menu = navigation.flatMap((group) => group.items);

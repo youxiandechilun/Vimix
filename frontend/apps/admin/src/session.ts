@@ -1,29 +1,38 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
-import { api, getToken, setToken } from "./api";
+import { api, ApiError, getToken, setToken } from "./api";
+import type { RequestOptions } from "./api";
+import { parseAdminLogin, parseAdminMe } from "./auth/contracts";
+import type { AdminMe } from "./auth/contracts";
+import { parseVoid } from "./http/parse";
+
+export type { AdminMe } from "./auth/contracts";
 
 /** 管理员会话：令牌存于 localStorage，服务端会话 7 天有效；权限码来自服务端。 */
-export interface AdminMe {
-  adminId: number;
-  displayName: string;
-  permissions: string[];
-}
-
 export const useAdmin = defineStore("admin", () => {
   const me = ref<AdminMe | null>(null);
   const token = ref<string | null>(getToken());
   const loggedIn = computed(() => Boolean(token.value));
 
-  async function load(): Promise<void> {
-    if (!token.value) return;
-    me.value = await api.get<AdminMe>("/me");
+  async function load(options: Pick<RequestOptions, "signal"> = {}): Promise<void> {
+    const requestToken = token.value;
+    if (!requestToken) return;
+    const profile = await api.get("/me", { ...options, parse: parseAdminMe });
+    if (token.value !== requestToken || getToken() !== requestToken) throw new ApiError("CANCELLED", "会话已变化");
+    me.value = profile;
   }
 
-  async function login(username: string, password: string): Promise<void> {
-    const result = await api.post<{ token: string; displayName: string; permissions: string[] }>("/auth/login", { username, password });
+  async function login(username: string, password: string, options: Pick<RequestOptions, "signal"> = {}): Promise<void> {
+    if (!username.trim() || !password) throw new ApiError("BAD_REQUEST", "请填写管理员账号和密码");
+    const result = await api.post("/auth/login", { username: username.trim(), password }, { ...options, parse: parseAdminLogin });
     setToken(result.token);
     token.value = result.token;
-    await load();
+    try {
+      await load(options);
+    } catch (error: unknown) {
+      if (token.value === result.token) clear();
+      throw error;
+    }
   }
 
   function clear(): void {
@@ -32,11 +41,21 @@ export const useAdmin = defineStore("admin", () => {
     me.value = null;
   }
 
+  /** 返回令牌是否变化；只同步当前页面身份，不改写其他标签页保存的令牌。 */
+  function synchronizeToken(): boolean {
+    const nextToken = getToken();
+    if (nextToken === token.value) return false;
+    token.value = nextToken;
+    me.value = null;
+    return true;
+  }
+
   async function logout(): Promise<void> {
+    const requestToken = token.value;
     try {
-      await api.post("/auth/logout");
+      if (requestToken) await api.post("/auth/logout", {}, { parse: parseVoid });
     } finally {
-      clear();
+      if (token.value === requestToken) clear();
     }
   }
 
@@ -44,5 +63,5 @@ export const useAdmin = defineStore("admin", () => {
     return me.value?.permissions.includes(permission) ?? false;
   }
 
-  return { me, token, loggedIn, load, login, logout, clear, can };
+  return { me, token, loggedIn, load, login, logout, clear, synchronizeToken, can };
 });

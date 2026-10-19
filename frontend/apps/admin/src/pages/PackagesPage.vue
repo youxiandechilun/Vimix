@@ -1,61 +1,115 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
-import { api, money, points, run } from "@/api";
+import TableSelection from "@/components/TableSelection.vue";
+import { useTableSelection } from "@/composables/use-table-selection";
+import { computed, onMounted, onScopeDispose, ref, watch } from "vue";
+import { ElMessage, type FormInstance, type FormRules } from "element-plus";
+import { money, points, run } from "@/api";
+import PageState from "@/components/PageState.vue";
 import { askReason } from "@/components/ReasonDialog";
+import { useResource } from "@/composables/use-resource";
+import { listingApi } from "./listing/api";
+import { useEditorClose } from "./listing/use-editor-close";
+import type { PackageDraft, PackageRow } from "./listing/types";
 
-/** 积分包：修改价格或积分数即发布新版本；已下单订单按下单时版本入账。 */
-interface PackageRow { id: number; packageId: number; code: string; name: string; versionNo: number; priceMinor: number; currency: string; creditMicro: string; enabled: boolean }
-const rows = ref<PackageRow[]>([]);
+const { data, loading, error, reload } = useResource(listingApi.packages);
+const keyword = ref("");
+const appliedKeyword = ref("");
+const page = ref(1);
+const filtered = computed(() => (data.value ?? []).filter((p) => !appliedKeyword.value || p.name.includes(appliedKeyword.value) || p.code.includes(appliedKeyword.value)));
+const rows = computed(() => filtered.value.slice((page.value - 1) * 20, page.value * 20));
+watch(() => filtered.value.length, (count) => { page.value = Math.min(page.value, Math.max(1, Math.ceil(count / 20))); });
 const open = ref(false);
-const form = ref({ packageId: null as number | null, code: "", name: "", priceYuan: 10, currency: "CNY", points: 500 });
-
-async function load(): Promise<void> {
-  rows.value = (await run(() => api.get<PackageRow[]>("/packages"))) ?? [];
-}
-onMounted(load);
-
-function edit(p: PackageRow | null): void {
-  form.value = p ? { packageId: p.packageId, code: p.code, name: p.name, priceYuan: p.priceMinor / 100, currency: p.currency, points: Number(p.creditMicro) / 1_000_000 }
-    : { packageId: null, code: "", name: "", priceYuan: 10, currency: "CNY", points: 500 };
+const busy = ref(false);
+const editingId = ref<number | null>(null);
+let isAlive = true;
+onScopeDispose(() => { isAlive = false; });
+const formRef = ref<FormInstance>();
+function defaults(): PackageDraft { return { packageId: null, code: "", name: "", priceYuan: 10, currency: "CNY", points: 500 }; }
+const form = ref<PackageDraft>(defaults());
+const snapshot = ref("");
+const { closeEditor, afterClosed } = useEditorClose(() => open.value, () => busy.value, () => JSON.stringify(form.value) !== snapshot.value, () => { open.value = false; });
+const rules: FormRules<PackageDraft> = {
+  code: [{ required: true, whitespace: true, message: "请输入积分包代码", trigger: "blur" }, { pattern: /^[A-Za-z0-9_-]+$/, message: "代码只允许字母、数字、下划线和短横线", trigger: "blur" }],
+  name: [{ required: true, whitespace: true, message: "请输入积分包名称", trigger: "blur" }],
+  priceYuan: [{ type: "number", required: true, min: 0.01, max: Number.MAX_SAFE_INTEGER / 100, message: "价格需为大于 0 的有效金额", trigger: "blur" }],
+  points: [{ validator: (_rule: unknown, value: unknown, done: (error?: Error) => void) => done(typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= Math.floor(Number.MAX_SAFE_INTEGER / 1_000_000) ? undefined : new Error("请输入 1 至 9007199254 的整数积分")), trigger: "blur" }],
+};
+function search(): void { appliedKeyword.value = keyword.value.trim(); page.value = 1; }
+function reset(): void { keyword.value = ""; search(); }
+async function edit(selected: PackageRow | null): Promise<void> {
+  if (busy.value) return;
+  let p = selected;
+  if (selected) {
+    busy.value = true;
+    editingId.value = selected.id;
+    try {
+      await reload();
+      if (!isAlive || error.value) return;
+      p = data.value?.find((version) => version.id === selected.id) ?? null;
+      if (!p) { ElMessage.warning("该积分包版本已不存在，请刷新列表后重试"); return; }
+    } finally { busy.value = false; editingId.value = null; }
+  }
+  if (!isAlive) return;
+  form.value = p ? { packageId: p.packageId, code: p.code, name: p.name, priceYuan: p.priceMinor / 100, currency: p.currency, points: Number(p.creditMicro) / 1_000_000 } : defaults();
+  snapshot.value = JSON.stringify(form.value);
+  formRef.value?.clearValidate();
   open.value = true;
 }
+onMounted(reload);
 
 async function save(): Promise<void> {
-  const reason = await askReason(form.value.packageId ? "发布积分包新版本" : "新建积分包");
-  if (!reason) return;
-  const f = form.value;
-  const ok = await run(() => api.post<PackageRow[]>("/packages", { packageId: f.packageId, code: f.code, name: f.name,
-    priceMinor: Math.round(f.priceYuan * 100), currency: f.currency, points: Math.round(f.points), reason }), "已发布");
-  if (ok) { rows.value = ok; open.value = false; }
+  if (busy.value || !await formRef.value?.validate().catch(() => false)) return;
+  busy.value = true;
+  try {
+    const draft = { ...form.value };
+    const reason = await askReason(draft.packageId ? "发布积分包新版本" : "新建积分包", "已下单订单沿用下单时的版本，请填写变更原因");
+    if (!reason) return;
+    const result = await run(() => listingApi.savePackage(draft, reason), "积分包版本已发布");
+    if (result) { data.value = result; open.value = false; }
+  } finally { busy.value = false; }
 }
-
 async function toggle(p: PackageRow): Promise<void> {
-  const reason = await askReason(p.enabled ? `停售 ${p.name}` : `启用 ${p.name}`);
-  if (!reason) return;
-  if (await run(() => api.post(`/package-versions/${p.id}/enabled`, { enabled: !p.enabled, reason }), "已更新") !== null) void load();
+  if (busy.value) return;
+  busy.value = true;
+  try {
+    const reason = await askReason(p.enabled ? `停售「${p.name}」第 ${p.versionNo} 版` : `启用「${p.name}」第 ${p.versionNo} 版`);
+    if (!reason) return;
+    if (await run(() => listingApi.packageEnabled(p.id, !p.enabled, reason), "积分包状态已更新")) await reload();
+  } finally { busy.value = false; }
 }
+const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableSelection(() => rows.value);
 </script>
 
 <template>
   <div class="page">
-    <div class="page-head"><h2>积分包</h2><el-button type="primary" @click="edit(null)">新建积分包</el-button></div>
-    <el-table :data="rows" border>
-      <el-table-column label="积分包" min-width="160"><template #default="{ row }">{{ row.name }} <span class="muted">{{ row.code }} · v{{ row.versionNo }}</span></template></el-table-column>
-      <el-table-column label="价格" width="120"><template #default="{ row }">{{ money(row.priceMinor, row.currency) }}</template></el-table-column>
-      <el-table-column label="积分" width="120"><template #default="{ row }">{{ points(row.creditMicro, 0) }}</template></el-table-column>
-      <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag :type="row.enabled ? 'success' : 'info'" size="small">{{ row.enabled ? "在售" : "停售" }}</el-tag></template></el-table-column>
-      <el-table-column label="操作" width="180"><template #default="{ row }">
-        <el-button link type="primary" @click="edit(row)">发布新版本</el-button>
-        <el-button link :type="row.enabled ? 'danger' : 'success'" @click="toggle(row)">{{ row.enabled ? "停售" : "启用" }}</el-button></template></el-table-column>
-    </el-table>
-    <el-dialog v-model="open" title="积分包" width="460px">
-      <el-form label-width="96px">
-        <el-form-item label="代码"><el-input v-model="form.code" :disabled="form.packageId !== null" /></el-form-item>
-        <el-form-item label="名称"><el-input v-model="form.name" /></el-form-item>
-        <el-form-item label="价格（元）"><el-input-number v-model="form.priceYuan" :min="0.01" :precision="2" /></el-form-item>
-        <el-form-item label="积分数"><el-input-number v-model="form.points" :min="1" /></el-form-item>
+    <div class="page-head"><h2>积分包</h2><div class="toolbar"><el-button :loading="loading" :disabled="busy" @click="reload">刷新</el-button><el-button type="primary" :disabled="busy" @click="edit(null)">新建积分包</el-button></div></div>
+    <el-form inline class="filter-bar" @submit.prevent="search">
+      <el-form-item label="积分包名称"><el-input v-model="keyword" placeholder="名称或代码" clearable /></el-form-item>
+      <el-form-item><el-button type="primary" native-type="submit">查询</el-button><el-button @click="reset">重置</el-button></el-form-item>
+    </el-form>
+    <PageState :loading="loading && !data" :error="error" @retry="reload">
+      <TableSelection :count="selectedCount" @clear="clearSelection" />
+      <el-table v-loading="loading" :data="rows" border row-key="id" empty-text="暂无符合条件的积分包" ref="tableRef" @selection-change="onSelectionChange">
+        <el-table-column type="selection" fixed="left" width="48" />
+        <el-table-column label="积分包" min-width="180"><template #default="{ row }">{{ row.name }} <span class="muted">{{ row.code }} · 第 {{ row.versionNo }} 版</span></template></el-table-column>
+        <el-table-column label="价格" min-width="130" align="right"><template #default="{ row }">{{ money(row.priceMinor, row.currency) }}</template></el-table-column>
+        <el-table-column label="积分" min-width="120" align="right"><template #default="{ row }">{{ points(row.creditMicro, 0) }}</template></el-table-column>
+        <el-table-column label="销售状态" width="120"><template #default="{ row }"><el-tag :type="row.enabled ? 'success' : 'info'">{{ row.enabled ? "在售" : "停售" }}</el-tag></template></el-table-column>
+        <el-table-column label="操作" fixed="right" width="200"><template #default="{ row }">
+          <el-button link type="primary" :disabled="busy" :loading="editingId === row.id" @click="edit(row)">发布新版本</el-button>
+          <el-button link :type="row.enabled ? 'danger' : 'success'" :disabled="busy" @click="toggle(row)">{{ row.enabled ? "停售" : "启用" }}</el-button>
+        </template></el-table-column>
+      </el-table>
+      <div class="pager"><el-pagination v-model:current-page="page" layout="total, prev, pager, next" :total="filtered.length" :page-size="20" /></div>
+    </PageState>
+    <el-dialog v-model="open" :title="form.packageId ? '发布积分包新版本' : '新建积分包'" width="min(520px, calc(100vw - 32px))" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" :before-close="closeEditor" @closed="afterClosed">
+      <el-form ref="formRef" :model="form" :rules="rules" label-width="100px" :disabled="busy" status-icon>
+        <el-form-item label="代码" prop="code"><el-input v-model="form.code" :disabled="form.packageId !== null" maxlength="64" /></el-form-item>
+        <el-form-item label="名称" prop="name"><el-input v-model="form.name" :disabled="form.packageId !== null" maxlength="100" /></el-form-item>
+        <el-form-item label="价格（元）" prop="priceYuan"><el-input-number v-model="form.priceYuan" :min="0.01" :precision="2" /></el-form-item>
+        <el-form-item label="积分数" prop="points"><el-input-number v-model="form.points" :min="1" :precision="0" /></el-form-item>
       </el-form>
-      <template #footer><el-button @click="open = false">取消</el-button><el-button type="primary" @click="save">发布</el-button></template>
+      <template #footer><el-button :disabled="busy" @click="closeEditor">取消</el-button><el-button type="primary" :loading="busy" @click="save">发布新版本</el-button></template>
     </el-dialog>
   </div>
 </template>

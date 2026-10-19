@@ -4,8 +4,9 @@
   db migrate|reset|status [--with-dev-seed]   数据库维护（reset 仅 local）
   start [服务...] / stop [服务...] / status    服务：source host backend admin renderer desktop
   check                                       后端编译测试、前端类型检查与构建、宿主类型检查
+  check admin                                 后台回归测试、类型检查与构建
   build                                       构建后端 jar、前端产物与宿主
-  package                                     在 build 基础上生成 Windows 客户端安装包（frontendpps\desktopelease）
+  package                                     在 build 基础上生成 Windows 客户端安装包（frontend/apps/desktop/release）
 """
 
 from __future__ import annotations
@@ -168,6 +169,12 @@ def main(argv: list[str]) -> int:
             print(f"{name:8} {'运行中 pid=' + str(pid) if pid else '未运行'}")
         return 0
     if command == "check":
+        if rest == ["admin"]:
+            return run_steps([
+                ("后台回归测试", ["node", "--test"], ROOT / "frontend" / "apps" / "admin"),
+                ("后台类型检查", [tool("pnpm"), "--filter", "@vimix/admin", "typecheck"], ROOT / "frontend"),
+                ("后台构建", [tool("pnpm"), "--filter", "@vimix/admin", "build"], ROOT / "frontend"),
+            ])
         return run_steps([
             ("后端编译与测试", [tool("mvn"), "-q", "test"], ROOT / "backend"),
             ("宿主类型检查", [tool("npm"), "run", "check"], ROOT / "agent-host"),

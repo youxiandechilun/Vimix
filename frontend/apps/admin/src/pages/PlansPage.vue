@@ -1,67 +1,105 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
-import { api, bytes, money, points, run } from "@/api";
+import TableSelection from "@/components/TableSelection.vue";
+import { useTableSelection } from "@/composables/use-table-selection";
+import { computed, onMounted, onScopeDispose, ref, watch } from "vue";
+import { ElMessage, type FormInstance, type FormRules } from "element-plus";
+import { bytes, money, points, run } from "@/api";
+import PageState from "@/components/PageState.vue";
 import { askReason } from "@/components/ReasonDialog";
+import { useResource } from "@/composables/use-resource";
+import { listingApi } from "./listing/api";
+import { useEditorClose } from "./listing/use-editor-close";
+import type { PlanDraft, PlanVersion } from "./listing/types";
 
-/** 会员套餐：修改即发布新版本（已购权益按购买时版本快照，不追溯）。 */
-interface PlanVersion {
-  id: number; planId: number; planCode: string; planName: string; levelRank: number; isBase: boolean; badgeColor: string | null;
-  versionNo: number; priceMinor: number; currency: string; periodDays: number; creatorLimit: number; assetImageLimit: number;
-  assetVideoLimit: number; assetAudioLimit: number; assetTextLimit: number; maxImageBytes: number; maxVideoBytes: number;
-  maxAudioBytes: number; maxVideoSeconds: number; maxAudioSeconds: number; storageBytes: number; workRetentionDays: number | null;
-  workPermanent: boolean; recoveryDays: number; cycleGrantMicro: string; purchasable: boolean; enabled: boolean;
-}
-const MB = 1024 * 1024;
-const plans = ref<PlanVersion[]>([]);
+const mb = 1024 * 1024;
+const { data, loading, error, reload } = useResource(listingApi.plans);
+const keyword = ref("");
+const appliedKeyword = ref("");
+const page = ref(1);
+const filtered = computed(() => (data.value ?? []).filter((p) => !appliedKeyword.value || p.planName.includes(appliedKeyword.value) || p.planCode.includes(appliedKeyword.value)));
+const plans = computed(() => filtered.value.slice((page.value - 1) * 20, page.value * 20));
+watch(() => filtered.value.length, (count) => { page.value = Math.min(page.value, Math.max(1, Math.ceil(count / 20))); });
 const open = ref(false);
-const form = ref<Record<string, unknown>>({});
-
-async function load(): Promise<void> {
-  plans.value = (await run(() => api.get<PlanVersion[]>("/plans"))) ?? [];
-}
-onMounted(load);
-
-function edit(p: PlanVersion | null): void {
-  form.value = p ? {
-    planId: p.planId, code: p.planCode, name: p.planName, levelRank: p.levelRank, badgeColor: p.badgeColor, priceYuan: p.priceMinor / 100,
-    currency: p.currency, periodDays: p.periodDays, creatorLimit: p.creatorLimit, assetImageLimit: p.assetImageLimit,
-    assetVideoLimit: p.assetVideoLimit, assetAudioLimit: p.assetAudioLimit, assetTextLimit: p.assetTextLimit,
-    maxImageMb: p.maxImageBytes / MB, maxVideoMb: p.maxVideoBytes / MB, maxAudioMb: p.maxAudioBytes / MB,
-    maxVideoSeconds: p.maxVideoSeconds, maxAudioSeconds: p.maxAudioSeconds, storageGb: p.storageBytes / MB / 1024,
-    workRetentionDays: p.workRetentionDays ?? 7, workPermanent: p.workPermanent, recoveryDays: p.recoveryDays,
-    cycleGrantPoints: Number(p.cycleGrantMicro) / 1_000_000, purchasable: p.purchasable,
-  } : { planId: null, code: "", name: "", levelRank: 10, badgeColor: "#c98a12", priceYuan: 0, currency: "CNY", periodDays: 30,
+const busy = ref(false);
+const editingId = ref<number | null>(null);
+let isAlive = true;
+onScopeDispose(() => { isAlive = false; });
+const formRef = ref<FormInstance>();
+function defaults(): PlanDraft {
+  return { planId: null, code: "", name: "", levelRank: 10, badgeColor: "#c98a12", priceYuan: 0, currency: "CNY", periodDays: 30,
     creatorLimit: 10, assetImageLimit: 200, assetVideoLimit: 50, assetAudioLimit: 50, assetTextLimit: 200, maxImageMb: 20,
     maxVideoMb: 500, maxAudioMb: 50, maxVideoSeconds: 300, maxAudioSeconds: 600, storageGb: 10, workRetentionDays: 30,
     workPermanent: false, recoveryDays: 30, cycleGrantPoints: 1000, purchasable: true };
+}
+const form = ref<PlanDraft>(defaults());
+const snapshot = ref("");
+const { closeEditor, afterClosed } = useEditorClose(() => open.value, () => busy.value, () => JSON.stringify(form.value) !== snapshot.value, () => { open.value = false; });
+const integer = (minimum: number, maximum = 2_147_483_647) => ({ validator: (_rule: unknown, value: unknown, done: (error?: Error) => void) => done(typeof value === "number" && Number.isSafeInteger(value) && value >= minimum && value <= maximum ? undefined : new Error(`请输入 ${minimum} 至 ${maximum} 的整数`)), trigger: "blur" });
+const decimal = (minimum: number, maximum: number) => ({ type: "number" as const, required: true, min: minimum, max: maximum, message: `请输入 ${minimum} 至 ${maximum} 的数值`, trigger: "blur" });
+const rules: FormRules<PlanDraft> = {
+  code: [{ required: true, whitespace: true, message: "请输入套餐代码", trigger: "blur" }, { pattern: /^[A-Za-z0-9_-]+$/, message: "代码只允许字母、数字、下划线和短横线", trigger: "blur" }],
+  name: [{ required: true, whitespace: true, message: "请输入套餐名称", trigger: "blur" }],
+  priceYuan: [decimal(0, Number.MAX_SAFE_INTEGER / 100)], storageGb: [decimal(0, Number.MAX_SAFE_INTEGER / 1024 / mb)], periodDays: [integer(1)], creatorLimit: [integer(0)],
+  assetImageLimit: [integer(0)], assetVideoLimit: [integer(0)], assetAudioLimit: [integer(0)], assetTextLimit: [integer(0)],
+  maxImageMb: [decimal(1 / mb, Number.MAX_SAFE_INTEGER / mb)], maxVideoMb: [decimal(1 / mb, Number.MAX_SAFE_INTEGER / mb)], maxAudioMb: [decimal(1 / mb, Number.MAX_SAFE_INTEGER / mb)], maxVideoSeconds: [integer(1)], maxAudioSeconds: [integer(1)],
+  workRetentionDays: [{ validator: (_rule: unknown, value: unknown, done: (error?: Error) => void) => form.value.workPermanent ? done() : integer(1).validator(_rule, value, done), trigger: "blur" }], recoveryDays: [integer(0)], cycleGrantPoints: [integer(0, Math.floor(Number.MAX_SAFE_INTEGER / 1_000_000))],
+};
+function search(): void { appliedKeyword.value = keyword.value.trim(); page.value = 1; }
+function reset(): void { keyword.value = ""; search(); }
+onMounted(reload);
+async function edit(selected: PlanVersion | null): Promise<void> {
+  if (busy.value) return;
+  let p = selected;
+  if (selected) {
+    busy.value = true;
+    editingId.value = selected.id;
+    try {
+      await reload();
+      if (!isAlive || error.value) return;
+      p = data.value?.find((version) => version.id === selected.id) ?? null;
+      if (!p) { ElMessage.warning("该套餐版本已不存在，请刷新列表后重试"); return; }
+    } finally { busy.value = false; editingId.value = null; }
+  }
+  if (!isAlive) return;
+  form.value = p ? { planId: p.planId, code: p.planCode, name: p.planName, levelRank: p.levelRank, badgeColor: p.badgeColor, priceYuan: p.priceMinor / 100,
+    currency: p.currency, periodDays: p.periodDays, creatorLimit: p.creatorLimit, assetImageLimit: p.assetImageLimit,
+    assetVideoLimit: p.assetVideoLimit, assetAudioLimit: p.assetAudioLimit, assetTextLimit: p.assetTextLimit,
+    maxImageMb: p.maxImageBytes / mb, maxVideoMb: p.maxVideoBytes / mb, maxAudioMb: p.maxAudioBytes / mb,
+    maxVideoSeconds: p.maxVideoSeconds, maxAudioSeconds: p.maxAudioSeconds, storageGb: p.storageBytes / mb / 1024,
+    workRetentionDays: p.workRetentionDays ?? 7, workPermanent: p.workPermanent, recoveryDays: p.recoveryDays,
+    cycleGrantPoints: Number(p.cycleGrantMicro) / 1_000_000, purchasable: p.purchasable } : defaults();
+  snapshot.value = JSON.stringify(form.value);
+  formRef.value?.clearValidate();
   open.value = true;
 }
-
 async function save(): Promise<void> {
-  const f = form.value as Record<string, number | string | boolean | null>;
-  const reason = await askReason(f.planId ? `发布「${f.name}」新版本` : "新建套餐");
-  if (!reason) return;
-  const body = { planId: f.planId, code: f.code, name: f.name, levelRank: f.levelRank, badgeColor: f.badgeColor,
-    priceMinor: Math.round(Number(f.priceYuan) * 100), currency: f.currency, periodDays: f.periodDays, creatorLimit: f.creatorLimit,
-    assetImageLimit: f.assetImageLimit, assetVideoLimit: f.assetVideoLimit, assetAudioLimit: f.assetAudioLimit, assetTextLimit: f.assetTextLimit,
-    maxImageBytes: Math.round(Number(f.maxImageMb) * MB), maxVideoBytes: Math.round(Number(f.maxVideoMb) * MB), maxAudioBytes: Math.round(Number(f.maxAudioMb) * MB),
-    maxVideoSeconds: f.maxVideoSeconds, maxAudioSeconds: f.maxAudioSeconds, storageBytes: Math.round(Number(f.storageGb) * 1024 * MB),
-    workRetentionDays: f.workPermanent ? null : f.workRetentionDays, workPermanent: f.workPermanent, recoveryDays: f.recoveryDays,
-    cycleGrantPoints: Math.round(Number(f.cycleGrantPoints)), purchasable: f.purchasable, reason };
-  if (await run(() => api.post("/plans", body), "已发布新版本")) { open.value = false; void load(); }
+  if (busy.value || !await formRef.value?.validate().catch(() => false)) return;
+  busy.value = true;
+  try {
+    const draft = { ...form.value };
+    const reason = await askReason(draft.planId ? `发布「${draft.name}」新版本` : "新建套餐", "发布后用于后续购买，已购买权益保留原版本快照。请填写变更原因");
+    if (!reason) return;
+    if (await run(() => listingApi.savePlan(draft, reason), "套餐版本已发布")) { open.value = false; await reload(); }
+  } finally { busy.value = false; }
 }
-
 async function toggle(p: PlanVersion): Promise<void> {
-  const reason = await askReason(p.enabled ? `停售 ${p.planName} v${p.versionNo}` : `启用 ${p.planName} v${p.versionNo}`);
-  if (!reason) return;
-  if (await run(() => api.post(`/plan-versions/${p.id}/enabled`, { enabled: !p.enabled, reason }), "已更新") !== null) void load();
+  if (busy.value || p.isBase) return;
+  busy.value = true;
+  try {
+    const reason = await askReason(p.enabled ? `停用「${p.planName}」第 ${p.versionNo} 版` : `启用「${p.planName}」第 ${p.versionNo} 版`);
+    if (!reason) return;
+    if (await run(() => listingApi.planEnabled(p.id, !p.enabled, reason), "套餐状态已更新")) await reload();
+  } finally { busy.value = false; }
 }
+const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableSelection(() => plans.value);
 </script>
-
 <template>
   <div class="page">
-    <div class="page-head"><h2>会员套餐</h2><el-button type="primary" @click="edit(null)">新建套餐</el-button></div>
-    <el-table :data="plans" border>
+    <div class="page-head"><h2>会员套餐</h2><div class="toolbar"><el-button :loading="loading" :disabled="busy" @click="reload">刷新</el-button><el-button type="primary" :disabled="busy" @click="edit(null)">新建套餐</el-button></div></div>
+    <el-form inline class="filter-bar" @submit.prevent="search"><el-form-item label="套餐名称"><el-input v-model="keyword" placeholder="名称或代码" clearable /></el-form-item><el-form-item><el-button type="primary" native-type="submit">查询</el-button><el-button @click="reset">重置</el-button></el-form-item></el-form>
+    <PageState :loading="loading && !data" :error="error" @retry="reload"><TableSelection :count="selectedCount" @clear="clearSelection" />
+      <el-table v-loading="loading" :data="plans" border row-key="id" empty-text="暂无符合条件的套餐" ref="tableRef" @selection-change="onSelectionChange">
+        <el-table-column type="selection" fixed="left" width="48" />
       <el-table-column label="套餐" min-width="140"><template #default="{ row }">{{ row.planName }} <span class="muted">v{{ row.versionNo }}</span>
         <el-tag v-if="row.isBase" size="small" class="dev-tag">基础</el-tag></template></el-table-column>
       <el-table-column label="价格" width="130"><template #default="{ row }">{{ money(row.priceMinor, row.currency) }} / {{ row.periodDays }} 天</template></el-table-column>
@@ -71,36 +109,36 @@ async function toggle(p: PlanVersion): Promise<void> {
       <el-table-column label="周期赠送" width="110"><template #default="{ row }">{{ points(row.cycleGrantMicro, 0) }}</template></el-table-column>
       <el-table-column label="可购买" width="80"><template #default="{ row }">{{ row.purchasable ? "是" : "否" }}</template></el-table-column>
       <el-table-column label="状态" width="80"><template #default="{ row }"><el-tag :type="row.enabled ? 'success' : 'info'" size="small">{{ row.enabled ? "启用" : "停用" }}</el-tag></template></el-table-column>
-      <el-table-column label="操作" width="170"><template #default="{ row }">
-        <el-button link type="primary" @click="edit(row)">发布新版本</el-button>
-        <el-button v-if="!row.isBase" link :type="row.enabled ? 'danger' : 'success'" @click="toggle(row)">{{ row.enabled ? "停用" : "启用" }}</el-button></template></el-table-column>
-    </el-table>
-    <el-dialog v-model="open" :title="form.planId ? '发布套餐新版本' : '新建套餐'" width="720px">
-      <el-form label-width="120px" size="small">
+      <el-table-column label="操作" fixed="right" width="190"><template #default="{ row }">
+        <el-button link type="primary" :disabled="busy" :loading="editingId === row.id" @click="edit(row)">发布新版本</el-button>
+        <el-button v-if="!row.isBase" link :type="row.enabled ? 'danger' : 'success'" :disabled="busy" @click="toggle(row)">{{ row.enabled ? "停用" : "启用" }}</el-button></template></el-table-column>
+    </el-table><div class="pager"><el-pagination v-model:current-page="page" layout="total, prev, pager, next" :total="filtered.length" :page-size="20" /></div></PageState>
+    <el-dialog v-model="open" :title="form.planId ? '发布套餐新版本' : '新建套餐'" width="min(820px, calc(100vw - 32px))" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" :before-close="closeEditor" @closed="afterClosed">
+      <el-form ref="formRef" :model="form" :rules="rules" label-width="120px" :disabled="busy" status-icon>
         <el-row :gutter="12">
-          <el-col :span="12"><el-form-item label="代码"><el-input v-model="form.code" :disabled="Boolean(form.planId)" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="名称"><el-input v-model="form.name" :disabled="Boolean(form.planId)" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="价格（元）"><el-input-number v-model="form.priceYuan" :min="0" :precision="2" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="周期（天）"><el-input-number v-model="form.periodDays" :min="1" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="博主数量"><el-input-number v-model="form.creatorLimit" :min="0" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="存储（GB）"><el-input-number v-model="form.storageGb" :min="0" :precision="1" /></el-form-item></el-col>
-          <el-col :span="6"><el-form-item label="图片数"><el-input-number v-model="form.assetImageLimit" :min="0" controls-position="right" /></el-form-item></el-col>
-          <el-col :span="6"><el-form-item label="视频数"><el-input-number v-model="form.assetVideoLimit" :min="0" controls-position="right" /></el-form-item></el-col>
-          <el-col :span="6"><el-form-item label="音频数"><el-input-number v-model="form.assetAudioLimit" :min="0" controls-position="right" /></el-form-item></el-col>
-          <el-col :span="6"><el-form-item label="文本数"><el-input-number v-model="form.assetTextLimit" :min="0" controls-position="right" /></el-form-item></el-col>
-          <el-col :span="8"><el-form-item label="单图上限 MB"><el-input-number v-model="form.maxImageMb" :min="1" controls-position="right" /></el-form-item></el-col>
-          <el-col :span="8"><el-form-item label="单视频 MB"><el-input-number v-model="form.maxVideoMb" :min="1" controls-position="right" /></el-form-item></el-col>
-          <el-col :span="8"><el-form-item label="单音频 MB"><el-input-number v-model="form.maxAudioMb" :min="1" controls-position="right" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="视频时长 秒"><el-input-number v-model="form.maxVideoSeconds" :min="1" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="音频时长 秒"><el-input-number v-model="form.maxAudioSeconds" :min="1" /></el-form-item></el-col>
-          <el-col :span="8"><el-form-item label="作品永久"><el-switch v-model="form.workPermanent" /></el-form-item></el-col>
-          <el-col :span="8"><el-form-item label="保留天数"><el-input-number v-model="form.workRetentionDays" :min="1" :disabled="Boolean(form.workPermanent)" controls-position="right" /></el-form-item></el-col>
-          <el-col :span="8"><el-form-item label="恢复天数"><el-input-number v-model="form.recoveryDays" :min="0" controls-position="right" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="周期赠送积分"><el-input-number v-model="form.cycleGrantPoints" :min="0" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="允许购买"><el-switch v-model="form.purchasable" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12"><el-form-item label="代码" prop="code"><el-input v-model="form.code" :disabled="Boolean(form.planId)" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12"><el-form-item label="名称" prop="name"><el-input v-model="form.name" :disabled="Boolean(form.planId)" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12"><el-form-item label="价格（元）" prop="priceYuan"><el-input-number v-model="form.priceYuan" :min="0" :precision="2" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12"><el-form-item label="周期（天）" prop="periodDays"><el-input-number v-model="form.periodDays" :min="1" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12"><el-form-item label="博主数量" prop="creatorLimit"><el-input-number v-model="form.creatorLimit" :min="0" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12"><el-form-item label="存储（GB）" prop="storageGb"><el-input-number v-model="form.storageGb" :min="0" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12"><el-form-item label="图片数" prop="assetImageLimit"><el-input-number v-model="form.assetImageLimit" :min="0" controls-position="right" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12"><el-form-item label="视频数" prop="assetVideoLimit"><el-input-number v-model="form.assetVideoLimit" :min="0" controls-position="right" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12"><el-form-item label="音频数" prop="assetAudioLimit"><el-input-number v-model="form.assetAudioLimit" :min="0" controls-position="right" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12"><el-form-item label="文本数" prop="assetTextLimit"><el-input-number v-model="form.assetTextLimit" :min="0" controls-position="right" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12" :lg="8"><el-form-item label="单图上限 MB" prop="maxImageMb"><el-input-number v-model="form.maxImageMb" :min="1 / mb" controls-position="right" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12" :lg="8"><el-form-item label="单视频 MB" prop="maxVideoMb"><el-input-number v-model="form.maxVideoMb" :min="1 / mb" controls-position="right" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12" :lg="8"><el-form-item label="单音频 MB" prop="maxAudioMb"><el-input-number v-model="form.maxAudioMb" :min="1 / mb" controls-position="right" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12"><el-form-item label="视频时长 秒" prop="maxVideoSeconds"><el-input-number v-model="form.maxVideoSeconds" :min="1" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12"><el-form-item label="音频时长 秒" prop="maxAudioSeconds"><el-input-number v-model="form.maxAudioSeconds" :min="1" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12" :lg="8"><el-form-item label="作品永久"><el-switch v-model="form.workPermanent" @change="formRef?.clearValidate('workRetentionDays')" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12" :lg="8"><el-form-item label="保留天数" prop="workRetentionDays"><el-input-number v-model="form.workRetentionDays" :min="1" :disabled="Boolean(form.workPermanent)" controls-position="right" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12" :lg="8"><el-form-item label="恢复天数" prop="recoveryDays"><el-input-number v-model="form.recoveryDays" :min="0" controls-position="right" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12"><el-form-item label="周期赠送积分" prop="cycleGrantPoints"><el-input-number v-model="form.cycleGrantPoints" :min="0" /></el-form-item></el-col>
+          <el-col :xs="24" :sm="12"><el-form-item label="允许购买"><el-switch v-model="form.purchasable" /></el-form-item></el-col>
         </el-row>
       </el-form>
-      <template #footer><el-button @click="open = false">取消</el-button><el-button type="primary" @click="save">发布</el-button></template>
+      <template #footer><el-button :disabled="busy" @click="closeEditor">取消</el-button><el-button type="primary" :loading="busy" @click="save">发布新版本</el-button></template>
     </el-dialog>
   </div>
 </template>

@@ -1,0 +1,32 @@
+import { array, boolean, instant, integer, member, micro, nullable, numeric, record, text } from "../settings/contracts";
+import type { ModelRow, ModelView, PriceRow } from "./types";
+
+function parseModel(value: unknown): ModelRow {
+  const row = record(value);
+  return {
+    id: integer(row.id, 1), code: text(row.code), displayName: text(row.displayName), kind: member(row.kind, ["TEXT", "IMAGE", "VIDEO"]),
+    protocol: text(row.protocol), provider: text(row.provider), baseUrl: nullable(row.baseUrl, text), apiKeyEnv: nullable(row.apiKeyEnv, text), modelId: text(row.modelId),
+    acceptsImages: boolean(row.acceptsImages), reasoningEfforts: nullable(row.reasoningEfforts, text), contextWindow: nullable(row.contextWindow, integer),
+    maxOutputTokens: nullable(row.maxOutputTokens, integer), inputTypes: nullable(row.inputTypes, text), maxDurationSeconds: nullable(row.maxDurationSeconds, integer),
+    supportsCancel: boolean(row.supportsCancel), usageMappingVersion: nullable(row.usageMappingVersion, text), enabled: boolean(row.enabled),
+    isDefault: boolean(row.isDefault), isDev: boolean(row.isDev), updatedAt: nullable(row.updatedAt, instant),
+  };
+}
+function parsePrice(value: unknown): PriceRow {
+  const row = record(value);
+  return {
+    id: integer(row.id, 1), versionNo: integer(row.versionNo, 1), rateUncachedInput: nullable(row.rateUncachedInput, numeric),
+    rateOutput: nullable(row.rateOutput, numeric), rateCacheRead: nullable(row.rateCacheRead, numeric), rateCacheWrite: nullable(row.rateCacheWrite, numeric),
+    unitPriceMicro: nullable(row.unitPriceMicro, micro), costEvidence: text(row.costEvidence), effectiveAt: instant(row.effectiveAt), enabled: boolean(row.enabled),
+  };
+}
+export function parseModelView(value: unknown): ModelView {
+  const row = record(value);
+  const model = parseModel(row.model);
+  const prices = array(row.prices, parsePrice);
+  if (prices.some((price) => model.kind === "TEXT"
+    ? [price.rateUncachedInput, price.rateOutput, price.rateCacheRead, price.rateCacheWrite].some((rate) => rate === null)
+    : price.unitPriceMicro === null || BigInt(price.unitPriceMicro) <= 0n)) throw new Error("模型价格配置不完整");
+  return { model, prices };
+}
+export function parseModels(value: unknown): ModelView[] { return array(value, parseModelView); }

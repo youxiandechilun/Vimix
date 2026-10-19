@@ -1,0 +1,126 @@
+---
+name: Vimix 管理后台
+description: 深蓝导航、灰白内容与蓝色操作的传统管理后台
+colors:
+  primary: "#1668dc"
+  primary-hover: "#1253b0"
+  primary-light-3: "#5c95e7"
+  primary-focus: "#8bb4ee"
+  primary-border-soft: "#b9d2f5"
+  primary-border-lighter: "#d0e1f8"
+  primary-wash: "#e8f0fc"
+  primary-active: "#1253b0"
+  sidebar: "#001529"
+  submenu: "#000f1f"
+  nav-hover: "#102a43"
+  nav-text: "#c4ced8"
+  canvas: "#f0f2f5"
+  surface: "#fff"
+  text: "#303133"
+  text-regular: "#4b4d52"
+  text-secondary: "#606266"
+  placeholder: "#70747b"
+  disabled: "#c0c4cc"
+  border: "#dcdfe6"
+  divider: "#e4e7ed"
+  divider-light: "#ebeef5"
+  table-header: "#f5f7fa"
+  table-hover: "#f0f6ff"
+  table-selected: "#edf4ff"
+  success: "#2e7d32"
+  warning: "#8c6200"
+  danger: "#c03434"
+typography:
+  title: { fontSize: "18px", fontWeight: 600, lineHeight: 1.4 }
+  body: { fontFamily: '"Microsoft YaHei", "PingFang SC", system-ui, sans-serif', fontSize: "14px", lineHeight: 1.6 }
+  label: { fontSize: "13px" }
+  mono: { fontFamily: 'Consolas, "SFMono-Regular", monospace', fontSize: "12.5px" }
+rounded:
+  base: "4px"
+spacing:
+  compact: "8px"
+  control-gap: "10px"
+  gap: "12px"
+  section: "16px"
+  page: "20px"
+  brand: "24px"
+components:
+  button-primary: { backgroundColor: "{colors.primary}", textColor: "{colors.surface}", rounded: "{rounded.base}", padding: "8px 15px", height: "32px" }
+  button-primary-hover: { backgroundColor: "{colors.primary-hover}", textColor: "{colors.surface}" }
+  button-default: { backgroundColor: "{colors.surface}", textColor: "{colors.text-regular}", rounded: "{rounded.base}", padding: "8px 15px", height: "32px" }
+  input: { backgroundColor: "{colors.surface}", textColor: "{colors.text-regular}", rounded: "{rounded.base}", padding: "1px 11px", height: "32px" }
+  navigation: { backgroundColor: "{colors.sidebar}", textColor: "{colors.nav-text}", width: "224px" }
+  page: { backgroundColor: "{colors.surface}", rounded: "{rounded.base}", padding: "20px" }
+  tag: { backgroundColor: "{colors.primary-wash}", textColor: "{colors.primary}", rounded: "{rounded.base}", padding: "0 9px", height: "24px" }
+---
+
+# Design System: Vimix 管理后台
+
+## Overview
+
+**Creative North Star: "传统后台"**
+
+本文件是管理端视觉与交互的维护源，记录当前已实现的设计系统。业务范围与规则参考 `E:\Vimix\docs\01_需求\PRD.md`；界面约束参考 `E:\Vimix\frontend\apps\admin\PRODUCT.md`。
+
+界面采用深蓝分级导航、灰色底面、白色内容区和蓝色操作，沿用 Element Plus 的紧凑控件。用户已明确拒绝原绿色风格。
+
+**Key Characteristics:**
+
+- 一级、二级菜单都带图标，当前项清晰可辨。
+- 标题、操作、筛选、表格与分页按传统后台顺序组织。
+- 页面与表单只做透明度淡入淡出，保留减少动态效果偏好。
+
+## Colors
+
+### Primary
+
+蓝色用于主按钮、链接、当前菜单、输入焦点及键盘焦点；悬停、按下和浅色状态使用前置令牌中的对应变体。
+
+### Neutral
+
+深蓝侧栏与更深的二级菜单区建立导航层次，浅色文字与蓝色选中项保持辨识。内容以灰色底面和白色面板分层，正文、次要文字、占位文字及分隔线使用前置令牌。表头、悬停行与选中行各有固定底色。
+
+成功绿、警告棕黄和危险红仅表达状态或操作语义；成功绿不作为界面主色。
+
+## Typography
+
+正文使用前置令牌中的系统中文字体栈。页面标题清晰、克制；辅助信息使用较小字号，标识符使用等宽字体。窄屏（不超过 560px）正文与输入文字增至 16px，页面标题保持标题令牌字号。
+
+## Layout
+
+桌面采用左侧导航（224px）与自适应内容双列，导航占满视口高度并可独立滚动；顶栏最小高度为 56px。页面面板外边距与内边距使用页面间距，标题区下方分隔，筛选区允许换行，分页默认右对齐。
+
+不超过 960px 时隐藏桌面侧栏，顶栏最小高度改为 60px，使用从左侧打开的导航抽屉（宽度 `min(300px, 88vw)`），页面外边距为 16px。不超过 560px 时外边距为 12px、内边距为 16px，隐藏面包屑，筛选输入占满可用宽度，分页左对齐并允许横向滚动。
+
+## Elevation & Depth
+
+内容面板通过底色与细分隔线区分，不添加自定义装饰阴影。输入框保留 Element Plus 的内描边实现；弹层沿用其组件层级和默认阴影。键盘焦点保持可见，通用焦点轮廓为主色实线（2px），偏移为 3px；组件自身焦点样式仍生效。
+
+## Shapes
+
+面板、按钮、输入框与对话框使用统一的小圆角令牌。表格保持直角；不增加大圆角卡片、胶囊导航或装饰性形状。
+
+## Components
+
+- **按钮：** 默认控件高度、内边距与圆角见前置令牌；主按钮采用主色，普通按钮采用白底细边框。请求期间显示处理中状态，避免重复提交。
+- **标签：** 沿用 Element Plus 的紧凑状态标签；普通标签采用主色文字与浅色底面，语义状态使用对应状态色。
+- **导航：** 一级菜单高 48px，二级菜单高 42px；两级均使用 Element Plus 图标（17px），图标与文字间距为 10px。当前分组自动展开，分组互斥展开；菜单按权限过滤，权限结果以服务端为准。
+- **表格：** 首列为复选框；表头与单元格上下内边距为 10px，长文本允许折行。悬停行与勾选行使用不同浅蓝背景。
+- **选择提示：** 显示“已选 N 项”和“清除选择”，计数使用礼貌播报。选择仅属于当前表格；无服务端批量接口时不增加批量动作。
+- **表单与对话框：** 沿用 Element Plus 字段与校验反馈，对话框标题、正文、底部操作之间使用分隔线。正文可滚动，最大宽度为 `calc(100vw - 32px)`；编辑失败保留输入，关闭与写操作沿用已有草稿保护和原因确认。
+- **页面与弹层过渡：** 进入 180ms、退出 120ms，仅改变透明度；页面先退出再进入，并暂存高度以减轻内容跳变。查询参数变化不重建页面；对话框在退出动画结束后完成关闭。抽屉和确认框保持淡入淡出，不使用位移或缩放。
+- **减少动态效果：** 当 `prefers-reduced-motion: reduce` 生效时，过渡与动画时长缩短至 0.01ms，并取消平滑滚动。
+
+## Do's and Don'ts
+
+### Do:
+
+- **Do** 复用前置令牌、共享导航、页面过渡、对话框和选择提示，新增管理页面遵循相同结构。
+- **Do** 保留中文标签、键盘焦点、导航跳转入口与移动端可用性。
+- **Do** 以服务端数据、身份、权限和保存结果呈现状态；刷新失败保留现有内容。
+
+### Don't:
+
+- **Don't** 恢复绿色主色或绿色导航，也不将状态颜色扩展为页面主题。
+- **Don't** 增加未接入服务端的批量动作，或把当前表格选择表现为跨页持久选择。
+- **Don't** 给页面、表单、抽屉和确认框添加滑动、缩放或其他取代淡入淡出的过渡。

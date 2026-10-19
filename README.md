@@ -32,6 +32,8 @@ python scripts\manage.py status
 
 开发账号与管理员只在 `database\seed\002_development_seed.sql` 中记录，仅限本机。检查与构建：`python scripts\manage.py check`、`python scripts\manage.py build`。
 
+管理后台专项检查：`python scripts\manage.py check admin`（回归测试、类型检查与生产构建）。本轮结果与截图见 [后台优化验收](docs/03_验收/后台优化/验收记录.md)，完整路径：`E:\Vimix\docs\03_验收\后台优化\验收记录.md`。
+
 业务规则由 PRD 维护，技术栈和实施顺序由开发规划维护。Agent 内核使用固定版本的 agent-foundation SDK，不 fork、不二开。
 
 本文件完整路径：`E:\Vimix\README.md`。

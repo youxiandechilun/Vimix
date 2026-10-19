@@ -1,47 +1,40 @@
 <script setup lang="ts">
+import TableSelection from "@/components/TableSelection.vue";
+import { useTableSelection } from "@/composables/use-table-selection";
 import { onMounted, ref } from "vue";
-import { api, points, run, time, type PageResult } from "@/api";
+import { points, time } from "@/api";
+import PageState from "@/components/PageState.vue";
+import { useResource } from "@/composables/use-resource";
+import { useAdmin } from "@/session";
+import { listingApi } from "./listing/api";
+import { purposes, authorizationStatuses } from "./listing/labels";
 
-/** 每个计费单元（一次对话轮次、分析、提炼或生成任务）的授权上限、已结算与待核项；以及积分流水按类型汇总。 */
-interface CostRow { authorizationId: number; userId: number; purpose: string; modelCode: string; status: string; maxMicro: string; settledTextMicro: string;
-  settledMediaMicro: string; usageCalls: number; pendingUsage: number; mediaUnits: number; unknownMedia: number; isDev: boolean; createdAt: string }
-interface Stat { entryType: string; amountMicro: string; count: number }
-const PURPOSE: Record<string, string> = { CHAT: "对话", ANALYSIS: "视频分析", DISTILL: "规则提炼", GENERATION: "生成", COMPOSE: "合成" };
-const STATE: Record<string, string> = { RESERVED: "已预占", RUNNING: "进行中", AWAITING_USAGE: "等待用量", RECONCILING: "待对账", SETTLED: "已结算", RELEASED: "已释放" };
+const admin = useAdmin();
 const page = ref(1);
-const data = ref<PageResult<CostRow> | null>(null);
-const stats = ref<Stat[]>([]);
-
-async function load(): Promise<void> {
-  data.value = await run(() => api.get<PageResult<CostRow>>(`/costs?page=${page.value}&pageSize=20`));
-  stats.value = (await run(() => api.get<Stat[]>("/credit-stats"))) ?? [];
-}
-onMounted(load);
+const { data, loading, error, reload } = useResource((signal) => listingApi.costs(page.value, signal));
+onMounted(reload);
+const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableSelection(() => data.value?.list ?? []);
 </script>
 
 <template>
   <div class="page">
-    <div class="page-head"><h2>成本与积分</h2><el-button @click="load">刷新</el-button></div>
-    <h4>积分流水汇总</h4>
-    <el-table :data="stats" border size="small" style="max-width: 560px; margin-bottom: 18px">
-      <el-table-column prop="entryType" label="类型" />
-      <el-table-column label="合计积分"><template #default="{ row }">{{ points(row.amountMicro, 6) }}</template></el-table-column>
-      <el-table-column prop="count" label="笔数" width="90" />
-    </el-table>
-    <h4>计费单元</h4>
-    <el-table :data="data?.list ?? []" border size="small">
-      <el-table-column prop="authorizationId" label="单元" width="70" />
-      <el-table-column prop="userId" label="用户" width="70" />
-      <el-table-column label="用途" width="90"><template #default="{ row }">{{ PURPOSE[row.purpose] ?? row.purpose }}<el-tag v-if="row.isDev" size="small" type="warning" class="dev-tag">开发</el-tag></template></el-table-column>
-      <el-table-column prop="modelCode" label="模型" width="120" />
-      <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag :type="row.status === 'RECONCILING' ? 'danger' : row.status === 'SETTLED' ? 'success' : 'info'" size="small">{{ STATE[row.status] ?? row.status }}</el-tag></template></el-table-column>
-      <el-table-column label="上限" width="90"><template #default="{ row }">{{ points(row.maxMicro, 2) }}</template></el-table-column>
-      <el-table-column label="文本已结算" width="110"><template #default="{ row }">{{ points(row.settledTextMicro) }}</template></el-table-column>
-      <el-table-column label="媒体已结算" width="100"><template #default="{ row }">{{ points(row.settledMediaMicro) }}</template></el-table-column>
-      <el-table-column label="请求／待核" width="100"><template #default="{ row }">{{ row.usageCalls }} / <b :style="{ color: row.pendingUsage ? '#c0392b' : undefined }">{{ row.pendingUsage }}</b></template></el-table-column>
-      <el-table-column label="媒体／未知" width="100"><template #default="{ row }">{{ row.mediaUnits }} / <b :style="{ color: row.unknownMedia ? '#c0392b' : undefined }">{{ row.unknownMedia }}</b></template></el-table-column>
-      <el-table-column label="时间" min-width="150"><template #default="{ row }">{{ time(row.createdAt) }}</template></el-table-column>
-    </el-table>
-    <div class="pager"><el-pagination v-model:current-page="page" layout="total, prev, pager, next" :total="data?.total ?? 0" :page-size="20" @current-change="load" /></div>
+    <div class="page-head"><h2>计费记录</h2><el-button :loading="loading" @click="reload">刷新</el-button></div>
+    <PageState :loading="loading && !data" :error="error" @retry="reload">
+      <TableSelection :count="selectedCount" @clear="clearSelection" />
+      <el-table v-loading="loading" :data="data?.list ?? []" border row-key="authorizationId" empty-text="暂无计费记录" ref="tableRef" @selection-change="onSelectionChange">
+        <el-table-column type="selection" fixed="left" width="48" />
+        <el-table-column label="用途" min-width="130"><template #default="{ row }">{{ purposes[row.purpose] ?? row.purpose }}<el-tag v-if="row.isDev" size="small" type="warning" class="dev-tag">开发</el-tag></template></el-table-column>
+        <el-table-column prop="modelCode" label="模型" min-width="150" />
+        <el-table-column label="状态" width="120"><template #default="{ row }"><el-tag :type="row.status === 'RECONCILING' ? 'danger' : row.status === 'SETTLED' ? 'success' : 'info'">{{ authorizationStatuses[row.status] ?? "未知状态" }}</el-tag></template></el-table-column>
+        <el-table-column label="预占上限" width="110" align="right"><template #default="{ row }">{{ points(row.maxMicro, 2) }}</template></el-table-column>
+        <el-table-column label="文本已结算" width="130" align="right"><template #default="{ row }">{{ points(row.settledTextMicro) }}</template></el-table-column>
+        <el-table-column label="媒体已结算" width="130" align="right"><template #default="{ row }">{{ points(row.settledMediaMicro) }}</template></el-table-column>
+        <el-table-column label="请求 / 待核" width="120" align="right"><template #default="{ row }">{{ row.usageCalls }} / <el-text :type="row.pendingUsage ? 'danger' : undefined">{{ row.pendingUsage }}</el-text></template></el-table-column>
+        <el-table-column label="媒体 / 未知" width="120" align="right"><template #default="{ row }">{{ row.mediaUnits }} / <el-text :type="row.unknownMedia ? 'danger' : undefined">{{ row.unknownMedia }}</el-text></template></el-table-column>
+        <el-table-column label="创建时间" width="180"><template #default="{ row }">{{ time(row.createdAt) }}</template></el-table-column>
+        <el-table-column v-if="admin.can('users')" label="操作" fixed="right" width="110"><template #default="{ row }"><router-link :to="{ path: '/users', query: { user: row.userId } }">查看用户</router-link></template></el-table-column>
+      </el-table>
+      <div class="pager"><el-pagination v-model:current-page="page" layout="total, prev, pager, next" :total="data?.total ?? 0" :page-size="20" @current-change="reload" /></div>
+    </PageState>
   </div>
 </template>

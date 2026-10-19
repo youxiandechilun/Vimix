@@ -1,21 +1,36 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
-import { api, run } from "@/api";
+import TableSelection from "@/components/TableSelection.vue";
+import { useTableSelection } from "@/composables/use-table-selection";
+import { onMounted } from "vue";
+import PageState from "@/components/PageState.vue";
+import { useResource } from "@/composables/use-resource";
+import { listingApi } from "./listing/api";
+import { parseHostHealth } from "./listing/host-status";
 
-/** Agent 宿主健康：SDK 版本、运行中的单元与模型密钥是否已配置（只显示是否存在，不显示值）。 */
-const health = ref<Record<string, unknown> | null>(null);
-async function load(): Promise<void> {
-  health.value = await run(() => api.get<Record<string, unknown>>("/host"));
-}
-onMounted(load);
+const { data, loading, error, reload } = useResource(async (signal) => parseHostHealth(await listingApi.host(signal)));
+onMounted(reload);
+const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableSelection(() => data.value?.credentials ?? []);
 </script>
 
 <template>
   <div class="page">
-    <div class="page-head"><h2>Agent 宿主</h2><el-button @click="load">刷新</el-button></div>
-    <el-descriptions v-if="health" :column="1" border>
-      <el-descriptions-item v-for="(v, k) in health" :key="String(k)" :label="String(k)"><pre class="mono" style="margin: 0; white-space: pre-wrap">{{ typeof v === "object" ? JSON.stringify(v, null, 2) : v }}</pre></el-descriptions-item>
-    </el-descriptions>
-    <el-empty v-else description="宿主不可达" />
+    <div class="page-head"><h2>Agent 宿主</h2><el-button :loading="loading" @click="reload">刷新</el-button></div>
+    <PageState :loading="loading && !data" :error="error" @retry="reload">
+      <template v-if="data">
+        <el-descriptions :column="1" border>
+          <el-descriptions-item label="运行状态"><el-tag :type="data.status === 'ok' ? 'success' : 'warning'">{{ data.status === "ok" ? "运行正常" : "状态异常" }}</el-tag></el-descriptions-item>
+          <el-descriptions-item label="SDK 版本">{{ data.sdkVersion }}</el-descriptions-item>
+          <el-descriptions-item label="运行中任务">{{ data.activeUnits.toLocaleString("zh-CN") }}</el-descriptions-item>
+          <el-descriptions-item label="开发模拟器">{{ data.devSimulator ? "已启用" : "未启用" }}</el-descriptions-item>
+        </el-descriptions>
+        <h3>模型凭据状态</h3>
+        <TableSelection :count="selectedCount" @clear="clearSelection" />
+      <el-table :data="data.credentials" border row-key="name" empty-text="宿主尚未配置模型凭据检查项" ref="tableRef" @selection-change="onSelectionChange">
+        <el-table-column type="selection" fixed="left" width="48" />
+          <el-table-column prop="name" label="凭据名称" min-width="200" />
+          <el-table-column label="配置状态" min-width="160"><template #default="{ row }"><el-tag :type="row.configured ? 'success' : 'warning'">{{ row.configured ? "已配置" : "未配置" }}</el-tag></template></el-table-column>
+        </el-table>
+      </template>
+    </PageState>
   </div>
 </template>

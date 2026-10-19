@@ -1,0 +1,126 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-10-19T08:48:29Z",
+  "title": "Design System: Vimix 管理后台",
+  "extensions": {
+    "shadows": [
+      {
+        "name": "input-border",
+        "value": "0 0 0 1px var(--el-border-color) inset",
+        "purpose": "Element Plus 输入框的默认内描边。"
+      },
+      {
+        "name": "input-focus",
+        "value": "0 0 0 1px var(--el-color-primary) inset",
+        "purpose": "Element Plus 输入框的聚焦内描边。"
+      }
+    ],
+    "motion": [
+      {
+        "name": "page-dialog-enter",
+        "value": "opacity 180ms cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "页面与共享对话框进入；透明度从 0 到 1。"
+      },
+      {
+        "name": "page-dialog-leave",
+        "value": "opacity 120ms ease-out",
+        "purpose": "页面与共享对话框退出；透明度从 1 到 0，退出期间不接收指针事件。"
+      },
+      {
+        "name": "drawer-confirm-enter",
+        "value": "opacity 180ms ease-out",
+        "purpose": "导航抽屉与确认框进入，移除位移、缩放与额外动画。"
+      },
+      {
+        "name": "drawer-confirm-leave",
+        "value": "opacity 120ms ease-out",
+        "purpose": "导航抽屉与确认框退出。"
+      },
+      {
+        "name": "reduced-motion",
+        "value": "0.01ms",
+        "purpose": "减少动态效果偏好下的过渡与动画时长，同时取消平滑滚动。"
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "mobile-navigation",
+        "value": "960px"
+      },
+      {
+        "name": "narrow",
+        "value": "560px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "主按钮",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "现有 Element Plus 主按钮，用于页面与表单中的主要操作。",
+      "html": "<button type=\"button\" class=\"ds-button-primary\">查询</button>",
+      "css": ".ds-button-primary{font-family:\"Microsoft YaHei\", \"PingFang SC\", system-ui, sans-serif;font-size:14px;font-weight:500;line-height:1;height:32px;padding:8px 15px;border:1px solid var(--vx-primary, #1668dc);border-radius:4px;color:var(--el-color-white, #fff);background:var(--vx-primary, #1668dc);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:all .1s}.ds-button-primary:hover{background:var(--el-color-primary-dark-2, #1253b0);border-color:var(--el-color-primary-dark-2, #1253b0)}.ds-button-primary:active{background:var(--el-color-primary-dark-2, #1253b0);border-color:var(--el-color-primary-dark-2, #1253b0)}.ds-button-primary:focus-visible{outline:2px solid var(--el-color-primary-light-5, #8bb4ee);outline-offset:1px;}.ds-button-primary:disabled{cursor:not-allowed;background:var(--el-color-primary-light-5, #8bb4ee);border-color:var(--el-color-primary-light-5, #8bb4ee)}@media(prefers-reduced-motion:reduce){.ds-button-primary{transition-duration:.01ms}}"
+    },
+    {
+      "name": "普通按钮",
+      "kind": "button",
+      "refersTo": "button-default",
+      "description": "现有白底次要操作按钮，使用主色浅底表达悬停。",
+      "html": "<button type=\"button\" class=\"ds-button-default\">重置</button>",
+      "css": ".ds-button-default{font-family:\"Microsoft YaHei\", \"PingFang SC\", system-ui, sans-serif;font-size:14px;font-weight:500;line-height:1;height:32px;padding:8px 15px;border:1px solid var(--el-border-color, #dcdfe6);border-radius:4px;color:var(--el-text-color-regular, #4b4d52);background:var(--el-fill-color-blank, #fff);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:all .1s}.ds-button-default:hover{color:var(--vx-primary, #1668dc);background:var(--el-color-primary-light-9, #e8f0fc);border-color:var(--el-color-primary-light-7, #b9d2f5)}.ds-button-default:active{color:var(--vx-primary, #1668dc);background:var(--el-color-primary-light-9, #e8f0fc);border-color:var(--vx-primary, #1668dc)}.ds-button-default:focus-visible{outline:2px solid var(--el-color-primary-light-5, #8bb4ee);outline-offset:1px;}.ds-button-default:disabled{cursor:not-allowed;color:var(--el-text-color-placeholder, #70747b);border-color:var(--el-border-color-light, #e4e7ed);background:var(--el-fill-color-blank, #fff)}@media(prefers-reduced-motion:reduce){.ds-button-default{transition-duration:.01ms}}"
+    },
+    {
+      "name": "输入框",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "现有标准输入框，以内描边呈现默认、悬停与聚焦状态。",
+      "html": "<label class=\"ds-input\"><input class=\"ds-input-inner\" aria-label=\"筛选内容\" placeholder=\"请输入筛选内容\"></label>",
+      "css": ".ds-input{display:inline-flex;width:100%;height:32px;padding:1px 11px;background:var(--el-fill-color-blank, #fff);border-radius:4px;box-shadow:0 0 0 1px var(--el-border-color, #dcdfe6) inset;transition:box-shadow .3s cubic-bezier(.645,.045,.355,1);font-family:\"Microsoft YaHei\", \"PingFang SC\", system-ui, sans-serif;font-size:14px;cursor:text}.ds-input:hover{box-shadow:0 0 0 1px var(--el-border-color-hover, #c0c4cc) inset}.ds-input:focus-within{box-shadow:0 0 0 1px var(--vx-primary, #1668dc) inset}.ds-input-inner{width:100%;min-width:0;height:30px;line-height:30px;font:inherit;color:var(--el-text-color-regular, #4b4d52);background:transparent;border:0;outline:0;padding:0}.ds-input-inner::placeholder{color:var(--el-text-color-placeholder, #70747b)}@media(max-width:560px){.ds-input-inner{font-size:16px}}@media(prefers-reduced-motion:reduce){.ds-input{transition-duration:.01ms}}"
+    },
+    {
+      "name": "分级导航",
+      "kind": "nav",
+      "refersTo": "navigation",
+      "description": "现有深蓝分级菜单；两级均带实际导航使用的 Element Plus 图标。",
+      "html": "<nav class=\"ds-menu\" aria-label=\"后台导航\"><div class=\"ds-menu-group\"><svg viewBox=\"0 0 1024 1024\" aria-hidden=\"true\"><path fill=\"currentColor\" d=\"M288 320a224 224 0 1 0 448 0 224 224 0 1 0-448 0m544 608H160a32 32 0 0 1-32-32v-96a160 160 0 0 1 160-160h448a160 160 0 0 1 160 160v96a32 32 0 0 1-32 32z\"/></svg><span>用户与商品</span></div><div class=\"ds-menu-sub\"><a class=\"ds-menu-item ds-menu-active\" href=\"#users\" aria-current=\"page\"><svg viewBox=\"0 0 1024 1024\" aria-hidden=\"true\"><path fill=\"currentColor\" d=\"M512 512a192 192 0 1 0 0-384 192 192 0 0 0 0 384m0 64a256 256 0 1 1 0-512 256 256 0 0 1 0 512m320 320v-96a96 96 0 0 0-96-96H288a96 96 0 0 0-96 96v96a32 32 0 1 1-64 0v-96a160 160 0 0 1 160-160h448a160 160 0 0 1 160 160v96a32 32 0 1 1-64 0\"/></svg><span>用户管理</span></a></div></nav>",
+      "css": ".ds-menu{width:224px;padding:8px 0;border:0;background:#001529;color:#c4ced8;font-family:\"Microsoft YaHei\", \"PingFang SC\", system-ui, sans-serif;font-size:14px}.ds-menu-group,.ds-menu-item{display:flex;align-items:center;gap:0;text-decoration:none;color:inherit;cursor:pointer}.ds-menu-group{height:48px}.ds-menu-sub{background:#000f1f}.ds-menu-item{height:42px;line-height:42px;margin:2px 0}.ds-menu-group:hover,.ds-menu-item:hover{background:#102a43}.ds-menu-active,.ds-menu-active:hover{background:var(--vx-primary, #1668dc);color:#fff}.ds-menu svg{width:17px;height:17px;flex-shrink:0;margin-inline-end:10px}.ds-menu-item:focus-visible{outline:2px solid var(--vx-primary, #1668dc);outline-offset:3px}"
+    },
+    {
+      "name": "页面面板",
+      "kind": "card",
+      "refersTo": "page",
+      "description": "现有白色内容面板，通过背景与标题分隔线组织内容。",
+      "html": "<section class=\"ds-page\"><div class=\"ds-page-head\"><h2>页面标题</h2></div><p class=\"ds-page-copy\">筛选条件、数据表格与分页在此依次排列。</p></section>",
+      "css": ".ds-page{min-width:0;margin:20px;padding:20px;background:#fff;border-radius:4px;color:#303133;font-family:\"Microsoft YaHei\", \"PingFang SC\", system-ui, sans-serif;font-size:14px;line-height:1.6}.ds-page-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:20px;padding-bottom:16px;border-bottom:1px solid #ebeef5}.ds-page-head h2{margin:0;font-size:18px;font-weight:600;line-height:1.4}.ds-page-copy{color:var(--vx-text-secondary, #606266)}@media(max-width:960px){.ds-page{margin:16px}}@media(max-width:560px){.ds-page{margin:12px;padding:16px;font-size:16px}.ds-page-head{margin-bottom:16px}}"
+    },
+    {
+      "name": "普通标签",
+      "kind": "chip",
+      "refersTo": "tag",
+      "description": "现有 Element Plus 普通标签的蓝色浅底样式；展示状态而非新增交互。",
+      "html": "<span class=\"ds-tag\">标签</span>",
+      "css": ".ds-tag{font-family:\"Microsoft YaHei\", \"PingFang SC\", system-ui, sans-serif;font-size:12px;line-height:1;height:24px;padding:0 9px;border:1px solid var(--el-color-primary-light-8, #d0e1f8);border-radius:4px;background:var(--el-color-primary-light-9, #e8f0fc);color:var(--vx-primary, #1668dc);display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;vertical-align:middle}"
+    }
+  ],
+  "narrative": {
+    "northStar": "传统后台",
+    "overview": "本文件是管理端视觉与交互的维护源，记录当前已实现的设计系统。业务范围与规则参考 `E:\\Vimix\\docs\\01_需求\\PRD.md`；界面约束参考 `E:\\Vimix\\frontend\\apps\\admin\\PRODUCT.md`。\n\n界面采用深蓝分级导航、灰色底面、白色内容区和蓝色操作，沿用 Element Plus 的紧凑控件。用户已明确拒绝原绿色风格。",
+    "keyCharacteristics": [
+      "一级、二级菜单都带图标，当前项清晰可辨。",
+      "标题、操作、筛选、表格与分页按传统后台顺序组织。",
+      "页面与表单只做透明度淡入淡出，保留减少动态效果偏好。"
+    ],
+    "rules": [],
+    "dos": [
+      "**Do** 复用前置令牌、共享导航、页面过渡、对话框和选择提示，新增管理页面遵循相同结构。",
+      "**Do** 保留中文标签、键盘焦点、导航跳转入口与移动端可用性。",
+      "**Do** 以服务端数据、身份、权限和保存结果呈现状态；刷新失败保留现有内容。"
+    ],
+    "donts": [
+      "**Don't** 恢复绿色主色或绿色导航，也不将状态颜色扩展为页面主题。",
+      "**Don't** 增加未接入服务端的批量动作，或把当前表格选择表现为跨页持久选择。",
+      "**Don't** 给页面、表单、抽屉和确认框添加滑动、缩放或其他取代淡入淡出的过渡。"
+    ]
+  }
+}
