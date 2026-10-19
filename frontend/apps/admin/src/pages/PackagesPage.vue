@@ -17,9 +17,10 @@ const { data, loading, error, reload } = useResource(listingApi.packages);
 const keyword = ref("");
 const appliedKeyword = ref("");
 const page = ref(1);
+const pageSize = ref(20);
 const filtered = computed(() => (data.value ?? []).filter((p) => !appliedKeyword.value || p.name.includes(appliedKeyword.value)));
-const rows = computed(() => filtered.value.slice((page.value - 1) * 20, page.value * 20));
-watch(() => filtered.value.length, (count) => { page.value = Math.min(page.value, Math.max(1, Math.ceil(count / 20))); });
+const rows = computed(() => filtered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value));
+watch(() => [filtered.value.length, pageSize.value] as const, ([count, size]) => { page.value = Math.min(page.value, Math.max(1, Math.ceil(count / size))); });
 const open = ref(false);
 const busy = ref(false);
 const editingId = ref<number | null>(null);
@@ -101,7 +102,7 @@ const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableS
           <el-button link :type="row.enabled ? 'danger' : 'success'" :disabled="busy" @click="toggle(row)">{{ row.enabled ? "停售" : "启用" }}</el-button>
         </template></el-table-column>
       </el-table>
-      <div class="pager"><AdminPagination v-model:current-page="page" :total="filtered.length" :page-size="20" :disabled="loading || busy" /></div>
+      <div class="pager"><AdminPagination v-model:current-page="page" v-model:page-size="pageSize" :total="filtered.length" :disabled="loading || busy" /></div>
     </PageState>
     <el-dialog v-model="open" :title="form.packageId ? '发布积分包新版本' : '新建积分包'" align-center :transition="{ name: 'admin-fade', duration: { enter: 180, leave: 120 } }" width="min(640px, calc(100vw - 32px))" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" :before-close="closeEditor" @closed="afterClosed">
       <el-form ref="formRef" :model="form" :rules="rules" label-position="top" :disabled="busy" status-icon>

@@ -14,7 +14,8 @@ const status = ref("");
 const type = ref("");
 const applied = ref({ status: "", type: "" });
 const page = ref(1);
-const { data, loading, error, reload } = useResource((signal) => listingApi.tasks(applied.value.status, applied.value.type, page.value, signal));
+const pageSize = ref(20);
+const { data, loading, error, reload } = useResource((signal) => listingApi.tasks(applied.value.status, applied.value.type, page.value, signal, pageSize.value));
 function search(): void { applied.value = { status: status.value, type: type.value }; page.value = 1; void reload(); }
 function reset(): void { status.value = ""; type.value = ""; search(); }
 onMounted(reload);
@@ -40,7 +41,7 @@ const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableS
         <el-table-column label="创建时间" width="180"><template #default="{ row }">{{ time(row.createdAt) }}</template></el-table-column>
         <el-table-column label="更新时间" width="180"><template #default="{ row }">{{ time(row.updatedAt) }}</template></el-table-column>
       </el-table>
-      <div class="pager"><AdminPagination v-model:current-page="page" :total="data?.total ?? 0" :page-size="20" :disabled="loading" @current-change="reload" /></div>
+      <div class="pager"><AdminPagination v-model:current-page="page" v-model:page-size="pageSize" :total="data?.total ?? 0" :disabled="loading" @current-change="reload" @size-change="reload" /></div>
     </PageState>
   </div>
 </template>

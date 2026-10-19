@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import ContentTransition from "@/components/common/ContentTransition.vue";
 import PageHeader from "@/components/common/PageHeader.vue";
+import CollectionPagination from "@/components/common/CollectionPagination.vue";
+import { usePageSize } from "@/composables/usePageSize";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useRoute, useRouter } from "vue-router";
@@ -28,6 +30,10 @@ const keyword = ref("");
 const retention = ref("ALL");
 const sort = ref("SAVED");
 const works = ref<Work[]>([]);
+const page = ref(1);
+const total = ref(0);
+const pageSize = usePageSize("vimix.works.pageSize");
+const pageViewport = ref<HTMLElement | null>(null);
 const contentKey = ref("initial");
 const loading = ref(false);
 let loadSequence = 0;
@@ -58,11 +64,14 @@ const retentionNote = computed(() => {
 
 async function load(): Promise<void> {
   const request = ++loadSequence;
-  const query = { group: group.value, type: type.value, keyword: keyword.value, retention: retention.value, sort: sort.value };
+  const query = { group: group.value, type: type.value, keyword: keyword.value, retention: retention.value, sort: sort.value, page: page.value, pageSize: pageSize.value };
   loading.value = true;
   try {
     const result = await workApi.list(query);
     if (request !== loadSequence) return;
+    total.value = result.total;
+    const lastPage = Math.max(1, Math.ceil(result.total / query.pageSize));
+    if (page.value > lastPage) { page.value = lastPage; return; }
     works.value = result.list;
     contentKey.value = JSON.stringify(query);
   } catch (e) {
@@ -77,9 +86,16 @@ onMounted(() => {
   void library.refreshWorkGroups().catch(() => undefined);
   void billingApi.membership().then((m) => { plan.value = m.plan; }).catch(() => undefined);
 });
-watch([group, type, retention, sort], load);
+function resetPage(): void {
+  if (timer) { clearTimeout(timer); timer = null; }
+  if (pageViewport.value) pageViewport.value.scrollTop = 0;
+  if (page.value !== 1) page.value = 1;
+  else void load();
+}
+watch([group, type, retention, sort, pageSize], resetPage);
+watch(page, () => { if (pageViewport.value) pageViewport.value.scrollTop = 0; void load(); });
 let timer: ReturnType<typeof setTimeout> | null = null;
-watch(keyword, () => { if (timer) clearTimeout(timer); timer = setTimeout(load, 300); });
+watch(keyword, () => { if (timer) clearTimeout(timer); timer = setTimeout(resetPage, 300); });
 onBeforeUnmount(() => { loadSequence++; if (timer) clearTimeout(timer); });
 
 function expiringSoon(w: Work): boolean {
@@ -111,7 +127,7 @@ function recoveryLink(): void {
 </script>
 
 <template>
-  <div class="page" @click="menuFor = null">
+  <div ref="pageViewport" class="page" @click="menuFor = null">
     <ContentTransition :view-key="group ?? 'all'" preserve><PageHeader :title="title" description="保存选定的创作成果，随时预览、导出或再次使用。" /></ContentTransition>
       <div class="tools">
         <label class="search"><VIcon name="search" /><input v-model="keyword" placeholder="搜索作品名称或关联项目" aria-label="搜索作品" /></label>
@@ -159,6 +175,7 @@ function recoveryLink(): void {
       </article>
     </div>
     </ContentTransition>
+    <CollectionPagination v-model="page" v-model:page-size="pageSize" class="work-pagination" :total="total" :loading="loading" label="作品库分页" />
     <div class="note"><VIcon name="volume" />{{ retentionNote }}</div>
     <ModalDialog :open="!!removing" title="删除作品" @close="removing = null">
       <p>删除后作品文件将被清理，无法在恢复区找回。已移入素材库的副本不受影响。</p>
@@ -171,6 +188,7 @@ function recoveryLink(): void {
 </template>
 
 <style scoped>
+.work-pagination { margin-top: 16px; }
 .tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 18px; }
 .search { display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 14px; width: 288px; border: 1px solid var(--border); border-radius: 10px; background: #fff; color: var(--muted); }
 .search input { flex: 1; border: 0; outline: none; font-size: 15px; min-width: 0; }

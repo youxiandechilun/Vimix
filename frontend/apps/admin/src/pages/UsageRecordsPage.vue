@@ -19,13 +19,14 @@ const status = ref<UsageStatus | "">("");
 const dates = ref<DateRange | null>(null);
 const dateError = ref<string>();
 const page = ref(1);
-const applied = ref<UsageFilters>({ keyword: "", type: "", status: "", page: 1 });
+const pageSize = ref(20);
+const applied = ref<Omit<UsageFilters, "page" | "pageSize">>({ keyword: "", type: "", status: "" });
 const selectedId = ref<number | null>(null);
-const { data, loading, error, reload } = useResource((signal) => usageApi.list({ ...applied.value, page: page.value }, signal));
+const { data, loading, error, reload } = useResource((signal) => usageApi.list({ ...applied.value, page: page.value, pageSize: pageSize.value }, signal));
 const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableSelection(() => data.value?.list ?? []);
 function search(): void {
   try {
-    applied.value = { keyword: keyword.value.trim(), type: type.value, status: status.value, page: 1, ...dateRangeFilters(dates.value) };
+    applied.value = { keyword: keyword.value.trim(), type: type.value, status: status.value, ...dateRangeFilters(dates.value) };
     dateError.value = undefined;
     page.value = 1;
     void reload();
@@ -59,7 +60,7 @@ onMounted(reload);
         <el-table-column label="使用时间" width="180"><template #default="{ row }">{{ time(row.createdAt) }}</template></el-table-column>
         <el-table-column label="操作" fixed="right" width="110"><template #default="{ row }"><el-button link type="primary" aria-haspopup="dialog" @click="selectedId = row.id">查看详情</el-button></template></el-table-column>
       </el-table>
-      <div class="pager"><AdminPagination v-model:current-page="page" :total="data?.total ?? 0" :page-size="20" :disabled="loading" @current-change="reload" /></div>
+      <div class="pager"><AdminPagination v-model:current-page="page" v-model:page-size="pageSize" :total="data?.total ?? 0" :disabled="loading" @current-change="reload" @size-change="reload" /></div>
     </PageState>
     <p class="usage-note">记录已创建计费授权的模型使用；文字、图片、视频按所用模型类型区分。图片和视频数量为“已交付 / 计划数量”，文字数量为四类模型计量单位合计，不等于汉字字数。纯本地合成等未创建计费授权的操作不在此列表中。</p>
     <UsageDetailDialog v-if="selectedId !== null" :key="selectedId" :record-id="selectedId" @close="selectedId = null" />

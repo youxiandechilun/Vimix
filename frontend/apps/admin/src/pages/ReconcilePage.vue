@@ -17,13 +17,14 @@ import { useUserDetail } from "@/modules/users/use-user-detail";
 const admin = useAdmin();
 const userView = useUserDetail();
 const page = ref(1);
+const pageSize = ref(10);
 const { data, loading, error, reload } = useResource(listingApi.reconciliations);
-const visible = computed(() => (data.value ?? []).slice((page.value - 1) * 10, page.value * 10));
+const visible = computed(() => (data.value ?? []).slice((page.value - 1) * pageSize.value, page.value * pageSize.value));
 const target = ref<{ auth: Authorization; usage: UsageRow } | null>(null);
 const evidenceForm = ref<FormInstance>();
 const evidence = ref<EvidenceDraft>({ input: undefined, output: undefined, cacheRead: undefined, cacheWrite: undefined, evidence: "" });
 const busy = ref(false);
-watch(() => data.value?.length, (count) => { page.value = Math.min(page.value, Math.max(1, Math.ceil((count ?? 0) / 10))); });
+watch(() => [data.value?.length ?? 0, pageSize.value] as const, ([count, size]) => { page.value = Math.min(page.value, Math.max(1, Math.ceil(count / size))); });
 const { closeEditor, afterClosed } = useEditorClose(() => target.value !== null, () => busy.value,
   () => evidence.value.evidence !== "" || [evidence.value.input, evidence.value.output, evidence.value.cacheRead, evidence.value.cacheWrite].some((value) => value !== undefined),
   () => { target.value = null; });
@@ -90,7 +91,7 @@ async function waive(p: Pending): Promise<void> {
         </el-table>
         <el-alert v-if="unknownMedia(p)" type="warning" :closable="false" show-icon :title="'有 ' + unknownMedia(p) + ' 个媒体结果未知，请向供应商核验原任务；无证据时可由平台承担。'" style="margin-top: 12px" />
       </el-card>
-      <div class="pager"><AdminPagination v-model:current-page="page" :total="data?.length ?? 0" :page-size="10" :disabled="loading || busy" /></div>
+      <div class="pager"><AdminPagination v-model:current-page="page" v-model:page-size="pageSize" :total="data?.length ?? 0" :disabled="loading || busy" /></div>
     </PageState>
     <UserDetailDialog v-if="userView.selectedId.value !== null" :key="userView.selectedId.value" :user-id="userView.selectedId.value" @close="userView.close" @busy-change="userView.setBusy" />
     <el-dialog :model-value="target !== null" title="按证据补录用量" width="min(560px, calc(100vw - 32px))" :close-on-click-modal="!busy" :close-on-press-escape="!busy" :show-close="!busy" :before-close="closeEditor" @closed="afterClosed">

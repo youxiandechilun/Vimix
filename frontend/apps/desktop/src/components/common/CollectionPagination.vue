@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { VIDEO_PAGE_SIZES } from "@/composables/useVideoPageSize";
+import { PAGE_SIZES } from "@/composables/usePageSize";
 
 const props = withDefaults(defineProps<{
   modelValue: number;
@@ -8,7 +8,7 @@ const props = withDefaults(defineProps<{
   total: number;
   loading?: boolean;
   label?: string;
-}>(), { loading: false, label: "视频分页" });
+}>(), { loading: false, label: "列表分页" });
 const emit = defineEmits<{
   "update:modelValue": [page: number];
   "update:pageSize": [size: number];
@@ -47,8 +47,9 @@ function jump(): void {
 }
 
 function resize(event: Event): void {
+  if (props.loading) return;
   const size = Number((event.target as HTMLSelectElement).value);
-  if (VIDEO_PAGE_SIZES.some(option => option === size)) emit("update:pageSize", size);
+  if (PAGE_SIZES.some(option => option === size) && size !== props.pageSize) emit("update:pageSize", size);
 }
 </script>
 
@@ -57,9 +58,9 @@ function resize(event: Event): void {
     <div class="pagination-content">
     <div class="page-summary">
       <span class="total">共 {{ total.toLocaleString('zh-CN') }} 条</span>
-      <label class="page-size"><span class="sr-only">每页视频数量</span>
-        <select :value="pageSize" aria-label="每页视频数量" :disabled="loading" @change="resize">
-          <option v-for="size in VIDEO_PAGE_SIZES" :key="size" :value="size">{{ size }} 条／页</option>
+      <label class="page-size"><span>每页条数</span>
+        <select :value="pageSize" :aria-label="`${label}每页条数`" :disabled="loading" @change="resize">
+          <option v-for="size in PAGE_SIZES" :key="size" :value="size">{{ size }} 条／页</option>
         </select>
       </label>
     </div>
@@ -89,6 +90,7 @@ function resize(event: Event): void {
 .pagination-content { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px 16px; }
 .page-summary { display: flex; align-items: center; justify-content: center; flex: 0 0 100%; gap: 12px; }
 .total { color: var(--muted); white-space: nowrap; }
+.page-size { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .page-size select, .page-jump input { height: 30px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text-2); font: inherit; }
 .page-size select { width: 102px; padding: 0 8px; cursor: pointer; }
 .page-controls { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px; }

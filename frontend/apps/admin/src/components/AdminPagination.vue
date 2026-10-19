@@ -10,7 +10,13 @@ const props = withDefaults(defineProps<{
   pageSize: number;
   disabled?: boolean;
 }>(), { disabled: false });
-const emit = defineEmits<{ "update:currentPage": [page: number]; "current-change": [page: number] }>();
+const emit = defineEmits<{
+  "update:currentPage": [page: number];
+  "update:pageSize": [pageSize: number];
+  "current-change": [page: number];
+  "size-change": [pageSize: number];
+}>();
+const pageSizes = [10, 20, 50, 100] as const;
 const state = computed(() => paginationState(props.total, props.pageSize, props.currentPage));
 const inactive = computed(() => props.disabled || state.value.totalPages === 0);
 const totalText = computed(() => (Number.isSafeInteger(props.total) && props.total >= 0 ? props.total : 0).toLocaleString("zh-CN"));
@@ -37,6 +43,15 @@ function navigate(page: number): void {
   changePage(page);
 }
 
+function changePageSize(value: unknown): void {
+  if (props.disabled || typeof value !== "number" || !pageSizes.some((size) => size === value) || value === props.pageSize) return;
+  jumpError.value = "";
+  // 先同步两项父状态，再由单独事件重新查询，避免第一页和条数分别触发请求。
+  emit("update:currentPage", 1);
+  emit("update:pageSize", value);
+  emit("size-change", value);
+}
+
 function jump(): void {
   if (inactive.value) return;
   const result = parsePageJump(jumpInput.value, state.value.totalPages);
@@ -53,6 +68,9 @@ function jump(): void {
 <template>
   <nav class="admin-pagination" aria-label="表格分页" :aria-busy="disabled">
     <span class="pagination-total">共 {{ totalText }} 条</span>
+    <el-select class="pagination-size" :model-value="pageSize" :disabled="disabled" aria-label="每页显示条数" @change="changePageSize">
+      <el-option v-for="size in pageSizes" :key="size" :value="size" :label="`${size} 条/页`" />
+    </el-select>
     <div class="pagination-navigation">
       <div class="pagination-edge">
         <el-button :disabled="inactive || !state.hasPrevious" @click="navigate(1)">首页</el-button>
@@ -80,6 +98,7 @@ function jump(): void {
 <style scoped>
 .admin-pagination { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px 16px; width: 100%; min-width: 0; color: var(--el-text-color-regular); font-size: 14px; }
 .pagination-total { white-space: nowrap; }
+.pagination-size { width: 120px; flex-shrink: 0; }
 .pagination-navigation, .pagination-edge, .pagination-jump { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; }
 .pagination-navigation { flex-wrap: wrap; max-width: 100%; }
 .pagination-edge, .pagination-jump { flex-shrink: 0; }

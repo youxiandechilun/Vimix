@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import ContentTransition from "@/components/common/ContentTransition.vue";
 import PageHeader from "@/components/common/PageHeader.vue";
-import { computed, onMounted, ref, watch } from "vue";
+import CollectionPagination from "@/components/common/CollectionPagination.vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { usePageSize } from "@/composables/usePageSize";
 import VIcon from "@/components/common/VIcon.vue";
 import { billingApi } from "@/api/modules";
 import { errorMessage } from "@/api/http";
@@ -18,11 +20,11 @@ const ledger = ref<LedgerEntry[]>([]);
 const contentKey = ref("initial");
 const tableViewport = ref<HTMLElement | null>(null);
 const ledgerPage = ref(1);
+const pageSize = usePageSize("vimix.ledger.pageSize");
 const ledgerTotal = ref(0);
 const ledgerType = ref("");
 const loading = ref(false);
 const ledgerError = ref<string | null>(null);
-const pageCount = computed(() => Math.max(1, Math.ceil(ledgerTotal.value / 20)));
 let ledgerRequest = 0;
 
 const ENTRY_LABEL: Record<string, string> = {
@@ -41,14 +43,16 @@ async function loadOverview(): Promise<void> {
 
 async function loadLedger(): Promise<void> {
   const request = ++ledgerRequest;
-  const key = JSON.stringify([ledgerPage.value, ledgerType.value]);
+  const key = JSON.stringify([ledgerPage.value, ledgerType.value, pageSize.value]);
   loading.value = true;
   ledgerError.value = null;
   try {
-    const result = await billingApi.ledger(ledgerPage.value, ledgerType.value ? [ledgerType.value] : []);
+    const result = await billingApi.ledger(ledgerPage.value, ledgerType.value ? [ledgerType.value] : [], pageSize.value);
     if (request !== ledgerRequest) return;
-    ledger.value = result.list;
     ledgerTotal.value = result.total;
+    const lastPage = Math.max(1, Math.ceil(result.total / pageSize.value));
+    if (ledgerPage.value > lastPage) { ledgerPage.value = lastPage; return; }
+    ledger.value = result.list;
     contentKey.value = key;
   } catch (error) {
     if (request === ledgerRequest) ledgerError.value = errorMessage(error);
@@ -61,10 +65,10 @@ async function refresh(): Promise<void> {
   await Promise.all([loadOverview(), loadLedger()]);
 }
 
-function changePage(page: number): void {
-  ledgerPage.value = page;
+function resetLedger(): void {
   if (tableViewport.value) tableViewport.value.scrollTop = 0;
-  void loadLedger();
+  if (ledgerPage.value !== 1) ledgerPage.value = 1;
+  else void loadLedger();
 }
 
 function buyCredits(): void {
@@ -75,11 +79,13 @@ function buyCredits(): void {
   };
 }
 
-watch(ledgerType, () => { ledgerPage.value = 1; if (tableViewport.value) tableViewport.value.scrollTop = 0; void loadLedger(); });
+watch([ledgerType, pageSize], resetLedger);
+watch(ledgerPage, () => { if (tableViewport.value) tableViewport.value.scrollTop = 0; void loadLedger(); });
 watch(() => ui.shortfall, (current, previous) => {
   if (current === null && previous?.returnTo === "/credits") void refresh();
 });
 onMounted(() => void refresh());
+onBeforeUnmount(() => { ledgerRequest++; });
 useReturnRefresh(refresh);
 </script>
 
@@ -123,12 +129,7 @@ useReturnRefresh(refresh);
         </table>
         </ContentTransition>
       </div>
-      <footer class="pagination">
-        <span class="muted">共 {{ ledgerTotal }} 条</span>
-        <div class="row"><button type="button" class="btn" :disabled="loading || ledgerPage <= 1" @click="changePage(ledgerPage - 1)">上一页</button>
-          <span class="muted">第 {{ ledgerPage }} / {{ pageCount }} 页</span>
-          <button type="button" class="btn" :disabled="loading || ledgerPage >= pageCount" @click="changePage(ledgerPage + 1)">下一页</button></div>
-      </footer>
+      <CollectionPagination v-model="ledgerPage" v-model:page-size="pageSize" class="ledger-pagination" :total="ledgerTotal" :loading="loading" label="积分流水分页" />
     </section>
   </div>
 </template>
@@ -155,8 +156,7 @@ th, td { padding: 16px 18px; border-bottom: 1px solid var(--border); }
 .positive { color: var(--primary-text); }
 .note { min-width: 180px; max-width: 360px; overflow-wrap: anywhere; color: var(--muted); }
 td.empty { display: table-cell; height: 180px; text-align: center; vertical-align: middle; border-bottom: 0; }
-.pagination { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 18px; border-top: 1px solid var(--border); }
-.pagination .row { gap: 14px; }
+.ledger-pagination { padding: 14px 18px; }
 .load-error { display: flex; flex: none; gap: 12px; padding: 12px 18px; color: var(--danger); background: var(--danger-soft); border-radius: 8px; }
 @media (max-width: 1050px) {
   .credits-page { padding-right: 20px; padding-left: 20px; }

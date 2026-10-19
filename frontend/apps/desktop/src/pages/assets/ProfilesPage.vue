@@ -7,7 +7,9 @@ import PageHeader from "@/components/common/PageHeader.vue";
 import LibraryEmpty from "@/components/common/LibraryEmpty.vue";
 import VIcon from "@/components/common/VIcon.vue";
 import CollectionLayoutSwitch from "@/components/common/CollectionLayoutSwitch.vue";
+import CollectionPagination from "@/components/common/CollectionPagination.vue";
 import { useCollectionLayout } from "@/composables/useCollectionLayout";
+import { usePageSize } from "@/composables/usePageSize";
 import ModalDialog from "@/components/common/ModalDialog.vue";
 import { assetApi, workbenchApi } from "@/api/modules";
 import { errorMessage } from "@/api/http";
@@ -45,6 +47,7 @@ const pickerOpen = ref(false);
 const pickable = ref<Asset[]>([]);
 const pickerType = ref<"IMAGE" | "VIDEO">("IMAGE");
 const pickerPage = ref(1);
+const pickerPageSize = usePageSize("vimix.assetPicker.pageSize");
 const pickerTotal = ref(0);
 const pickerLoading = ref(false);
 const pickerError = ref("");
@@ -117,13 +120,25 @@ async function loadPicker(): Promise<void> {
   const request = ++pickerRequest;
   pickerLoading.value = true;
   pickerError.value = "";
-  try { const result = await assetApi.list(pickerType.value, "", pickerPage.value, 24); if (request === pickerRequest) { pickable.value = result.list; pickerTotal.value = result.total; } }
+  try {
+    const result = await assetApi.list(pickerType.value, "", pickerPage.value, pickerPageSize.value);
+    if (request !== pickerRequest) return;
+    pickerTotal.value = result.total;
+    const lastPage = Math.max(1, Math.ceil(result.total / pickerPageSize.value));
+    if (pickerPage.value > lastPage) { pickerPage.value = lastPage; return; }
+    pickable.value = result.list;
+  }
   catch (e) { if (request === pickerRequest) pickerError.value = errorMessage(e); }
   finally { if (request === pickerRequest) pickerLoading.value = false; }
 }
-function openPicker(): void { pickerOpen.value = true; pickerPage.value = 1; void loadPicker(); }
-watch(pickerType, () => { pickerPage.value = 1; void loadPicker(); });
-watch(pickerPage, () => { void loadPicker(); });
+function resetPicker(): void {
+  if (!pickerOpen.value) return;
+  if (pickerPage.value !== 1) pickerPage.value = 1;
+  else void loadPicker();
+}
+function openPicker(): void { pickerOpen.value = true; resetPicker(); }
+watch([pickerType, pickerPageSize], resetPicker);
+watch(pickerPage, () => { if (pickerOpen.value) void loadPicker(); });
 function pick(a: Asset): void {
   const index = items.value.findIndex((i) => i.assetId === a.id);
   if (index >= 0) items.value.splice(index, 1);
@@ -158,9 +173,29 @@ async function useInCreation(): Promise<void> {
     </div>
     <ModalDialog :open="editorOpen" :title="pickerOpen ? '选择已有素材' : `${currentId ? '编辑' : '新建'}${editType === 'PERSON' ? '人物' : '商品'}资料`" :width="760" @close="closeEditor">
       <ContentTransition :view-key="pickerOpen ? 'picker' : 'editor'">
-        <template v-if="pickerOpen"><div class="picker-toolbar"><div class="library-filters" role="group" aria-label="参考素材类型"><button type="button" :class="{ active: pickerType === 'IMAGE' }" @click="pickerType = 'IMAGE'">图片</button><button type="button" :class="{ active: pickerType === 'VIDEO' }" @click="pickerType = 'VIDEO'">视频</button></div><span class="muted">已选 {{ items.length }} 个</span></div><ContentTransition :view-key="pickerType" :pending="pickerLoading">
-                                                                                                                                                                                                                                                                                                                                                                                                                  <p v-if="pickerLoading" class="muted">正在加载素材…</p><p v-else-if="pickerError" class="muted">{{ pickerError }} <button type="button" class="link-btn" @click="loadPicker">重试</button></p><div v-else class="picker-grid"><button v-for="a in pickable" :key="a.id" type="button" class="pick-asset" :class="{ chosen: items.some(i => i.assetId === a.id) }" :aria-pressed="items.some(i => i.assetId === a.id)" @click="pick(a)"><img v-if="a.assetType === 'IMAGE' && a.url" :src="a.url" :alt="a.name" /><video v-else-if="a.url" :src="a.url + '#t=0.1'" preload="metadata" muted /><span class="ellipsis">{{ a.name }}</span><VIcon v-if="items.some(i => i.assetId === a.id)" name="check-circle" class="picked" :size="20" /></button><p v-if="!pickable.length" class="picker-empty muted">还没有{{ pickerType === 'IMAGE' ? '图片' : '视频' }}素材，可先到素材库上传。</p></div><div v-if="pickerTotal > 24" class="library-pagination"><button type="button" class="btn sm" :disabled="pickerPage <= 1 || pickerLoading" @click="pickerPage--">上一页</button><span>{{ pickerPage }} / {{ Math.ceil(pickerTotal / 24) }}</span><button type="button" class="btn sm" :disabled="pickerPage * 24 >= pickerTotal || pickerLoading" @click="pickerPage++">下一页</button></div>
-                                                                                                                                                                                                                                                                                                                                                                                                                </ContentTransition></template>
+        <template v-if="pickerOpen">
+          <div class="picker-toolbar">
+            <div class="library-filters" role="group" aria-label="参考素材类型">
+              <button type="button" :class="{ active: pickerType === 'IMAGE' }" @click="pickerType = 'IMAGE'">图片</button>
+              <button type="button" :class="{ active: pickerType === 'VIDEO' }" @click="pickerType = 'VIDEO'">视频</button>
+            </div>
+            <span class="muted">已选 {{ items.length }} 个</span>
+          </div>
+          <ContentTransition :view-key="`${pickerType}:${pickerPage}:${pickerPageSize}`" :pending="pickerLoading">
+            <p v-if="pickerLoading" class="muted">正在加载素材…</p>
+            <p v-else-if="pickerError" class="muted">{{ pickerError }} <button type="button" class="link-btn" @click="loadPicker">重试</button></p>
+            <div v-else class="picker-grid">
+              <button v-for="a in pickable" :key="a.id" type="button" class="pick-asset" :class="{ chosen: items.some(i => i.assetId === a.id) }" :aria-pressed="items.some(i => i.assetId === a.id)" @click="pick(a)">
+                <img v-if="a.assetType === 'IMAGE' && a.url" :src="a.url" :alt="a.name" />
+                <video v-else-if="a.url" :src="a.url + '#t=0.1'" preload="metadata" muted />
+                <span class="ellipsis">{{ a.name }}</span>
+                <VIcon v-if="items.some(i => i.assetId === a.id)" name="check-circle" class="picked" :size="20" />
+              </button>
+              <p v-if="!pickable.length" class="picker-empty muted">还没有{{ pickerType === 'IMAGE' ? '图片' : '视频' }}素材，可先到素材库上传。</p>
+            </div>
+          </ContentTransition>
+          <CollectionPagination v-model="pickerPage" v-model:page-size="pickerPageSize" class="picker-pagination" :total="pickerTotal" :loading="pickerLoading" label="资料素材分页" />
+        </template>
       <form v-else id="profile-form" class="profile-form" @submit.prevent="save">
         <div v-if="!currentId" class="type-choices" role="group" aria-label="新建资料类型"><button type="button" :class="{ active: editType === 'PERSON' }" :aria-pressed="editType === 'PERSON'" @click="editType = 'PERSON'"><VIcon name="user" :size="17" />人物</button><button type="button" :class="{ active: editType === 'PRODUCT' }" :aria-pressed="editType === 'PRODUCT'" @click="editType = 'PRODUCT'"><VIcon name="box" :size="17" />商品</button></div>
         <label class="field">{{ editType === 'PERSON' ? '人物名称' : '商品名称' }}<input v-model="name" class="input" maxlength="50" placeholder="为这份资料起个名字" required /></label>
@@ -175,6 +210,7 @@ async function useInCreation(): Promise<void> {
 </template>
 
 <style scoped>
+.picker-pagination { margin-top: 16px; }
 .profile-card { padding: 0; display: flex; flex-direction: column; min-width: 0; overflow: hidden; text-align: left; box-shadow: none; transition: border-color .15s; }
 .profile-card:hover { border-color: var(--primary); }
 .profile-cover { position: relative; width: 100%; aspect-ratio: 16 / 10; display: flex; align-items: center; justify-content: center; color: #91af9b; background: #eaf2ed; overflow: hidden; }

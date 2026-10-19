@@ -16,8 +16,9 @@ const router = useRouter();
 const keyword = ref("");
 const appliedKeyword = ref("");
 const page = ref(1);
+const pageSize = ref(20);
 const { selectedId, busy: operationBusy, open, close, setBusy } = useUserDetail();
-const list = useResource((signal) => listingApi.users(appliedKeyword.value, page.value, signal));
+const list = useResource((signal) => listingApi.users(appliedKeyword.value, page.value, signal, pageSize.value));
 const { data, loading, error, reload } = list;
 function search(): void { appliedKeyword.value = keyword.value.trim(); page.value = 1; void reload(); }
 function reset(): void { keyword.value = ""; search(); }
@@ -56,7 +57,7 @@ const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableS
         <el-table-column label="注册时间" width="180"><template #default="{ row }">{{ time(row.createdAt) }}</template></el-table-column>
         <el-table-column label="操作" fixed="right" width="110"><template #default="{ row }"><el-button link type="primary" aria-haspopup="dialog" :disabled="operationBusy" @click="open(row.id)">查看详情</el-button></template></el-table-column>
       </el-table>
-      <div class="pager"><AdminPagination v-model:current-page="page" :total="data?.total ?? 0" :page-size="20" :disabled="loading" @current-change="reload" /></div>
+      <div class="pager"><AdminPagination v-model:current-page="page" v-model:page-size="pageSize" :total="data?.total ?? 0" :disabled="loading" @current-change="reload" @size-change="reload" /></div>
     </PageState>
     <UserDetailDialog v-if="selectedId !== null" :user-id="selectedId" @close="closeDetail" @updated="reload" @busy-change="setBusy" />
   </div>

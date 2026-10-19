@@ -2,7 +2,7 @@ import type { DateFilters } from "../../http/date-filters";
 
 export type ContentType = "TEXT" | "IMAGE" | "VIDEO" | "OTHER";
 export type UsageStatus = "RESERVED" | "RUNNING" | "AWAITING_USAGE" | "PARTIALLY_SETTLED" | "RECONCILING" | "SETTLED" | "RELEASED";
-export interface UsageFilters extends DateFilters { type: ContentType | ""; keyword: string; status: UsageStatus | ""; page: number }
+export interface UsageFilters extends DateFilters { type: ContentType | ""; keyword: string; status: UsageStatus | ""; page: number; pageSize: number }
 export interface UsageSummary {
   id: number; user: { id: number; nickname: string; accountName: string | null };
   contentType: ContentType; purpose: string; modelName: string; modelCode: string; status: UsageStatus;

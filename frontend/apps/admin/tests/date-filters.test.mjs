@@ -29,7 +29,7 @@ test("订单和使用记录把日期条件传给分页接口，旧调用不携�
   try {
     const signal = new AbortController().signal;
     const dates = dateRangeFilters(["2026-10-19", "2026-10-20"]);
-    await usageApi.list({ type: "", status: "", keyword: "", page: 2, ...dates }, signal);
+    await usageApi.list({ type: "", status: "", keyword: "", page: 2, pageSize: 20, ...dates }, signal);
     await listingApi.orders("CREDITED", undefined, 2, signal, dates);
     await listingApi.orders("", undefined, 1, signal);
     for (const url of urls.slice(0, 2)) {

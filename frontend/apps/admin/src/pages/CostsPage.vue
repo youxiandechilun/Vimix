@@ -15,7 +15,8 @@ import { useUserDetail } from "@/modules/users/use-user-detail";
 const admin = useAdmin();
 const userView = useUserDetail();
 const page = ref(1);
-const { data, loading, error, reload } = useResource((signal) => listingApi.costs(page.value, signal));
+const pageSize = ref(20);
+const { data, loading, error, reload } = useResource((signal) => listingApi.costs(page.value, signal, pageSize.value));
 onMounted(reload);
 const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableSelection(() => data.value?.list ?? []);
 </script>
@@ -38,7 +39,7 @@ const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableS
         <el-table-column label="创建时间" width="180"><template #default="{ row }">{{ time(row.createdAt) }}</template></el-table-column>
         <el-table-column v-if="admin.can('users')" label="操作" fixed="right" width="110"><template #default="{ row }"><el-button link type="primary" aria-haspopup="dialog" :disabled="userView.busy.value" @click="userView.open(row.userId)">查看用户</el-button></template></el-table-column>
       </el-table>
-      <div class="pager"><AdminPagination v-model:current-page="page" :total="data?.total ?? 0" :page-size="20" :disabled="loading" @current-change="reload" /></div>
+      <div class="pager"><AdminPagination v-model:current-page="page" v-model:page-size="pageSize" :total="data?.total ?? 0" :disabled="loading" @current-change="reload" @size-change="reload" /></div>
     </PageState>
     <UserDetailDialog v-if="userView.selectedId.value !== null" :key="userView.selectedId.value" :user-id="userView.selectedId.value" @close="userView.close" @busy-change="userView.setBusy" />
   </div>

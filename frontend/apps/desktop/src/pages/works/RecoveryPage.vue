@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import ContentTransition from "@/components/common/ContentTransition.vue";
 import PageHeader from "@/components/common/PageHeader.vue";
+import CollectionPagination from "@/components/common/CollectionPagination.vue";
+import { usePageSize } from "@/composables/usePageSize";
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useRoute, useRouter } from "vue-router";
@@ -25,6 +27,10 @@ const type = ref<WorkType>("VIDEO");
 const keyword = ref("");
 const sort = ref<"EXPIRES" | "PURGE">("PURGE");
 const works = ref<Work[]>([]);
+const page = ref(1);
+const total = ref(0);
+const pageSize = usePageSize("vimix.recovery.pageSize");
+const pageViewport = ref<HTMLElement | null>(null);
 const contentKey = ref("initial");
 // 展示内容与已完成的查询一起切换，空态不能在旧面板淡出前改成新分类。
 const displayedType = ref<WorkType>(type.value);
@@ -36,11 +42,14 @@ const TYPES: { key: WorkType; label: string }[] = [{ key: "IMAGE", label: "图�
 
 async function load(): Promise<void> {
   const request = ++loadSequence;
-  const query = { recovery: true, group: group.value || null, type: type.value, keyword: keyword.value, sort: sort.value };
+  const query = { recovery: true, group: group.value || null, type: type.value, keyword: keyword.value, sort: sort.value, page: page.value, pageSize: pageSize.value };
   loading.value = true;
   try {
     const result = await workApi.list(query);
     if (request !== loadSequence) return;
+    total.value = result.total;
+    const lastPage = Math.max(1, Math.ceil(result.total / query.pageSize));
+    if (page.value > lastPage) { page.value = lastPage; return; }
     works.value = result.list;
     displayedType.value = query.type;
     resolved.value = true;
@@ -53,13 +62,20 @@ async function load(): Promise<void> {
 }
 useReturnRefresh(() => load());
 onMounted(() => { void load(); void library.refreshWorkGroups().catch(() => undefined); });
-watch([group, type, sort], () => {
+function resetPage(): void {
+  if (timer) { clearTimeout(timer); timer = null; }
+  if (pageViewport.value) pageViewport.value.scrollTop = 0;
+  if (page.value !== 1) page.value = 1;
+  else void load();
+}
+watch([group, type, sort, pageSize], () => {
   if (route.path !== "/works/recovery") return;
   void router.replace({ query: group.value ? { group: group.value } : {} });
-  void load();
+  resetPage();
 });
+watch(page, () => { if (pageViewport.value) pageViewport.value.scrollTop = 0; void load(); });
 let timer: ReturnType<typeof setTimeout> | null = null;
-watch(keyword, () => { if (timer) clearTimeout(timer); timer = setTimeout(load, 300); });
+watch(keyword, () => { if (timer) clearTimeout(timer); timer = setTimeout(resetPage, 300); });
 onBeforeUnmount(() => { loadSequence++; if (timer) clearTimeout(timer); });
 watch([() => route.path, () => route.query.group], ([path, value]) => { if (path === "/works/recovery") group.value = value ? String(value) : ""; });
 
@@ -78,7 +94,7 @@ async function act(w: Work, kind: "recover" | "move"): Promise<void> {
 </script>
 
 <template>
-  <div class="page">
+  <div ref="pageViewport" class="page">
     <PageHeader title="作品恢复区" description="查看到期作品，在保留期内下载、恢复或移入素材库。"><button type="button" class="btn" @click="router.push({ path: '/works', query: group ? { group } : {} })"><VIcon name="arrow-left" :size="16" />返回作品库</button></PageHeader>
     <div class="head">
       <div class="tools"><label class="search"><VIcon name="search" /><input v-model="keyword" placeholder="搜索作品名称" aria-label="搜索作品" /></label>
@@ -108,11 +124,13 @@ async function act(w: Work, kind: "recover" | "move"): Promise<void> {
       </div>
       </ContentTransition>
     </div>
+    <CollectionPagination v-model="page" v-model:page-size="pageSize" class="recovery-pagination" :total="total" :loading="loading" label="恢复区分页" />
     <div class="foot"><span><VIcon name="volume" />浏览和下载<b>不</b>续期；恢复或移库前检查权益与容量。</span><span><VIcon name="alert" class="warn" />最终清理后无法恢复，请在清理日期前处理。</span></div>
   </div>
 </template>
 
 <style scoped>
+.recovery-pagination { margin-top: 16px; }
 .head { display: flex; justify-content: space-between; align-items: center; margin: 0 0 14px; }
 .tools { display: flex; gap: 14px; }
 .search { display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 14px; width: 306px; border: 1px solid var(--border); border-radius: 10px; background: #fff; color: var(--muted); }

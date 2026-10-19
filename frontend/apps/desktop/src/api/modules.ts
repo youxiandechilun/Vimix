@@ -50,8 +50,8 @@ export const accountApi = {
 export const billingApi = {
   membership: () => http.get<MembershipView>("/api/v1/membership"),
   credits: () => http.get<CreditOverview>("/api/v1/credits"),
-  ledger: (page: number, types: string[] = []) =>
-    http.get<PageResult<LedgerEntry>>(`/api/v1/credits/ledger?page=${page}&pageSize=20${types.map((t) => `&types=${t}`).join("")}`),
+  ledger: (page: number, types: string[] = [], pageSize = 20) =>
+    http.get<PageResult<LedgerEntry>>(`/api/v1/credits/ledger?page=${page}&pageSize=${pageSize}${types.map((t) => `&types=${encodeURIComponent(t)}`).join("")}`),
   buyPackage: (skuVersionId: number, returnContext: string) =>
     http.post<Order>("/api/v1/orders/credit-package", { skuVersionId, returnContext }),
   buyMembership: (skuVersionId: number, returnContext: string) =>
@@ -154,8 +154,8 @@ export const assetApi = {
 
 export const workApi = {
   groups: () => http.get<WorkGroup[]>("/api/v1/works/groups"),
-  list: (q: { group?: string | null; type?: string | null; recovery?: boolean; keyword?: string; retention?: string; sort?: string; page?: number }) => {
-    const p = new URLSearchParams({ page: String(q.page ?? 1), pageSize: "60", recovery: String(q.recovery ?? false), retention: q.retention ?? "ALL", sort: q.sort ?? "SAVED" });
+  list: (q: { group?: string | null; type?: string | null; recovery?: boolean; keyword?: string; retention?: string; sort?: string; page?: number; pageSize?: number }) => {
+    const p = new URLSearchParams({ page: String(q.page ?? 1), pageSize: String(q.pageSize ?? 20), recovery: String(q.recovery ?? false), retention: q.retention ?? "ALL", sort: q.sort ?? "SAVED" });
     if (q.group) p.set("group", q.group);
     if (q.type) p.set("type", q.type);
     if (q.keyword?.trim()) p.set("keyword", q.keyword.trim());

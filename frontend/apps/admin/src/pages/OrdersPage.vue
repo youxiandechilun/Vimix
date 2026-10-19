@@ -24,7 +24,8 @@ const applied = ref<DateFilters & { status: string; userId: number | undefined }
 const lookupKeyword = ref("");
 const userLookup = useResource((signal) => listingApi.users(lookupKeyword.value, 1, signal));
 const page = ref(1);
-const { data, loading, error, reload } = useResource((signal) => listingApi.orders(applied.value.status, applied.value.userId, page.value, signal, applied.value));
+const pageSize = ref(20);
+const { data, loading, error, reload } = useResource((signal) => listingApi.orders(applied.value.status, applied.value.userId, page.value, signal, applied.value, pageSize.value));
 function search(): void {
   try {
     applied.value = { status: status.value, userId: userId.value, ...dateRangeFilters(dates.value) };
@@ -67,7 +68,7 @@ const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableS
         <el-table-column label="创建时间" width="180"><template #default="{ row }">{{ time(row.createdAt) }}</template></el-table-column>
         <el-table-column label="操作" fixed="right" width="110"><template #default="{ row }"><el-button link type="primary" aria-haspopup="dialog" @click="viewOrder(row)">查看详情</el-button></template></el-table-column>
       </el-table>
-      <div class="pager"><AdminPagination v-model:current-page="page" :total="data?.total ?? 0" :page-size="20" :disabled="loading" @current-change="reload" /></div>
+      <div class="pager"><AdminPagination v-model:current-page="page" v-model:page-size="pageSize" :total="data?.total ?? 0" :disabled="loading" @current-change="reload" @size-change="reload" /></div>
     </PageState>
     <OrderDetailDialog v-if="selectedOrder" :key="selectedOrder.id" :order="selectedOrder" @close="selectedOrder = null" />
   </div>

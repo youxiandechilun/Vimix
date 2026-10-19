@@ -2,12 +2,71 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { resolve } from "node:path";
 import { createServer } from "vite";
-import { effectScope, nextTick, reactive } from "vue";
+import { createRenderer, effectScope, h, nextTick, reactive, ssrContextKey } from "vue";
 
 const server = await createServer({ root: resolve(import.meta.dirname, ".."), server: { middlewareMode: true, hmr: false }, optimizeDeps: { noDiscovery: true } });
 after(() => server.close());
 const { paginationState, parsePageJump } = await server.ssrLoadModule("/src/components/pagination-state.ts");
 const { usePaginationCorrection } = await server.ssrLoadModule("/src/components/use-pagination-correction.ts");
+const paginationComponent = (await server.ssrLoadModule("/src/components/AdminPagination.vue")).default;
+
+function mountPagination(input, events) {
+  // 无 DOM 的渲染器运行实际组件 setup，直接验证受控状态与发出的查询事件。
+  const renderer = createRenderer({
+    createElement: () => ({}), createText: () => ({}), createComment: () => ({}),
+    insert() {}, remove() {}, setText() {}, setElementText() {}, patchProp() {},
+    parentNode: () => null, nextSibling: () => null,
+  });
+  let instance;
+  const component = { ...paginationComponent, render: () => null };
+  const app = renderer.createApp({ render: () => h(component, {
+    ...input,
+    ref: (value) => { instance = value; },
+    "onUpdate:currentPage": (value) => { events.push(["page", value]); input.currentPage = value; },
+    "onUpdate:pageSize": (value) => { events.push(["size", value]); input.pageSize = value; },
+    "onCurrent-change": (value) => events.push(["current-change", value]),
+    "onSize-change": (value) => { events.push(["size-change", value]); input.disabled = true; },
+  }) });
+  app.provide(ssrContextKey, {});
+  app.mount({});
+  return { actions: instance.$.setupState, unmount: () => app.unmount() };
+}
+
+test("切换每页条数同步回第一页，只发一次重查；加载中禁用条数变化", async () => {
+  const input = reactive({ total: 260, pageSize: 20, currentPage: 3, disabled: false });
+  const events = [];
+  const mounted = mountPagination(input, events);
+  mounted.actions.changePageSize(50);
+  await nextTick();
+  assert.equal(input.currentPage, 1);
+  assert.equal(input.pageSize, 50);
+  assert.deepEqual(events, [["page", 1], ["size", 50], ["size-change", 50]]);
+  mounted.actions.changePageSize(100);
+  await nextTick();
+  assert.equal(events.length, 3);
+  input.disabled = false;
+  await nextTick();
+  mounted.actions.changePageSize(50);
+  for (const invalid of [0, 30, -1, "100", 20.5, null]) mounted.actions.changePageSize(invalid);
+  assert.equal(events.length, 3);
+  mounted.actions.changePageSize(10);
+  await nextTick();
+  assert.equal(input.pageSize, 10);
+  assert.deepEqual(events.slice(3), [["page", 1], ["size", 10], ["size-change", 10]]);
+  mounted.unmount();
+});
+
+test("空结果仍可设置条数，并保留页码 1", async () => {
+  const input = reactive({ total: 0, pageSize: 20, currentPage: 1, disabled: false });
+  const events = [];
+  const mounted = mountPagination(input, events);
+  mounted.actions.changePageSize(100);
+  await nextTick();
+  assert.equal(input.currentPage, 1);
+  assert.equal(input.pageSize, 100);
+  assert.deepEqual(events, [["page", 1], ["size", 100], ["size-change", 100]]);
+  mounted.unmount();
+});
 
 test("分页按原页大小计算，空结果和首尾边界有明确禁用状态", () => {
   assert.deepEqual(paginationState(0, 20, 1), { totalPages: 0, currentPage: 1, hasPrevious: false, hasNext: false });

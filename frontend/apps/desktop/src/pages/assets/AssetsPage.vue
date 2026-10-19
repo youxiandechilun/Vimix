@@ -7,7 +7,9 @@ import PageHeader from "@/components/common/PageHeader.vue";
 import LibraryEmpty from "@/components/common/LibraryEmpty.vue";
 import VIcon from "@/components/common/VIcon.vue";
 import CollectionLayoutSwitch from "@/components/common/CollectionLayoutSwitch.vue";
+import CollectionPagination from "@/components/common/CollectionPagination.vue";
 import { useCollectionLayout } from "@/composables/useCollectionLayout";
+import { usePageSize } from "@/composables/usePageSize";
 import UploadPanel from "@/components/assets/UploadPanel.vue";
 import ModalDialog from "@/components/common/ModalDialog.vue";
 import { assetApi, workbenchApi } from "@/api/modules";
@@ -51,16 +53,15 @@ const resolved = ref(false);
 const loadError = ref("");
 const page = ref(1);
 const total = ref(0);
-const pageSize = 30;
+const pageSize = usePageSize("vimix.assets.pageSize");
 const viewport = ref<HTMLElement | null>(null);
-const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
 const cache = new Map<string, { list: Asset[]; total: number }>();
 let requestSequence = 0;
 let displayedKey: string | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
 async function load(): Promise<void> {
   const request = ++requestSequence;
-  const key = JSON.stringify([type.value, keyword.value.trim(), page.value]);
+  const key = JSON.stringify([type.value, keyword.value.trim(), page.value, pageSize.value]);
   const cached = cache.get(key);
   const sameView = displayedKey === key;
   resolved.value = Boolean(cached) || (sameView && resolved.value);
@@ -71,9 +72,9 @@ async function load(): Promise<void> {
   loading.value = true;
   loadError.value = "";
   try {
-    const [result, spec] = await Promise.all([assetApi.list(type.value, keyword.value.trim(), page.value, pageSize), assetApi.spec()]);
+    const [result, spec] = await Promise.all([assetApi.list(type.value, keyword.value.trim(), page.value, pageSize.value), assetApi.spec()]);
     if (request !== requestSequence) return;
-    const lastPage = Math.max(1, Math.ceil(result.total / pageSize));
+    const lastPage = Math.max(1, Math.ceil(result.total / pageSize.value));
     if (page.value > lastPage) { page.value = lastPage; return; }
     cache.set(key, { list: result.list, total: result.total });
     assets.value = result.list;
@@ -104,6 +105,7 @@ function filterChanged(): void {
 }
 watch([() => route.path, () => route.query.type], ([path, value]) => { if (path === "/assets") type.value = queryType(value); });
 watch(type, () => { if (route.path === "/assets") filterChanged(); });
+watch(pageSize, filterChanged);
 watch(keyword, () => { if (timer) clearTimeout(timer); timer = setTimeout(filterChanged, 300); });
 watch(page, () => { selected.value = new Set(); if (viewport.value) viewport.value.scrollTop = 0; void load(); });
 useReturnRefresh(() => { if (!loading.value) void load(); });
@@ -186,7 +188,7 @@ async function createText(): Promise<void> {
       </div>
       </ContentTransition>
     </div>
-    <footer v-if="total > pageSize" class="library-pagination"><span class="muted">共 {{ total }} 个素材</span><div class="row"><button type="button" class="btn sm" :disabled="loading || page <= 1" @click="page--">上一页</button><span>第 {{ page }} / {{ pageCount }} 页</span><button type="button" class="btn sm" :disabled="loading || page >= pageCount" @click="page++">下一页</button></div></footer>
+    <CollectionPagination v-model="page" v-model:page-size="pageSize" :total="total" :loading="loading" label="素材分页" />
     <UploadPanel :open="uploadOpen" @close="uploadOpen = false" @uploaded="afterUpload" />
     <ModalDialog :open="textOpen" title="新建文本素材" :width="640" @close="textOpen = false"><form id="asset-text-form" class="text-form" @submit.prevent="createText"><label class="field">素材名称<input v-model="textName" class="input" maxlength="100" placeholder="例如：品牌介绍、口播脚本" /></label><label class="field">文本内容<textarea v-model="textBody" class="input" rows="9" placeholder="粘贴或输入需要保存的内容" required /></label></form><template #footer><button type="button" class="btn" :disabled="savingText" @click="textOpen = false">取消</button><button type="submit" form="asset-text-form" class="btn primary" :disabled="savingText || !textBody.trim()">{{ savingText ? '保存中…' : '保存素材' }}</button></template></ModalDialog>
   </div>
