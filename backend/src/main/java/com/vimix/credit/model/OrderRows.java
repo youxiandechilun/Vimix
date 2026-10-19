@@ -12,8 +12,13 @@ public final class OrderRows {
     }
 
     /** provider：NONE / DEV_SANDBOX / EPAY；configJson 为网关地址、支付方式等非密钥参数。 */
-    public record PaymentChannelRow(String channel, String provider, String status, String merchantId, String secretEnv,
+    public record PaymentChannelRow(String channel, String provider, String status, String merchantId, String secretCiphertext,
             String configJson) {
+
+        @Override
+        public String toString() {
+            return "PaymentChannelRow[channel=" + channel + ", provider=" + provider + ", status=" + status + "]";
+        }
 
         public boolean isEpay() {
             return "EPAY".equals(provider);

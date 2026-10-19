@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminPagination from "@/components/AdminPagination.vue";
 import { computed, onMounted, ref, watch } from "vue";
 import type { FormInstance, FormRules } from "element-plus";
 import { points, run, time } from "@/api";
@@ -10,8 +11,11 @@ import { listingApi } from "./listing/api";
 import { useEditorClose } from "./listing/use-editor-close";
 import { authorizationStatuses, integrityLabels, purposes } from "./listing/labels";
 import type { Authorization, EvidenceDraft, Pending, UsageRow } from "./listing/types";
+import UserDetailDialog from "@/modules/users/UserDetailDialog.vue";
+import { useUserDetail } from "@/modules/users/use-user-detail";
 
 const admin = useAdmin();
+const userView = useUserDetail();
 const page = ref(1);
 const { data, loading, error, reload } = useResource(listingApi.reconciliations);
 const visible = computed(() => (data.value ?? []).slice((page.value - 1) * 10, page.value * 10));
@@ -70,7 +74,7 @@ async function waive(p: Pending): Promise<void> {
             <el-tag type="danger">{{ authorizationStatuses[p.authorization.status] ?? "待核对" }}</el-tag>
             <el-tag v-if="p.authorization.isDev" type="warning">开发</el-tag>
             <span class="muted">{{ time(p.authorization.createdAt) }}</span>
-            <router-link v-if="admin.can('users')" :to="{ path: '/users', query: { user: p.authorization.userId } }">查看用户</router-link>
+            <el-button v-if="admin.can('users')" link type="primary" aria-haspopup="dialog" :disabled="busy || userView.busy.value" @click="userView.open(p.authorization.userId)">查看用户</el-button>
             <el-button type="warning" plain :loading="busy" @click="waive(p)">由平台承担</el-button>
           </div>
           <p class="muted">预占上限 {{ points(p.authorization.maxMicro, 2) }} 积分 · 文本已结算 {{ points(p.authorization.settledTextMicro) }} · 媒体已结算 {{ points(p.authorization.settledMediaMicro) }}</p>
@@ -86,8 +90,9 @@ async function waive(p: Pending): Promise<void> {
         </el-table>
         <el-alert v-if="unknownMedia(p)" type="warning" :closable="false" show-icon :title="'有 ' + unknownMedia(p) + ' 个媒体结果未知，请向供应商核验原任务；无证据时可由平台承担。'" style="margin-top: 12px" />
       </el-card>
-      <div class="pager"><el-pagination v-model:current-page="page" layout="total, prev, pager, next" :total="data?.length ?? 0" :page-size="10" /></div>
+      <div class="pager"><AdminPagination v-model:current-page="page" :total="data?.length ?? 0" :page-size="10" :disabled="loading || busy" /></div>
     </PageState>
+    <UserDetailDialog v-if="userView.selectedId.value !== null" :key="userView.selectedId.value" :user-id="userView.selectedId.value" @close="userView.close" @busy-change="userView.setBusy" />
     <el-dialog :model-value="target !== null" title="按证据补录用量" width="min(560px, calc(100vw - 32px))" :close-on-click-modal="!busy" :close-on-press-escape="!busy" :show-close="!busy" :before-close="closeEditor" @closed="afterClosed">
       <p class="muted mono">{{ target?.usage.businessRequestId }}</p>
       <el-form ref="evidenceForm" :model="evidence" :rules="rules" label-width="150px" :disabled="busy" status-icon>

@@ -45,7 +45,7 @@ defineExpose<AdminDialogHandle>({ close });
 </script>
 
 <template>
-  <el-dialog v-bind="$attrs" v-model="visible" :title="title" :width="width" :before-close="requestClose" :transition="{ name: 'admin-fade', duration: { enter: 180, leave: 120 } }" @closed="closed">
+  <el-dialog v-bind="$attrs" v-model="visible" align-center :title="title" :width="width" :before-close="requestClose" :transition="{ name: 'admin-fade', duration: { enter: 180, leave: 120 } }" @closed="closed">
     <slot />
     <template v-if="$slots.footer" #footer><slot name="footer" /></template>
   </el-dialog>

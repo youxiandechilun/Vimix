@@ -51,10 +51,11 @@ public class ReferenceController {
     @GetMapping
     public ApiResponse<PageResult<ReferenceView>> list(CurrentUser user, @RequestParam(required = false) Long creatorId,
             @RequestParam(required = false) String analysisStatus, @RequestParam(required = false) String seriesName,
-            @RequestParam(required = false) String keyword, @RequestParam(defaultValue = "time") String sort,
+            @RequestParam(required = false) String keyword, @RequestParam(required = false) String titleKeyword,
+            @RequestParam(defaultValue = "time") String sort,
             @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int pageSize) {
         PageResult<ReferenceRow> result = references.list(user.userId(), creatorId, analysisStatus, seriesName, keyword,
-                sort, page, pageSize);
+                titleKeyword, sort, page, pageSize);
         return ApiResponse.ok(new PageResult<>(result.list().stream().map(this::view).toList(), result.total(),
                 result.page(), result.pageSize()));
     }

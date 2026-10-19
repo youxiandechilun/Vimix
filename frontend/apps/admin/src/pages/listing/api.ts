@@ -1,4 +1,5 @@
 import { api, query, type PageResult } from "@/api";
+import type { DateFilters } from "@/http/date-filters";
 import type { AuditRow, CostRow, CreditStat, EvidenceDraft, OrderRow, PackageDraft, PackageRow, Pending, PlanDraft, PlanVersion, TaskRow, UserDetail, UserSummary } from "./types";
 import { parseVoid } from "@/http/parse";
 import { parseAuditPage, parseCostPage, parseCreditStats, parseOrderPage, parsePackages, parsePending, parsePendingList, parsePlan, parsePlans, parseTaskPage, parseUserDetail, parseUserPage } from "./contracts";
@@ -10,7 +11,7 @@ export const listingApi = {
   grant: (id: number, points: number, reason: string) => api.post<UserDetail>(`/users/${id}/credits`, { points, reason }, { parse: parseUserDetail }),
   tasks: (status: string, type: string, page: number, signal: AbortSignal) => api.get<PageResult<TaskRow>>(`/tasks${query({ status, type, page, pageSize: 20 })}`, { signal, parse: parseTaskPage }),
   audits: (page: number, signal: AbortSignal) => api.get<PageResult<AuditRow>>(`/audits${query({ page, pageSize: 30 })}`, { signal, parse: parseAuditPage }),
-  orders: (status: string, userId: number | undefined, page: number, signal: AbortSignal) => api.get<PageResult<OrderRow>>(`/orders${query({ status, userId, page, pageSize: 20 })}`, { signal, parse: parseOrderPage }),
+  orders: (status: string, userId: number | undefined, page: number, signal: AbortSignal, dates: DateFilters = {}) => api.get<PageResult<OrderRow>>(`/orders${query({ status, userId, page, pageSize: 20, startDate: dates.startDate, endDate: dates.endDate })}`, { signal, parse: parseOrderPage }),
   costs: (page: number, signal: AbortSignal) => api.get<PageResult<CostRow>>(`/costs${query({ page, pageSize: 20 })}`, { signal, parse: parseCostPage }),
   creditStats: (signal: AbortSignal) => api.get<CreditStat[]>("/credit-stats", { signal, parse: parseCreditStats }),
   plans: (signal: AbortSignal) => api.get<PlanVersion[]>("/plans", { signal, parse: parsePlans }),

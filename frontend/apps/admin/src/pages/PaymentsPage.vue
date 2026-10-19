@@ -54,7 +54,7 @@ const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableS
         <el-table-column label="服务商" min-width="180"><template #default="{ row }">{{ paymentProviders[row.provider as PaymentProvider] }}<el-tag v-if="row.provider === 'DEV_SANDBOX'" type="warning" size="small" class="dev-tag">开发</el-tag></template></el-table-column>
         <el-table-column label="状态" width="110"><template #default="{ row }"><el-tag :type="row.status === 'ACTIVE' ? 'success' : 'info'">{{ paymentStatuses[row.status as PaymentStatus] }}</el-tag></template></el-table-column>
         <el-table-column label="商户号" min-width="180"><template #default="{ row }">{{ row.merchantId || "—" }}</template></el-table-column>
-        <el-table-column label="密钥环境变量" min-width="190"><template #default="{ row }"><span class="mono">{{ row.secretEnv || "—" }}</span></template></el-table-column>
+        <el-table-column label="商户密钥" min-width="150"><template #default="{ row }"><el-tag v-if="row.provider === 'EPAY'" :type="row.secretConfigured ? 'success' : 'warning'">{{ row.secretConfigured ? '已配置' : '未配置' }}</el-tag><span v-else>无需配置</span></template></el-table-column>
         <el-table-column label="操作" width="110" fixed="right"><template #default="{ row }"><el-button link type="primary" :disabled="pending !== null" :loading="pending === row.channel" @click="edit(row)">配置</el-button></template></el-table-column>
       </el-table>
       <p class="muted">易支付使用通用 epay 协议，可通过异步通知和主动查询确认到账。支付通道未启用时，客户端购买入口保持禁用。</p>

@@ -32,31 +32,38 @@ public interface ReferenceMapper {
     Optional<ReferenceRow> findBySource(@Param("userId") long userId, @Param("platform") String platform,
             @Param("videoId") String sourceVideoId);
 
-    @Select("<script>SELECT " + COLUMNS + " FROM reference_video WHERE user_id = #{userId}"
+    String REFERENCE_FILTERS = " WHERE user_id = #{userId}"
             + "<if test='creatorId != null and creatorId != 0'> AND creator_id = #{creatorId}</if>"
             + "<if test='creatorId != null and creatorId == 0'> AND creator_id IS NULL</if>"
             + "<if test='analysisStatus != null'> AND analysis_status = #{analysisStatus}</if>"
             + "<if test='seriesName != null'> AND series_name = #{seriesName}</if>"
             + "<if test='keyword != null'> AND (title LIKE CONCAT('%', #{keyword}, '%') OR source_author_name LIKE CONCAT('%', #{keyword}, '%'))</if>"
+            + "<if test='titleKeyword != null'> AND title LIKE CONCAT('%', #{titleKeyword}, '%') ESCAPE '!'</if>";
+
+    @Select("<script>SELECT " + COLUMNS + " FROM reference_video" + REFERENCE_FILTERS
             + "<choose><when test='sort == \"likes\"'> ORDER BY like_count IS NULL, like_count DESC, id DESC</when>"
             + "<when test='sort == \"comments\"'> ORDER BY comment_count IS NULL, comment_count DESC, id DESC</when>"
             + "<otherwise> ORDER BY published_at IS NULL, published_at DESC, id DESC</otherwise></choose>"
             + " LIMIT #{limit} OFFSET #{offset}</script>")
-    List<ReferenceRow> list(@Param("userId") long userId, @Param("creatorId") Long creatorId,
+    List<ReferenceRow> listFiltered(@Param("userId") long userId, @Param("creatorId") Long creatorId,
             @Param("analysisStatus") String analysisStatus, @Param("seriesName") String seriesName,
-            @Param("keyword") String keyword, @Param("sort") String sort, @Param("limit") int limit,
+            @Param("keyword") String keyword, @Param("titleKeyword") String titleKeyword,
+            @Param("sort") String sort, @Param("limit") int limit,
             @Param("offset") int offset);
 
-    @Select("<script>SELECT COUNT(*) FROM reference_video WHERE user_id = #{userId}"
-            + "<if test='creatorId != null and creatorId != 0'> AND creator_id = #{creatorId}</if>"
-            + "<if test='creatorId != null and creatorId == 0'> AND creator_id IS NULL</if>"
-            + "<if test='analysisStatus != null'> AND analysis_status = #{analysisStatus}</if>"
-            + "<if test='seriesName != null'> AND series_name = #{seriesName}</if>"
-            + "<if test='keyword != null'> AND (title LIKE CONCAT('%', #{keyword}, '%') OR source_author_name LIKE CONCAT('%', #{keyword}, '%'))</if>"
-            + "</script>")
-    long count(@Param("userId") long userId, @Param("creatorId") Long creatorId,
+    @Select("<script>SELECT COUNT(*) FROM reference_video" + REFERENCE_FILTERS + "</script>")
+    long countFiltered(@Param("userId") long userId, @Param("creatorId") Long creatorId,
             @Param("analysisStatus") String analysisStatus, @Param("seriesName") String seriesName,
-            @Param("keyword") String keyword);
+            @Param("keyword") String keyword, @Param("titleKeyword") String titleKeyword);
+
+    default List<ReferenceRow> list(long userId, Long creatorId, String analysisStatus, String seriesName,
+            String keyword, String sort, int limit, int offset) {
+        return listFiltered(userId, creatorId, analysisStatus, seriesName, keyword, null, sort, limit, offset);
+    }
+
+    default long count(long userId, Long creatorId, String analysisStatus, String seriesName, String keyword) {
+        return countFiltered(userId, creatorId, analysisStatus, seriesName, keyword, null);
+    }
 
     @Select("SELECT DISTINCT series_name FROM reference_video WHERE user_id = #{userId} AND creator_id = #{creatorId}"
             + " AND series_name IS NOT NULL ORDER BY series_name")

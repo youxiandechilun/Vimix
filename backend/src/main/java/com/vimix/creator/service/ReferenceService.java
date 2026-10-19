@@ -46,11 +46,22 @@ public class ReferenceService {
 
     public PageResult<ReferenceRow> list(long userId, Long creatorId, String analysisStatus, String seriesName,
             String keyword, String sort, int page, int pageSize) {
+        return list(userId, creatorId, analysisStatus, seriesName, keyword, null, sort, page, pageSize);
+    }
+
+    /** titleKeyword 仅检索作品标题，与参考视频页原有的标题／作者 keyword 条件取交集。 */
+    public PageResult<ReferenceRow> list(long userId, Long creatorId, String analysisStatus, String seriesName,
+            String keyword, String titleKeyword, String sort, int page, int pageSize) {
         int size = PageResult.clampSize(pageSize);
         String kw = keyword == null || keyword.isBlank() ? null : keyword.trim();
-        return new PageResult<>(mapper.list(userId, creatorId, analysisStatus, seriesName, kw, sort, size,
-                PageResult.offset(page, size)), mapper.count(userId, creatorId, analysisStatus, seriesName, kw),
-                Math.max(page, 1), size);
+        String title = titleKeyword == null || titleKeyword.isBlank() ? null : titleKeyword.trim();
+        if (title != null && title.length() > 300) throw new BusinessException(ErrorCode.BAD_REQUEST, "标题搜索最多输入 300 个字符");
+        if (title != null) title = title.replace("!", "!!").replace("%", "!%").replace("_", "!_");
+        int current = Math.max(page, 1);
+        long offset = (long) (current - 1) * size;
+        if (offset > Integer.MAX_VALUE) throw new BusinessException(ErrorCode.BAD_REQUEST, "页码超出允许范围");
+        return new PageResult<>(mapper.listFiltered(userId, creatorId, analysisStatus, seriesName, kw, title, sort, size,
+                (int) offset), mapper.countFiltered(userId, creatorId, analysisStatus, seriesName, kw, title), current, size);
     }
 
     /** 粘贴具体视频链接收录；作者已在博主库时自动归属，否则只保留来源作者快照。 */

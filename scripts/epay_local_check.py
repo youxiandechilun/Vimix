@@ -19,8 +19,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from local_e2e import BASE, OPENER, Api  # noqa: E402
 from real_model_check import AdminApi  # noqa: E402
 
-ROOT = Path(__file__).resolve().parents[1]
-SECRETS = ROOT / "data" / "secrets" / "backend.env"
 KEY = "local-epay-test-key"
 PID = "1001"
 PORT = 18099
@@ -78,18 +76,19 @@ def notify(order_no: str, money: str, tamper: bool = False) -> str:
 
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), Gateway)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    original_secrets = SECRETS.read_text(encoding="utf-8") if SECRETS.exists() else None
-    SECRETS.parent.mkdir(parents=True, exist_ok=True)
-    SECRETS.write_text((original_secrets or "") + f"\nEPAY_LOCAL_TEST_KEY={KEY}\n", encoding="utf-8")
     admin = AdminApi()
     admin.token = admin.ok("POST", "/auth/login", {"username": "admin", "password": "Vimix-Admin-2026"})["token"]
     before = next(c for c in admin.ok("GET", "/payment-channels") if c["channel"] == "ONLINE")
+    # 密钥不会从接口返回，已存在的易支付配置不能在联调后无损恢复。
+    if before["provider"] == "EPAY":
+        print("当前已配置易支付，本机假网关联调不会覆盖该配置；请使用未配置或开发沙箱的本机环境。")
+        return 1
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), Gateway)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
     results: list[tuple[str, bool, str]] = []
     try:
         admin.ok("PUT", "/payment-channels/ONLINE", {"provider": "EPAY", "status": "ACTIVE", "merchantId": PID,
-                                                      "secretEnv": "EPAY_LOCAL_TEST_KEY", "reason": "本机易支付假网关联调",
+                                                      "secret": KEY, "reason": "本机易支付假网关联调",
                                                       "config": {"gateway": f"http://127.0.0.1:{PORT}/", "payTypes": ["alipay", "wxpay"],
                                                                  "notifyBaseUrl": "http://127.0.0.1:18080"}})
         api = Api()
@@ -124,15 +123,14 @@ def main() -> int:
         expected = before_avail + 2 * int(pkg["creditMicro"])
         results.append(("到账金额", after_avail == expected, f"可用 {before_avail / 1e6} → {after_avail / 1e6}（应为 {expected / 1e6}）"))
     finally:
-        admin.ok("PUT", "/payment-channels/ONLINE", {"provider": before["provider"], "status": before["status"],
-                                                      "merchantId": before["merchantId"], "secretEnv": before["secretEnv"],
-                                                      "config": json.loads(before["configJson"]) if before.get("configJson") else None,
-                                                      "reason": "联调结束，恢复原支付通道"})
-        if original_secrets is None:
-            SECRETS.unlink(missing_ok=True)
-        else:
-            SECRETS.write_text(original_secrets, encoding="utf-8")
-        server.shutdown()
+        try:
+            admin.ok("PUT", "/payment-channels/ONLINE", {"provider": before["provider"], "status": before["status"],
+                                                          "merchantId": before["merchantId"], "secret": None,
+                                                          "config": json.loads(before["configJson"]) if before.get("configJson") else None,
+                                                          "reason": "联调结束，恢复原支付通道"})
+        finally:
+            server.shutdown()
+            server.server_close()
     for name, ok, detail in results:
         print(f"{'通过' if ok else '未通过'}  {name}：{detail}")
     return 0 if all(ok for _, ok, _ in results) else 1

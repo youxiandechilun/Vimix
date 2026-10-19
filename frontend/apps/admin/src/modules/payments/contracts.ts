@@ -1,5 +1,5 @@
-import { array, member, nullable, record, text } from "../settings/contracts";
-import type { PaymentChannel, PaymentDraft, PayType } from "./types";
+import { array, boolean, member, nullable, record, text } from "../settings/contracts";
+import type { PaymentChannel, PaymentDraft, PaymentInput, PayType } from "./types";
 
 export function parsePaymentChannels(value: unknown): PaymentChannel[] {
   return array(value, (item) => {
@@ -7,7 +7,7 @@ export function parsePaymentChannels(value: unknown): PaymentChannel[] {
     return {
       channel: text(row.channel), provider: member(row.provider, ["NONE", "DEV_SANDBOX", "EPAY"]),
       status: member(row.status, ["UNCONFIGURED", "ACTIVE", "DISABLED"]), merchantId: nullable(row.merchantId, text),
-      secretEnv: nullable(row.secretEnv, text), configJson: nullable(row.configJson, text),
+      secretConfigured: boolean(row.secretConfigured), configJson: nullable(row.configJson, text),
     };
   });
 }
@@ -27,7 +27,18 @@ export function paymentDraft(channel: PaymentChannel): PaymentDraft {
   const choices: PayType[] = types === undefined || types === null ? ["alipay", "wxpay"]
     : array(types, (type) => member(type, ["alipay", "wxpay", "qqpay"]));
   return {
-    provider: channel.provider, status: channel.status === "ACTIVE" ? "ACTIVE" : "DISABLED", merchantId: channel.merchantId ?? "", secretEnv: channel.secretEnv ?? "",
+    provider: channel.provider, status: channel.status === "ACTIVE" ? "ACTIVE" : "DISABLED", merchantId: channel.merchantId ?? "", secret: "",
     gateway: string("gateway"), payTypes: choices, notifyBaseUrl: string("notifyBaseUrl"), returnUrl: string("returnUrl"),
+  };
+}
+
+export function paymentInput(draft: PaymentDraft, reason: string): PaymentInput {
+  return {
+    provider: draft.provider, status: draft.status, merchantId: draft.merchantId.trim() || null,
+    secret: draft.provider === "EPAY" ? draft.secret.trim() || null : null, reason,
+    config: draft.provider === "EPAY" ? {
+      gateway: draft.gateway.trim(), payTypes: [...draft.payTypes],
+      notifyBaseUrl: draft.notifyBaseUrl.trim() || null, returnUrl: draft.returnUrl.trim() || null,
+    } : null,
   };
 }

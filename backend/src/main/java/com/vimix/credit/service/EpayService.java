@@ -1,7 +1,6 @@
 package com.vimix.credit.service;
 
 import com.vimix.common.auth.Tokens;
-import com.vimix.common.config.SecretResolver;
 import com.vimix.common.config.VimixProperties;
 import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
@@ -58,10 +57,10 @@ public class EpayService {
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
             .followRedirects(HttpClient.Redirect.NORMAL).build();
     private final JsonMapper json;
-    private final SecretResolver secrets;
+    private final PaymentSecretVault secrets;
     private final VimixProperties properties;
 
-    public EpayService(JsonMapper json, SecretResolver secrets, VimixProperties properties) {
+    public EpayService(JsonMapper json, PaymentSecretVault secrets, VimixProperties properties) {
         this.json = json;
         this.secrets = secrets;
         this.properties = properties;
@@ -88,6 +87,14 @@ public class EpayService {
     public List<String> payTypes(PaymentChannelRow channel) {
         List<String> types = config(channel).payTypes();
         return types == null || types.isEmpty() ? List.of("alipay", "wxpay") : types;
+    }
+
+    /** 只检查本地配置与密钥解密，不调用支付平台。 */
+    public void requireConfigured(PaymentChannelRow channel) {
+        config(channel);
+        if (channel.merchantId() == null || channel.merchantId().isBlank() || key(channel).isBlank()) {
+            throw new BusinessException(ErrorCode.PAYMENT_UNCONFIGURED, "请在支付配置中填写商户 ID 与商户密钥");
+        }
     }
 
     /** 生成跳转支付地址（在系统浏览器中打开）。 */
@@ -149,7 +156,7 @@ public class EpayService {
             return Optional.of(new Paid(body.path("out_trade_no").asString(orderNo), body.path("trade_no").asString(null),
                     body.path("pid").asString(channel.merchantId()), minor(body.path("money").asString("0")), paid));
         } catch (IOException | RuntimeException ex) {
-            log.warn("易支付订单查询失败 {}：{}", orderNo, ex.getMessage());
+            log.warn("易支付订单查询失败 orderNo={} type={}", orderNo, ex.getClass().getSimpleName());
             return Optional.empty();
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
@@ -187,8 +194,7 @@ public class EpayService {
     }
 
     private String key(PaymentChannelRow channel) {
-        return secrets.resolve(channel.secretEnv()).orElseThrow(() -> new BusinessException(ErrorCode.PAYMENT_UNCONFIGURED,
-                "未配置易支付商户密钥（环境变量 " + channel.secretEnv() + "）"));
+        return secrets.decrypt(channel.channel(), channel.secretCiphertext());
     }
 
     private static String base(EpayConfig c) {

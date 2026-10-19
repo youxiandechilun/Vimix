@@ -18,13 +18,19 @@ const saving = ref(false);
 const { close } = useSettingsClose(() => JSON.stringify(form.value), () => saving.value, () => dialogRef.value?.close());
 const urlRule = (required: boolean): FormRules<PaymentDraft>["gateway"] => [{ validator: (_rule, value: string, callback) => {
   if (form.value.provider !== "EPAY" || !required && !value.trim()) return callback();
-  try { const url = new URL(value); callback(["https:", "http:"].includes(url.protocol) ? undefined : new Error("请填写 HTTP 或 HTTPS 地址")); }
+  try { const url = new URL(value); callback(["https:", "http:"].includes(url.protocol) ? undefined : new Error("请填写服务商提供的完整访问地址")); }
   catch { callback(new Error("请填写完整的访问地址")); }
 }, trigger: "blur" }];
 const rules: FormRules<PaymentDraft> = {
   gateway: urlRule(true), notifyBaseUrl: urlRule(false), returnUrl: urlRule(false),
-  merchantId: [{ validator: (_rule, value: string, callback) => callback(form.value.provider === "EPAY" && !value.trim() ? new Error("请填写易支付商户 ID") : undefined), trigger: "blur" }],
-  secretEnv: [{ validator: (_rule, value: string, callback) => callback(form.value.provider === "EPAY" && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(value.trim()) || value.trim() !== "" && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(value.trim()) ? new Error("请填写有效环境变量名，如 EPAY_KEY") : undefined), trigger: "blur" }],
+  merchantId: [{ validator: (_rule, value: string, callback) => callback(form.value.provider === "EPAY" && !value.trim() ? new Error("请填写易支付商户号") : undefined), trigger: "blur" }],
+  secret: [{ validator: (_rule, value: string, callback) => {
+    if (form.value.provider !== "EPAY") return callback();
+    const canKeep = props.channel.provider === "EPAY" && props.channel.secretConfigured
+      && props.channel.merchantId === form.value.merchantId.trim();
+    if (!value.trim() && !canKeep) return callback(new Error("首次配置或更换商户时请填写商户密钥"));
+    callback(value.trim().length > 512 ? new Error("商户密钥不能超过 512 字") : undefined);
+  }, trigger: "blur" }],
   payTypes: [{ validator: (_rule, value: string[], callback) => callback(form.value.provider === "EPAY" && value.length === 0 ? new Error("至少选择一种支付方式") : undefined), trigger: "change" }],
 };
 async function save(): Promise<void> {
@@ -34,26 +40,46 @@ async function save(): Promise<void> {
     const reason = await askReason(`配置支付通道：${channelName(props.channel.channel)}`);
     if (!reason) return;
     const next = await run(() => savePaymentChannel(props.channel.channel, form.value, reason), "支付通道已保存");
-    if (next) await dialogRef.value?.close(() => emit("saved", next));
+    if (next) {
+      form.value.secret = "";
+      await dialogRef.value?.close(() => emit("saved", next));
+    }
   } finally { saving.value = false; }
 }
 </script>
 
 <template>
-  <AdminDialog ref="dialogRef" :title="`配置${channelName(channel.channel)}`" width="min(620px, calc(100vw - 32px))" :before-close="close" :close-on-click-modal="false" @closed="emit('close')">
+  <AdminDialog ref="dialogRef" :title="`配置${channelName(channel.channel)}`" width="min(740px, calc(100vw - 32px))" :before-close="close" :close-on-click-modal="false" @closed="emit('close')">
     <el-form ref="formRef" :model="form" :rules="rules" label-position="top" :disabled="saving">
-      <el-form-item label="服务商"><el-select v-model="form.provider"><el-option v-for="(label, value) in paymentProviders" :key="value" :value="value" :label="label" /></el-select></el-form-item>
-      <p v-if="form.provider === 'DEV_SANDBOX'" class="muted">开发沙箱仅供本机环境使用，订单会保留开发标记。</p>
+      <section class="form-section">
+        <h3>通道设置</h3>
+        <div class="form-grid">
+          <el-form-item label="支付服务"><el-select v-model="form.provider"><el-option v-for="(label, value) in paymentProviders" :key="value" :value="value" :label="label" /></el-select></el-form-item>
+          <el-form-item v-if="form.provider !== 'NONE'" label="启用状态"><el-select v-model="form.status"><el-option value="ACTIVE" label="启用" /><el-option value="DISABLED" label="停用" /></el-select></el-form-item>
+        </div>
+        <p v-if="form.provider === 'DEV_SANDBOX'" class="form-note">开发沙箱仅供本机环境使用，订单会保留开发标记。</p>
+        <el-alert v-if="form.provider !== 'EPAY' && channel.secretConfigured" type="warning" :closable="false" show-icon title="保存后会清除原商户密钥，再次启用易支付时需重新填写。" />
+      </section>
+      <section v-if="form.provider !== 'NONE'" class="form-section">
+        <h3>商户信息</h3>
+        <div class="form-grid">
+          <el-form-item label="商户号" prop="merchantId"><el-input v-model="form.merchantId" placeholder="填写支付服务商提供的商户号" /></el-form-item>
+          <el-form-item v-if="form.provider === 'EPAY'" label="商户密钥" prop="secret">
+            <el-input v-model="form.secret" type="password" show-password autocomplete="new-password" :maxlength="512" :placeholder="channel.secretConfigured ? '留空保留已配置密钥' : '请输入商户密钥'" />
+            <span class="form-hint">密钥在服务端加密保存，不会回显。{{ channel.secretConfigured ? '更换商户号时需要重新填写。' : '首次配置或迁移旧配置时请填写。' }}</span>
+          </el-form-item>
+          <el-form-item v-if="form.provider === 'EPAY'" label="支持的支付方式" prop="payTypes" class="form-field-wide"><el-checkbox-group v-model="form.payTypes"><el-checkbox v-for="(label, value) in payTypes" :key="value" :value="value">{{ label }}</el-checkbox></el-checkbox-group></el-form-item>
+        </div>
+      </section>
       <template v-if="form.provider === 'EPAY'">
-        <el-form-item label="网关地址" prop="gateway"><el-input v-model="form.gateway" placeholder="https://pay.example.com/" /><span class="muted">填写 submit.php 与 api.php 所在目录；生产环境要求 HTTPS。</span></el-form-item>
-        <el-form-item label="支付方式" prop="payTypes"><el-checkbox-group v-model="form.payTypes"><el-checkbox v-for="(label, value) in payTypes" :key="value" :value="value">{{ label }}</el-checkbox></el-checkbox-group></el-form-item>
-        <el-form-item label="通知公网地址" prop="notifyBaseUrl"><el-input v-model="form.notifyBaseUrl" placeholder="本服务可被支付平台访问的地址" /><span class="muted">留空时通过主动查询确认到账。</span></el-form-item>
-        <el-form-item label="支付后返回页" prop="returnUrl"><el-input v-model="form.returnUrl" placeholder="留空使用内置提示页" /></el-form-item>
-      </template>
-      <template v-if="form.provider !== 'NONE'">
-        <el-form-item label="状态"><el-select v-model="form.status"><el-option value="ACTIVE" label="启用" /><el-option value="DISABLED" label="停用" /></el-select></el-form-item>
-        <el-form-item :label="form.provider === 'EPAY' ? '商户 ID（pid）' : '商户号'" prop="merchantId"><el-input v-model="form.merchantId" /></el-form-item>
-        <el-form-item label="商户密钥环境变量" prop="secretEnv"><el-input v-model="form.secretEnv" placeholder="EPAY_KEY" /><span class="muted">只填写变量名，密钥值由后端环境提供。</span></el-form-item>
+        <section class="form-section">
+          <h3>连接设置</h3>
+          <div class="form-grid">
+            <el-form-item label="支付网关地址" prop="gateway" class="form-field-wide"><el-input v-model="form.gateway" placeholder="填写支付服务商提供的网关根地址" /><span class="form-hint">生产环境要求安全连接。</span></el-form-item>
+            <el-form-item label="到账通知地址" prop="notifyBaseUrl"><el-input v-model="form.notifyBaseUrl" placeholder="支付平台可访问的本服务地址" /><span class="form-hint">留空时通过主动查询确认到账。</span></el-form-item>
+            <el-form-item label="支付完成返回页" prop="returnUrl"><el-input v-model="form.returnUrl" placeholder="留空使用内置提示页" /></el-form-item>
+          </div>
+        </section>
       </template>
     </el-form>
     <template #footer><el-button :disabled="saving" @click="close">取消</el-button><el-button type="primary" :loading="saving" @click="save">保存配置</el-button></template>

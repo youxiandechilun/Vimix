@@ -36,17 +36,23 @@ public interface OrderMapper {
             + " WHERE v.id = #{id}")
     Optional<PackageRow> packageVersion(@Param("id") long id);
 
-    @Select("SELECT channel, provider, status, merchant_id, secret_env, config_json FROM payment_channel WHERE channel = #{channel}")
+    @Select("SELECT channel, provider, status, merchant_id, secret_ciphertext, config_json FROM payment_channel WHERE channel = #{channel}")
     Optional<PaymentChannelRow> channel(@Param("channel") String channel);
 
-    @Select("SELECT channel, provider, status, merchant_id, secret_env, config_json FROM payment_channel ORDER BY channel")
+    @Select("SELECT channel, provider, status, merchant_id, secret_ciphertext, config_json FROM payment_channel WHERE channel = #{channel} FOR UPDATE")
+    Optional<PaymentChannelRow> lockChannel(@Param("channel") String channel);
+
+    @Select("SELECT channel, provider, status, merchant_id, secret_ciphertext, config_json FROM payment_channel ORDER BY channel")
     List<PaymentChannelRow> channels();
 
+    @Select("SELECT COUNT(*) FROM payment_channel WHERE secret_ciphertext IS NOT NULL AND secret_ciphertext <> ''")
+    long configuredPaymentSecrets();
+
     @Update("UPDATE payment_channel SET provider = #{provider}, status = #{status}, merchant_id = #{merchantId},"
-            + " secret_env = #{secretEnv}, config_json = #{configJson}, updated_at = #{now} WHERE channel = #{channel}")
+            + " secret_env = NULL, secret_ciphertext = #{secretCiphertext}, config_json = #{configJson}, updated_at = #{now} WHERE channel = #{channel}")
     int updateChannel(@Param("channel") String channel, @Param("provider") String provider,
             @Param("status") String status, @Param("merchantId") String merchantId,
-            @Param("secretEnv") String secretEnv, @Param("configJson") String configJson, @Param("now") Instant now);
+            @Param("secretCiphertext") String secretCiphertext, @Param("configJson") String configJson, @Param("now") Instant now);
 
     @Insert("INSERT INTO purchase_order (order_no, user_id, order_type, sku_version_id, sku_name, amount_minor, currency,"
             + " credit_micro, channel, merchant_id, status, return_context, is_dev, expires_at, created_at, updated_at)"
@@ -65,14 +71,26 @@ public interface OrderMapper {
     @Select("SELECT " + ORDER_COLUMNS + " FROM purchase_order WHERE user_id = #{userId} ORDER BY id DESC LIMIT #{limit}")
     List<OrderRow> recent(@Param("userId") long userId, @Param("limit") int limit);
 
-    @Select("<script>SELECT " + ORDER_COLUMNS + " FROM purchase_order<where><if test='userId != null'>user_id = #{userId}</if>"
-            + "<if test='status != null'> AND status = #{status}</if></where> ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}</script>")
-    List<OrderRow> search(@Param("userId") Long userId, @Param("status") String status, @Param("limit") int limit,
-            @Param("offset") int offset);
+    String SEARCH_FILTER = "<where><if test='userId != null'>user_id = #{userId}</if>"
+            + "<if test='status != null'> AND status = #{status}</if>"
+            + "<if test='start != null'> AND created_at &gt;= #{start}</if>"
+            + "<if test='end != null'> AND created_at &lt; #{end}</if></where>";
 
-    @Select("<script>SELECT COUNT(*) FROM purchase_order<where><if test='userId != null'>user_id = #{userId}</if>"
-            + "<if test='status != null'> AND status = #{status}</if></where></script>")
-    long count(@Param("userId") Long userId, @Param("status") String status);
+    @Select("<script>SELECT " + ORDER_COLUMNS + " FROM purchase_order" + SEARCH_FILTER + " ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}</script>")
+    List<OrderRow> searchByDate(@Param("userId") Long userId, @Param("status") String status,
+            @Param("start") Instant start, @Param("end") Instant end, @Param("limit") int limit, @Param("offset") int offset);
+
+    @Select("<script>SELECT COUNT(*) FROM purchase_order" + SEARCH_FILTER + "</script>")
+    long countByDate(@Param("userId") Long userId, @Param("status") String status,
+            @Param("start") Instant start, @Param("end") Instant end);
+
+    default List<OrderRow> search(Long userId, String status, int limit, int offset) {
+        return searchByDate(userId, status, null, null, limit, offset);
+    }
+
+    default long count(Long userId, String status) {
+        return countByDate(userId, status, null, null);
+    }
 
     @Update("UPDATE purchase_order SET status = #{status}, provider_tx_id = COALESCE(#{txId}, provider_tx_id),"
             + " paid_at = COALESCE(#{paidAt}, paid_at), credited_at = COALESCE(#{creditedAt}, credited_at),"

@@ -67,9 +67,10 @@ public class OrderService {
         }
         if (channel.isEpay()) {
             try {
+                epay.requireConfigured(channel);
                 return new PaymentStatus(true, false, null, "EPAY", epay.payTypes(channel));
             } catch (BusinessException ex) {
-                return new PaymentStatus(false, false, ex.getMessage(), "EPAY", List.of());
+                return new PaymentStatus(false, false, "支付配置暂不可用，请联系管理员", "EPAY", List.of());
             }
         }
         return new PaymentStatus(true, channel.isDevSandbox(), null, channel.provider(), List.of());

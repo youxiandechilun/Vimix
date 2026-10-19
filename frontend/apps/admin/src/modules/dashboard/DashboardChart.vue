@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } fro
 import type { ECharts } from "echarts/core";
 import type { EChartsOption } from "echarts";
 import { loadChartEngine } from "./chart-engine";
+import ChartDataDialog from "./ChartDataDialog.vue";
 
 interface AccessibleRow { label: string; value: string }
 const props = withDefaults(defineProps<{
@@ -18,9 +19,10 @@ const panelId = useId();
 const host = ref<HTMLDivElement | null>(null);
 const isLoading = ref(false);
 const hasError = ref(false);
+const isDataDialogOpen = ref(false);
 const accessibleDescription = computed(() => {
   const summary = props.accessibleRows.slice(0, 3).map((row) => `${row.label}：${row.value}`).join("；");
-  return [props.title, props.description, summary, props.accessibleRows.length ? "完整数据见下方数据明细。" : ""].filter(Boolean).join("。");
+  return [props.title, props.description, summary, props.accessibleRows.length ? "可通过查看数据明细按钮打开完整数据。" : ""].filter(Boolean).join("。");
 });
 let chart: ECharts | null = null;
 let resizeObserver: ResizeObserver | null = null;
@@ -117,10 +119,11 @@ onBeforeUnmount(() => {
       <div v-else-if="isLoading" class="dashboard-chart__feedback" role="status"><p>图表加载中…</p></div>
     </div>
     <p class="dashboard-chart__sr-only">{{ empty ? emptyText : accessibleDescription }}</p>
-    <details v-if="accessibleRows.length" class="dashboard-chart__details">
-      <summary>查看数据明细<span>（{{ accessibleRows.length }} 项）</span></summary>
-      <dl><div v-for="(row, index) in accessibleRows" :key="`${index}-${row.label}`"><dt>{{ row.label }}</dt><dd>{{ row.value }}</dd></div></dl>
-    </details>
+    <div v-if="accessibleRows.length" class="dashboard-chart__details">
+      <el-button link type="primary" :aria-label="`${title}：查看数据明细`" aria-haspopup="dialog" @click="isDataDialogOpen = true">查看数据明细</el-button>
+      <span>（{{ accessibleRows.length }} 项）</span>
+    </div>
+    <ChartDataDialog v-if="isDataDialogOpen" :title="title" :description="description" :rows="accessibleRows" @close="isDataDialogOpen = false" />
   </section>
 </template>
 
@@ -134,18 +137,11 @@ onBeforeUnmount(() => {
 .dashboard-chart__body :deep(.el-empty) { height: 100%; padding: 20px 0; }
 .dashboard-chart__feedback { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: #606266; background: #fff; text-align: center; }
 .dashboard-chart__feedback p { margin: 0; }
-.dashboard-chart__details { margin-top: 12px; border-top: 1px solid #ebeef5; font-size: 12px; }
-.dashboard-chart__details summary { width: fit-content; max-width: 100%; padding: 9px 0 0; color: #1253b0; cursor: pointer; }
-.dashboard-chart__details summary span { color: #606266; }
-.dashboard-chart__details dl { max-height: 240px; overflow-y: auto; margin: 10px 0 0; padding-right: 6px; }
-.dashboard-chart__details dl > div { display: flex; gap: 16px; justify-content: space-between; padding: 6px 0; border-top: 1px solid #ebeef5; }
-.dashboard-chart__details dt { min-width: 0; color: #606266; overflow-wrap: anywhere; }
-.dashboard-chart__details dd { flex-shrink: 0; max-width: 75%; margin: 0; color: #303133; text-align: right; overflow-wrap: anywhere; }
+.dashboard-chart__details { display: flex; align-items: center; gap: 2px; margin-top: 12px; padding-top: 9px; border-top: 1px solid #ebeef5; color: #606266; font-size: 12px; }
+.dashboard-chart__details .el-button { font-size: 12px; }
 .dashboard-chart__sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 @media (max-width: 560px) {
   .dashboard-chart { padding: 14px 12px 10px; }
   .dashboard-chart__body { height: 280px; }
-  .dashboard-chart__details dl > div { flex-direction: column; gap: 2px; }
-  .dashboard-chart__details dd { max-width: 100%; text-align: left; }
 }
 </style>

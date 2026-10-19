@@ -96,7 +96,7 @@ export const sourceAccountApi = {
 };
 
 export const referenceApi = {
-  list: (q: { creatorId?: number | null; analysisStatus?: string; seriesName?: string; keyword?: string; sort?: string; page?: number; pageSize?: number }) => {
+  list: (q: { creatorId?: number | null; analysisStatus?: string; seriesName?: string; keyword?: string; titleKeyword?: string; sort?: string; page?: number; pageSize?: number }) => {
     const params = new URLSearchParams();
     Object.entries(q).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== "") params.set(k, String(v)); });
     return http.get<PageResult<ReferenceVideo>>(`/api/v1/references?${params.toString()}`);

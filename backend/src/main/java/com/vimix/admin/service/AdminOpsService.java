@@ -12,6 +12,7 @@ import com.vimix.admin.mapper.AdminQueryMapper.CostRow;
 import com.vimix.admin.mapper.AdminQueryMapper.CreditStatRow;
 import com.vimix.admin.mapper.AdminQueryMapper.TaskAdminRow;
 import com.vimix.admin.model.AdminRows.AuditRow;
+import com.vimix.admin.model.AdminDateRange;
 import com.vimix.agent.service.AgentHostClient;
 import com.vimix.common.auth.AdminPrincipal;
 import com.vimix.common.config.VimixProperties;
@@ -21,6 +22,7 @@ import com.vimix.common.web.PageResult;
 import com.vimix.credit.mapper.OrderMapper;
 import com.vimix.credit.model.OrderRows.OrderRow;
 import java.time.Clock;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
 import org.springframework.stereotype.Service;
@@ -181,10 +183,16 @@ public class AdminOpsService {
     }
 
     public PageResult<OrderRow> orders(AdminPrincipal admin, Long userId, String status, int page, int pageSize) {
+        return orders(admin, userId, status, page, pageSize, null, null);
+    }
+
+    public PageResult<OrderRow> orders(AdminPrincipal admin, Long userId, String status, int page, int pageSize,
+            LocalDate startDate, LocalDate endDate) {
         admin.require("credits");
+        AdminDateRange range = AdminDateRange.of(startDate, endDate);
         int size = PageResult.clampSize(pageSize);
-        return new PageResult<>(orders.search(userId, blank(status), size, PageResult.offset(page, size)),
-                orders.count(userId, blank(status)), Math.max(page, 1), size);
+        return new PageResult<>(orders.searchByDate(userId, blank(status), range.startInclusive(), range.endExclusive(), size, PageResult.offset(page, size)),
+                orders.countByDate(userId, blank(status), range.startInclusive(), range.endExclusive()), Math.max(page, 1), size);
     }
 
     public PageResult<AuditRow> audits(AdminPrincipal admin, int page, int pageSize) {

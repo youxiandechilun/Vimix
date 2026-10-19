@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminPagination from "@/components/AdminPagination.vue";
 import TableSelection from "@/components/TableSelection.vue";
 import { useTableSelection } from "@/composables/use-table-selection";
 import { onMounted, ref } from "vue";
@@ -29,7 +30,7 @@ const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableS
         <el-table-column label="原因" min-width="180" show-overflow-tooltip><template #default="{ row }">{{ row.reason || "—" }}</template></el-table-column>
         <el-table-column label="摘要" min-width="240" show-overflow-tooltip><template #default="{ row }">{{ row.detail || "—" }}</template></el-table-column>
       </el-table>
-      <div class="pager"><el-pagination v-model:current-page="page" layout="total, prev, pager, next" :total="data?.total ?? 0" :page-size="30" @current-change="reload" /></div>
+      <div class="pager"><AdminPagination v-model:current-page="page" :total="data?.total ?? 0" :page-size="30" :disabled="loading" @current-change="reload" /></div>
     </PageState>
   </div>
 </template>

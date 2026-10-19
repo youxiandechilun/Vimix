@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminPagination from "@/components/AdminPagination.vue";
 import TableSelection from "@/components/TableSelection.vue";
 import { useTableSelection } from "@/composables/use-table-selection";
 import { onMounted, ref } from "vue";
@@ -39,7 +40,7 @@ const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableS
         <el-table-column label="创建时间" width="180"><template #default="{ row }">{{ time(row.createdAt) }}</template></el-table-column>
         <el-table-column label="更新时间" width="180"><template #default="{ row }">{{ time(row.updatedAt) }}</template></el-table-column>
       </el-table>
-      <div class="pager"><el-pagination v-model:current-page="page" layout="total, prev, pager, next" :total="data?.total ?? 0" :page-size="20" @current-change="reload" /></div>
+      <div class="pager"><AdminPagination v-model:current-page="page" :total="data?.total ?? 0" :page-size="20" :disabled="loading" @current-change="reload" /></div>
     </PageState>
   </div>
 </template>

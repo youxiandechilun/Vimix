@@ -42,7 +42,7 @@ public class GlobalExceptionHandler {
         MethodArgumentTypeMismatchException.class
     })
     public ResponseEntity<ApiResponse<Object>> malformed(Exception ex) {
-        log.warn("请求参数错误 traceId={} type={} message={}", TraceIdFilter.currentTraceId(), ex.getClass().getSimpleName(), ex.getMessage());
+        log.warn("请求参数错误 traceId={} type={}", TraceIdFilter.currentTraceId(), ex.getClass().getSimpleName());
         return badRequest(ErrorCode.BAD_REQUEST.defaultMessage());
     }
 

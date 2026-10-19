@@ -11,6 +11,7 @@ import { getModels, setModelDefault, setModelEnabled } from "@/modules/models/ap
 import ModelFormDialog from "@/modules/models/ModelFormDialog.vue";
 import PriceFormDialog from "@/modules/models/PriceFormDialog.vue";
 import { blankModel, kindLabels } from "@/modules/models/types";
+import { providerLabel } from "@/modules/models/model-form";
 import type { ModelKind, ModelRow, ModelView } from "@/modules/models/types";
 
 interface Filters { keyword: string; kind: ModelKind | ""; enabled: "" | "enabled" | "disabled" }
@@ -73,7 +74,7 @@ const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableS
   <div class="page">
     <div class="page-head"><h2>模型与价格</h2><div class="toolbar"><el-button :loading="loading" @click="reload">刷新</el-button><el-button type="primary" :disabled="pending !== null" @click="create">新增模型</el-button></div></div>
     <el-form inline @submit.prevent="search">
-      <el-form-item label="模型"><el-input v-model="filters.keyword" clearable placeholder="名称、代码、供应商" @keyup.enter="search" /></el-form-item>
+      <el-form-item label="模型"><el-input v-model="filters.keyword" clearable placeholder="搜索模型名称" @keyup.enter="search" /></el-form-item>
       <el-form-item label="类型"><el-select v-model="filters.kind" clearable style="width: 130px"><el-option v-for="(label, value) in kindLabels" :key="value" :label="label" :value="value" /></el-select></el-form-item>
       <el-form-item label="状态"><el-select v-model="filters.enabled" clearable style="width: 130px"><el-option value="enabled" label="启用" /><el-option value="disabled" label="停用" /></el-select></el-form-item>
       <el-form-item><el-button type="primary" @click="search">查询</el-button><el-button @click="reset">重置</el-button></el-form-item>
@@ -82,16 +83,16 @@ const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableS
       <TableSelection :count="selectedCount" @clear="clearSelection" />
       <el-table :data="shown" border row-key="model.id" ref="tableRef" @selection-change="onSelectionChange">
         <el-table-column type="selection" fixed="left" width="48" />
-        <el-table-column label="模型" min-width="230"><template #default="{ row }"><b>{{ row.model.displayName }}</b><div class="muted mono">{{ row.model.code }}</div><el-tag v-if="row.model.isDev" type="warning" size="small">开发模拟</el-tag><el-tag v-if="row.model.isDefault" size="small" class="dev-tag">默认</el-tag></template></el-table-column>
+        <el-table-column label="模型" min-width="230"><template #default="{ row }"><b>{{ row.model.displayName }}</b><el-tag v-if="row.model.isDev" type="warning" size="small" class="dev-tag">开发模拟</el-tag><el-tag v-if="row.model.isDefault" size="small" class="dev-tag">默认</el-tag></template></el-table-column>
         <el-table-column label="类型" width="90"><template #default="{ row }">{{ kindLabels[row.model.kind as ModelKind] }}</template></el-table-column>
-        <el-table-column label="协议／供应商" min-width="230"><template #default="{ row }"><span class="mono">{{ row.model.protocol }}</span><div class="muted">{{ row.model.provider }} · {{ row.model.modelId }}</div></template></el-table-column>
-        <el-table-column label="当前价格（积分）" min-width="260"><template #default="{ row }"><template v-if="row.prices[0]"><span v-if="row.model.kind === 'TEXT'">输入 {{ row.prices[0].rateUncachedInput }} · 输出 {{ row.prices[0].rateOutput }}<br />缓存读 {{ row.prices[0].rateCacheRead }} · 缓存写 {{ row.prices[0].rateCacheWrite }}<span class="muted">／百万 Token</span></span><span v-else>{{ points(row.prices[0].unitPriceMicro) }}／{{ row.model.kind === 'IMAGE' ? '张' : '条' }}</span><div class="muted">版本 {{ row.prices[0].versionNo }}</div></template><el-tag v-else type="warning">未配置价格</el-tag></template></el-table-column>
+        <el-table-column label="模型服务" min-width="160"><template #default="{ row }">{{ providerLabel(row.model) }}</template></el-table-column>
+        <el-table-column label="当前价格（积分）" min-width="260"><template #default="{ row }"><template v-if="row.prices[0]"><span v-if="row.model.kind === 'TEXT'">输入 {{ row.prices[0].rateUncachedInput }} · 输出 {{ row.prices[0].rateOutput }}<br />缓存读 {{ row.prices[0].rateCacheRead }} · 缓存写 {{ row.prices[0].rateCacheWrite }}<span class="muted">／百万计量单位</span></span><span v-else>{{ points(row.prices[0].unitPriceMicro) }}／{{ row.model.kind === 'IMAGE' ? '张' : '条' }}</span><div class="muted">版本 {{ row.prices[0].versionNo }}</div></template><el-tag v-else type="warning">未配置价格</el-tag></template></el-table-column>
         <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag :type="row.model.enabled ? 'success' : 'info'">{{ row.model.enabled ? "启用" : "停用" }}</el-tag></template></el-table-column>
         <el-table-column label="操作" width="270" fixed="right"><template #default="{ row }"><el-button link type="primary" :disabled="pending !== null" @click="edit(row)">编辑</el-button><el-button link type="primary" :disabled="pending !== null" @click="edit(row, true)">价格</el-button><el-button link :type="row.model.enabled ? 'danger' : 'success'" :disabled="pending !== null" @click="change(row)">{{ row.model.enabled ? "停用" : "启用" }}</el-button><el-button v-if="!row.model.isDefault" link :disabled="!row.model.enabled || pending !== null" @click="change(row, true)">设为默认</el-button><span v-if="pending === row.model.id" class="muted">处理中</span></template></el-table-column>
       </el-table>
-      <p class="muted">共 {{ shown.length }} 个模型。密钥只填写环境变量名；新增模型默认停用，发布价格并确认配置后再启用。</p>
+      <p class="muted">共 {{ shown.length }} 个模型。新增时选择已配置的服务连接，发布价格并确认配置后再启用。</p>
     </PageState>
-    <ModelFormDialog v-if="editing" :initial="editing" @close="editing = null" @saved="saved" />
+    <ModelFormDialog v-if="editing" :initial="editing" :connections="(data ?? []).map(row => row.model)" @close="editing = null" @saved="saved" />
     <PriceFormDialog v-if="pricing" :model="pricing" @close="pricing = null" @saved="saved" />
   </div>
 </template>

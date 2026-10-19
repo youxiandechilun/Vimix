@@ -12,7 +12,8 @@ const { parseAccessConfig, parseDevMailbox } = await server.ssrLoadModule("/src/
 const { channelDraft, channelInput, parseHeaders } = await server.ssrLoadModule("/src/modules/access/channel-config.ts");
 const { parseModels, parseModelView } = await server.ssrLoadModule("/src/modules/models/contracts.ts");
 const { blankModel } = await server.ssrLoadModule("/src/modules/models/types.ts");
-const { parsePaymentChannels, paymentDraft } = await server.ssrLoadModule("/src/modules/payments/contracts.ts");
+const { parsePaymentChannels, paymentDraft, paymentInput } = await server.ssrLoadModule("/src/modules/payments/contracts.ts");
+const { defaultSmsFields, readSmsTemplate, smsBody, smsHeaders, smsGatewayUrl, replaceSmsGatewayBase, validateSmsFields } = await server.ssrLoadModule("/src/modules/access/sms/sms-template.ts");
 
 const instant = "2026-10-19T00:00:00Z";
 const channel = {
@@ -26,7 +27,7 @@ const access = {
 };
 const textModel = { ...blankModel("TEXT"), id: 1, code: "text-model", displayName: "测试模型", provider: "openai", modelId: "model", baseUrl: "https://example.com/v1", updatedAt: instant };
 const textPrice = { id: 1, versionNo: 1, rateUncachedInput: 0, rateOutput: 1.5, rateCacheRead: 0, rateCacheWrite: 0, unitPriceMicro: null, costEvidence: "真实价格记录", effectiveAt: instant, enabled: true };
-const payment = { channel: "ONLINE", provider: "EPAY", status: "ACTIVE", merchantId: "merchant", secretEnv: "EPAY_KEY", configJson: '{"gateway":"https://pay.example.com/","payTypes":["alipay","wxpay"],"notifyBaseUrl":null,"returnUrl":null}' };
+const payment = { channel: "ONLINE", provider: "EPAY", status: "ACTIVE", merchantId: "merchant", secretConfigured: true, configJson: '{"gateway":"https://pay.example.com/","payTypes":["alipay","wxpay"],"notifyBaseUrl":null,"returnUrl":null}' };
 
 test("登录注册配置拒绝缺失字段、未知状态、通道错配和无效策略", () => {
   assert.deepEqual(parseAccessConfig(access), access);
@@ -45,11 +46,61 @@ test("消息配置完整回填且请求头逐项校验，异常 JSON 不生成�
   assert.equal(draft.host, "smtp.example.com");
   assert.deepEqual(channelInput(draft, "更新配置").config, JSON.parse(channel.configJson));
   assert.deepEqual(parseHeaders("Authorization: Bearer {secret}\nX-Trace: a:b"), { Authorization: "Bearer {secret}", "X-Trace": "a:b" });
-  for (const configJson of ["{", "null", "[]", '{"host":123}', '{"port":"465"}', '{"headers":{"Authorization":12}}', '{"security":"INVALID"}']) {
+  for (const configJson of ["{", "null", "[]", '{"host":123}', '{"port":"465"}', '{"headers":{"Authorization":12}}', '{"extra":1e309}']) {
     assert.throws(() => channelDraft({ ...channel, configJson }));
   }
   assert.throws(() => parseHeaders("Authorization Bearer token"));
   assert.throws(() => parseHeaders("Bad Header: x"));
+  assert.throws(() => parseHeaders("Authorization: one\nauthorization: two"));
+});
+
+test("中文短信映射生成结构化和表单内容，动态占位符不被错误转义", () => {
+  const fields = defaultSmsFields();
+  const body = smsBody(fields, "JSON");
+  assert.deepEqual(JSON.parse(body), { mobile: "{phone}", code: "{code}", signName: "{sender}" });
+  const headers = smsHeaders([{ name: "Authorization", source: "bearerSecret", constant: "" }]);
+  const parsed = readSmsTemplate("POST", "JSON", body, headers, "https://sms.example.com/send");
+  assert.equal(parsed.supported, true);
+  assert.deepEqual(parsed.fields, fields);
+  assert.equal(parsed.headers[0].source, "bearerSecret");
+  const formFields = [...fields, { name: "note", source: "constant", constant: "中文 & 固定文字" }, { name: "token", source: "bearerSecret", constant: "" }];
+  const encoded = smsBody(formFields, "FORM");
+  assert.match(encoded, /mobile=\{phone\}/);
+  assert.match(encoded, /Bearer%20\{secret\}/);
+  assert.deepEqual(readSmsTemplate("POST", "FORM", encoded, "", "https://sms.example.com/send").fields, formFields);
+  assert.equal(smsBody(fields, "NONE"), "");
+});
+
+test("地址请求发送保留动态参数并独立修改服务地址", () => {
+  const url = smsGatewayUrl("https://sms.example.com/send", [{ name: "mobile", source: "phone", constant: "" }, { name: "text", source: "constant", constant: "确认?编号" }]);
+  const parsed = readSmsTemplate("GET", "NONE", "", "", url);
+  assert.equal(parsed.supported, true);
+  assert.equal(parsed.queryFields[0].source, "phone");
+  assert.equal(parsed.queryFields[1].constant, "确认?编号");
+  assert.equal(replaceSmsGatewayBase("https://another.example.com/send", url), url.replace("sms.example.com", "another.example.com"));
+  assert.equal(readSmsTemplate("GET", "NONE", "", "", "https://sms.example.com/{secret}/send").supported, false);
+});
+
+test("历史复杂短信模板和扩展连接配置只读保留，修改签名不重写原模板", () => {
+  const original = { url: "https://sms.example.com/send?apiKey={secret}", method: "PATCH", contentType: "JSON", headers: { Authorization: "Signature {secret}={sender}", "X-Custom": "fixed" }, body: '{"templateParam":{"code":"{code}"},"mobile":"{phone}"}', successContains: "accepted", vendorOptions: { retries: 2, metadata: ["a", true, null] } };
+  const draft = channelDraft({ ...channel, channel: "SMS", provider: "HTTP_SMS", sender: "原签名", secretEnv: "EXISTING_SMS_CREDENTIAL", configJson: JSON.stringify(original) });
+  assert.equal(readSmsTemplate(draft.method, draft.contentType, draft.body, draft.headers, draft.url).supported, false);
+  const input = channelInput({ ...draft, sender: "新签名" }, "更新签名");
+  assert.equal(input.secretEnv, "EXISTING_SMS_CREDENTIAL");
+  assert.deepEqual(input.config, original);
+  assert.equal(input.sender, "新签名");
+  const custom = readSmsTemplate("POST", "JSON", '{"vendorCustom":"fixed"}', "X-Vendor: fixed", "https://sms.example.com/send");
+  assert.equal(custom.supported, true);
+  assert.equal(custom.fields[0].name, "vendorCustom");
+  assert.equal(custom.headers[0].name, "X-Vendor");
+});
+
+test("短信映射拒绝重复名称和请求头换行，不把模板当作固定文字写入", () => {
+  assert.notEqual(validateSmsFields([{ name: "", source: "code", constant: "" }]), "");
+  assert.notEqual(validateSmsFields([{ name: "code", source: "code", constant: "" }, { name: "code", source: "phone", constant: "" }]), "");
+  assert.notEqual(validateSmsFields([{ name: "Authorization", source: "constant", constant: "a\nb" }], true), "");
+  assert.notEqual(validateSmsFields([{ name: "fixed", source: "constant", constant: "{unknown}" }]), "");
+  assert.equal(validateSmsFields(defaultSmsFields()), "");
 });
 
 test("开发信箱只接受合法通道和时间，不将未知响应显示成空记录", () => {
@@ -77,7 +128,17 @@ test("支付配置拒绝未知服务商、无效 JSON 和不支持的支付方�
   const draft = paymentDraft(payment);
   assert.equal(draft.gateway, "https://pay.example.com/");
   assert.equal(draft.notifyBaseUrl, "");
+  assert.equal(draft.secret, "", "已配置密钥不回填到编辑草稿");
   assert.deepEqual(draft.payTypes, ["alipay", "wxpay"]);
-  for (const invalid of [[{ ...payment, provider: "UNKNOWN" }], [{ ...payment, status: "VERIFIED" }], [{ ...payment, configJson: {} }], [{ ...payment, merchantId: undefined }]]) assert.throws(() => parsePaymentChannels(invalid));
+  for (const invalid of [[{ ...payment, provider: "UNKNOWN" }], [{ ...payment, status: "VERIFIED" }], [{ ...payment, configJson: {} }], [{ ...payment, merchantId: undefined }], [{ ...payment, secretConfigured: undefined }], [{ ...payment, secretConfigured: "true" }]]) assert.throws(() => parsePaymentChannels(invalid));
   for (const configJson of ["{", "null", "[]", '{"gateway":123}', '{"payTypes":"alipay"}', '{"payTypes":["alipay",123]}', '{"payTypes":["unsupported"]}']) assert.throws(() => paymentDraft({ ...payment, configJson }));
+});
+
+test("支付密钥只随写请求发送，空值保留原密钥且开发沙箱不发送密钥", () => {
+  const draft = paymentDraft(payment);
+  assert.equal(paymentInput(draft, "修改配置").secret, null);
+  assert.equal(paymentInput({ ...draft, secret: "merchant-test-key" }, "更新密钥").secret, "merchant-test-key");
+  assert.equal(paymentInput({ ...draft, provider: "DEV_SANDBOX", secret: "merchant-test-key" }, "切换沙箱").secret, null);
+  const parsed = parsePaymentChannels([{ ...payment, secret: "never-return", secretCiphertext: "never-return", secretEnv: "legacy" }]);
+  assert.deepEqual(parsed, [payment], "响应边界不携带任何多余密钥字段");
 });

@@ -21,7 +21,7 @@ export const methodLabels: Record<AccessMethod, string> = {
 };
 export const channelLabels: Record<MessageChannel, string> = { EMAIL: "邮件", SMS: "短信" };
 export const providerLabels: Record<MessageProvider, string> = {
-  NONE: "未配置", DEV_MAILBOX: "本机开发信箱", SMTP: "SMTP 邮件", HTTP_SMS: "HTTP 短信网关",
+  NONE: "未配置", DEV_MAILBOX: "本机开发信箱", SMTP: "邮箱发送服务", HTTP_SMS: "短信发送服务",
 };
 export const channelStatusLabels: Record<ChannelRow["status"], string> = {
   UNCONFIGURED: "未配置", UNVERIFIED: "待测试", VERIFIED: "已验证", FAILED: "测试失败",

@@ -1,6 +1,6 @@
 import type { RouteComponent } from "vue-router";
 import type { Component } from "vue";
-import { House, UserFilled, User, Tickets, Coin, ShoppingCart, Wallet, DataAnalysis, DocumentChecked, Connection, List, Monitor, Key, Message, Lock, MessageBox, CreditCard, Setting, Notebook } from "@element-plus/icons-vue";
+import { House, UserFilled, User, Tickets, Coin, ShoppingCart, Wallet, Connection, Key, Message, MessageBox, CreditCard, Setting, Notebook } from "@element-plus/icons-vue";
 
 interface NavigationItem {
   path: string;
@@ -23,19 +23,14 @@ export const navigation: NavigationGroup[] = [
   ] },
   { key: "billing", title: "订单与计费", icon: Wallet, items: [
     { path: "/orders", title: "订单管理", permission: "credits", icon: ShoppingCart, component: () => import("./pages/OrdersPage.vue") },
-    { path: "/costs", title: "计费记录", permission: "credits", icon: Notebook, component: () => import("./pages/CostsPage.vue") },
-    { path: "/credit-stats", title: "积分流水汇总", permission: "credits", icon: DataAnalysis, component: () => import("./pages/CreditStatsPage.vue") },
-    { path: "/reconcile", title: "计费对账", permission: "credits", icon: DocumentChecked, component: () => import("./pages/ReconcilePage.vue") },
+    { path: "/usage-records", title: "使用记录", permission: "credits", icon: Notebook, component: () => import("./pages/UsageRecordsPage.vue") },
   ] },
-  { key: "models", title: "模型与任务", icon: Connection, items: [
+  { key: "models", title: "模型管理", icon: Connection, items: [
     { path: "/models", title: "模型与价格", permission: "models", icon: Connection, component: () => import("./pages/ModelsPage.vue") },
-    { path: "/tasks", title: "任务管理", permission: "tasks", icon: List, component: () => import("./pages/TasksPage.vue") },
-    { path: "/host", title: "Agent 宿主", permission: "models", icon: Monitor, component: () => import("./pages/HostPage.vue") },
   ] },
   { key: "channels", title: "登录与通道", icon: Key, items: [
     { path: "/access", title: "登录注册方式", permission: "channels", icon: Key, component: () => import("./pages/AccessPage.vue") },
     { path: "/message-channels", title: "消息通道", permission: "channels", icon: Message, component: () => import("./pages/MessageChannelsPage.vue") },
-    { path: "/verification-policy", title: "验证码策略", permission: "channels", icon: Lock, component: () => import("./pages/VerificationPolicyPage.vue") },
     { path: "/dev-mailbox", title: "开发信箱", permission: "channels", icon: MessageBox, component: () => import("./pages/DevMailboxPage.vue") },
     { path: "/payments", title: "支付通道", permission: "channels", icon: CreditCard, component: () => import("./pages/PaymentsPage.vue") },
   ] },

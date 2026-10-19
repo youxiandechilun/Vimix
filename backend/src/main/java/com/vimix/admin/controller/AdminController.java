@@ -14,6 +14,7 @@ import com.vimix.admin.service.AdminAuthService.AdminLogin;
 import com.vimix.admin.service.AdminCommerceService;
 import com.vimix.admin.service.AdminCommerceService.PackageInput;
 import com.vimix.admin.service.AdminCommerceService.PlanInput;
+import com.vimix.admin.service.AdminCommerceService.PaymentChannelView;
 import com.vimix.admin.service.AdminModelService;
 import com.vimix.admin.service.AdminModelService.ModelView;
 import com.vimix.admin.service.AdminModelService.PriceInput;
@@ -27,12 +28,13 @@ import com.vimix.common.web.ApiResponse;
 import com.vimix.common.web.PageResult;
 import com.vimix.credit.model.OrderRows.OrderRow;
 import com.vimix.credit.model.OrderRows.PackageRow;
-import com.vimix.credit.model.OrderRows.PaymentChannelRow;
 import com.vimix.membership.model.MembershipRows.PlanVersionRow;
 import com.vimix.modelcfg.model.ModelRows.ModelRow;
 import jakarta.servlet.http.HttpServletRequest;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -149,12 +151,12 @@ public class AdminController {
     }
 
     @GetMapping("/payment-channels")
-    public ApiResponse<List<PaymentChannelRow>> paymentChannels(AdminPrincipal admin) {
+    public ApiResponse<List<PaymentChannelView>> paymentChannels(AdminPrincipal admin) {
         return ApiResponse.ok(commerce.paymentChannels(admin));
     }
 
     @PutMapping("/payment-channels/{channel}")
-    public ApiResponse<List<PaymentChannelRow>> savePaymentChannel(AdminPrincipal admin, @PathVariable String channel,
+    public ApiResponse<List<PaymentChannelView>> savePaymentChannel(AdminPrincipal admin, @PathVariable String channel,
             @RequestBody AdminCommerceService.ChannelInput input) {
         commerce.savePaymentChannel(admin, channel, input);
         return ApiResponse.ok(commerce.paymentChannels(admin));
@@ -260,8 +262,10 @@ public class AdminController {
     @GetMapping("/orders")
     public ApiResponse<PageResult<OrderRow>> orders(AdminPrincipal admin, @RequestParam(required = false) Long userId,
             @RequestParam(required = false) String status, @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "20") int pageSize) {
-        return ApiResponse.ok(ops.orders(admin, userId, status, page, pageSize));
+            @RequestParam(defaultValue = "20") int pageSize,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) {
+        return ApiResponse.ok(ops.orders(admin, userId, status, page, pageSize, startDate, endDate));
     }
 
     @GetMapping("/audits")

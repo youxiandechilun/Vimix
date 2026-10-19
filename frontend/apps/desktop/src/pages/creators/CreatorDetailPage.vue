@@ -16,6 +16,7 @@ import { useSyncPolling } from "@/composables/useSyncPolling";
 import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useCollectionLayout } from "@/composables/useCollectionLayout";
 import { useVideoPageSize } from "@/composables/useVideoPageSize";
+import { useTitleSearch } from "@/composables/use-title-search";
 import type { AnalysisRow, CreatorDetail, ReferenceVideo, RuleView } from "@/types/content";
 import { count, dateOnly, dateTime } from "@/utils/format";
 
@@ -61,6 +62,7 @@ const worksPage = ref(1);
 const worksTotal = ref(0);
 const worksLoading = ref(false);
 const worksPageSize = useVideoPageSize();
+const { draft: worksKeyword, keyword: appliedWorksKeyword, search: searchWorks, reset: resetWorksSearch } = useTitleSearch(worksPage, refreshWorks);
 let loadSequence = 0;
 const analyses = ref<AnalysisRow[]>([]);
 const rules = ref<RuleView[]>([]);
@@ -75,7 +77,7 @@ const distillPick = ref<Set<number>>(new Set());
 
 async function load(): Promise<void> {
   const request = ++loadSequence;
-  const query = { creatorId: id.value, seriesName: series.value, analysisStatus: status.value, page: worksPage.value, pageSize: worksPageSize.value };
+  const query = { creatorId: id.value, seriesName: series.value, analysisStatus: status.value, titleKeyword: appliedWorksKeyword.value, page: worksPage.value, pageSize: worksPageSize.value };
   worksLoading.value = true;
   try {
     const [d, v, a, r] = await Promise.all([creatorApi.get(id.value), referenceApi.list(query),
@@ -93,6 +95,12 @@ async function load(): Promise<void> {
   } finally { if (request === loadSequence) worksLoading.value = false; }
 }
 onBeforeUnmount(() => { loadSequence++; });
+function refreshWorks(): void {
+  selected.value = new Set();
+  savedWorksScroll = 0;
+  if (worksViewport.value) worksViewport.value.scrollTop = 0;
+  void load().catch((e) => toast.error(errorMessage(e)));
+}
 useSyncPolling(() => detail.value?.creator.syncStatus === "SYNCING", async () => { await load(); await library.refresh(); });
 useReturnRefresh(load);
 onMounted(() => void load().catch((e) => toast.error(errorMessage(e))));
@@ -214,6 +222,12 @@ async function distill(): Promise<void> {
       <div class="panel-stack content-reveal">
       <section class="card body tab-panel videos-body" role="tabpanel" :id="`creator-panel-${id}-videos`"
                :aria-labelledby="`creator-tab-${id}-videos`" :aria-hidden="tab !== 'videos'" :inert="tab !== 'videos'">
+        <div class="works-controls">
+        <form class="works-search" role="search" aria-label="搜索博主作品标题" @submit.prevent="searchWorks">
+          <label class="works-title-search"><VIcon name="search" :size="16" /><input v-model="worksKeyword" type="search" placeholder="按作品标题搜索" aria-label="作品标题" maxlength="300" /></label>
+          <button type="submit" class="btn primary">查询</button>
+          <button type="button" class="btn" @click="resetWorksSearch">重置</button>
+        </form>
         <div class="bar">
           <span class="muted">系列</span>
           <select v-model="series" class="input sel" aria-label="系列"><option value="">全部系列</option><option v-for="s in detail.series" :key="s" :value="s">{{ s }}</option></select>
@@ -228,8 +242,9 @@ async function distill(): Promise<void> {
           <button type="button" class="btn" :disabled="!selected.size" @click="analyzeOpen = true"><VIcon name="wand" />开始分析</button>
           <button type="button" class="btn" :disabled="selected.size !== 1" @click="router.push(`/references/${[...selected][0]}`)"><VIcon name="message" />查看评论</button>
         </div>
+        </div>
         <div ref="worksViewport" class="works-viewport" role="region" aria-label="博主作品列表" :aria-busy="worksLoading" tabindex="0">
-          <div v-if="!videos.length" class="empty"><template v-if="series || status">没有符合筛选条件的作品。</template><template v-else-if="detail.creator.syncStatus === 'SYNCING'">正在获取博主作品，稍后会自动显示…</template><template v-else>暂无可见作品。可点击上方“更新资料”重试。</template></div>
+          <div v-if="!videos.length" class="empty"><template v-if="appliedWorksKeyword || series || status">没有符合筛选条件的作品，可调整标题或点击“重置”。</template><template v-else-if="detail.creator.syncStatus === 'SYNCING'">正在获取博主作品，稍后会自动显示…</template><template v-else>暂无可见作品。可点击上方“更新资料”重试。</template></div>
           <VideoCollection v-else :videos="videos" :selected="selected" :layout="layout" :view-key="contentKey" @toggle="selected = toggle(selected, $event)" />
         </div>
         <CollectionPagination v-model="worksPage" v-model:page-size="worksPageSize" :total="worksTotal" :loading="worksLoading" label="博主作品分页" />
@@ -287,6 +302,12 @@ async function distill(): Promise<void> {
 .tab-panel { position: absolute; inset: 0; min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain; opacity: 0; visibility: hidden; pointer-events: none; z-index: 2; transition: opacity .18s ease-out, visibility 0s linear .18s; }
 .tab-panel[aria-hidden="false"] { opacity: 1; visibility: visible; pointer-events: auto; z-index: 1; transition: none; animation: creator-panel-enter .22s cubic-bezier(.22, 1, .36, 1); }
 .videos-body { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; }
+.works-controls { min-width: 0; }
+.works-search { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.works-title-search { display: flex; align-items: center; gap: 8px; flex: 1 1 220px; min-width: 0; max-width: 420px; height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; color: var(--muted); background: var(--surface); }
+.works-title-search:focus-within { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-soft); }
+.works-title-search input { width: 100%; min-width: 0; border: 0; padding: 0; outline: none; background: transparent; color: var(--text); font: inherit; }
+.works-search .btn { height: 34px; padding-inline: 14px; font-size: 13px; }
 .works-viewport { min-height: 0; min-width: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-gutter: stable; padding-right: 8px; }
 .works-viewport > .empty { min-height: 100%; padding: 24px 16px; }
 .profile { display: flex; gap: 14px; align-items: center; padding: 12px 16px; margin-top: 32px; box-shadow: none; }

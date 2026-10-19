@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sun.net.httpserver.HttpServer;
-import com.vimix.common.config.SecretResolver;
 import com.vimix.common.config.VimixProperties;
 import com.vimix.credit.model.OrderRows.OrderRow;
 import com.vimix.credit.model.OrderRows.PaymentChannelRow;
@@ -13,7 +12,6 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Instant;
@@ -55,8 +53,6 @@ class EpayServiceTest {
         });
         server.start();
         gateway = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
-        Files.createDirectories(dir.resolve("secrets"));
-        Files.writeString(dir.resolve("secrets").resolve("backend.env"), "EPAY_TEST_KEY=" + KEY + "\n");
     }
 
     @AfterEach
@@ -117,13 +113,18 @@ class EpayServiceTest {
     }
 
     private EpayService service() {
+        VimixProperties props = properties();
+        return new EpayService(JsonMapper.builder().build(), new PaymentSecretVault(props), props);
+    }
+
+    private VimixProperties properties() {
         VimixProperties props = new VimixProperties("local", dir.toString(), 24, 24, "t", "k", "p", "http://h", "http://s",
                 "http://127.0.0.1:18080", null, 0);
-        return new EpayService(JsonMapper.builder().build(), new SecretResolver(props), props);
+        return props;
     }
 
     private PaymentChannelRow channel() {
-        return new PaymentChannelRow("ONLINE", "EPAY", "ACTIVE", "1001", "EPAY_TEST_KEY",
+        return new PaymentChannelRow("ONLINE", "EPAY", "ACTIVE", "1001", new PaymentSecretVault(properties()).encrypt("ONLINE", KEY, false),
                 "{\"gateway\":\"" + gateway + "\",\"payTypes\":[\"alipay\",\"wxpay\"],\"notifyBaseUrl\":\"https://vimix.example.com\"}");
     }
 

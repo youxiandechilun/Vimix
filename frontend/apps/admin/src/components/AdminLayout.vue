@@ -4,6 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import { menu, navigation } from "@/navigation";
 import { useAdmin } from "@/session";
 import { run } from "@/api";
+import { SwitchButton, UserFilled } from "@element-plus/icons-vue";
 import { useResource } from "@/composables/use-resource";
 import AdminNav from "./AdminNav.vue";
 import PageState from "./PageState.vue";
@@ -48,7 +49,8 @@ async function logout(): Promise<void> {
     <a href="#main-content" class="skip-link" @click.prevent="mainContent?.focus()">跳到页面内容</a>
     <aside class="aside">
       <div class="brand"><AdminBrand inverted /></div>
-      <AdminNav v-if="admin.me" />
+      <AdminNav v-if="admin.me" class="sidebar-navigation" />
+      <div class="sidebar-footer"><el-button class="logout-button" text :icon="SwitchButton" :loading="loggingOut" @click="logout">退出登录</el-button></div>
     </aside>
     <div class="workspace">
       <header class="header">
@@ -59,8 +61,7 @@ async function logout(): Promise<void> {
           <el-breadcrumb-item>{{ route.meta.title ?? '管理后台' }}</el-breadcrumb-item>
         </el-breadcrumb>
         <span class="grow" />
-        <span class="admin-name" :title="admin.me?.displayName">{{ admin.me?.displayName }}</span>
-        <el-button text type="primary" :loading="loggingOut" @click="logout">退出登录</el-button>
+        <span class="admin-name"><el-icon aria-hidden="true"><UserFilled /></el-icon>admin</span>
       </header>
       <main id="main-content" ref="mainContent" tabindex="-1" class="main">
         <PageState v-if="!admin.me" class="session-state" :loading="loading" :error="error" @retry="reload">
@@ -76,7 +77,9 @@ async function logout(): Promise<void> {
       <template #header="{ titleId, titleClass }">
         <div :id="titleId" :class="titleClass"><AdminBrand inverted /></div>
       </template>
-      <AdminNav v-if="admin.me" @select="mobileOpen = false" />
+      <div class="mobile-navigation-content"><AdminNav v-if="admin.me" class="sidebar-navigation" @select="mobileOpen = false" />
+        <div class="sidebar-footer"><el-button class="logout-button" text :icon="SwitchButton" :loading="loggingOut" @click="logout">退出登录</el-button></div>
+      </div>
     </el-drawer>
   </div>
 </template>
@@ -85,12 +88,17 @@ async function logout(): Promise<void> {
 .shell { min-height: 100%; display: grid; grid-template-columns: 224px minmax(0, 1fr); }
 .shell.sidebar-hidden { grid-template-columns: minmax(0, 1fr); }
 .sidebar-hidden .aside { display: none; }
-.aside { background: #001529; height: 100dvh; position: sticky; top: 0; overflow-y: auto; }
+.aside { display: flex; flex-direction: column; background: #001529; height: 100dvh; position: sticky; top: 0; overflow: hidden; }
+.sidebar-navigation { flex: 1; min-height: 0; overflow-y: auto; }
+.sidebar-footer { flex-shrink: 0; padding: 12px 16px; border-top: 1px solid #193047; }
+.logout-button { width: 100%; min-height: 40px; justify-content: flex-start; color: #d8e2eb; }
+.logout-button:hover { color: #fff; background: #102a43; }
+.mobile-navigation-content { display: flex; flex-direction: column; height: 100%; }
 .brand { min-height: 56px; display: flex; align-items: center; padding: 0 24px; border-bottom: 1px solid #193047; }
 .workspace { min-width: 0; }
 .header { display: flex; align-items: center; gap: 12px; padding: 0 20px; background: #fff; border-bottom: 1px solid var(--vx-border); min-height: 56px; }
 .breadcrumb { min-width: 0; }
-.admin-name { max-width: 160px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+.admin-name { display: flex; align-items: center; gap: 8px; min-height: 40px; color: #4b4d52; font-size: 14px; }
 .grow { flex: 1; }
 .main { min-width: 0; outline: none; }
 .session-state { padding: 28px; }

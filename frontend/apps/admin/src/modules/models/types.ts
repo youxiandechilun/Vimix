@@ -16,7 +16,7 @@ export interface PriceDraft {
 export type PriceInput = {
   rateUncachedInput: number; rateOutput: number; rateCacheRead: number; rateCacheWrite: number; costEvidence: string; reason: string;
 } | { unitPricePointsDecimal: number; costEvidence: string; reason: string };
-export const kindLabels: Record<ModelKind, string> = { TEXT: "文本", IMAGE: "图片", VIDEO: "视频" };
+export const kindLabels: Record<ModelKind, string> = { TEXT: "文字", IMAGE: "图片", VIDEO: "视频" };
 export const protocols: Record<ModelKind, string[]> = {
   TEXT: ["openai-completions", "openai-responses", "anthropic-messages"], IMAGE: ["ark-image", "dev-image"], VIDEO: ["ark-video", "dev-video"],
 };

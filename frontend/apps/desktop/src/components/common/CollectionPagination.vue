@@ -86,12 +86,12 @@ function resize(event: Event): void {
 
 <style scoped>
 .collection-pagination { flex: none; min-width: 0; padding-top: 12px; border-top: 1px solid var(--border); color: var(--text-2); font-size: 12px; font-variant-numeric: tabular-nums; container-type: inline-size; }
-.pagination-content { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; }
-.page-summary { display: flex; align-items: center; flex: none; gap: 12px; }
+.pagination-content { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px 16px; }
+.page-summary { display: flex; align-items: center; justify-content: center; flex: 0 0 100%; gap: 12px; }
 .total { color: var(--muted); white-space: nowrap; }
 .page-size select, .page-jump input { height: 30px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text-2); font: inherit; }
 .page-size select { width: 102px; padding: 0 8px; cursor: pointer; }
-.page-controls { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px; margin-left: auto; }
+.page-controls { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px; }
 .page-numbers { display: flex; align-items: center; gap: 4px; }
 .page-button { display: inline-flex; align-items: center; justify-content: center; flex: none; height: 30px; padding: 0 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text-2); font: inherit; white-space: nowrap; transition: background .15s, border-color .15s, color .15s; }
 .page-button:hover:not(:disabled) { background: var(--bg-mint); border-color: var(--border-strong); color: var(--primary-text); }
@@ -103,8 +103,8 @@ function resize(event: Event): void {
 .page-jump { margin: 0; flex: none; }
 .page-jump input { width: 44px; padding: 0 4px; text-align: center; }
 @container (max-width: 840px) {
-  .page-jump { order: 1; margin-left: auto; }
-  .page-controls { order: 2; flex-basis: 100%; margin-left: 0; }
+  .page-controls { flex-basis: 100%; }
+  .page-jump { justify-content: center; }
 }
 @container (max-width: 480px) {
   .page-numbers { order: 1; flex-basis: 100%; justify-content: center; }
