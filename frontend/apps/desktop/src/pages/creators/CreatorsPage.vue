@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
+import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useRoute, useRouter } from "vue-router";
+import ModalDialog from "@/components/common/ModalDialog.vue";
 import UserAvatar from "@/components/common/UserAvatar.vue";
 import VIcon from "@/components/common/VIcon.vue";
 import { billingApi, creatorApi } from "@/api/modules";
@@ -20,6 +22,10 @@ const keyword = ref("");
 const tags = ref<Tag[]>([]);
 const tagId = ref<number | null>(null);
 const drawer = ref(route.query.add === "1");
+function closeAdd(): void {
+  drawer.value = false;
+  if (route.query.add) void router.replace("/creators");
+}
 const link = ref("");
 const preview = ref<CreatorPreview | null>(null);
 const newTags = ref("");
@@ -36,6 +42,7 @@ async function refresh(): Promise<void> {
   usage.value = m.usage;
   connection.value = conn;
 }
+useReturnRefresh(() => refresh());
 onMounted(() => void refresh().catch((e) => toast.error(errorMessage(e))));
 watch(() => route.query.add, (v) => { if (v === "1") drawer.value = true; });
 
@@ -127,8 +134,9 @@ const coverage = (status: string) => ({ NEVER: "未同步", SYNCING: "同步中"
         </div>
       </article>
     </div>
-    <aside v-if="drawer" class="drawer card" aria-label="添加博主">
-      <div class="dh"><h2>添加博主</h2><button type="button" class="x" aria-label="关闭" @click="drawer = false; router.replace('/creators')"><VIcon name="close" /></button></div>
+    <ModalDialog :open="drawer" title="添加博主" :width="820" @close="closeAdd">
+      <div class="add">
+      <div class="steps">
       <h3><span class="step">1</span>填写抖音主页链接</h3>
       <label class="search big"><VIcon name="link" /><input v-model="link" placeholder="请粘贴博主的抖音主页链接" aria-label="抖音主页链接" @keydown.enter="parse" /></label>
       <button type="button" class="btn primary lg full" :disabled="busy || !link.trim()" @click="parse">{{ busy && !preview ? "解析中…" : "解析主页" }}</button>
@@ -145,6 +153,8 @@ const coverage = (status: string) => ({ NEVER: "未同步", SYNCING: "同步中"
       <input v-model="newTags" class="input" placeholder="标签（可选，用空格分隔，如：美妆护肤 测评）" aria-label="标签" />
       <h3><span class="step">3</span>添加到博主库</h3>
       <button type="button" class="btn primary lg full" :disabled="busy || !preview" @click="add">添加到博主库</button>
+      </div>
+      <div class="side">
       <div v-if="usage" class="cap">
         <div class="row"><VIcon name="creator" /> 博主容量 <strong>{{ usage.creators }} / {{ usage.creatorLimit }}</strong></div>
         <div class="bar"><span :style="{ width: Math.min(100, (usage.creators / Math.max(1, usage.creatorLimit)) * 100) + '%' }" /></div>
@@ -155,7 +165,9 @@ const coverage = (status: string) => ({ NEVER: "未同步", SYNCING: "同步中"
         <p class="muted small">连接后可读取更多历史作品与回复；会话按你的账号加密保存，Agent 与界面不接触 Cookie。</p>
         <button type="button" class="btn sm" @click="connect">{{ connection?.status === "CONNECTED" ? "重新连接" : "连接抖音" }}</button>
       </div>
-    </aside>
+      </div>
+      </div>
+    </ModalDialog>
   </div>
 </template>
 
@@ -177,11 +189,9 @@ const coverage = (status: string) => ({ NEVER: "未同步", SYNCING: "同步中"
 .stats span { display: inline-flex; align-items: center; gap: 4px; }
 .wide { grid-column: span 2; display: flex; align-items: center; gap: 4px; font-size: 13.5px; }
 .ops { display: flex; flex-direction: column; gap: 8px; }
-.drawer { width: 372px; flex: none; margin: 52px 12px 12px 0; padding: 22px 22px; overflow: auto; box-shadow: none; display: flex; flex-direction: column; gap: 12px; }
-.dh { display: flex; justify-content: space-between; align-items: center; }
-.dh h2 { margin: 0; font-size: 22px; }
-.x { border: 0; background: none; }
-h3 { display: flex; align-items: center; gap: 10px; font-size: 16px; margin: 12px 0 0; }
+.add { display: grid; grid-template-columns: 1.35fr 1fr; gap: 22px; }
+.steps, .side { display: flex; flex-direction: column; gap: 12px; }
+h3 { display: flex; align-items: center; gap: 10px; font-size: 16px; margin: 4px 0 0; }
 .step { width: 28px; height: 28px; border-radius: 50%; background: var(--primary-soft); color: var(--primary-text); display: grid; place-items: center; font-size: 14px; }
 .full { width: 100%; }
 .pv { display: flex; gap: 16px; padding: 16px; border-radius: 12px; background: var(--surface-soft); min-height: 90px; align-items: center; }

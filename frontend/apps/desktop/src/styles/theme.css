@@ -114,7 +114,7 @@ textarea.input { height: auto; padding: 10px 14px; resize: vertical; line-height
 .tag.info { background: var(--info-soft); color: var(--info); }
 .tag.dev { background: #eef0ff; color: #4b55b5; }
 
-.page { height: 100%; overflow: auto; padding: 0 28px 28px; }
+.page { height: 100%; overflow: auto; padding: 0 28px 28px; scrollbar-gutter: stable; }
 .page-title { font-size: 28px; font-weight: 700; margin: 8px 0 18px; }
 .section-title { font-size: 16px; font-weight: 700; margin: 0; }
 .divider { height: 1px; background: var(--border); margin: 12px 0; }

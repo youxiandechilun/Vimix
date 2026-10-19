@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from "vue";
+import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useRouter } from "vue-router";
 import UserAvatar from "@/components/common/UserAvatar.vue";
 import VIcon from "@/components/common/VIcon.vue";
@@ -37,6 +38,7 @@ async function load(): Promise<void> {
   list.value = result.list;
   total.value = result.total;
 }
+useReturnRefresh(() => load());
 onMounted(() => void load().catch((e) => toast.error(errorMessage(e))));
 watch([creatorId, status, sort, page, series], () => void load());
 // 系列来自博主资料：选中博主时取其系列，否则汇总全部博主

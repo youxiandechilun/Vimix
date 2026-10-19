@@ -14,6 +14,32 @@ const session = useSession();
 const library = useLibrary();
 const toast = useToast();
 const router = useRouter();
+/** 返回时直接显示上次内容并静默刷新的页面（按组件名匹配）；工作台等实时页面不缓存。 */
+const CACHED = ["CreatorsPage", "ReferencesPage", "RulesPage", "AssetsPage", "ProfilesPage", "WorksPage", "RecoveryPage", "SettingsPage"];
+
+// 登录后空闲时预加载各页面代码，首次切换不再等待下载
+function prefetchPages(): void {
+  const load = () => {
+    void import("@/pages/creators/CreatorsPage.vue");
+    void import("@/pages/creators/CreatorDetailPage.vue");
+    void import("@/pages/references/ReferencesPage.vue");
+    void import("@/pages/references/ReferenceDetailPage.vue");
+    void import("@/pages/references/AnalysisReportPage.vue");
+    void import("@/pages/rules/RulesPage.vue");
+    void import("@/pages/assets/AssetsPage.vue");
+    void import("@/pages/assets/AssetDetailPage.vue");
+    void import("@/pages/assets/ProfilesPage.vue");
+    void import("@/pages/works/WorksPage.vue");
+    void import("@/pages/works/WorkDetailPage.vue");
+    void import("@/pages/works/RecoveryPage.vue");
+    void import("@/pages/settings/SettingsPage.vue");
+    void import("@/pages/workbench/WorkbenchPage.vue");
+    void import("@/pages/workbench/PlanEditorPage.vue");
+  };
+  const idle = (window as Window & { requestIdleCallback?: (cb: () => void) => void }).requestIdleCallback;
+  if (idle) idle(load);
+  else setTimeout(load, 800);
+}
 const route = useRoute();
 const ui = useUi();
 
@@ -21,6 +47,7 @@ const ui = useUi();
 watch(() => route.path, () => { ui.shortfall = null; });
 
 onMounted(async () => {
+  prefetchPages();
   try {
     await Promise.all([session.profile ? Promise.resolve() : session.load(), library.refresh()]);
   } catch (error) {
@@ -35,7 +62,9 @@ onMounted(async () => {
     <SideNav />
     <main class="main">
       <RouterView v-slot="{ Component, route }">
-        <component :is="Component" :key="route.path" />
+        <KeepAlive :include="CACHED" :max="12">
+          <component :is="Component" :key="(route.meta.viewKey as string | undefined) ?? route.path" />
+        </KeepAlive>
       </RouterView>
     </main>
     <CreditShortfallDialog />
@@ -45,4 +74,7 @@ onMounted(async () => {
 <style scoped>
 .shell { display: flex; height: 100%; background: linear-gradient(180deg, #f7fbf8 0%, #f2f8f4 100%); }
 .main { flex: 1; min-width: 0; height: 100%; position: relative; }
+/* 新页面插入时轻微淡入；不使用 Transition 的离场等待，切换永不阻塞 */
+.main > :deep(*) { animation: page-in .14s ease-out; }
+@keyframes page-in { from { opacity: 0; } to { opacity: 1; } }
 </style>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
+import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useRoute, useRouter } from "vue-router";
 import VIcon from "@/components/common/VIcon.vue";
 import { workApi } from "@/api/modules";
@@ -36,6 +37,7 @@ async function load(): Promise<void> {
     loading.value = false;
   }
 }
+useReturnRefresh(() => load());
 onMounted(() => { void load(); void library.refreshWorkGroups().catch(() => undefined); });
 watch([group, type, sort], () => {
   void router.replace({ query: group.value ? { group: group.value } : {} });

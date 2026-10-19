@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
+import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useRoute, useRouter } from "vue-router";
 import UserAvatar from "@/components/common/UserAvatar.vue";
 import VIcon from "@/components/common/VIcon.vue";
@@ -53,6 +54,7 @@ const siblings = computed(() => all.value.filter((r) => r.rule.creatorId === cur
 const SECTIONS: [keyof RuleBody, string][] = [["strategy", "选题与策略"], ["structure", "文案与表达结构"], ["audiovisual", "镜头与视听节奏"],
   ["variables", "模板变量"], ["examples", "使用示例"], ["checklist", "自检与注意事项"], ["evidence", "证据"], ["counterExamples", "反例与不确定"]];
 
+useReturnRefresh(async () => { all.value = await ruleApi.all(); });
 onMounted(async () => {
   try {
     all.value = await ruleApi.all();

@@ -81,7 +81,7 @@ function workId(m: MessageView): number | null {
 </template>
 
 <style scoped>
-.list { flex: 1; overflow: auto; padding: 24px 28px 16px; display: flex; flex-direction: column; gap: 22px; }
+.list { flex: 1; overflow: auto; scrollbar-gutter: stable; padding: 24px 28px 16px; display: flex; flex-direction: column; gap: 22px; }
 .row { display: flex; gap: 14px; }
 .row.user { justify-content: flex-end; }
 .col-end { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: 70%; }

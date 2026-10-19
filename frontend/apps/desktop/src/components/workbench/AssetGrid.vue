@@ -64,7 +64,7 @@ const TYPES: [AssetType | null, string][] = [[null, "全部"], ["IMAGE", "图片
 .types { display: flex; gap: 8px; margin: 12px 0; }
 .types .chip { border: 0; background: #f2f5f3; }
 .types .chip.active { background: var(--primary-soft); }
-.grid { flex: 1; overflow: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; align-content: start; min-height: 0; }
+.grid { flex: 1; overflow: auto; scrollbar-gutter: stable; display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; align-content: start; min-height: 0; }
 .thumb { position: relative; width: 100%; height: 90px; border-radius: 10px; overflow: hidden; border: 2px solid transparent; padding: 0; background: #edf2ef; display: block; }
 .thumb.on { border-color: var(--accent); }
 .thumb img, .thumb video { width: 100%; height: 100%; object-fit: cover; display: block; }

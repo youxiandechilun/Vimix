@@ -224,7 +224,7 @@ async function doConfirm(quote: Quote): Promise<void> {
 </template>
 
 <style scoped>
-.editor { height: 100%; overflow: auto; padding: 0 22px 22px; }
+.editor { height: 100%; overflow: auto; scrollbar-gutter: stable; padding: 0 22px 22px; }
 .head { height: 100px; display: flex; align-items: center; justify-content: space-between; padding-top: 22px; border-bottom: 1px solid var(--border); margin-bottom: 8px; }
 .crumbs { display: flex; align-items: center; gap: 10px; font-size: 18px; }
 .slash { color: var(--faint); }

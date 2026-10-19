@@ -31,7 +31,7 @@ export function setUnauthorizedHandler(handler: () => void): void {
 
 export function getToken(): string | null {
   try {
-    return sessionStorage.getItem(TOKEN_KEY);
+    return localStorage.getItem(TOKEN_KEY);
   } catch {
     return null;
   }
@@ -39,10 +39,10 @@ export function getToken(): string | null {
 
 export function setToken(token: string | null): void {
   try {
-    if (token) sessionStorage.setItem(TOKEN_KEY, token);
-    else sessionStorage.removeItem(TOKEN_KEY);
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
   } catch {
-    // 存储不可用时本次会话需重新登录
+    // 存储不可用时只能在本页会话内保持登录
   }
 }
 

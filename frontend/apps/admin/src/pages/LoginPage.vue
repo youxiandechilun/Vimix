@@ -23,7 +23,7 @@ async function submit(): Promise<void> {
   <div class="wrap">
     <el-card class="card" shadow="never">
       <h2>Vimix 管理后台</h2>
-      <p class="muted">管理员身份与普通用户账号分开；会话关闭浏览器后失效。</p>
+      <p class="muted">管理员身份与普通用户账号分开；登录后 7 天内免登录，退出登录即失效。</p>
       <el-form label-position="top" @submit.prevent="submit">
         <el-form-item label="管理员账号"><el-input v-model="username" autocomplete="username" /></el-form-item>
         <el-form-item label="密码"><el-input v-model="password" type="password" show-password autocomplete="current-password" /></el-form-item>

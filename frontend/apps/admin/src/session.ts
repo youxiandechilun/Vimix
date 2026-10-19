@@ -2,7 +2,7 @@ import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { api, getToken, setToken } from "./api";
 
-/** 管理员会话：令牌存于 sessionStorage（关闭浏览器即失效），权限码来自服务端。 */
+/** 管理员会话：令牌存于 localStorage，服务端会话 7 天有效；权限码来自服务端。 */
 export interface AdminMe {
   adminId: number;
   displayName: string;

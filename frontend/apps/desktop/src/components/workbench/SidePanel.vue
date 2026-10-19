@@ -156,7 +156,7 @@ function onKeyResize(event: KeyboardEvent): void {
 .tabs { display: flex; gap: 20px; border-bottom: 1px solid var(--border); }
 .tabs button { height: 36px; border: 0; background: none; font-size: 15px; color: var(--text-2); border-bottom: 2px solid transparent; padding: 0 2px; }
 .tabs button.on { color: var(--primary-text); border-bottom-color: var(--primary); font-weight: 700; }
-.scroll { flex: 1; overflow: auto; margin: 6px -6px 0; padding: 0 6px; min-height: 0; }
+.scroll { flex: 1; overflow: auto; scrollbar-gutter: stable; margin: 6px -6px 0; padding: 0 6px; min-height: 0; }
 .item { display: flex; align-items: center; gap: 12px; padding: 7px 0; }
 .cover { position: relative; width: 104px; height: 66px; border-radius: 8px; overflow: hidden; background: #e8eeea; flex: none; }
 .cover img { width: 100%; height: 100%; object-fit: cover; }

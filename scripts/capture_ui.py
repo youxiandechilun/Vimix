@@ -111,7 +111,8 @@ def plan_items(ids: dict[str, int | None]) -> list[dict]:
         {"id": "UI-27", "route": f"/workbench/{p}", "waitMs": 2500, "script": shortfall},
         {"id": "UI-28", "route": "/works/recovery", "waitMs": 2500},
         {"id": "UI-01", "route": "/login", "loggedOut": True},
-        {"id": "UI-02", "route": "/register?mode=recover", "loggedOut": True},
+        {"id": "UI-02", "route": "/register", "loggedOut": True},
+        {"id": "UI-02b", "route": "/recover", "loggedOut": True},
     ]
     return items
 

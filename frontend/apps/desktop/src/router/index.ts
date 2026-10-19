@@ -4,8 +4,19 @@ import { useUi } from "@/stores/ui";
 
 /** 路由与页面设计规范第 3 章一致；UI-07／UI-08 为工作台会话状态，不建立独立页面。 */
 const routes: RouteRecordRaw[] = [
-  { path: "/login", component: () => import("@/pages/auth/LoginPage.vue"), meta: { public: true } },
-  { path: "/register", component: () => import("@/pages/auth/RegisterPage.vue"), meta: { public: true } },
+  {
+    // 登录／注册／找回密码共用外壳，切换时主视觉不重绘
+    path: "/auth",
+    component: () => import("@/pages/auth/AuthLayout.vue"),
+    meta: { public: true },
+    redirect: "/login",
+    children: [
+      { path: "/login", component: () => import("@/pages/auth/LoginPage.vue"), meta: { public: true } },
+      { path: "/register", component: () => import("@/pages/auth/RegisterPage.vue"), meta: { public: true },
+        beforeEnter: (to) => (to.query.mode === "recover" ? { path: "/recover" } : true) },
+      { path: "/recover", component: () => import("@/pages/auth/RecoverPage.vue"), meta: { public: true } },
+    ],
+  },
   {
     path: "/",
     component: () => import("@/layouts/AppShell.vue"),
@@ -26,7 +37,7 @@ const routes: RouteRecordRaw[] = [
       { path: "works", component: () => import("@/pages/works/WorksPage.vue"), meta: { nav: "works" } },
       { path: "works/recovery", component: () => import("@/pages/works/RecoveryPage.vue"), meta: { nav: "works", sub: "recovery" } },
       { path: "works/:workId(\\d+)", component: () => import("@/pages/works/WorkDetailPage.vue"), meta: { nav: "works" } },
-      { path: "settings/:section(account|general|security|models|membership)", component: () => import("@/pages/settings/SettingsPage.vue"), meta: { nav: "settings" } },
+      { path: "settings/:section(account|general|security|models|membership)", component: () => import("@/pages/settings/SettingsPage.vue"), meta: { nav: "settings", viewKey: "settings" } },
       { path: "settings", redirect: "/settings/account" },
     ],
   },

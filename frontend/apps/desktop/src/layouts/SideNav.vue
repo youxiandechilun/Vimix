@@ -23,7 +23,9 @@ const currentProject = computed(() => library.projects.find((p) => p.id === curr
 const unassigned = computed(() => library.projectsOf(null));
 
 watch(navKey, (key) => {
-  openGroups.value = new Set(NAV_GROUPS.some((g) => g.key === key) ? [key] : []);
+  if (NAV_GROUPS.some((g) => g.key === key) && !openGroups.value.has(key)) {
+    openGroups.value = new Set([...openGroups.value, key]);
+  }
 }, { immediate: true });
 
 watch(navKey, (key) => {
@@ -139,7 +141,7 @@ function newCreation(creatorId: number | null): void {
 <style scoped>
 .nav { width: var(--nav-width); flex: none; height: 100%; display: flex; flex-direction: column; background: #f8fbf9; border-right: 1px solid var(--border); }
 .brand-row { height: var(--brand-height); display: flex; align-items: center; padding: 0 24px; flex: none; }
-.scroll { flex: 1; overflow: auto; padding: 4px 16px 12px; }
+.scroll { flex: 1; overflow: auto; scrollbar-gutter: stable; padding: 4px 16px 12px; }
 .item { width: 100%; display: flex; align-items: center; gap: 12px; height: 46px; padding: 0 14px; border-radius: 12px; border: 0;
   background: transparent; color: var(--text); font-size: 17px; font-weight: 600; text-align: left; margin-top: 6px; }
 .item:hover { background: var(--bg-mint); }

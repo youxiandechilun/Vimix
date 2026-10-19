@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import AuthHero from "./AuthHero.vue";
 import AuthInput from "@/components/auth/AuthInput.vue";
 import CodeSender from "@/components/auth/CodeSender.vue";
 import VIcon from "@/components/common/VIcon.vue";
@@ -86,9 +85,7 @@ function onSent(delivery: string): void {
 </script>
 
 <template>
-  <div class="auth">
-    <AuthHero />
-    <section class="panel card" aria-labelledby="login-title">
+  <section class="panel card" aria-labelledby="login-title">
       <h2 id="login-title">登录 Vimix</h2>
       <p class="sub">开启 AI 视频创作之旅</p>
       <div v-if="loginMethods.length > 1" class="tabs" role="tablist">
@@ -120,30 +117,10 @@ function onSent(delivery: string): void {
         <button type="submit" class="btn primary submit" :disabled="busy">{{ busy ? "登录中…" : "登录" }}</button>
       </form>
       <div class="foot">
-        <RouterLink to="/register?mode=recover" class="muted">忘记密码？</RouterLink>
+        <RouterLink to="/recover" class="muted">忘记密码？</RouterLink>
         <RouterLink to="/register" class="link-btn">注册账号 <VIcon name="arrow-right" :size="18" /></RouterLink>
       </div>
-    </section>
-    <div class="legal muted"><span>用户协议</span><span>|</span><span>隐私政策</span></div>
-  </div>
+  </section>
 </template>
 
-<style scoped>
-.auth { position: relative; height: 100%; display: flex; align-items: flex-start; overflow: auto;
-  background: radial-gradient(1200px 700px at 80% 0%, #e3f5ea 0%, transparent 60%), linear-gradient(160deg, #f7fcf9 0%, #eef8f2 100%); }
-.panel { width: 556px; margin: 158px 114px 0 0; padding: 70px 56px 52px 62px; border-radius: 18px; flex: none; }
-h2 { margin: 0; font-size: 38px; font-weight: 800; }
-.sub { margin: 12px 0 34px; color: var(--muted); font-size: 18px; }
-.tabs { display: flex; border-bottom: 1px solid var(--border); margin-bottom: 36px; }
-.tabs button { flex: 1; height: 48px; border: 0; background: none; font-size: 18px; color: var(--text-2); border-bottom: 3px solid transparent; }
-.tabs button.on { color: var(--primary-text); border-bottom-color: var(--primary); font-weight: 700; }
-.form { display: flex; flex-direction: column; gap: 26px; }
-.code-row { display: flex; gap: 14px; align-items: flex-start; }
-.submit { height: 62px; font-size: 19px; border-radius: 10px; margin-top: 8px; }
-.foot { display: flex; justify-content: space-between; margin-top: 30px; font-size: 17px; }
-.error { color: var(--danger); font-size: 14px; }
-.ok { color: var(--primary-text); font-size: 14px; }
-.warn { display: flex; align-items: center; gap: 6px; color: var(--warning); background: var(--warning-soft); padding: 10px 12px; border-radius: 10px; font-size: 14px; }
-.dev { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; margin-top: -14px; }
-.legal { position: absolute; bottom: 36px; left: 0; right: 0; display: flex; justify-content: center; gap: 22px; font-size: 15px; }
-</style>
+<style scoped src="./auth-card.css"></style>

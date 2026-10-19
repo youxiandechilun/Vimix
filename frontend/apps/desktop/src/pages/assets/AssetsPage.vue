@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
+import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useRoute, useRouter } from "vue-router";
 import VIcon from "@/components/common/VIcon.vue";
 import UploadPanel from "@/components/assets/UploadPanel.vue";
@@ -42,6 +43,7 @@ async function load(): Promise<void> {
     loading.value = false;
   }
 }
+useReturnRefresh(() => load());
 onMounted(load);
 watch(type, () => { selected.value = new Set(); void load(); });
 let timer: ReturnType<typeof setTimeout> | null = null;

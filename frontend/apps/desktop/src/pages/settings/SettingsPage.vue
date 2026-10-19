@@ -37,11 +37,13 @@ function back(): void {
           <VIcon :name="s.icon" :size="22" /><span>{{ s.label }}</span></RouterLink>
       </aside>
       <section class="content card">
-        <AccountSection v-if="section === 'account'" />
-        <GeneralSection v-else-if="section === 'general'" />
-        <SecuritySection v-else-if="section === 'security'" />
-        <ModelsSection v-else-if="section === 'models'" />
-        <MembershipSection v-else />
+          <KeepAlive>
+            <AccountSection v-if="section === 'account'" />
+            <GeneralSection v-else-if="section === 'general'" />
+            <SecuritySection v-else-if="section === 'security'" />
+            <ModelsSection v-else-if="section === 'models'" />
+            <MembershipSection v-else />
+          </KeepAlive>
       </section>
     </div>
   </div>
@@ -57,5 +59,7 @@ function back(): void {
 .mi { display: flex; align-items: center; gap: 14px; height: 50px; padding: 0 16px; border-radius: 10px; color: var(--text); text-decoration: none; font-size: 18px; }
 .mi:hover { background: var(--bg-mint); }
 .mi.on { background: var(--primary-soft); color: var(--primary-text); font-weight: 600; }
-.content { flex: 1; min-width: 0; overflow: auto; padding: 22px 22px 18px; box-shadow: none; }
+.content { flex: 1; min-width: 0; overflow: auto; scrollbar-gutter: stable; padding: 22px 22px 18px; box-shadow: none; }
+.content > :deep(*) { animation: sec-in .12s ease-out; }
+@keyframes sec-in { from { opacity: 0; } to { opacity: 1; } }
 </style>

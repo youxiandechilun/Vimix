@@ -19,6 +19,9 @@ import org.springframework.stereotype.Service;
 @Service
 public class AdminAuthService {
 
+    /** 管理员会话有效期：登录后记住 7 天（关闭浏览器不失效，退出登录即作废）。 */
+    static final Duration SESSION_TTL = Duration.ofDays(7);
+
     public record AdminLogin(String token, String displayName, Set<String> permissions) {
     }
 
@@ -39,7 +42,7 @@ public class AdminAuthService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.LOGIN_FAILED));
         String token = Tokens.newToken();
         Instant now = clock.instant();
-        mapper.insertSession(Tokens.sha256(token), admin.id(), now, now.plus(Duration.ofHours(12)));
+        mapper.insertSession(Tokens.sha256(token), admin.id(), now, now.plus(SESSION_TTL));
         audit(admin.id(), "ADMIN_LOGIN", "admin", String.valueOf(admin.id()), null, null);
         return new AdminLogin(token, admin.displayName(), permissions(admin));
     }

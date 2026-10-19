@@ -163,8 +163,19 @@ public class StorageService {
     }
 
     /** 签发短期访问地址；调用前必须已完成业务授权。 */
+    /**
+     * 过期时间向上取整到 30 分钟边界：同一窗口内多次签发得到相同地址，
+     * 客户端轮询刷新列表时图片／视频不会因地址变化而重新加载、闪烁。
+     */
+    private long stableExpiry(Duration ttl) {
+        long raw = clock.instant().plus(ttl).getEpochSecond();
+        return (raw / SIGN_BUCKET_SECONDS + 1) * SIGN_BUCKET_SECONDS;
+    }
+
+    private static final long SIGN_BUCKET_SECONDS = 1800;
+
     public String signedUrl(long objectId, Duration ttl) {
-        long exp = clock.instant().plus(ttl).getEpochSecond();
+        long exp = stableExpiry(ttl);
         return properties.publicBaseUrl() + "/api/v1/public/files/" + objectId + "?exp=" + exp + "&sig="
                 + sign(objectId + ":" + exp);
     }
@@ -175,7 +186,7 @@ public class StorageService {
 
     /** 视频某一时刻的预览帧地址（帧在首次访问时抽取并缓存，见 FrameService）。 */
     public String signedFrameUrl(long objectId, long atMs) {
-        long exp = clock.instant().plus(Duration.ofHours(2)).getEpochSecond();
+        long exp = stableExpiry(Duration.ofHours(2));
         return properties.publicBaseUrl() + "/api/v1/public/frames/" + objectId + "/" + atMs + "?exp=" + exp + "&sig="
                 + sign("frame:" + objectId + ":" + atMs + ":" + exp);
     }

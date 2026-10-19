@@ -62,7 +62,9 @@ public class FileController {
         }
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.parseMediaType(row.mimeType()));
-        headers.setCacheControl(CacheControl.noStore());
+        // 签名地址即访问凭证且有固定过期：允许客户端私有缓存到过期为止，避免重复下载与界面闪烁
+        long ttl = Math.max(0, Math.min(exp - java.time.Instant.now().getEpochSecond(), 7200));
+        headers.setCacheControl(CacheControl.maxAge(java.time.Duration.ofSeconds(ttl)).cachePrivate());
         headers.set("X-Content-Type-Options", "nosniff");
         if (download != null && !download.isBlank()) {
             headers.setContentDisposition(ContentDisposition.attachment().filename(download, java.nio.charset.StandardCharsets.UTF_8).build());

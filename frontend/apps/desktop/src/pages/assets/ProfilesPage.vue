@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
+import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useRoute, useRouter } from "vue-router";
 import VIcon from "@/components/common/VIcon.vue";
 import ModalDialog from "@/components/common/ModalDialog.vue";
@@ -35,6 +36,7 @@ async function load(): Promise<void> {
     else startNew();
   }
 }
+useReturnRefresh(() => load());
 onMounted(() => void load().catch((e) => toast.error(errorMessage(e))));
 watch(type, () => { isNew.value = false; currentId.value = null; void load(); });
 

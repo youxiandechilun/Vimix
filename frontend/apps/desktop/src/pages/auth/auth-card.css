@@ -1,0 +1,19 @@
+/* 登录、注册、找回密码卡片共用样式：同宽同位，切换时只换内容。 */
+.panel { width: 100%; padding: 64px 56px 44px 62px; border-radius: 18px; position: relative; }
+.back { position: absolute; top: 22px; left: 30px; display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); font-size: 15px; }
+h2 { margin: 0; font-size: 36px; font-weight: 800; }
+.sub { margin: 12px 0 30px; color: var(--muted); font-size: 18px; }
+.small { font-size: 13.5px; }
+.tabs { display: flex; border-bottom: 1px solid var(--border); margin-bottom: 30px; }
+.tabs button { flex: 1; height: 48px; border: 0; background: none; font-size: 17px; color: var(--text-2); border-bottom: 3px solid transparent; }
+.tabs button.on { color: var(--primary-text); border-bottom-color: var(--primary); font-weight: 700; }
+.form { display: flex; flex-direction: column; gap: 22px; }
+.code-row { display: flex; gap: 14px; align-items: flex-start; }
+.submit { height: 60px; font-size: 19px; border-radius: 10px; margin-top: 6px; }
+.foot { display: flex; justify-content: space-between; align-items: center; margin-top: 28px; font-size: 17px; }
+.center { text-align: center; }
+.error { color: var(--danger); font-size: 14px; }
+.ok { color: var(--primary-text); font-size: 14px; }
+.warn { display: flex; align-items: center; gap: 6px; color: var(--warning); background: var(--warning-soft); padding: 10px 12px; border-radius: 10px; font-size: 14px; }
+.dev { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; margin-top: -10px; }
+.closed { padding: 24px; background: var(--warning-soft); color: var(--warning); border-radius: 12px; }
