@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ContentTransition from "@/components/common/ContentTransition.vue";
 import { nextTick, ref, watch } from "vue";
 import BrandMark from "@/components/common/BrandMark.vue";
 import UserAvatar from "@/components/common/UserAvatar.vue";
@@ -36,6 +37,7 @@ function workId(m: MessageView): number | null {
 
 <template>
   <div ref="scroller" class="list" role="log" aria-live="polite" aria-label="创作对话">
+    <ContentTransition :view-key="messages.length ? 'thread' : 'empty'" fill class="message-motion">
     <slot name="top" />
     <template v-for="m in messages" :key="m.id">
       <div v-if="m.role === 'USER'" class="row user" :data-mid="m.id">
@@ -77,11 +79,13 @@ function workId(m: MessageView): number | null {
       </div>
     </template>
     <slot name="empty" v-if="!messages.length" />
+    </ContentTransition>
   </div>
 </template>
 
 <style scoped>
 .list { flex: 1; overflow: auto; scrollbar-gutter: stable; padding: 24px 28px 16px; display: flex; flex-direction: column; gap: 22px; }
+.message-motion :deep(.content-transition-view) { gap: 22px; }
 .row { display: flex; gap: 14px; }
 .row.user { justify-content: flex-end; }
 .col-end { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: 70%; }

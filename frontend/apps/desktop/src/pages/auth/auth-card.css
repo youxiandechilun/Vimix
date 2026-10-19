@@ -8,6 +8,7 @@ h2 { margin: 0; font-size: 36px; font-weight: 800; }
 .tabs button { flex: 1; height: 48px; border: 0; background: none; font-size: 17px; color: var(--text-2); border-bottom: 3px solid transparent; }
 .tabs button.on { color: var(--primary-text); border-bottom-color: var(--primary); font-weight: 700; }
 .form { display: flex; flex-direction: column; gap: 22px; }
+.auth-form-motion :deep(.content-transition-view) { display: flex; flex-direction: column; gap: 22px; }
 .code-row { display: flex; gap: 14px; align-items: flex-start; }
 .submit { height: 60px; font-size: 19px; border-radius: 10px; margin-top: 6px; }
 .foot { display: flex; justify-content: space-between; align-items: center; margin-top: 28px; font-size: 17px; }

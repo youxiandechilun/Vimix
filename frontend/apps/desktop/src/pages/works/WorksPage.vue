@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import ContentTransition from "@/components/common/ContentTransition.vue";
+import PageHeader from "@/components/common/PageHeader.vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useRoute, useRouter } from "vue-router";
 import VIcon from "@/components/common/VIcon.vue";
@@ -20,19 +22,27 @@ const router = useRouter();
 const library = useLibrary();
 const toast = useToast();
 const actions = useWorkActions();
-const group = computed(() => (route.query.group ? String(route.query.group) : null));
+const group = ref<string | null>(route.query.group ? String(route.query.group) : null);
 const type = ref<WorkType>(["IMAGE", "VIDEO", "TEXT"].includes(String(route.query.type)) ? (route.query.type as WorkType) : "VIDEO");
 const keyword = ref("");
 const retention = ref("ALL");
 const sort = ref("SAVED");
 const works = ref<Work[]>([]);
+const contentKey = ref("initial");
 const loading = ref(false);
+let loadSequence = 0;
 const view = ref<"grid" | "list">("grid");
 const menuFor = ref<number | null>(null);
 const removing = ref<Work | null>(null);
 const preview = ref<Work | null>(null);
 const plan = ref<PlanVersion | null>(null);
 const TYPES: { key: WorkType; label: string }[] = [{ key: "IMAGE", label: "图片" }, { key: "VIDEO", label: "视频" }, { key: "TEXT", label: "文案" }];
+// 缓存页保留自身来源；从作品详情返回时才接收对应分组和类型。
+watch([() => route.path, () => route.query.group, () => route.query.type], ([path, value, kind]) => {
+  if (path !== "/works") return;
+  group.value = value ? String(value) : null;
+  if (kind === "IMAGE" || kind === "VIDEO" || kind === "TEXT") type.value = kind;
+});
 
 const title = computed(() => {
   if (!group.value) return "全部作品";
@@ -47,13 +57,18 @@ const retentionNote = computed(() => {
 });
 
 async function load(): Promise<void> {
+  const request = ++loadSequence;
+  const query = { group: group.value, type: type.value, keyword: keyword.value, retention: retention.value, sort: sort.value };
   loading.value = true;
   try {
-    works.value = (await workApi.list({ group: group.value, type: type.value, keyword: keyword.value, retention: retention.value, sort: sort.value })).list;
+    const result = await workApi.list(query);
+    if (request !== loadSequence) return;
+    works.value = result.list;
+    contentKey.value = JSON.stringify(query);
   } catch (e) {
-    toast.error(errorMessage(e));
+    if (request === loadSequence) toast.error(errorMessage(e));
   } finally {
-    loading.value = false;
+    if (request === loadSequence) loading.value = false;
   }
 }
 useReturnRefresh(() => load());
@@ -65,6 +80,7 @@ onMounted(() => {
 watch([group, type, retention, sort], load);
 let timer: ReturnType<typeof setTimeout> | null = null;
 watch(keyword, () => { if (timer) clearTimeout(timer); timer = setTimeout(load, 300); });
+onBeforeUnmount(() => { loadSequence++; if (timer) clearTimeout(timer); });
 
 function expiringSoon(w: Work): boolean {
   return !w.permanent && !!w.expiresAt && new Date(w.expiresAt).getTime() - Date.now() < 3 * 86_400_000;
@@ -96,9 +112,8 @@ function recoveryLink(): void {
 
 <template>
   <div class="page" @click="menuFor = null">
-    <div class="top drag">
-      <div><h1 class="page-title">{{ title }}</h1><p class="muted desc">仅保存你选定的最终结果。</p></div>
-      <div class="tools no-drag">
+    <ContentTransition :view-key="group ?? 'all'" preserve><PageHeader :title="title" description="保存选定的创作成果，随时预览、导出或再次使用。" /></ContentTransition>
+      <div class="tools">
         <label class="search"><VIcon name="search" /><input v-model="keyword" placeholder="搜索作品名称或关联项目" aria-label="搜索作品" /></label>
         <div class="filter"><span>保存状态</span>
           <select v-model="retention" aria-label="保存状态"><option value="ALL">全部</option><option value="LIMITED">限期保留</option><option value="EXPIRING">即将到期</option><option value="PERMANENT">永久保存</option></select>
@@ -106,11 +121,11 @@ function recoveryLink(): void {
         <button type="button" class="link-btn rec" @click="recoveryLink"><VIcon name="clock" />恢复区</button>
         <button type="button" class="vbtn" :aria-label="view === 'grid' ? '切换为列表' : '切换为网格'" @click="view = view === 'grid' ? 'list' : 'grid'"><VIcon :name="view === 'grid' ? 'grid' : 'list'" /></button>
       </div>
-    </div>
     <div class="tabs" role="tablist">
       <button v-for="t in TYPES" :key="t.key" type="button" role="tab" :aria-selected="type === t.key" :class="{ on: type === t.key }" @click="type = t.key">{{ t.label }}</button>
     </div>
-    <div v-if="loading && !works.length" class="skeleton" style="height: 520px" />
+    <ContentTransition :view-key="`${contentKey}:${view}`" :pending="loading && !works.length">
+      <div v-if="loading && !works.length" class="skeleton" style="height: 520px" />
     <div v-else-if="!works.length" class="empty card">还没有保存的{{ TYPES.find((t) => t.key === type)?.label }}作品。在工作台选中满意的结果后点击“保存到作品库”。</div>
     <div v-else :class="view">
       <article v-for="w in works" :key="w.id" class="work card">
@@ -143,6 +158,7 @@ function recoveryLink(): void {
         </div>
       </article>
     </div>
+    </ContentTransition>
     <div class="note"><VIcon name="volume" />{{ retentionNote }}</div>
     <ModalDialog :open="!!removing" title="删除作品" @close="removing = null">
       <p>删除后作品文件将被清理，无法在恢复区找回。已移入素材库的副本不受影响。</p>
@@ -155,9 +171,7 @@ function recoveryLink(): void {
 </template>
 
 <style scoped>
-.top { display: flex; justify-content: space-between; align-items: flex-start; padding-top: 40px; gap: 16px; }
-.desc { margin: -14px 0 12px; }
-.tools { display: flex; gap: 10px; align-items: center; margin-right: 0; margin-top: 20px; }
+.tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 18px; }
 .search { display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 14px; width: 288px; border: 1px solid var(--border); border-radius: 10px; background: #fff; color: var(--muted); }
 .search input { flex: 1; border: 0; outline: none; font-size: 15px; min-width: 0; }
 .filter { display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 8px 0 14px; border: 1px solid var(--border); border-radius: 10px; background: #fff; }

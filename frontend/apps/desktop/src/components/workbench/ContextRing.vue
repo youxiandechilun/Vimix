@@ -3,8 +3,8 @@ import { computed, ref } from "vue";
 import type { ContextEstimate } from "@/types/content";
 
 /**
- * 上下文用量环：显示“估算”比例；悬停或聚焦展示已用比例、剩余比例、估算 token 与声明容量，
- * 以及最近一次请求的供应商 usage（不同口径分开）。未知时显示“未统计”，不以 0 冒充。
+ * 上下文用量环：悬停或聚焦展示估算比例、token、声明容量与最近一次请求的供应商 usage。
+ * 未知用量仅显示底环，详细说明保留在无障碍标签与浮层中。
  */
 const props = defineProps<{ estimate: ContextEstimate | null }>();
 const show = ref(false);
@@ -20,7 +20,6 @@ const dash = computed(() => `${Math.round((ratio.value ?? 0) * 75.4)} 75.4`);
       <circle cx="15" cy="15" r="12" class="bg" />
       <circle v-if="percent !== null" cx="15" cy="15" r="12" class="fg" :stroke-dasharray="dash" />
     </svg>
-    <span class="label">{{ percent === null ? "未统计" : `${percent}% 估算` }}</span>
     <div v-if="show && estimate" class="tip" role="tooltip">
       <div class="title">上下文窗口（估算）</div>
       <dl>
@@ -37,11 +36,11 @@ const dash = computed(() => `${Math.round((ratio.value ?? 0) * 75.4)} 75.4`);
 </template>
 
 <style scoped>
-.ring-wrap { position: relative; display: flex; align-items: center; gap: 8px; cursor: default; }
-.ring { width: 34px; height: 34px; transform: rotate(-90deg); }
+.ring-wrap { position: relative; display: flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 44px; border-radius: 6px; cursor: default; }
+.ring-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ring { width: 24px; height: 24px; transform: rotate(-90deg); }
 .bg { fill: none; stroke: #e2e8e4; stroke-width: 4; }
 .fg { fill: none; stroke: var(--primary); stroke-width: 4; stroke-linecap: round; }
-.label { font-size: 15px; color: var(--text-2); white-space: nowrap; }
 .tip { position: absolute; bottom: 46px; right: -40px; width: 330px; background: #fff; border: 1px solid var(--border); border-radius: 12px;
   box-shadow: var(--shadow-lg); padding: 14px 16px; z-index: 30; font-size: 13px; }
 .title { font-weight: 700; margin-bottom: 8px; }

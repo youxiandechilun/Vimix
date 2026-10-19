@@ -24,7 +24,7 @@ public final class SourceDtos {
     }
 
     public record CommentItem(String commentId, String parentId, String replyToId, String authorSecUid,
-            String authorName, String text, Long createTime, Long likeCount, Long replyCount) {
+            String authorName, String text, Long createTime, Long likeCount, Long replyCount, String avatarUrl) {
     }
 
     public record CommentPage(List<CommentItem> items, Long cursor, boolean hasMore, Long total, boolean cursorAdvanced,
@@ -34,6 +34,9 @@ public final class SourceDtos {
     public record Download(String path, long sizeBytes) {
     }
 
-    public record SourceErrorBody(String code, String message, Boolean retryable) {
+    public record SessionCheck(boolean loggedIn) {
+    }
+
+    public record SourceErrorBody(String code, String message, Boolean retryable, String verificationUrl) {
     }
 }

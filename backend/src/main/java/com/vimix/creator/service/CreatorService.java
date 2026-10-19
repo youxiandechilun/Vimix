@@ -2,6 +2,7 @@ package com.vimix.creator.service;
 
 import com.vimix.asset.model.StorageRows.MediaKind;
 import com.vimix.asset.service.CapacityService;
+import com.vimix.asset.service.StorageService;
 import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
 import com.vimix.common.web.GeneratedId;
@@ -39,10 +40,11 @@ public class CreatorService {
     private final CreatorSyncService syncService;
     private final TransactionTemplate transactions;
     private final Clock clock;
+    private final StorageService storage;
 
     public CreatorService(CreatorMapper mapper, ReferenceMapper referenceMapper, SourceClient client,
             SourceConnectionService connections, SourceMediaService media, CapacityService capacity,
-            CreatorSyncService syncService, TransactionTemplate transactions, Clock clock) {
+            CreatorSyncService syncService, TransactionTemplate transactions, Clock clock, StorageService storage) {
         this.mapper = mapper;
         this.referenceMapper = referenceMapper;
         this.client = client;
@@ -52,6 +54,7 @@ public class CreatorService {
         this.syncService = syncService;
         this.transactions = transactions;
         this.clock = clock;
+        this.storage = storage;
     }
 
     public List<CreatorListRow> list(long userId, String keyword, Long tagId) {
@@ -81,7 +84,9 @@ public class CreatorService {
         }
         Long existing = mapper.findBySource(userId, SourceConnectionService.PLATFORM, profile.secUserId())
                 .map(CreatorRow::id).orElse(null);
-        return new Preview(profile.secUserId(), profile.nickname(), profile.signature(), profile.avatarUrl(),
+        String avatar = media.fetch(userId, profile.avatarUrl(), MediaKind.IMAGE, session)
+                .map(obj -> storage.signedUrl(obj.id())).orElse(null);
+        return new Preview(profile.secUserId(), profile.nickname(), profile.signature(), avatar,
                 profile.followerCount(), profile.videoCount(), profile.guest(), existing, homeUrl(profile.secUserId()));
     }
 
@@ -110,10 +115,7 @@ public class CreatorService {
             applyTags(userId, key.value(), tags);
             return key.value();
         });
-        media.fetch(userId, profile.avatarUrl(), MediaKind.IMAGE, session)
-                .ifPresent(obj -> mapper.updateProfile(creatorId, profile.nickname(), profile.signature(), obj.id(),
-                        profile.followerCount(), profile.videoCount()));
-        syncService.start(userId, creatorId, Math.max(1, Math.min(initialPages, 10)));
+        syncService.start(userId, creatorId, initialPages);
         return get(userId, creatorId);
     }
 

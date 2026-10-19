@@ -66,6 +66,7 @@ class SourceHandler(BaseHTTPRequestHandler):
             "/video/detail": self.adapter.video_detail,
             "/video/comments": self.adapter.comments,
             "/video/replies": self.adapter.replies,
+            "/session/check": self.adapter.session_check,
             "/media/download": self._download,
         }
         handler = routes.get(self.path)
@@ -76,11 +77,12 @@ class SourceHandler(BaseHTTPRequestHandler):
             result = asyncio.run(handler(body))
             self._send(HTTPStatus.OK, {"data": result, "source": SOURCE_NAME, "version": SOURCE_VERSION})
         except SourceError as exc:
-            self._send(HTTPStatus.OK, {"error": {"code": exc.code, "message": exc.message, "retryable": exc.retryable},
+            self._send(HTTPStatus.OK, {"error": {"code": exc.code, "message": exc.message, "retryable": exc.retryable, "verificationUrl": exc.verification_url},
                                        "source": SOURCE_NAME, "version": SOURCE_VERSION})
-        except Exception:  # 上游异常统一映射，不把堆栈与原始响应返回调用方
-            LOG.exception("数据源调用失败 path=%s", self.path)
-            self._send(HTTPStatus.OK, {"error": {"code": "UPSTREAM_ERROR", "message": "数据源调用失败", "retryable": True},
+        except Exception as exc:  # 原始异常可能含带令牌的 URL，只记录类型。
+            LOG.warning("数据源调用失败 path=%s type=%s", self.path, type(exc).__name__)
+            error = self.adapter.failure(exc)
+            self._send(HTTPStatus.OK, {"error": {"code": error.code, "message": error.message, "retryable": error.retryable},
                                        "source": SOURCE_NAME, "version": SOURCE_VERSION})
 
     async def _download(self, body: dict) -> dict:

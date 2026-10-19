@@ -105,8 +105,8 @@ public class ReferenceController {
 
     @PostMapping("/{id}/comments/fetch")
     public ApiResponse<CommentList> fetchComments(CurrentUser user, @PathVariable long id,
-            @RequestParam(required = false) String parentId) {
-        return ApiResponse.ok(comments.fetchMore(user.userId(), id, parentId));
+            @RequestParam(required = false) String parentId, @RequestParam(defaultValue = "false") boolean refresh) {
+        return ApiResponse.ok(comments.fetchMore(user.userId(), id, parentId, refresh));
     }
 
     private ReferenceView view(ReferenceRow r) {

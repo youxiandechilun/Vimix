@@ -26,6 +26,8 @@ export interface SyncJob {
   requestedPages: number;
   fetchedCount: number;
   newCount: number;
+  nextCursor: string | null;
+  sourceAccountId: number | null;
   earliestPublishedAt: IsoTime | null;
   latestPublishedAt: IsoTime | null;
   hasMore: boolean | null;
@@ -64,6 +66,30 @@ export interface ConnectionStatus {
   status: "NONE" | "CONNECTED" | "NEEDS_RELOGIN";
   connectedAt: IsoTime | null;
   verifiedAt: IsoTime | null;
+  accountCount: number;
+  availableCount: number;
+}
+
+export interface SourceAccount {
+  id: number;
+  label: string;
+  status: "PENDING" | "CONNECTED" | "NEEDS_RELOGIN" | "NEEDS_VERIFY" | "COOLDOWN";
+  enabled: boolean;
+  connectedAt: IsoTime;
+  verifiedAt: IsoTime | null;
+  lastUsedAt: IsoTime | null;
+  lastError: string | null;
+  verificationUrl: string | null;
+}
+export interface SourceAccountPolicy {
+  strategy: "ROUND_ROBIN" | "FIXED";
+  preferredAccountId: number | null;
+  pausedUntil: IsoTime | null;
+}
+export interface SourceAccountPool {
+  accounts: SourceAccount[];
+  policy: SourceAccountPolicy;
+  availableCount: number;
 }
 
 export interface ReferenceVideo {
@@ -90,11 +116,18 @@ export interface ReferenceVideo {
   isDev: boolean;
 }
 
+export interface ReferencePlayback {
+  url: string;
+  local: boolean;
+  expiresAt: IsoTime | null;
+}
+
 export interface Comment {
   id: number;
   sourceCommentId: string;
   parentSourceCommentId: string | null;
   authorName: string | null;
+  avatarUrl: string | null;
   content: string;
   likeCount: number | null;
   replyCount: number | null;
@@ -109,6 +142,7 @@ export interface CommentList {
   total: number;
   coverage: { fetchedCount: number; hasMore: boolean | null; reportedTotal: number | null; sortBasis: string; fetchedAt: IsoTime | null };
   creatorComments: Comment[];
+  creatorTotal: number;
 }
 
 export interface TaskRow {

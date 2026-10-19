@@ -1,18 +1,20 @@
 <script setup lang="ts">
+import ContentTransition from "@/components/common/ContentTransition.vue";
+import PageHeader from "@/components/common/PageHeader.vue";
 import { computed, onMounted, ref, watch } from "vue";
 import VIcon from "@/components/common/VIcon.vue";
-import ModalDialog from "@/components/common/ModalDialog.vue";
 import { billingApi } from "@/api/modules";
 import { PAY_TYPE_LABELS, usePayment } from "@/composables/usePayment";
 import { errorMessage } from "@/api/http";
 import { useSession } from "@/stores/session";
 import { useToast } from "@/stores/toast";
 import { useUi } from "@/stores/ui";
-import type { CreditOverview, LedgerEntry, MembershipView, PlanVersion } from "@/types/api";
-import { dateOnly, dateTime, fileSize, money, points } from "@/utils/format";
+import { useReturnRefresh } from "@/composables/useReturnRefresh";
+import type { CreditOverview, MembershipView, PlanVersion } from "@/types/api";
+import { dateOnly, fileSize, money, points } from "@/utils/format";
 
 /**
- * UI-24：会员权益与积分。权益与价格全部来自后台版本；支付通道不可用时订阅与购买禁用；
+ * 独立会员订阅页。权益与价格全部来自后台版本；支付通道不可用时订阅与购买禁用；
  * 到账以服务端订单状态为准，页面仅轮询展示。
  */
 const session = useSession();
@@ -20,11 +22,6 @@ const toast = useToast();
 const ui = useUi();
 const membership = ref<MembershipView | null>(null);
 const credits = ref<CreditOverview | null>(null);
-const ledgerOpen = ref(false);
-const ledger = ref<LedgerEntry[]>([]);
-const ledgerPage = ref(1);
-const ledgerTotal = ref(0);
-const ledgerType = ref<string>("");
 const buying = ref<number | null>(null);
 const payType = ref<string | null>(null);
 const flow = usePayment(async (o) => {
@@ -34,17 +31,13 @@ const flow = usePayment(async (o) => {
 });
 const order = flow.order;
 
-const ENTRY_LABEL: Record<string, string> = {
-  CREDIT: "积分到账", RESERVE: "任务预留", SETTLE: "用量结算", RELEASE: "预留释放", REVERSAL: "冲正", ADJUST: "人工调整",
-  REFUND_FREEZE: "退款冻结", REFUND_DONE: "退款完成", REFUND_UNFREEZE: "退款解冻",
-};
-
 async function load(): Promise<void> {
   const [m, c] = await Promise.all([billingApi.membership(), billingApi.credits()]);
   membership.value = m;
   credits.value = c;
 }
 onMounted(() => void load().catch((e) => toast.error(errorMessage(e))));
+useReturnRefresh(load);
 watch(() => ui.shortfall, (s) => { if (s === null) void load().catch(() => undefined); });
 watch(() => credits.value?.payment.payTypes, (types) => { if (!payType.value) payType.value = types?.[0] ?? null; });
 
@@ -62,32 +55,16 @@ function actionLabel(p: PlanVersion): string {
   return p.levelRank > plan.value.levelRank ? "升级" : "订阅";
 }
 
-async function openLedger(): Promise<void> {
-  ledgerOpen.value = true;
-  ledgerPage.value = 1;
-  await loadLedger();
-}
-async function loadLedger(): Promise<void> {
-  try {
-    const page = await billingApi.ledger(ledgerPage.value, ledgerType.value ? [ledgerType.value] : []);
-    ledger.value = page.list;
-    ledgerTotal.value = page.total;
-  } catch (e) {
-    toast.error(errorMessage(e));
-  }
-}
-watch(ledgerType, () => { ledgerPage.value = 1; void loadLedger(); });
-
 function buyCredits(): void {
   const available = credits.value?.summary.availableMicro ?? "0";
-  ui.shortfall = { requiredMicro: "0", availableMicro: available, shortfallMicro: "0", returnTo: "/settings/membership", retry: null, purchaseOnly: true };
+  ui.shortfall = { requiredMicro: "0", availableMicro: available, shortfallMicro: "0", returnTo: "/membership", retry: null, purchaseOnly: true };
 }
 
 async function subscribe(p: PlanVersion): Promise<void> {
   if (!payment.value) return;
   buying.value = p.id;
   try {
-    const created = await billingApi.buyMembership(p.id, "/settings/membership");
+    const created = await billingApi.buyMembership(p.id, "/membership");
     await flow.pay(created, payment.value, payType.value);
     if (flow.error.value) {
       buying.value = null;
@@ -101,9 +78,10 @@ async function subscribe(p: PlanVersion): Promise<void> {
 </script>
 
 <template>
-  <div>
-    <h2 class="t">会员与订阅</h2><p class="sub">管理会员权益与积分。</p>
-    <div v-if="!membership || !credits" class="skeleton" style="height: 600px" />
+  <div class="page membership-page">
+    <PageHeader title="会员订阅" description="管理会员权益、套餐与订阅。" />
+    <ContentTransition :view-key="membership && credits ? 'ready' : 'loading'">
+      <div v-if="!membership || !credits" class="skeleton" style="height: 600px" />
     <template v-else>
       <div class="cur card">
         <span class="crown"><VIcon name="crown" :size="30" /></span>
@@ -119,7 +97,7 @@ async function subscribe(p: PlanVersion): Promise<void> {
           <div class="num">{{ points(credits.summary.availableMicro) }}<small v-if="credits.summary.reservedMicro !== '0'">另有 {{ points(credits.summary.reservedMicro) }} 预留中</small>
             <span v-if="credits.summary.batches.some((b) => b.isDev)" class="tag dev">含开发积分</span></div>
           <p class="muted">已到账积分默认不过期，会员到期不清零。赠送剩余 {{ points(credits.summary.grantRemainingMicro) }} · 购买剩余 {{ points(credits.summary.purchaseRemainingMicro) }}</p></div>
-        <button type="button" class="btn lg w" @click="openLedger">查看明细</button>
+        <RouterLink to="/credits" class="btn lg w">积分流水</RouterLink>
         <button type="button" class="btn lg w" :class="{ primary: payment?.available }" :disabled="!payment?.available || !credits.packages.length" @click="buyCredits">购买积分</button>
       </div>
       <div class="plans">
@@ -146,25 +124,11 @@ async function subscribe(p: PlanVersion): Promise<void> {
         <ol><li>素材永久保留，超容量时暂停新增。</li><li>作品按保存期限保留；到期后 {{ plan?.recoveryDays ?? 30 }} 天内可下载或选择恢复。</li><li>续费不会自动恢复作品。</li></ol>
         <span class="pay">{{ !payment?.available ? (payment?.reason ?? "支付通道未配置，订阅与购买暂不可用。") : payment.devSandbox ? "当前为本机开发沙箱支付，不产生真实扣款。" : "" }}</span></div>
     </template>
-    <ModalDialog :open="ledgerOpen" title="积分明细" drawer :width="560" @close="ledgerOpen = false">
-      <select v-model="ledgerType" class="input" aria-label="明细类型"><option value="">全部类型</option>
-        <option v-for="(v, k) in ENTRY_LABEL" :key="k" :value="k">{{ v }}</option></select>
-      <ul class="led">
-        <li v-for="e in ledger" :key="e.id"><div class="grow"><strong>{{ ENTRY_LABEL[e.entryType] ?? e.entryType }}</strong>
-          <span v-if="e.isDev" class="tag dev">开发</span><small class="muted">{{ dateTime(e.createdAt) }}{{ e.note ? ` · ${e.note}` : "" }}</small></div>
-          <div class="amt"><b :class="{ neg: e.amountMicro.startsWith('-') }">{{ e.amountMicro.startsWith("-") ? "" : "+" }}{{ points(e.amountMicro, 6) }}</b><small class="muted">可用 {{ points(e.availableAfterMicro) }}</small></div></li>
-        <li v-if="!ledger.length" class="muted">暂无记录</li>
-      </ul>
-      <div class="pg"><button type="button" class="btn" :disabled="ledgerPage <= 1" @click="ledgerPage--; loadLedger()">上一页</button>
-        <span class="muted">{{ ledgerPage }} / {{ Math.max(1, Math.ceil(ledgerTotal / 20)) }}</span>
-        <button type="button" class="btn" :disabled="ledgerPage * 20 >= ledgerTotal" @click="ledgerPage++; loadLedger()">下一页</button></div>
-    </ModalDialog>
+    </ContentTransition>
   </div>
 </template>
 
 <style scoped>
-.t { margin: 0; font-size: 24px; }
-.sub { margin: 6px 0 16px; color: var(--primary-text); opacity: .8; }
 .card { box-shadow: none; }
 .cur { display: flex; gap: 20px; padding: 16px 18px; background: var(--bg-mint); }
 .crown, .coin, .pc { width: 62px; height: 62px; border-radius: 50%; display: grid; place-items: center; flex: none; background: #fdebc8; color: #c98a12; }
@@ -198,14 +162,6 @@ async function subscribe(p: PlanVersion): Promise<void> {
 .notes { display: flex; gap: 14px; align-items: flex-start; margin-top: 12px; padding: 12px 18px; border-radius: 12px; background: #f3f6fb; color: var(--text-2); }
 .notes ol { margin: 0; padding-left: 18px; line-height: 1.8; }
 .pay { margin-left: auto; align-self: center; }
-.led { list-style: none; margin: 14px 0; padding: 0; display: flex; flex-direction: column; }
-.led li { display: flex; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
-.led small { display: block; margin-top: 4px; }
-.led .tag { margin-left: 6px; }
-.amt { text-align: right; }
-.amt b { color: var(--primary-text); }
-.amt b.neg { color: var(--text); }
-.pg { display: flex; justify-content: center; align-items: center; gap: 14px; }
 .ptypes { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
 .pt { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
 .pt.on { border-color: var(--accent); background: var(--surface-soft); }

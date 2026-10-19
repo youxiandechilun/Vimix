@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ContentTransition from "@/components/common/ContentTransition.vue";
+import PageHeader from "@/components/common/PageHeader.vue";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import VIcon from "@/components/common/VIcon.vue";
@@ -58,7 +60,9 @@ async function load(): Promise<void> {
   current.value = Math.min(current.value, Math.max(0, shots.value.length - 1));
   dirty.value = false;
 }
-watch(() => route.fullPath, () => void load().catch((e) => toast.error(errorMessage(e))), { immediate: true });
+watch(() => route.fullPath, () => {
+  if (/^\/workbench\/\d+\/plan$/.test(route.path)) void load().catch((e) => toast.error(errorMessage(e)));
+}, { immediate: true });
 const unregister = ui.registerGuard(() => dirty.value);
 onBeforeUnmount(unregister);
 
@@ -142,26 +146,21 @@ async function doConfirm(quote: Quote): Promise<void> {
 
 <template>
   <div class="editor">
-    <header class="head drag">
-      <div class="crumbs no-drag"><VIcon name="panel" class="muted" /><strong>{{ creatorName }}</strong><span class="slash">/</span>
-        <strong>{{ project?.title ?? "创作" }}</strong>
-        <span v-if="detail" class="status"><i :class="{ ok: detail.plan.status === 'CONFIRMED' }" />{{ detail.plan.status === "CONFIRMED" ? "已确认" : dirty ? "未保存" : "草稿" }} · v{{ detail.plan.versionNo }}</span>
-      </div>
-      <div class="actions no-drag">
-        <button type="button" class="btn lg" @click="router.push(`/workbench/${projectId}`)"><VIcon name="arrow-left" />返回对话</button>
-        <button v-if="!readonly" type="button" class="btn lg" :disabled="!dirty || saving" @click="save">保存修改</button>
-        <button v-if="!readonly" type="button" class="btn primary lg" @click="confirm"><VIcon name="play-fill" :size="16" />确认方案</button>
-      </div>
-    </header>
+    <PageHeader title="文案与分镜" description="按镜头整理文案、画面与生成方式。">
+      <button type="button" class="btn" @click="router.push(`/workbench/${projectId}`)"><VIcon name="arrow-left" :size="16" />返回对话</button>
+      <button v-if="!readonly" type="button" class="btn" :disabled="!dirty || saving" @click="save">保存修改</button>
+      <button v-if="!readonly" type="button" class="btn primary" @click="confirm"><VIcon name="play-fill" :size="15" />确认方案</button>
+    </PageHeader>
+    <div class="crumbs plan-context"><VIcon name="panel" class="muted" :size="16" /><strong>{{ creatorName }}</strong><span class="slash">/</span><strong>{{ project?.title ?? '创作' }}</strong><span v-if="detail" class="status"><i :class="{ ok: detail.plan.status === 'CONFIRMED' }" />{{ detail.plan.status === 'CONFIRMED' ? '已确认' : dirty ? '未保存' : '草稿' }} · v{{ detail.plan.versionNo }}</span></div>
     <div v-if="!detail" class="empty">还没有方案。回到对话让 Agent 准备，或描述你的拍摄想法。</div>
     <template v-else>
-      <h1 class="page-title">文案与分镜</h1>
       <div class="tabs" role="tablist">
         <button type="button" role="tab" :aria-selected="tab === 'script'" :class="{ on: tab === 'script' }" @click="tab = 'script'">文案</button>
         <button type="button" role="tab" :aria-selected="tab === 'shots'" :class="{ on: tab === 'shots' }" @click="tab = 'shots'">分镜</button>
       </div>
       <div v-if="readonly" class="ro"><VIcon name="info" :size="16" />该版本已确认或已被替代，只读；如需修改，请在对话中说明，系统会形成新版本。</div>
-      <div v-if="tab === 'script'" class="script card">
+      <ContentTransition :view-key="`${detail.plan.id}:${tab}`">
+        <div v-if="tab === 'script'" class="script card">
         <textarea v-model="script" class="input" rows="14" :readonly="readonly" aria-label="口播文案" @input="touch" />
         <div class="muted small">{{ script.length }} 字 · 修改文案后，关联镜头的字幕与配音会标记为需要更新</div>
       </div>
@@ -178,7 +177,8 @@ async function doConfirm(quote: Quote): Promise<void> {
           <button v-if="!readonly" type="button" class="btn add" @click="addShot"><VIcon name="plus" />新增镜头</button>
         </section>
         <section v-if="shot" class="detail card">
-          <div class="detail-head"><span class="no big">{{ current + 1 }}</span><strong class="grow">{{ shot.visual.split(/[，。：；]/)[0] || "镜头" }}</strong>
+          <ContentTransition :view-key="current">
+            <div class="detail-head"><span class="no big">{{ current + 1 }}</span><strong class="grow">{{ shot.visual.split(/[，。：；]/)[0] || "镜头" }}</strong>
             <span class="muted">{{ duration(offsets[current]) }} – {{ duration(offsets[current + 1]) }}</span>
             <button type="button" class="icon" aria-label="上一个镜头" :disabled="current === 0" @click="current--"><VIcon name="chevron-left" /></button>
             <button type="button" class="icon" aria-label="下一个镜头" :disabled="current === shots.length - 1" @click="current++"><VIcon name="chevron-right" /></button></div>
@@ -202,6 +202,7 @@ async function doConfirm(quote: Quote): Promise<void> {
             <button v-if="detail.plan.status === 'CONFIRMED' && shot.shotId" type="button" class="btn sm" @click="redoShotId = shot.shotId; confirmOpen = true">
               <VIcon name="refresh" :size="15" />单独重做本镜头</button>
           </div>
+          </ContentTransition>
         </section>
         <section class="aside">
           <div class="card box"><h3><VIcon name="volume" />声音与字幕</h3>
@@ -213,6 +214,7 @@ async function doConfirm(quote: Quote): Promise<void> {
             <div class="muted small right">{{ changeNotes.length }}/300</div></div>
         </section>
       </div>
+      </ContentTransition>
     </template>
     <div v-if="detail" class="ask card">
       <textarea v-model="ask" class="text" rows="1" placeholder="告诉我这个镜头怎么改…" aria-label="镜头修改意见"
@@ -224,14 +226,13 @@ async function doConfirm(quote: Quote): Promise<void> {
 </template>
 
 <style scoped>
-.editor { height: 100%; overflow: auto; scrollbar-gutter: stable; padding: 0 22px 22px; }
-.head { height: 100px; display: flex; align-items: center; justify-content: space-between; padding-top: 22px; border-bottom: 1px solid var(--border); margin-bottom: 8px; }
-.crumbs { display: flex; align-items: center; gap: 10px; font-size: 18px; }
+.editor { height: 100%; overflow: auto; scrollbar-gutter: stable; padding: 0 28px 28px; }
+.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; }
+.plan-context { padding: 0 0 16px; margin-bottom: 14px; border-bottom: 1px solid var(--border); }
 .slash { color: var(--faint); }
 .status { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); font-size: 13px; color: var(--text-2); margin-left: 6px; }
 .status i { width: 7px; height: 7px; border-radius: 50%; background: var(--warning); }
 .status i.ok { background: var(--accent); }
-.actions { display: flex; gap: 10px; margin-right: 150px; }
 .tabs { display: flex; gap: 28px; border-bottom: 1px solid var(--border); margin-bottom: 14px; }
 .tabs button { height: 40px; border: 0; background: none; font-size: 17px; border-bottom: 3px solid transparent; padding: 0 16px; }
 .tabs button.on { color: var(--primary-text); border-bottom-color: var(--primary); font-weight: 700; }

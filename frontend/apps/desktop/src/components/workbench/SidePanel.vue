@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ContentTransition from "@/components/common/ContentTransition.vue";
+import PageTransition from "@/components/common/PageTransition.vue";
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import UserAvatar from "@/components/common/UserAvatar.vue";
@@ -6,6 +8,8 @@ import VIcon from "@/components/common/VIcon.vue";
 import ReferenceSection from "./ReferenceSection.vue";
 import AssetGrid from "./AssetGrid.vue";
 import { creatorApi, referenceApi } from "@/api/modules";
+import { errorMessage } from "@/api/http";
+import { useToast } from "@/stores/toast";
 import type { Creator, ReferenceVideo, RuleView, Selection } from "@/types/content";
 import { dateOnly, duration } from "@/utils/format";
 
@@ -17,6 +21,7 @@ const props = defineProps<{ creator: Creator | null; mode: "SAME_STYLE" | "REFER
   referenceVideoId: number | null; ruleVersionId: number | null }>();
 const emit = defineEmits<{ toggle: [type: string, id: number, selected: boolean]; pickReference: [id: number] }>();
 const router = useRouter();
+const toast = useToast();
 const tab = ref<"videos" | "copy" | "rules">("videos");
 const videos = ref<ReferenceVideo[]>([]);
 const rules = ref<RuleView[]>([]);
@@ -35,17 +40,22 @@ const panel = ref<HTMLElement | null>(null);
 const isSelected = (type: string, id: number) => props.selections.some((s) => s.itemType === type && s.itemId === id);
 const selectedRule = computed(() => rules.value.find((r) => r.current && (r.current.id === props.ruleVersionId || isSelected("RULE", r.current.id))));
 
-watch(() => props.creator?.id, async (id) => {
+watch(() => props.creator?.id, async (id, _previous, onCleanup) => {
+  let current = true;
+  onCleanup(() => { current = false; });
   videos.value = [];
   rules.value = [];
+  loading.value = Boolean(id);
   if (!id) return;
-  loading.value = true;
   try {
     const [refs, rs] = await Promise.all([referenceApi.list({ creatorId: id, pageSize: 30, sort: "time" }), creatorApi.rules(id)]);
+    if (!current) return;
     videos.value = refs.list;
     rules.value = rs;
+  } catch (error) {
+    if (current) toast.error(errorMessage(error));
   } finally {
-    loading.value = false;
+    if (current) loading.value = false;
   }
 }, { immediate: true });
 
@@ -78,6 +88,9 @@ function onKeyResize(event: KeyboardEvent): void {
 <template>
   <aside ref="panel" class="side" aria-label="创作资料">
     <section class="top card" :style="{ flexBasis: split * 100 + '%' }">
+      <div class="top-stack">
+      <PageTransition>
+      <div :key="`${mode}:${creator?.id ?? 'none'}`" class="top-content">
       <ReferenceSection v-if="mode === 'REFERENCE'" :reference-video-id="referenceVideoId" :creator="creator"
                         @pick="(id) => emit('pickReference', id)" />
       <template v-else-if="creator">
@@ -95,7 +108,8 @@ function onKeyResize(event: KeyboardEvent): void {
                   :aria-selected="tab === t[0]" :class="{ on: tab === t[0] }" @click="tab = t[0]">{{ t[1] }}</button>
         </div>
         <div class="scroll">
-          <div v-if="loading" class="skeleton" style="height: 220px" />
+          <ContentTransition :view-key="tab" :pending="loading">
+            <div v-if="loading" class="skeleton" style="height: 220px" />
           <template v-else-if="tab === 'videos'">
             <div v-if="!analyzed.length" class="empty small-empty">该博主还没有已分析的视频<br /><button type="button" class="link-btn" @click="router.push(`/creators/${creator.id}`)">去选择作品分析</button></div>
             <div v-for="v in analyzed" :key="v.id" class="item">
@@ -129,11 +143,15 @@ function onKeyResize(event: KeyboardEvent): void {
                 {{ isSelected("RULE", r.current.id) ? "已选用" : "选用" }}</button>
             </div>
           </template>
+          </ContentTransition>
         </div>
         <div class="picked"><VIcon name="text" :size="17" />已选规则：{{ selectedRule ? selectedRule.rule.seriesName : "未选择" }}</div>
       </template>
       <div v-else class="empty">
         <VIcon name="creator" :size="30" />左上选择博主后，这里展示其已分析视频、文案与创作规则
+      </div>
+      </div>
+      </PageTransition>
       </div>
     </section>
     <div class="handle" role="separator" aria-orientation="horizontal" aria-label="调整上下分区高度" tabindex="0"
@@ -148,6 +166,8 @@ function onKeyResize(event: KeyboardEvent): void {
 .side { width: var(--side-width); flex: none; height: 100%; display: flex; flex-direction: column; padding: 54px 12px 12px 0; }
 .card { border-radius: 14px; box-shadow: none; display: flex; flex-direction: column; min-height: 0; padding: 16px 18px; }
 .top { flex-grow: 0; flex-shrink: 0; }
+.top-stack { position: relative; flex: 1; min-height: 0; }
+.top-content { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .bottom { flex: 1; }
 .head { display: flex; align-items: center; justify-content: space-between; }
 .creator { display: flex; align-items: center; gap: 12px; margin: 14px 0 12px; }
@@ -174,4 +194,6 @@ function onKeyResize(event: KeyboardEvent): void {
 .handle { height: 14px; display: grid; place-items: center; cursor: row-resize; }
 .handle span { width: 30px; height: 3px; border-radius: 3px; background: #cfd9d3; }
 .small-empty { padding: 24px 8px; font-size: 13.5px; }
+@media (prefers-reduced-motion: reduce) {
+}
 </style>

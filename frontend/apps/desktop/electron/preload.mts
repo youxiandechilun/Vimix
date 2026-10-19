@@ -14,8 +14,10 @@ const api = {
   defaultDownloadDir: (): Promise<string> => ipcRenderer.invoke("app:default-download-dir"),
   cacheSize: (): Promise<number> => ipcRenderer.invoke("cache:size"),
   clearCache: (): Promise<number> => ipcRenderer.invoke("cache:clear"),
-  connectDouyin: (userToken: string): Promise<{ ok: boolean; message?: string }> =>
-    ipcRenderer.invoke("source:connect", userToken),
+  connectDouyin: (userToken: string, options?: { accountId?: number; label?: string; mode?: "login" | "verify"; method?: "scan" | "password" }): Promise<{ ok: boolean; message?: string; accountId?: number; needsVerification?: boolean }> =>
+    ipcRenderer.invoke("source:connect", userToken, options),
+  disconnectDouyin: (userToken: string, accountId: number): Promise<{ ok: boolean; message?: string }> =>
+    ipcRenderer.invoke("source:disconnect", userToken, accountId),
   onWindowState: (listener: (state: { maximized: boolean }) => void): void => {
     ipcRenderer.on("window:state", (_event, state: { maximized: boolean }) => listener(state));
   },

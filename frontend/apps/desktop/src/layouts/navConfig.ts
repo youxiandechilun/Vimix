@@ -11,9 +11,11 @@ export interface NavChild {
 }
 
 export interface NavGroup {
-  key: "creators" | "assets" | "works";
+  key: "creators" | "assets" | "works" | "source-accounts" | "billing" | "settings";
   label: string;
   icon: string;
+  /** 有独立页面的一级入口直接跳转，不显示空的二级菜单。 */
+  to?: string;
   children: NavChild[];
 }
 
@@ -33,10 +35,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "素材库",
     icon: "folder",
     children: [
-      { key: "IMAGE", label: "图片", icon: "image", to: "/assets?type=IMAGE", match: (p, q) => p === "/assets" && (q.type === "IMAGE" || !q.type) },
-      { key: "VIDEO", label: "视频", icon: "video", to: "/assets?type=VIDEO", match: (p, q) => p === "/assets" && q.type === "VIDEO" },
-      { key: "AUDIO", label: "音频", icon: "audio", to: "/assets?type=AUDIO", match: (p, q) => p === "/assets" && q.type === "AUDIO" },
-      { key: "TEXT", label: "文本", icon: "text", to: "/assets?type=TEXT", match: (p, q) => p === "/assets" && q.type === "TEXT" },
+      { key: "library", label: "全部素材", icon: "folder", to: "/assets", match: (p) => p === "/assets" || /^\/assets\/\d+$/.test(p) },
       { key: "profiles", label: "人物与商品", icon: "users", to: "/assets/profiles", match: (p) => p.startsWith("/assets/profiles") },
     ],
   },
@@ -47,7 +46,36 @@ export const NAV_GROUPS: NavGroup[] = [
     // 二级项为“全部博主 + 各来源分组”，由 SideNav 按作品分组动态生成（见 worksChildren）
     children: [],
   },
+  {
+    key: "billing",
+    label: "会员与积分",
+    icon: "crown",
+    children: [
+      { key: "membership", label: "会员订阅", icon: "crown", to: "/membership", match: (p) => p === "/membership" },
+      { key: "credits", label: "积分流水", icon: "history", to: "/credits", match: (p) => p === "/credits" },
+    ],
+  },
+  {
+    key: "source-accounts",
+    label: "抖音账号管理",
+    icon: "users",
+    to: "/source-accounts",
+    children: [],
+  },
 ];
+
+/** 从左下角头像进入设置后，将设置分区放到主导航的上方。 */
+export const SETTINGS_NAV_GROUP: NavGroup = {
+  key: "settings",
+  label: "设置",
+  icon: "settings",
+  children: [
+    { key: "account", label: "账号资料", icon: "user", to: "/settings/account", match: (p) => p === "/settings/account" },
+    { key: "general", label: "通用", icon: "settings", to: "/settings/general", match: (p) => p === "/settings/general" },
+    { key: "security", label: "账号安全", icon: "shield", to: "/settings/security", match: (p) => p === "/settings/security" },
+    { key: "models", label: "生成模型", icon: "box", to: "/settings/models", match: (p) => p === "/settings/models" },
+  ],
+};
 
 /** 作品库二级导航：全部博主 → 各来源分组（博主或原作者快照） → 未归属。恢复区由页面入口进入。 */
 export function worksChildren(groups: { sourceGroupKey: string; sourceGroupName: string; sourceCreatorId: number | null }[],

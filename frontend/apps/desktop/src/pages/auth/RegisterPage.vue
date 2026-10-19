@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ContentTransition from "@/components/common/ContentTransition.vue";
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import AuthInput from "@/components/auth/AuthInput.vue";
@@ -80,7 +81,8 @@ async function register(): Promise<void> {
                 @click="method = m; error = null">{{ m === "PASSWORD" ? "账号密码" : m === "EMAIL" ? "邮箱验证码" : "手机号验证码" }}</button>
       </div>
       <form class="form" @submit.prevent="register">
-        <AuthInput v-if="method === 'PASSWORD'" v-model="account" icon="user" label="账号" placeholder="请输入账号" hint="4—32 位，字母开头，支持字母、数字、下划线" />
+        <ContentTransition :view-key="method" preserve class="auth-form-motion">
+          <AuthInput v-if="method === 'PASSWORD'" v-model="account" icon="user" label="账号" placeholder="请输入账号" hint="4—32 位，字母开头，支持字母、数字、下划线" />
         <template v-else>
           <AuthInput v-model="target" :icon="method === 'EMAIL' ? 'mail' : 'phone'" :label="method === 'EMAIL' ? '邮箱' : '手机号'"
                      :placeholder="method === 'EMAIL' ? '请输入邮箱' : '请输入手机号'" />
@@ -94,6 +96,7 @@ async function register(): Promise<void> {
         <AuthInput v-model="password2" icon="lock" type="password" label="确认密码" placeholder="请再次输入密码" autocomplete="new-password" />
         <div v-if="error" class="error" role="alert">{{ error }}</div>
         <button type="submit" class="btn primary submit" :disabled="busy">{{ busy ? "提交中…" : "注册" }}</button>
+        </ContentTransition>
       </form>
     </template>
     <p class="center foot-line">已有账号？<RouterLink to="/login" class="link-btn">立即登录 <VIcon name="arrow-right" :size="16" /></RouterLink></p>

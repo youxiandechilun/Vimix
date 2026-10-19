@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ContentTransition from "@/components/common/ContentTransition.vue";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import ChatHeader from "@/components/workbench/ChatHeader.vue";
@@ -34,15 +35,15 @@ const wb = useWorkbench(projectId);
 const text = ref("");
 const sending = ref(false);
 const draftMode = ref<ProjectMode>("SAME_STYLE");
-const draftCreatorId = ref<number | null>(route.query.creator ? Number(route.query.creator) : null);
+const draftReplaceMode = ref<ReplaceMode>("NONE");
+const draftCreatorId = ref<number | null>(null);
 const draftRule = ref<number | null>(null);
-const draftReference = ref<number | null>(route.query.reference ? Number(route.query.reference) : null);
+const draftReference = ref<number | null>(null);
 const modelId = ref<number | null>(null);
 const effort = ref<string | null>(null);
 const confirmPlanId = ref<number | null>(null);
 const repeatOpen = ref(false);
 
-if (draftReference.value) draftMode.value = "REFERENCE";
 const project = computed(() => wb.detail.value?.project ?? null);
 const mode = computed<ProjectMode>(() => project.value?.mode ?? draftMode.value);
 const creatorId = computed(() => (project.value ? project.value.creatorId : draftCreatorId.value));
@@ -56,6 +57,30 @@ const focusMessageId = computed(() => {
   const taskId = Number(route.query.task ?? 0);
   return taskId ? wb.messages.value.find((m) => m.task?.id === taskId)?.id ?? null : null;
 });
+
+function queryItemId(value: unknown): number | null {
+  if (typeof value !== "string" || !/^\d+$/.test(value)) return null;
+  const id = Number(value);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+// 同一个新建页会复用组件；导航更换来源时同步草稿上下文，保留已输入的内容。
+watch([() => route.query.creator, () => route.query.reference], ([creatorValue, referenceValue]) => {
+  if (projectId.value !== null) return;
+  const nextCreator = queryItemId(creatorValue);
+  const nextReference = queryItemId(referenceValue);
+  const creatorChanged = nextCreator !== draftCreatorId.value;
+  const referenceChanged = nextReference !== draftReference.value;
+  if (creatorChanged) {
+    draftCreatorId.value = nextCreator;
+    draftRule.value = null;
+  }
+  if (referenceChanged) draftReference.value = nextReference;
+  if (creatorChanged || referenceChanged) {
+    draftMode.value = nextReference ? "REFERENCE" : "SAME_STYLE";
+    draftReplaceMode.value = "NONE";
+  }
+}, { immediate: true });
 
 watch(() => wb.detail.value?.project, (p) => {
   if (!p) return;
@@ -80,6 +105,7 @@ onBeforeUnmount(() => {
 async function ensureProject(title?: string): Promise<number> {
   if (projectId.value) return projectId.value;
   const created = await workbenchApi.create({ creatorId: draftCreatorId.value, mode: draftMode.value,
+    replaceMode: draftMode.value === "REFERENCE" ? draftReplaceMode.value : "NONE",
     title: title ? title.slice(0, 24) : undefined, referenceVideoId: draftReference.value, ruleVersionId: draftRule.value });
   if (draftRule.value) await workbenchApi.select(created.project.id, "RULE", draftRule.value, true);
   return created.project.id;
@@ -131,8 +157,22 @@ async function toggleSelection(type: string, id: number, selected: boolean): Pro
 async function changeSetup(next: { mode?: ProjectMode; replaceMode?: ReplaceMode; referenceVideoId?: number | null; creatorId?: number | null }): Promise<void> {
   if (!project.value) {
     if (next.mode) draftMode.value = next.mode;
-    if (next.creatorId !== undefined) draftCreatorId.value = next.creatorId;
+    if (next.replaceMode) draftReplaceMode.value = next.replaceMode;
+    if (next.creatorId !== undefined && next.creatorId !== draftCreatorId.value) {
+      draftCreatorId.value = next.creatorId;
+      draftRule.value = null;
+      draftReference.value = null;
+      draftReplaceMode.value = "NONE";
+    }
     if (next.referenceVideoId !== undefined) draftReference.value = next.referenceVideoId || null;
+    if (next.creatorId !== undefined || next.referenceVideoId !== undefined) {
+      const query = { ...route.query };
+      if (draftCreatorId.value) query.creator = String(draftCreatorId.value);
+      else delete query.creator;
+      if (draftReference.value) query.reference = String(draftReference.value);
+      else delete query.reference;
+      await router.replace({ path: route.path, query });
+    }
     return;
   }
   const p = project.value;
@@ -246,13 +286,18 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
                           @change-reference="!ui.sidePanelOpen && ui.toggleSidePanel()" />
         </template>
         <template #empty>
-          <NewCreationHero :creators="library.creators" :creator-id="creatorId" :rule-version-id="ruleVersionId" :mode="mode"
+          <ContentTransition :view-key="creatorId ?? 'none'" preserve fill>
+            <NewCreationHero :creators="library.creators" :creator-id="creatorId" :rule-version-id="ruleVersionId" :mode="mode"
                            @creator="(id) => changeSetup({ creatorId: id })" @rule="(id) => (project ? toggleSelection('RULE', id ?? 0, Boolean(id)) : (draftRule = id))"
-                           @suggest="text = '请根据这个博主的风格推荐 3 个适合我的选题方向，每个说明亮点。'" />
+                           @suggest="text = '请根据这个博主的风格推荐 3 个适合我的选题方向，每个说明亮点。'">
+            <template v-if="!project" #reference-options>
+              <ReplaceModeBar :value="draftReplaceMode" compact @change="(r) => changeSetup({ replaceMode: r })" />
+            </template>
+          </NewCreationHero>
+          </ContentTransition>
         </template>
       </MessageList>
       <div class="bottom">
-        <ReplaceModeBar v-if="mode === 'REFERENCE' && !project" :value="'NONE'" @change="(r) => changeSetup({ replaceMode: r })" />
         <ChatComposer v-model="text" :placeholder="placeholder" :sending="sending" :assets="wb.selectedAssets.value"
                       :models="wb.textPref.value?.options ?? []" :default-model="wb.textPref.value?.effective ?? null" :model-id="modelId" :effort="effort"
                       :estimate="wb.estimate.value" @send="send" @remove-asset="(a) => toggleSelection('ASSET', a.id, false)"

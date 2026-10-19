@@ -1,8 +1,9 @@
-import { app, BrowserWindow, dialog, ipcMain, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { access, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCapturePlan } from "./capture.js";
+import { registerSourceAccountIpc } from "./sourceAccounts.js";
 
 /**
  * Electron 主进程：无边框窗口、窗口控制、文件下载与抖音原站登录会话交接。
@@ -114,39 +115,7 @@ ipcMain.handle("file:reveal", (_event, target: unknown) => {
   if (typeof target === "string") shell.showItemInFolder(target);
 });
 
-/**
- * 打开独立会话的抖音原站登录窗口；用户完成登录并关闭窗口后，主进程读取该会话 Cookie，
- * 携带当前用户令牌直接提交业务后端。渲染层只得到连接状态。
- */
-ipcMain.handle("source:connect", async (event, userToken: unknown) => {
-  if (typeof userToken !== "string" || !userToken) return { ok: false, message: "请先登录 Vimix" };
-  const partition = `vimix-douyin-${Date.now()}`;
-  const loginSession = session.fromPartition(partition, { cache: false });
-  const parent = BrowserWindow.fromWebContents(event.sender) ?? undefined;
-  const login = new BrowserWindow({
-    width: 1100, height: 800, parent, modal: false, title: "连接抖音（在原站完成登录后关闭此窗口）",
-    webPreferences: { session: loginSession, contextIsolation: true, nodeIntegration: false, sandbox: true },
-  });
-  const userAgent = login.webContents.getUserAgent();
-  await login.loadURL("https://www.douyin.com/");
-  await new Promise<void>((resolve) => login.once("closed", () => resolve()));
-  const cookies = await loginSession.cookies.get({ domain: "douyin.com" });
-  const cookie = cookies.map((c) => `${c.name}=${c.value}`).join("; ");
-  await loginSession.clearStorageData();
-  if (!cookies.some((c) => c.name === "sessionid" || c.name === "sessionid_ss")) {
-    return { ok: false, message: "未检测到登录会话，请在原站完成扫码登录后再关闭窗口" };
-  }
-  try {
-    const response = await fetch(`${apiBase}/api/v1/source-connection`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${userToken}` },
-      body: JSON.stringify({ cookie, userAgent }),
-    });
-    return response.ok ? { ok: true } : { ok: false, message: "会话交接失败" };
-  } catch {
-    return { ok: false, message: "业务服务不可达" };
-  }
-});
+registerSourceAccountIpc(apiBase);
 
 app.whenReady().then(async () => {
   mainWindow = createWindow();

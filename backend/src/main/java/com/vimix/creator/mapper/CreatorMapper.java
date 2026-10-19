@@ -1,7 +1,6 @@
 package com.vimix.creator.mapper;
 
 import com.vimix.common.web.GeneratedId;
-import com.vimix.creator.model.CreatorRows.ConnectionRow;
 import com.vimix.creator.model.CreatorRows.CreatorListRow;
 import com.vimix.creator.model.CreatorRows.CreatorRow;
 import com.vimix.creator.model.CreatorRows.SyncJobRow;
@@ -23,7 +22,7 @@ public interface CreatorMapper {
     String COLUMNS = "id, user_id, platform, source_uid, nickname, signature, home_url, avatar_object_id, follower_count,"
             + " video_count, category, sync_status, synced_at, is_dev, created_at";
     String JOB_COLUMNS = "id, creator_id, user_id, requested_pages, status, fetched_count, new_count, earliest_published_at,"
-            + " latest_published_at, next_cursor, has_more, stop_reason, error_message, source_name, started_at, finished_at";
+            + " latest_published_at, next_cursor, has_more, stop_reason, error_message, source_name, started_at, finished_at, source_account_id";
 
     @Select("SELECT " + COLUMNS + " FROM creator WHERE id = #{id} AND user_id = #{userId}")
     Optional<CreatorRow> find(@Param("userId") long userId, @Param("id") long id);
@@ -66,11 +65,11 @@ public interface CreatorMapper {
     @Delete("DELETE FROM creator WHERE id = #{id} AND user_id = #{userId}")
     int delete(@Param("userId") long userId, @Param("id") long id);
 
-    @Insert("INSERT INTO creator_sync_job (creator_id, user_id, requested_pages, status, source_name, started_at)"
-            + " VALUES (#{creatorId}, #{userId}, #{pages}, 'RUNNING', #{source}, #{now})")
+    @Insert("INSERT INTO creator_sync_job (creator_id, user_id, requested_pages, status, source_name, started_at, source_account_id)"
+            + " VALUES (#{creatorId}, #{userId}, #{pages}, 'RUNNING', #{source}, #{now}, #{accountId})")
     @Options(useGeneratedKeys = true, keyProperty = "key.id")
     int insertJob(@Param("key") GeneratedId key, @Param("creatorId") long creatorId, @Param("userId") long userId,
-            @Param("pages") int pages, @Param("source") String source, @Param("now") Instant now);
+            @Param("pages") int pages, @Param("source") String source, @Param("now") Instant now, @Param("accountId") Long accountId);
 
     @Update("UPDATE creator_sync_job SET status = #{j.status}, fetched_count = #{j.fetchedCount}, new_count = #{j.newCount},"
             + " earliest_published_at = #{j.earliestPublishedAt}, latest_published_at = #{j.latestPublishedAt},"
@@ -86,6 +85,13 @@ public interface CreatorMapper {
 
     @Select("SELECT COUNT(*) FROM creator_sync_job WHERE creator_id = #{creatorId} AND status = 'RUNNING'")
     int runningJobs(@Param("creatorId") long creatorId);
+
+    @Update("UPDATE creator_sync_job SET status = 'PARTIAL', stop_reason = 'INTERRUPTED',"
+            + " error_message = '上次更新已中断，可重新更新', finished_at = UTC_TIMESTAMP(3) WHERE status = 'RUNNING'")
+    int interruptOldJobs();
+
+    @Update("UPDATE creator SET sync_status = 'PARTIAL' WHERE sync_status = 'SYNCING'")
+    int interruptOldSyncs();
 
     @Select("SELECT t.id, t.name, (SELECT COUNT(*) FROM creator_tag_link l WHERE l.tag_id = t.id) AS creator_count"
             + " FROM creator_tag t WHERE t.user_id = #{userId} ORDER BY t.name")
@@ -107,18 +113,4 @@ public interface CreatorMapper {
             + " WHERE l.tag_id = creator_tag.id)")
     int deleteUnusedTags(@Param("userId") long userId);
 
-    @Select("SELECT id, user_id, platform, status, credential_cipher, user_agent, created_at, verified_at"
-            + " FROM source_connection WHERE user_id = #{userId} AND platform = #{platform} AND status <> 'REVOKED'"
-            + " ORDER BY id DESC LIMIT 1")
-    Optional<ConnectionRow> activeConnection(@Param("userId") long userId, @Param("platform") String platform);
-
-    @Insert("INSERT INTO source_connection (user_id, platform, status, credential_cipher, user_agent, created_at, verified_at)"
-            + " VALUES (#{userId}, #{platform}, 'CONNECTED', #{cipher}, #{userAgent}, #{now}, #{now})")
-    int insertConnection(@Param("userId") long userId, @Param("platform") String platform, @Param("cipher") String cipher,
-            @Param("userAgent") String userAgent, @Param("now") Instant now);
-
-    @Update("UPDATE source_connection SET status = #{status}, revoked_at = IF(#{status} = 'REVOKED', #{now}, revoked_at)"
-            + " WHERE user_id = #{userId} AND platform = #{platform} AND status <> 'REVOKED'")
-    int updateConnectionStatus(@Param("userId") long userId, @Param("platform") String platform,
-            @Param("status") String status, @Param("now") Instant now);
 }

@@ -1,32 +1,94 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import BrandMark from "@/components/common/BrandMark.vue";
 import MemberBadge from "@/components/common/MemberBadge.vue";
 import UserAvatar from "@/components/common/UserAvatar.vue";
 import VIcon from "@/components/common/VIcon.vue";
+import CreatorVisibilityDialog from "@/components/workbench/CreatorVisibilityDialog.vue";
 import { useLibrary } from "@/stores/library";
 import { useSession } from "@/stores/session";
-import { NAV_GROUPS, worksChildren, type NavChild, type NavGroup } from "./navConfig";
+import { NAV_GROUPS, SETTINGS_NAV_GROUP, worksChildren, type NavChild, type NavGroup } from "./navConfig";
 
-/** 固定左侧导航：工作台下按博主组织创作会话；库页面只展开当前一级的二级项；左下头像进入设置。 */
+/** 固定左侧导航：博主会话仅在工作台显示，折叠与显示名单按当前账号保存在本机。 */
 const route = useRoute();
 const router = useRouter();
 const library = useLibrary();
 const session = useSession();
 
 const navKey = computed(() => String(route.meta.nav ?? ""));
+const visibleGroups = computed(() => (navKey.value === "settings" ? [SETTINGS_NAV_GROUP, ...NAV_GROUPS] : NAV_GROUPS).filter((g) => g.key !== "source-accounts"));
+const sourceAccounts = NAV_GROUPS.find((g) => g.key === "source-accounts");
+const navigationScroll = ref<HTMLElement | null>(null);
+const creatorsExpanded = ref(true);
+const hiddenCreatorIds = ref<number[]>([]);
+const creatorPickerOpen = ref(false);
+const creatorPreferencesKey = computed(() => session.profile ? `vimix.workbench.creators.${session.profile.id}` : null);
+const visibleCreators = computed(() => {
+  const hidden = new Set(hiddenCreatorIds.value);
+  return library.creators.filter((c) => !hidden.has(c.id));
+});
 const openGroups = ref<Set<string>>(new Set());
 const openCreators = ref<Set<number | "none">>(new Set());
 const currentProjectId = computed(() => Number(route.params.projectId ?? 0));
 const currentProject = computed(() => library.projects.find((p) => p.id === currentProjectId.value));
 const unassigned = computed(() => library.projectsOf(null));
 
-watch(navKey, (key) => {
-  if (NAV_GROUPS.some((g) => g.key === key) && !openGroups.value.has(key)) {
+watch(navKey, async (key) => {
+  if (key !== "workbench") creatorPickerOpen.value = false;
+  if (visibleGroups.value.some((g) => g.key === key && !g.to) && !openGroups.value.has(key)) {
     openGroups.value = new Set([...openGroups.value, key]);
   }
+  if (key === "settings") {
+    await nextTick();
+    if (navigationScroll.value) navigationScroll.value.scrollTop = 0;
+  }
 }, { immediate: true });
+
+watch(creatorPreferencesKey, (key) => {
+  creatorsExpanded.value = true;
+  hiddenCreatorIds.value = [];
+  creatorPickerOpen.value = false;
+  if (!key) return;
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (saved && typeof saved === "object") {
+      const preferences = saved as Record<string, unknown>;
+      creatorsExpanded.value = preferences.collapsed !== true;
+      if (Array.isArray(preferences.hiddenCreatorIds)) {
+        hiddenCreatorIds.value = [...new Set(preferences.hiddenCreatorIds.filter((id): id is number =>
+          typeof id === "number" && Number.isSafeInteger(id) && id > 0))];
+      }
+    }
+  } catch { /* 无法读取本机偏好时使用默认显示。 */ }
+}, { immediate: true });
+
+function saveCreatorPreferences(): void {
+  if (!creatorPreferencesKey.value) return;
+  try {
+    localStorage.setItem(creatorPreferencesKey.value, JSON.stringify({
+      collapsed: !creatorsExpanded.value, hiddenCreatorIds: hiddenCreatorIds.value,
+    }));
+  } catch { /* 保存失败不影响当前显示。 */ }
+}
+
+function toggleCreators(): void {
+  creatorsExpanded.value = !creatorsExpanded.value;
+  saveCreatorPreferences();
+}
+
+function setCreatorVisible(id: number, visible: boolean): void {
+  const hidden = new Set(hiddenCreatorIds.value);
+  if (visible) hidden.delete(id);
+  else hidden.add(id);
+  hiddenCreatorIds.value = [...hidden];
+  saveCreatorPreferences();
+}
+
+function setAllCreatorsVisible(visible: boolean): void {
+  hiddenCreatorIds.value = visible ? [] : library.creators.map((c) => c.id);
+  saveCreatorPreferences();
+}
 
 watch(navKey, (key) => {
   if (key === "works") void library.refreshWorkGroups().catch(() => undefined);
@@ -41,6 +103,11 @@ watch(currentProject, (project) => {
   if (key !== null) openCreators.value.add(key);
 }, { immediate: true });
 
+watch([() => route.path, () => route.query.creator], ([path, value]) => {
+  const id = typeof value === "string" ? Number(value) : 0;
+  if (path === "/workbench/new" && Number.isSafeInteger(id) && id > 0) openCreators.value.add(id);
+}, { immediate: true });
+
 watch(() => library.creators, (creators) => {
   if (openCreators.value.size === 0 && creators[0]) openCreators.value.add(creators[0].id);
 }, { immediate: true });
@@ -50,6 +117,11 @@ function toggleGroup(group: NavGroup): void {
   if (next.has(group.key)) next.delete(group.key);
   else next.add(group.key);
   openGroups.value = next;
+}
+
+function openSettingsNavigation(): void {
+  openGroups.value = new Set([...openGroups.value, "settings"]);
+  if (navigationScroll.value) navigationScroll.value.scrollTop = 0;
 }
 
 function toggleCreator(id: number | "none"): void {
@@ -71,54 +143,69 @@ function newCreation(creatorId: number | null): void {
 <template>
   <nav class="nav" aria-label="主导航">
     <div class="brand-row drag"><BrandMark /></div>
-    <div class="scroll">
+    <div ref="navigationScroll" class="scroll">
       <RouterLink to="/workbench/new" class="item top" :class="{ active: navKey === 'workbench' }">
         <VIcon name="home" :size="20" /><span>工作台</span>
       </RouterLink>
 
-      <template v-if="navKey === 'workbench'">
+      <div v-if="navKey === 'workbench' && session.profile" class="workbench-creators">
         <div class="section">
-          <VIcon name="creator" :size="20" /><span class="grow">博主</span>
-          <button type="button" class="icon-btn" aria-label="添加博主" @click="router.push('/creators?add=1')"><VIcon name="plus" /></button>
-        </div>
-        <div v-for="c in library.creators" :key="c.id" class="creator">
-          <button type="button" class="creator-row" :aria-expanded="openCreators.has(c.id)" @click="toggleCreator(c.id)">
-            <UserAvatar :src="c.avatarUrl" :name="c.nickname" :size="30" />
-            <span class="grow ellipsis">{{ c.nickname }}</span>
-            <VIcon :name="openCreators.has(c.id) ? 'chevron-up' : 'chevron-down'" :size="16" />
+          <button type="button" class="section-toggle" :aria-label="creatorsExpanded ? '收起博主菜单' : '展开博主菜单'"
+                  :aria-expanded="creatorsExpanded" aria-controls="workbench-creators" @click="toggleCreators">
+            <VIcon name="creator" :size="20" /><span class="grow">博主</span>
+            <VIcon :name="creatorsExpanded ? 'chevron-up' : 'chevron-down'" :size="16" />
           </button>
-          <div v-if="openCreators.has(c.id)" class="sessions">
-            <button type="button" class="session" :class="{ active: route.path === '/workbench/new' && route.query.creator === String(c.id) }"
-                    @click="newCreation(c.id)"><VIcon name="plus-circle" :size="17" /><span>新建创作</span></button>
-            <RouterLink v-for="p in library.projectsOf(c.id)" :key="p.id" :to="`/workbench/${p.id}`" class="session"
-                        :class="{ active: currentProjectId === p.id }">
-              <VIcon name="text" :size="17" /><span class="ellipsis">{{ p.title }}</span>
-            </RouterLink>
+          <button type="button" class="icon-btn" aria-label="选择显示的博主" title="选择显示的博主" @click="creatorPickerOpen = true"><VIcon name="eye" :size="17" /></button>
+          <button type="button" class="icon-btn" aria-label="添加博主" title="添加博主" @click="router.push('/creators?add=1')"><VIcon name="plus" /></button>
+        </div>
+        <div v-if="creatorsExpanded" id="workbench-creators" role="group" aria-label="工作台博主">
+          <div v-for="c in visibleCreators" :key="c.id" class="creator">
+            <button type="button" class="creator-row" :aria-expanded="openCreators.has(c.id)" @click="toggleCreator(c.id)">
+              <UserAvatar :src="c.avatarUrl" :name="c.nickname" :size="30" />
+              <span class="grow ellipsis">{{ c.nickname }}</span>
+              <VIcon :name="openCreators.has(c.id) ? 'chevron-up' : 'chevron-down'" :size="16" />
+            </button>
+            <div v-if="openCreators.has(c.id)" class="sessions">
+              <button type="button" class="session" :class="{ active: route.path === '/workbench/new' && route.query.creator === String(c.id) }"
+                      @click="newCreation(c.id)"><VIcon name="plus-circle" :size="17" /><span>新建创作</span></button>
+              <RouterLink v-for="p in library.projectsOf(c.id)" :key="p.id" :to="`/workbench/${p.id}`" class="session"
+                          :class="{ active: currentProjectId === p.id }">
+                <VIcon name="text" :size="17" /><span class="ellipsis">{{ p.title }}</span>
+              </RouterLink>
+            </div>
+          </div>
+          <div v-if="!library.loaded" class="creator-empty muted" role="status">正在加载博主…</div>
+          <div v-else-if="library.creators.length && !visibleCreators.length" class="creator-empty">
+            <span class="muted">暂未显示博主</span>
+            <button type="button" class="link-btn" @click="creatorPickerOpen = true">选择博主</button>
+          </div>
+          <div v-if="unassigned.length || (library.loaded && !library.creators.length)" class="creator">
+            <button type="button" class="creator-row" :aria-expanded="openCreators.has('none')" @click="toggleCreator('none')">
+              <span class="unassigned-dot"><VIcon name="sparkle" :size="15" /></span>
+              <span class="grow ellipsis">未选博主的创作</span>
+              <VIcon :name="openCreators.has('none') ? 'chevron-up' : 'chevron-down'" :size="16" />
+            </button>
+            <div v-if="openCreators.has('none')" class="sessions">
+              <button type="button" class="session" :class="{ active: route.path === '/workbench/new' && !route.query.creator }"
+                      @click="newCreation(null)"><VIcon name="plus-circle" :size="17" /><span>新建创作</span></button>
+              <RouterLink v-for="p in unassigned" :key="p.id" :to="`/workbench/${p.id}`" class="session" :class="{ active: currentProjectId === p.id }">
+                <VIcon name="text" :size="17" /><span class="ellipsis">{{ p.title }}</span>
+              </RouterLink>
+            </div>
           </div>
         </div>
-        <div v-if="unassigned.length || !library.creators.length" class="creator">
-          <button type="button" class="creator-row" @click="toggleCreator('none')">
-            <span class="unassigned-dot"><VIcon name="sparkle" :size="15" /></span>
-            <span class="grow ellipsis">未选博主的创作</span>
-            <VIcon :name="openCreators.has('none') ? 'chevron-up' : 'chevron-down'" :size="16" />
-          </button>
-          <div v-if="openCreators.has('none')" class="sessions">
-            <button type="button" class="session" :class="{ active: route.path === '/workbench/new' && !route.query.creator }"
-                    @click="newCreation(null)"><VIcon name="plus-circle" :size="17" /><span>新建创作</span></button>
-            <RouterLink v-for="p in unassigned" :key="p.id" :to="`/workbench/${p.id}`" class="session" :class="{ active: currentProjectId === p.id }">
-              <VIcon name="text" :size="17" /><span class="ellipsis">{{ p.title }}</span>
-            </RouterLink>
-          </div>
-        </div>
-      </template>
+      </div>
 
-      <div v-for="g in NAV_GROUPS" :key="g.key" class="group">
-        <button type="button" class="item top" :class="{ active: navKey === g.key && !openGroups.has(g.key), current: navKey === g.key }"
+      <div v-for="g in visibleGroups" :key="g.key" class="group" :class="{ 'settings-group': g.key === 'settings' }">
+        <RouterLink v-if="g.to" :to="g.to" class="item top" :class="{ active: navKey === g.key }">
+          <VIcon :name="g.icon" :size="20" /><span class="grow">{{ g.label }}</span>
+        </RouterLink>
+        <button v-else type="button" class="item top" :class="{ active: navKey === g.key && !openGroups.has(g.key), current: navKey === g.key }"
                 :aria-expanded="openGroups.has(g.key)" @click="toggleGroup(g)">
           <VIcon :name="g.icon" :size="20" /><span class="grow">{{ g.label }}</span>
           <VIcon :name="openGroups.has(g.key) ? 'chevron-up' : 'chevron-down'" :size="16" />
         </button>
-        <div v-if="openGroups.has(g.key)" class="children">
+        <div v-if="!g.to && openGroups.has(g.key)" class="children" role="group" :aria-label="g.key === 'settings' ? '设置分区' : g.label">
           <RouterLink v-for="child in childrenOf(g)" :key="child.key" :to="child.to" class="child"
                       :class="{ active: isChildActive(child.match) }">
             <UserAvatar v-if="child.avatar" :src="child.avatar.src" :name="child.avatar.name" :size="26" /><VIcon v-else :name="child.icon" :size="18" /><span class="ellipsis">{{ child.label }}</span>
@@ -127,7 +214,8 @@ function newCreation(creatorId: number | null): void {
       </div>
     </div>
 
-    <RouterLink to="/settings/account" class="me" :class="{ active: navKey === 'settings' }">
+    <div v-if="sourceAccounts?.to" class="nav-bottom"><RouterLink :to="sourceAccounts.to" class="item" :class="{ active: navKey === sourceAccounts.key }"><VIcon :name="sourceAccounts.icon" :size="20" /><span>{{ sourceAccounts.label }}</span></RouterLink></div>
+    <RouterLink to="/settings/account" class="me" :class="{ active: navKey === 'settings' }" @click="openSettingsNavigation">
       <UserAvatar :src="session.profile?.avatarUrl" :name="session.profile?.nickname ?? 'V'" :size="44" />
       <div class="grow">
         <div class="row"><strong class="ellipsis">{{ session.profile?.nickname ?? "未登录" }}</strong><MemberBadge :badge="session.profile?.membership" /></div>
@@ -135,21 +223,30 @@ function newCreation(creatorId: number | null): void {
       </div>
       <VIcon name="chevron-right" :size="16" />
     </RouterLink>
+
+    <CreatorVisibilityDialog :open="creatorPickerOpen" :creators="library.creators" :hidden-creator-ids="hiddenCreatorIds" :loading="!library.loaded"
+                             @close="creatorPickerOpen = false" @change="setCreatorVisible" @all="setAllCreatorsVisible" />
   </nav>
 </template>
 
 <style scoped>
 .nav { width: var(--nav-width); flex: none; height: 100%; display: flex; flex-direction: column; background: #f8fbf9; border-right: 1px solid var(--border); }
 .brand-row { height: var(--brand-height); display: flex; align-items: center; padding: 0 24px; flex: none; }
-.scroll { flex: 1; overflow: auto; scrollbar-gutter: stable; padding: 4px 16px 12px; }
+.scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 4px 16px 12px; }
+.nav-bottom { flex: none; padding: 8px 16px 12px; border-top: 1px solid var(--border); }
+.nav-bottom .item { margin-top: 0; font-size: 15px; font-weight: 500; }
 .item { width: 100%; display: flex; align-items: center; gap: 12px; height: 46px; padding: 0 14px; border-radius: 12px; border: 0;
   background: transparent; color: var(--text); font-size: 17px; font-weight: 600; text-align: left; margin-top: 6px; }
 .item:hover { background: var(--bg-mint); }
 .item.active { background: var(--primary-soft); color: var(--primary-text); }
 .item.current { color: var(--primary-text); }
-.section { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 6px 0 14px; margin-top: 10px; font-size: 17px; font-weight: 600; }
+.section { display: flex; align-items: center; gap: 2px; height: 44px; margin-top: 10px; }
+.section-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 6px 0 14px;
+  border: 0; border-radius: 10px; background: none; color: var(--text); font-size: 17px; font-weight: 600; text-align: left; }
+.section-toggle:hover { background: var(--bg-mint); }
 .icon-btn { border: 0; background: none; color: var(--text-2); padding: 6px; border-radius: 8px; display: grid; place-items: center; }
 .icon-btn:hover { background: var(--bg-mint); }
+.creator-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 10px 10px 14px 24px; font-size: 13px; }
 .creator-row { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 24px; border: 0; background: none;
   border-radius: 10px; font-size: 15px; font-weight: 600; color: var(--text); text-align: left; }
 .creator-row:hover { background: var(--bg-mint); }
@@ -160,6 +257,7 @@ function newCreation(creatorId: number | null): void {
 .session:hover { background: var(--bg-mint); }
 .session.active { background: var(--primary-soft); color: var(--primary-text); font-weight: 600; }
 .group { margin-top: 10px; }
+.settings-group { padding-bottom: 12px; margin-bottom: 8px; border-bottom: 1px solid var(--border); }
 .children { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 4px 26px; padding-left: 8px; border-left: 1px solid var(--border); }
 .child { display: flex; align-items: center; gap: 10px; height: 42px; padding: 0 12px; border-radius: 10px; color: var(--text-2); font-size: 15px; }
 .child:hover { background: var(--bg-mint); }
@@ -167,4 +265,6 @@ function newCreation(creatorId: number | null): void {
 .me { display: flex; align-items: center; gap: 10px; padding: 16px 18px 20px; border-top: 1px solid var(--border); margin: 0 6px; color: var(--text); }
 .me:hover, .me.active { background: var(--bg-mint); border-radius: 12px; }
 .small { font-size: 13px; margin-top: 2px; }
+.item, .child, .session { transition: background-color .14s ease, color .14s ease; }
+@media (prefers-reduced-motion: reduce) { .item, .child, .session { transition: none; } }
 </style>

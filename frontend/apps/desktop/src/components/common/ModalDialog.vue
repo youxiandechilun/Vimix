@@ -9,7 +9,15 @@ const panel = ref<HTMLElement | null>(null);
 let previous: Element | null = null;
 
 function onKey(event: KeyboardEvent): void {
-  if (event.key === "Escape") emit("close");
+  if (event.key === "Escape") { event.preventDefault(); emit("close"); return; }
+  if (event.key !== "Tab" || !panel.value) return;
+  const controls = [...panel.value.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input:not(:disabled):not([type="hidden"]):not([type="file"]), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])')]
+    .filter((element) => element.getClientRects().length && !element.closest('[inert]'));
+  const first = controls[0];
+  const last = controls[controls.length - 1];
+  if (!first || !last) { event.preventDefault(); panel.value.focus(); return; }
+  if (event.shiftKey && (document.activeElement === first || !panel.value.contains(document.activeElement))) { event.preventDefault(); last.focus(); }
+  else if (!event.shiftKey && (document.activeElement === last || !panel.value.contains(document.activeElement))) { event.preventDefault(); first.focus(); }
 }
 
 watch(() => props.open, async (open) => {
@@ -30,6 +38,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
 
 <template>
   <Teleport to="body">
+    <Transition name="dialog-motion" appear @before-leave="(element) => element.setAttribute('inert', '')">
     <div v-if="open" class="mask" :class="{ drawer }" @mousedown.self="emit('close')">
       <section ref="panel" class="panel" role="dialog" aria-modal="true" :aria-label="title" tabindex="-1"
                :style="{ width: width + 'px' }">
@@ -41,6 +50,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
         <footer v-if="$slots.footer"><slot name="footer" /></footer>
       </section>
     </div>
+    </Transition>
   </Teleport>
 </template>
 
@@ -56,4 +66,14 @@ h2 { margin: 0; font-size: 18px; }
 .x:hover { background: var(--bg-mint); }
 .body { padding: 8px 22px 18px; overflow: auto; }
 footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; padding: 14px 22px 18px; border-top: 1px solid var(--border); }
+.dialog-motion-enter-active { transition: opacity 220ms ease; }
+.dialog-motion-leave-active { transition: opacity 180ms ease; pointer-events: none; }
+.dialog-motion-enter-active .panel, .dialog-motion-leave-active .panel { transition: transform 220ms cubic-bezier(.22, 1, .36, 1); }
+.dialog-motion-enter-from, .dialog-motion-leave-to { opacity: 0; }
+.dialog-motion-enter-from .panel, .dialog-motion-leave-to .panel { transform: translateY(8px); }
+.dialog-motion-enter-from.drawer .panel, .dialog-motion-leave-to.drawer .panel { transform: translateX(16px); }
+@media (prefers-reduced-motion: reduce) {
+  .dialog-motion-enter-active, .dialog-motion-leave-active, .dialog-motion-enter-active .panel, .dialog-motion-leave-active .panel { transition: none; }
+  .dialog-motion-enter-from .panel, .dialog-motion-leave-to .panel { transform: none; }
+}
 </style>

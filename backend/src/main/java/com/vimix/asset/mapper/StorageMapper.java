@@ -37,6 +37,7 @@ public interface StorageMapper {
             + " + (SELECT COUNT(*) FROM candidate WHERE object_id = #{id} AND status IN ('PENDING','AVAILABLE'))"
             + " + (SELECT COUNT(*) FROM user_account WHERE avatar_object_id = #{id})"
             + " + (SELECT COUNT(*) FROM creator WHERE avatar_object_id = #{id})"
+            + " + (SELECT COUNT(*) FROM reference_comment WHERE author_avatar_object_id = #{id})"
             + " + (SELECT COUNT(*) FROM reference_video WHERE cover_object_id = #{id} OR media_object_id = #{id})")
     int referenceCount(@Param("id") long id);
 

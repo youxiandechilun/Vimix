@@ -5,6 +5,7 @@ import { computed } from "vue";
 const props = withDefaults(defineProps<{ name: string; size?: number; stroke?: number }>(), { size: 18, stroke: 1.8 });
 
 const ICONS: Record<string, string> = {
+  rows: "M3 4h18v4H3zM3 10h18v4H3zM3 16h18v4H3z",
   home: "M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",
   user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
   users: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21a7 7 0 0 1 14 0M16 3.5a4 4 0 0 1 0 7.5M22 21a7 7 0 0 0-4-6.3",
@@ -47,6 +48,10 @@ const ICONS: Record<string, string> = {
   bag: "M6 7h12l1 14H5zM9 7a3 3 0 0 1 6 0",
   music: "M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
   volume: "M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14",
+  "volume-off": "M11 5 6 9H2v6h4l5 4zM16 9l6 6M22 9l-6 6",
+  pause: "M8 5v14M16 5v14",
+  fullscreen: "M8 3H3v5M16 3h5v5M3 16v5h5M21 16v5h-5",
+  "fullscreen-exit": "M3 8h5V3M21 8h-5V3M8 21v-5H3M16 21v-5h5",
   type: "M4 7V4h16v3M9 20h6M12 4v16",
   "arrow-left": "M19 12H5M12 19l-7-7 7-7",
   "arrow-right": "M5 12h14M12 5l7 7-7 7",

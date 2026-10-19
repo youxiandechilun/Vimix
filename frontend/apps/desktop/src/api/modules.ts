@@ -1,4 +1,4 @@
-import { http } from "./http";
+import { http, request } from "./http";
 import type {
   AuthOptions, Channel, CreditOverview, KindPreference, LedgerEntry, LoginResult, MembershipView, ModelKind, Order,
   PageResult, Profile, Purpose, SendResult, UserSetting,
@@ -7,7 +7,7 @@ import type {
   AnalysisReport, AnalysisRow, Asset, AssetDetail, AssetType, CommentList, ConnectionStatus, ContextEstimate, Creator,
   CreatorDetail, CreatorPreview, MessageView, Notification, PlanDetail, ProfileView, ProjectDetail, Project, Quote,
   ReferenceVideo, RepeatConfig, RuleBody, RuleVersion, RuleView, Selection, SyncJob, Tag, TaskRow, Work, WorkEvent,
-  WorkGroup,
+  WorkGroup, SourceAccount, SourceAccountPool, SourceAccountPolicy, ReferencePlayback,
 } from "@/types/content";
 
 /** 各业务模块接口；页面只调用这里，不拼接地址。 */
@@ -72,10 +72,10 @@ export const creatorApi = {
     http.get<Creator[]>(`/api/v1/creators?${keyword ? `keyword=${encodeURIComponent(keyword)}&` : ""}${tagId ? `tagId=${tagId}` : ""}`),
   tags: () => http.get<Tag[]>("/api/v1/creators/tags"),
   preview: (url: string) => http.post<CreatorPreview>("/api/v1/creators/preview", { url }),
-  add: (url: string, tags: string[], initialPages: number) => http.post<CreatorDetail>("/api/v1/creators", { url, tags, initialPages }),
+  add: (url: string, tags: string[], initialPages?: number) => http.post<CreatorDetail>("/api/v1/creators", { url, tags, initialPages }),
   get: (id: number) => http.get<CreatorDetail>(`/api/v1/creators/${id}`),
   updateTags: (id: number, tags: string[], category: string | null) => http.put<CreatorDetail>(`/api/v1/creators/${id}/tags`, { tags, category }),
-  sync: (id: number, pages: number) => http.post<SyncJob>(`/api/v1/creators/${id}/sync`, { pages }),
+  sync: (id: number, pages?: number, resume = true) => http.post<SyncJob>(`/api/v1/creators/${id}/sync`, { pages, resume }),
   remove: (id: number) => http.del<null>(`/api/v1/creators/${id}`),
   connection: () => http.get<ConnectionStatus>("/api/v1/source-connection"),
   revokeConnection: () => http.del<ConnectionStatus>("/api/v1/source-connection"),
@@ -83,6 +83,16 @@ export const creatorApi = {
   analyses: (id: number) => http.get<AnalysisRow[]>(`/api/v1/creators/${id}/analyses`),
   distill: (id: number, seriesName: string, analysisIds: number[], idempotencyKey: string, maxPoints?: number) =>
     http.post<TaskRow>(`/api/v1/creators/${id}/rules/distill`, { seriesName, analysisIds, idempotencyKey, maxPoints }),
+};
+
+export const sourceAccountApi = {
+  list: () => http.get<SourceAccountPool>("/api/v1/source-accounts"),
+  create: (label: string) => http.post<SourceAccount>("/api/v1/source-accounts", { label }),
+  edit: (id: number, label: string, enabled: boolean) => http.put<SourceAccount>(`/api/v1/source-accounts/${id}`, { label, enabled }),
+  policy: (strategy: SourceAccountPolicy["strategy"], preferredAccountId: number | null) =>
+    http.put<SourceAccountPolicy>("/api/v1/source-accounts/policy", { strategy, preferredAccountId }),
+  check: (id: number) => http.post<SourceAccount>(`/api/v1/source-accounts/${id}/check`),
+  remove: (id: number) => http.del<null>(`/api/v1/source-accounts/${id}`),
 };
 
 export const referenceApi = {
@@ -93,13 +103,14 @@ export const referenceApi = {
   },
   add: (url: string) => http.post<ReferenceVideo>("/api/v1/references", { url }),
   get: (id: number) => http.get<ReferenceVideo>(`/api/v1/references/${id}`),
-  fetchMedia: (id: number) => http.post<ReferenceVideo>(`/api/v1/references/${id}/media`),
+  fetchMedia: (id: number) => request<ReferenceVideo>(`/api/v1/references/${id}/media`, { method: "POST", body: {}, timeoutMs: 240_000 }),
+  playback: (id: number, refresh = false, signal?: AbortSignal) => request<ReferencePlayback>(`/api/v1/references/${id}/playback?refresh=${refresh}`, { method: "POST", body: {}, signal, timeoutMs: 45_000 }),
   classify: (id: number, contentType: string | null, seriesName: string | null) =>
     http.put<ReferenceVideo>(`/api/v1/references/${id}/classification`, { contentType, seriesName }),
   comments: (id: number, parentId: string | null, creatorOnly: boolean, sort: string, page = 1) =>
-    http.get<CommentList>(`/api/v1/references/${id}/comments?creatorOnly=${creatorOnly}&sort=${sort}&page=${page}${parentId ? `&parentId=${parentId}` : ""}`),
-  fetchComments: (id: number, parentId: string | null) =>
-    http.post<CommentList>(`/api/v1/references/${id}/comments/fetch${parentId ? `?parentId=${parentId}` : ""}`),
+    http.get<CommentList>(`/api/v1/references/${id}/comments?creatorOnly=${creatorOnly}&sort=${sort}&page=${page}&pageSize=50${parentId ? `&parentId=${parentId}` : ""}`),
+  fetchComments: (id: number, parentId: string | null, refresh = false) =>
+    http.post<CommentList>(`/api/v1/references/${id}/comments/fetch?refresh=${refresh}${parentId ? `&parentId=${parentId}` : ""}`),
   analyses: (id: number) => http.get<{ versions: AnalysisRow[]; latestTask: TaskRow | null }>(`/api/v1/references/${id}/analyses`),
   startAnalysis: (id: number, idempotencyKey: string, maxPoints?: number) =>
     http.post<TaskRow>(`/api/v1/references/${id}/analysis`, { idempotencyKey, maxPoints }),

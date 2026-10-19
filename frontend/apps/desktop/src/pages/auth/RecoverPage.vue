@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ContentTransition from "@/components/common/ContentTransition.vue";
 import { ref } from "vue";
 import { useRouter } from "vue-router";
 import AuthInput from "@/components/auth/AuthInput.vue";
@@ -59,7 +60,8 @@ async function submit(): Promise<void> {
       <button type="button" role="tab" :aria-selected="channel === 'SMS'" :class="{ on: channel === 'SMS' }" @click="switchChannel('SMS')">手机号验证</button>
     </div>
     <form class="form" @submit.prevent="submit">
-      <AuthInput v-model="target" :icon="channel === 'EMAIL' ? 'mail' : 'phone'" label="已绑定标识"
+      <ContentTransition :view-key="channel" preserve class="auth-form-motion">
+        <AuthInput v-model="target" :icon="channel === 'EMAIL' ? 'mail' : 'phone'" label="已绑定标识"
                  :placeholder="channel === 'EMAIL' ? '请输入注册邮箱' : '请输入注册手机号'" />
       <div class="code-row">
         <AuthInput v-model="code" icon="shield" label="验证码" placeholder="请输入验证码" class="grow" />
@@ -70,6 +72,7 @@ async function submit(): Promise<void> {
       <div v-if="error" class="error" role="alert">{{ error }}</div>
       <button type="submit" class="btn primary submit" :disabled="busy">{{ busy ? "提交中…" : "重置密码" }}</button>
       <p class="muted small">未绑定邮箱或手机号的账号请联系管理员人工核验，不会自动合并账号。</p>
+      </ContentTransition>
     </form>
   </section>
 </template>

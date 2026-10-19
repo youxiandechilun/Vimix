@@ -19,11 +19,8 @@ public final class CreatorRows {
 
     public record SyncJobRow(long id, long creatorId, long userId, int requestedPages, String status, int fetchedCount,
             int newCount, Instant earliestPublishedAt, Instant latestPublishedAt, String nextCursor, Boolean hasMore,
-            String stopReason, String errorMessage, String sourceName, Instant startedAt, Instant finishedAt) {
-    }
-
-    public record ConnectionRow(long id, long userId, String platform, String status, String credentialCipher,
-            String userAgent, Instant createdAt, Instant verifiedAt) {
+            String stopReason, String errorMessage, String sourceName, Instant startedAt, Instant finishedAt,
+            Long sourceAccountId) {
     }
 
     public record TagRow(long id, String name, int creatorCount) {
@@ -38,10 +35,10 @@ public final class CreatorRows {
 
     public record CommentRow(long id, long referenceVideoId, String sourceCommentId, String parentSourceCommentId,
             String authorUid, String authorName, String content, Long likeCount, Long replyCount, Instant commentedAt,
-            Instant fetchedAt, Boolean isCreatorReply, String creatorReplyBasis) {
+            Instant fetchedAt, Boolean isCreatorReply, String creatorReplyBasis, Long authorAvatarObjectId) {
     }
 
     public record FetchStateRow(long referenceVideoId, String parentKey, String nextCursor, Boolean hasMore,
-            int fetchedCount, String sortBasis, Instant fetchedAt) {
+            int fetchedCount, String sortBasis, Instant fetchedAt, Long sourceAccountId) {
     }
 }

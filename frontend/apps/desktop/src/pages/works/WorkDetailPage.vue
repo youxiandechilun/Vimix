@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ContentTransition from "@/components/common/ContentTransition.vue";
+import PageHeader from "@/components/common/PageHeader.vue";
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import VIcon from "@/components/common/VIcon.vue";
@@ -67,12 +69,13 @@ async function remove(): Promise<void> {
 
 <template>
   <div class="page">
+    <PageHeader title="作品详情" description="预览创作成果，查看保存状态与关联项目。"><button type="button" class="btn" @click="router.push(backTo)"><VIcon name="arrow-left" :size="16" />返回该博主作品</button></PageHeader>
     <nav class="crumbs drag" aria-label="位置"><RouterLink to="/works" class="no-drag">作品库</RouterLink><VIcon name="chevron-right" :size="14" />
       <RouterLink v-if="work" :to="{ path: '/works', query: { group: work.sourceGroupKey } }" class="no-drag">{{ work.sourceGroupName }}</RouterLink><VIcon name="chevron-right" :size="14" />
       <RouterLink v-if="work" :to="backTo" class="no-drag">{{ TYPE_LABEL[work.workType] }}</RouterLink><VIcon name="chevron-right" :size="14" />
       <span>{{ work?.title }}</span></nav>
-    <button type="button" class="link-btn back" @click="router.push(backTo)"><VIcon name="arrow-left" />返回该博主作品</button>
-    <div class="head"><h1>{{ work?.title }}</h1>
+    <ContentTransition :view-key="work?.id ?? 'loading'">
+      <div v-if="work" class="work-heading"><h2>{{ work.title }}</h2>
       <span v-if="work?.status === 'MOVED'" class="state gray">已移入素材库</span>
       <span v-else-if="work?.status === 'RECOVERABLE'" class="state warn"><VIcon name="clock" />恢复区</span>
       <span v-else-if="work" class="state"><VIcon name="check-circle" />已保存</span>
@@ -119,6 +122,7 @@ async function remove(): Promise<void> {
         </section>
       </div>
     </div>
+    </ContentTransition>
     <ModalDialog :open="removeOpen" title="删除作品" @close="removeOpen = false">
       <p>删除后作品文件将被清理，无法在恢复区找回。</p>
       <template #footer><button type="button" class="btn" @click="removeOpen = false">取消</button><button type="button" class="btn primary" @click="remove">确认删除</button></template>
@@ -128,12 +132,11 @@ async function remove(): Promise<void> {
 </template>
 
 <style scoped>
-.crumbs { display: flex; align-items: center; gap: 14px; padding-top: 44px; font-size: 16px; color: var(--text-2); }
+.crumbs { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; font-size: 13px; color: var(--text-2); }
 .crumbs a { color: var(--text-2); text-decoration: none; }
 .crumbs span { color: var(--text); }
-.back { display: inline-flex; gap: 8px; align-items: center; margin-top: 22px; color: var(--text-2); }
-.head { display: flex; align-items: center; gap: 14px; padding: 12px 0 16px; border-bottom: 1px solid var(--border); margin-bottom: 22px; }
-.head h1 { margin: 0; font-size: 30px; }
+.work-heading { display: flex; align-items: center; gap: 14px; padding: 12px 0 16px; border-bottom: 1px solid var(--border); margin-bottom: 22px; }
+.work-heading h2 { margin: 0; font-size: 20px; line-height: 1.6; overflow-wrap: anywhere; }
 .state { display: inline-flex; gap: 6px; align-items: center; padding: 4px 14px; border-radius: 99px; background: var(--primary-soft); color: var(--primary-text); font-weight: 600; }
 .state.warn { background: var(--warning-soft); color: var(--warning); }
 .state.gray { background: #eef1ef; color: var(--text-2); }

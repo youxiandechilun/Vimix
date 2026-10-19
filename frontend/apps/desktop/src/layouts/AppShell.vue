@@ -2,6 +2,7 @@
 import { onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import SideNav from "./SideNav.vue";
+import PageTransition from "@/components/common/PageTransition.vue";
 import CreditShortfallDialog from "@/components/billing/CreditShortfallDialog.vue";
 import { useSession } from "@/stores/session";
 import { useLibrary } from "@/stores/library";
@@ -15,7 +16,7 @@ const library = useLibrary();
 const toast = useToast();
 const router = useRouter();
 /** 返回时直接显示上次内容并静默刷新的页面（按组件名匹配）；工作台等实时页面不缓存。 */
-const CACHED = ["CreatorsPage", "ReferencesPage", "RulesPage", "AssetsPage", "ProfilesPage", "WorksPage", "RecoveryPage", "SettingsPage"];
+const CACHED = ["CreatorsPage", "CreatorDetailPage", "SourceAccountsPage", "ReferencesPage", "RulesPage", "AssetsPage", "ProfilesPage", "WorksPage", "RecoveryPage", "SettingsPage", "MembershipPage", "CreditLedgerPage"];
 
 // 登录后空闲时预加载各页面代码，首次切换不再等待下载
 function prefetchPages(): void {
@@ -33,6 +34,8 @@ function prefetchPages(): void {
     void import("@/pages/works/WorkDetailPage.vue");
     void import("@/pages/works/RecoveryPage.vue");
     void import("@/pages/settings/SettingsPage.vue");
+    void import("@/pages/billing/MembershipPage.vue");
+    void import("@/pages/billing/CreditLedgerPage.vue");
     void import("@/pages/workbench/WorkbenchPage.vue");
     void import("@/pages/workbench/PlanEditorPage.vue");
   };
@@ -62,9 +65,11 @@ onMounted(async () => {
     <SideNav />
     <main class="main">
       <RouterView v-slot="{ Component, route }">
-        <KeepAlive :include="CACHED" :max="12">
-          <component :is="Component" :key="(route.meta.viewKey as string | undefined) ?? route.path" />
-        </KeepAlive>
+        <PageTransition appear>
+          <KeepAlive :include="CACHED" :max="12">
+            <component :is="Component" :key="(route.meta.viewKey as string | undefined) ?? route.path" />
+          </KeepAlive>
+        </PageTransition>
       </RouterView>
     </main>
     <CreditShortfallDialog />
@@ -73,8 +78,6 @@ onMounted(async () => {
 
 <style scoped>
 .shell { display: flex; height: 100%; background: linear-gradient(180deg, #f7fbf8 0%, #f2f8f4 100%); }
-.main { flex: 1; min-width: 0; height: 100%; position: relative; }
-/* 新页面插入时轻微淡入；不使用 Transition 的离场等待，切换永不阻塞 */
-.main > :deep(*) { animation: page-in .14s ease-out; }
-@keyframes page-in { from { opacity: 0; } to { opacity: 1; } }
+/* 路由动画只作用于主内容，导航与窗口控制保持固定。 */
+.main { flex: 1; min-width: 0; height: 100%; position: relative; isolation: isolate; }
 </style>

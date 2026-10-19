@@ -18,7 +18,8 @@ interface VimixDesktopApi {
   defaultDownloadDir(): Promise<string>;
   cacheSize(): Promise<number>;
   clearCache(): Promise<number>;
-  connectDouyin(userToken: string): Promise<{ ok: boolean; message?: string }>;
+  connectDouyin(userToken: string, options?: { accountId?: number; label?: string; mode?: "login" | "verify"; method?: "scan" | "password" }): Promise<{ ok: boolean; message?: string; accountId?: number; needsVerification?: boolean }>;
+  disconnectDouyin(userToken: string, accountId: number): Promise<{ ok: boolean; message?: string }>;
   onWindowState(listener: (state: { maximized: boolean }) => void): void;
 }
 

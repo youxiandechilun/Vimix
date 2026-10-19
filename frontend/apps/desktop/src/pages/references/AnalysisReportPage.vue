@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ContentTransition from "@/components/common/ContentTransition.vue";
+import PageHeader from "@/components/common/PageHeader.vue";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useFrames } from "@/composables/useFrames";
 import { useRoute, useRouter } from "vue-router";
@@ -91,29 +93,24 @@ function toggleMark(i: number): void {
 
 <template>
   <div class="page">
-    <div class="top drag">
-      <div class="crumbs no-drag"><VIcon name="panel" class="muted" /><RouterLink to="/creators">博主库</RouterLink><span class="faint">/</span>
-        <RouterLink to="/references">参考视频</RouterLink><span class="faint">/</span><strong>视频分析报告</strong></div>
-      <div class="acts no-drag">
-        <button type="button" class="btn primary lg" @click="router.push({ path: '/workbench/new', query: { reference: String(id), ...(video?.creatorId ? { creator: String(video.creatorId) } : {}) } })"><VIcon name="play-fill" :size="15" />用于创作</button>
-        <button type="button" class="btn lg" :disabled="!row" @click="startEdit"><VIcon name="link" />编辑分析</button>
-        <button type="button" class="btn lg" :disabled="!video?.creatorId" @click="router.push(`/creators/${video?.creatorId}?tab=rules`)"><VIcon name="plus" />加入规则</button>
-      </div>
-    </div>
-    <h1 class="title">视频分析报告 <small class="muted">{{ video?.title?.slice(0, 16) }} · 分析版本 {{ row ? `v${row.versionNo}` : "—" }}</small>
-      <span v-if="row?.isDev" class="tag dev">开发模拟</span><span v-if="row?.editedByUser" class="tag gray">用户修正</span></h1>
+    <PageHeader title="视频分析报告" :description="video ? `${video.title.slice(0, 40)} · 分析版本 ${row ? `v${row.versionNo}` : '—'}` : '查看参考视频的内容结构与分析结果。'">
+      <button type="button" class="btn primary" @click="router.push({ path: '/workbench/new', query: { reference: String(id), ...(video?.creatorId ? { creator: String(video.creatorId) } : {}) } })"><VIcon name="play-fill" :size="15" />用于创作</button>
+      <button type="button" class="btn" :disabled="!row" @click="startEdit"><VIcon name="edit" :size="16" />编辑分析</button>
+      <button type="button" class="btn" :disabled="!video?.creatorId" @click="router.push(`/creators/${video?.creatorId}?tab=rules`)"><VIcon name="plus" :size="16" />加入规则</button>
+    </PageHeader>
+    <nav class="crumbs" aria-label="位置"><RouterLink to="/creators">博主库</RouterLink><span class="faint">/</span><RouterLink to="/references">参考视频</RouterLink><span class="faint">/</span><strong>视频分析报告</strong><span v-if="row?.isDev" class="tag dev">开发模拟</span><span v-if="row?.editedByUser" class="tag gray">用户修正</span></nav>
     <div v-if="task && ['RUNNING', 'QUEUED'].includes(task.status)" class="banner info"><VIcon name="clock" />分析进行中，完成后自动刷新；你可以离开页面。</div>
     <div v-else-if="task?.status === 'FAILED'" class="banner warn"><VIcon name="alert" />最近一次分析未完成：{{ task.errorMessage }}（已消耗的 token 按实际计费，未用预占已释放）</div>
     <div v-if="!row && !(task && ['RUNNING', 'QUEUED'].includes(task.status))" class="empty card">该视频尚无分析版本。<button type="button" class="btn primary" @click="router.push(`/references/${id}`)">返回视频详情发起分析</button></div>
     <template v-if="video && row && report">
-      <section class="meta card">
+      <section class="meta card content-reveal">
         <div class="row"><UserAvatar :src="library.creator(video.creatorId)?.avatarUrl" :name="video.sourceAuthorName ?? '?'" :size="70" />
           <div><strong>{{ video.sourceAuthorName ?? "作者未知" }}</strong><div class="muted">抖音 · {{ dateOnly(video.publishedAt) }} 发布</div></div></div>
         <div class="row sep"><span class="mini"><img v-if="video.coverUrl" :src="video.coverUrl" alt="" /></span>
           <div><small class="muted">来源视频</small><div>{{ video.title.slice(0, 18) }}</div><small class="muted">{{ duration(video.durationMs) }}</small></div></div>
         <div class="sep cov"><small class="muted">覆盖内容</small><div>{{ report.coverage }}</div></div>
       </section>
-      <div class="cols">
+      <div class="cols content-reveal">
         <section class="card left">
           <video v-if="video.mediaUrl" :src="video.mediaUrl" controls class="player" />
           <div v-else class="player ph"><img v-if="video.coverUrl" :src="video.coverUrl" alt="" /></div>
@@ -134,7 +131,8 @@ function toggleMark(i: number): void {
             <button v-for="t in ([['overview', '总览'], ['copy', '文案'], ['shots', '镜头'], ['audio', '声音'], ['comments', '评论需求']] as const)" :key="t[0]" type="button" role="tab"
                     :aria-selected="tab === t[0]" :class="{ on: tab === t[0] }" @click="tab = t[0]">{{ t[1] }}</button>
           </div>
-          <template v-if="editing">
+          <ContentTransition :view-key="`${row.id}:${tab}:${editing}`">
+            <template v-if="editing">
             <label class="lbl">摘要</label><textarea v-model="editSummary" class="input" rows="4" />
             <label class="lbl">可复用模板</label><textarea v-model="editTemplate" class="input" rows="5" />
             <div class="row"><button type="button" class="btn primary" @click="saveEdit">保存为新版本</button><button type="button" class="btn" @click="editing = false">取消</button></div>
@@ -160,6 +158,7 @@ function toggleMark(i: number): void {
             <div v-if="!byBasis('COMMENT').length" class="note warn"><VIcon name="alert" />未获取完整评论，相关结论仅覆盖已取得范围；本版分析未引用评论。</div>
             <div v-for="(f, i) in byBasis('COMMENT')" :key="i" class="block"><strong>{{ f.claim }}</strong><p>{{ f.evidence }}</p></div>
           </template>
+          </ContentTransition>
           <h3 class="ev">证据引用</h3>
           <div class="findings">
             <div v-for="(f, i) in report.findings ?? []" :key="i" class="finding card">
@@ -178,12 +177,8 @@ function toggleMark(i: number): void {
 </template>
 
 <style scoped>
-.top { display: flex; justify-content: space-between; align-items: center; height: 100px; padding-top: 22px; }
-.crumbs { display: flex; gap: 10px; align-items: center; font-size: 16px; }
+.crumbs { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 13px; margin-bottom: 16px; }
 .crumbs a { color: var(--text-2); }
-.acts { display: flex; gap: 10px; margin-right: 150px; }
-.title { font-size: 30px; margin: 0 0 14px; display: flex; align-items: baseline; gap: 12px; }
-.title small { font-size: 16px; font-weight: 400; }
 .banner { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 10px; margin-bottom: 12px; }
 .banner.info { background: var(--info-soft); color: var(--info); }
 .banner.warn { background: var(--warning-soft); color: var(--warning); }

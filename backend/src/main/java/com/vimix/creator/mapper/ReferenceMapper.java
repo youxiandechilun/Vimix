@@ -22,7 +22,7 @@ public interface ReferenceMapper {
             + " comment_count, share_count, collect_count, metrics_fetched_at, content_type, series_name, analysis_status,"
             + " is_dev, created_at";
     String COMMENT_COLUMNS = "id, reference_video_id, source_comment_id, parent_source_comment_id, author_uid, author_name,"
-            + " content, like_count, reply_count, commented_at, fetched_at, is_creator_reply, creator_reply_basis";
+            + " content, like_count, reply_count, commented_at, fetched_at, is_creator_reply, creator_reply_basis, author_avatar_object_id";
 
     @Select("SELECT " + COLUMNS + " FROM reference_video WHERE id = #{id} AND user_id = #{userId}")
     Optional<ReferenceRow> find(@Param("userId") long userId, @Param("id") long id);
@@ -33,7 +33,8 @@ public interface ReferenceMapper {
             @Param("videoId") String sourceVideoId);
 
     @Select("<script>SELECT " + COLUMNS + " FROM reference_video WHERE user_id = #{userId}"
-            + "<if test='creatorId != null'> AND creator_id = #{creatorId}</if>"
+            + "<if test='creatorId != null and creatorId != 0'> AND creator_id = #{creatorId}</if>"
+            + "<if test='creatorId != null and creatorId == 0'> AND creator_id IS NULL</if>"
             + "<if test='analysisStatus != null'> AND analysis_status = #{analysisStatus}</if>"
             + "<if test='seriesName != null'> AND series_name = #{seriesName}</if>"
             + "<if test='keyword != null'> AND (title LIKE CONCAT('%', #{keyword}, '%') OR source_author_name LIKE CONCAT('%', #{keyword}, '%'))</if>"
@@ -47,7 +48,8 @@ public interface ReferenceMapper {
             @Param("offset") int offset);
 
     @Select("<script>SELECT COUNT(*) FROM reference_video WHERE user_id = #{userId}"
-            + "<if test='creatorId != null'> AND creator_id = #{creatorId}</if>"
+            + "<if test='creatorId != null and creatorId != 0'> AND creator_id = #{creatorId}</if>"
+            + "<if test='creatorId != null and creatorId == 0'> AND creator_id IS NULL</if>"
             + "<if test='analysisStatus != null'> AND analysis_status = #{analysisStatus}</if>"
             + "<if test='seriesName != null'> AND series_name = #{seriesName}</if>"
             + "<if test='keyword != null'> AND (title LIKE CONCAT('%', #{keyword}, '%') OR source_author_name LIKE CONCAT('%', #{keyword}, '%'))</if>"
@@ -99,7 +101,7 @@ public interface ReferenceMapper {
             @Param("contentType") String contentType, @Param("seriesName") String seriesName);
 
     @Select("<script>SELECT " + COMMENT_COLUMNS + " FROM reference_comment WHERE reference_video_id = #{videoId}"
-            + "<choose><when test='parentId == null'> AND parent_source_comment_id IS NULL</when>"
+            + "<choose><when test='creatorOnly and parentId == null'></when><when test='parentId == null'> AND parent_source_comment_id IS NULL</when>"
             + "<otherwise> AND parent_source_comment_id = #{parentId}</otherwise></choose>"
             + "<if test='creatorOnly'> AND is_creator_reply = 1</if>"
             + "<choose><when test='sort == \"time\"'> ORDER BY commented_at DESC, id DESC</when>"
@@ -113,6 +115,20 @@ public interface ReferenceMapper {
             + " AND is_creator_reply = 1 ORDER BY commented_at DESC LIMIT #{limit}")
     List<CommentRow> creatorComments(@Param("videoId") long videoId, @Param("limit") int limit);
 
+    @Select("SELECT COUNT(*) FROM reference_comment WHERE reference_video_id = #{videoId} AND is_creator_reply = 1")
+    long creatorCommentCount(@Param("videoId") long videoId);
+
+    @Select("SELECT c.author_avatar_object_id FROM reference_comment c JOIN reference_video v ON v.id = c.reference_video_id"
+            + " WHERE v.user_id = #{userId} AND c.author_uid = #{uid} AND c.author_avatar_object_id IS NOT NULL LIMIT 1")
+    Long avatarForAuthor(@Param("userId") long userId, @Param("uid") String uid);
+
+    @Update("UPDATE reference_comment SET author_avatar_object_id = #{avatar} WHERE reference_video_id = #{videoId} AND source_comment_id = #{commentId}")
+    int updateCommentAvatar(@Param("videoId") long videoId, @Param("commentId") String commentId, @Param("avatar") long avatar);
+
+    @Update("UPDATE reference_comment c JOIN reference_video v ON v.id = c.reference_video_id"
+            + " SET c.author_avatar_object_id = #{avatar} WHERE v.user_id = #{userId} AND c.author_uid = #{uid}")
+    int updateAuthorAvatar(@Param("userId") long userId, @Param("uid") String uid, @Param("avatar") long avatar);
+
     @Select("<script>SELECT COUNT(*) FROM reference_comment WHERE reference_video_id = #{videoId}"
             + "<choose><when test='parentId == null'> AND parent_source_comment_id IS NULL</when>"
             + "<otherwise> AND parent_source_comment_id = #{parentId}</otherwise></choose></script>")
@@ -123,16 +139,18 @@ public interface ReferenceMapper {
             + " VALUES (#{c.referenceVideoId}, #{c.sourceCommentId}, #{c.parentSourceCommentId}, #{c.authorUid},"
             + " #{c.authorName}, #{c.content}, #{c.likeCount}, #{c.replyCount}, #{c.commentedAt}, #{c.fetchedAt},"
             + " #{c.isCreatorReply}, #{c.creatorReplyBasis}) ON DUPLICATE KEY UPDATE like_count = VALUES(like_count),"
-            + " reply_count = VALUES(reply_count), fetched_at = VALUES(fetched_at)")
+            + " reply_count = VALUES(reply_count), fetched_at = VALUES(fetched_at), author_name = COALESCE(VALUES(author_name), author_name),"
+            + " author_uid = COALESCE(VALUES(author_uid), author_uid), content = VALUES(content),"
+            + " is_creator_reply = COALESCE(VALUES(is_creator_reply), is_creator_reply), creator_reply_basis = VALUES(creator_reply_basis)")
     int upsertComment(@Param("c") CommentRow comment);
 
-    @Select("SELECT reference_video_id, parent_key, next_cursor, has_more, fetched_count, sort_basis, fetched_at"
+    @Select("SELECT reference_video_id, parent_key, next_cursor, has_more, fetched_count, sort_basis, fetched_at, source_account_id"
             + " FROM comment_fetch_state WHERE reference_video_id = #{videoId} AND parent_key = #{parentKey}")
     Optional<FetchStateRow> fetchState(@Param("videoId") long videoId, @Param("parentKey") String parentKey);
 
     @Insert("INSERT INTO comment_fetch_state (reference_video_id, parent_key, next_cursor, has_more, fetched_count,"
-            + " sort_basis, fetched_at) VALUES (#{s.referenceVideoId}, #{s.parentKey}, #{s.nextCursor}, #{s.hasMore},"
-            + " #{s.fetchedCount}, #{s.sortBasis}, #{s.fetchedAt}) ON DUPLICATE KEY UPDATE next_cursor = VALUES(next_cursor),"
-            + " has_more = VALUES(has_more), fetched_count = VALUES(fetched_count), fetched_at = VALUES(fetched_at)")
+            + " sort_basis, fetched_at, source_account_id) VALUES (#{s.referenceVideoId}, #{s.parentKey}, #{s.nextCursor}, #{s.hasMore},"
+            + " #{s.fetchedCount}, #{s.sortBasis}, #{s.fetchedAt}, #{s.sourceAccountId}) ON DUPLICATE KEY UPDATE next_cursor = VALUES(next_cursor),"
+            + " has_more = VALUES(has_more), fetched_count = VALUES(fetched_count), fetched_at = VALUES(fetched_at), source_account_id = VALUES(source_account_id)")
     int saveFetchState(@Param("s") FetchStateRow state);
 }

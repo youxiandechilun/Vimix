@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import ContentTransition from "@/components/common/ContentTransition.vue";
+import PageHeader from "@/components/common/PageHeader.vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useRoute, useRouter } from "vue-router";
 import VIcon from "@/components/common/VIcon.vue";
@@ -23,31 +25,39 @@ const type = ref<WorkType>("VIDEO");
 const keyword = ref("");
 const sort = ref<"EXPIRES" | "PURGE">("PURGE");
 const works = ref<Work[]>([]);
+const contentKey = ref("initial");
 const loading = ref(false);
+let loadSequence = 0;
 const busy = ref<number | null>(null);
 const TYPES: { key: WorkType; label: string }[] = [{ key: "IMAGE", label: "图片" }, { key: "VIDEO", label: "视频" }, { key: "TEXT", label: "文案" }];
 
 async function load(): Promise<void> {
+  const request = ++loadSequence;
+  const query = { recovery: true, group: group.value || null, type: type.value, keyword: keyword.value, sort: sort.value };
   loading.value = true;
   try {
-    works.value = (await workApi.list({ recovery: true, group: group.value || null, type: type.value, keyword: keyword.value, sort: sort.value })).list;
+    const result = await workApi.list(query);
+    if (request !== loadSequence) return;
+    works.value = result.list;
+    contentKey.value = JSON.stringify(query);
   } catch (e) {
-    toast.error(errorMessage(e));
+    if (request === loadSequence) toast.error(errorMessage(e));
   } finally {
-    loading.value = false;
+    if (request === loadSequence) loading.value = false;
   }
 }
 useReturnRefresh(() => load());
 onMounted(() => { void load(); void library.refreshWorkGroups().catch(() => undefined); });
 watch([group, type, sort], () => {
+  if (route.path !== "/works/recovery") return;
   void router.replace({ query: group.value ? { group: group.value } : {} });
   void load();
 });
 let timer: ReturnType<typeof setTimeout> | null = null;
 watch(keyword, () => { if (timer) clearTimeout(timer); timer = setTimeout(load, 300); });
-watch(() => route.query.group, (g) => { group.value = g ? String(g) : ""; });
+onBeforeUnmount(() => { loadSequence++; if (timer) clearTimeout(timer); });
+watch([() => route.path, () => route.query.group], ([path, value]) => { if (path === "/works/recovery") group.value = value ? String(value) : ""; });
 
-const groupName = computed(() => library.workGroups.find((g) => g.sourceGroupKey === group.value)?.sourceGroupName);
 function daysLeft(w: Work): number {
   return w.purgeAt ? Math.max(0, Math.ceil((new Date(w.purgeAt).getTime() - Date.now()) / 86_400_000)) : 0;
 }
@@ -64,11 +74,8 @@ async function act(w: Work, kind: "recover" | "move"): Promise<void> {
 
 <template>
   <div class="page">
-    <nav class="crumbs drag" aria-label="位置"><RouterLink to="/works" class="no-drag">作品库</RouterLink><VIcon name="chevron-right" :size="14" />
-      <template v-if="groupName"><RouterLink :to="{ path: '/works', query: { group } }" class="no-drag">{{ groupName }}</RouterLink><VIcon name="chevron-right" :size="14" /></template>
-      <span>恢复区</span></nav>
-    <button type="button" class="link-btn back" @click="router.push({ path: '/works', query: group ? { group } : {} })"><VIcon name="arrow-left" />返回作品库</button>
-    <div class="head"><h1>作品恢复区</h1>
+    <PageHeader title="作品恢复区" description="查看到期作品，在保留期内下载、恢复或移入素材库。"><button type="button" class="btn" @click="router.push({ path: '/works', query: group ? { group } : {} })"><VIcon name="arrow-left" :size="16" />返回作品库</button></PageHeader>
+    <div class="head">
       <div class="tools"><label class="search"><VIcon name="search" /><input v-model="keyword" placeholder="搜索作品名称" aria-label="搜索作品" /></label>
         <select v-model="group" class="sel" aria-label="来源分组"><option value="">全部博主</option>
           <option v-for="g in library.workGroups" :key="g.sourceGroupKey" :value="g.sourceGroupKey">{{ g.sourceGroupKey === "unassigned" ? "未归属博主" : g.sourceGroupName }}</option></select></div></div>
@@ -78,7 +85,8 @@ async function act(w: Work, kind: "recover" | "move"): Promise<void> {
       <div class="th"><span>作品</span>
         <button type="button" :class="{ on: sort === 'EXPIRES' }" @click="sort = 'EXPIRES'">原到期时间 <VIcon name="chevron-down" :size="14" /></button>
         <button type="button" :class="{ on: sort === 'PURGE' }" @click="sort = 'PURGE'">最终清理时间 <VIcon name="chevron-down" :size="14" /></button><span>操作</span></div>
-      <div v-if="loading && !works.length" class="skeleton" style="height: 300px; margin: 12px" />
+      <ContentTransition :view-key="contentKey" :pending="loading && !works.length">
+        <div v-if="loading && !works.length" class="skeleton" style="height: 300px; margin: 12px" />
       <div v-else-if="!works.length" class="empty muted">恢复区暂无{{ TYPES.find((t) => t.key === type)?.label }}作品</div>
       <div v-for="w in works" :key="w.id" class="tr">
         <div class="wk"><span class="thumb"><video v-if="w.workType === 'VIDEO' && w.previewUrl" :src="w.previewUrl + '#t=0.5'" preload="metadata" muted />
@@ -93,18 +101,14 @@ async function act(w: Work, kind: "recover" | "move"): Promise<void> {
           <button v-if="w.workType !== 'TEXT'" type="button" class="btn" :disabled="busy === w.id" @click="act(w, 'move')"><VIcon name="folder" />移入素材库</button>
         </div>
       </div>
+      </ContentTransition>
     </div>
     <div class="foot"><span><VIcon name="volume" />浏览和下载<b>不</b>续期；恢复或移库前检查权益与容量。</span><span><VIcon name="alert" class="warn" />最终清理后无法恢复，请在清理日期前处理。</span></div>
   </div>
 </template>
 
 <style scoped>
-.crumbs { display: flex; align-items: center; gap: 14px; padding-top: 44px; font-size: 16px; color: var(--text-2); }
-.crumbs a { color: var(--text-2); text-decoration: none; }
-.crumbs span { color: var(--text); font-weight: 600; }
-.back { display: inline-flex; gap: 8px; align-items: center; margin-top: 26px; color: var(--text); }
-.head { display: flex; justify-content: space-between; align-items: center; margin: 10px 0 14px; }
-.head h1 { margin: 0; font-size: 34px; }
+.head { display: flex; justify-content: space-between; align-items: center; margin: 0 0 14px; }
 .tools { display: flex; gap: 14px; }
 .search { display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 14px; width: 306px; border: 1px solid var(--border); border-radius: 10px; background: #fff; color: var(--muted); }
 .search input { flex: 1; border: 0; outline: none; font-size: 15px; }

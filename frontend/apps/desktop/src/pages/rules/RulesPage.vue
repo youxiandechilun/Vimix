@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import ContentTransition from "@/components/common/ContentTransition.vue";
+import { computed, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
+import PageHeader from "@/components/common/PageHeader.vue";
 import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useRoute, useRouter } from "vue-router";
 import UserAvatar from "@/components/common/UserAvatar.vue";
@@ -18,8 +20,26 @@ const router = useRouter();
 const library = useLibrary();
 const toast = useToast();
 const all = ref<RuleView[]>([]);
-const ruleId = computed(() => (route.params.ruleId ? Number(route.params.ruleId) : null));
-const current = computed(() => all.value.find((r) => r.rule.id === ruleId.value) ?? all.value[0] ?? null);
+// 每条规则按路径独立缓存，离场页不跟随其他页面的 params 改变内容。
+const ruleId = ref(route.params.ruleId ? Number(route.params.ruleId) : null);
+const selectedCreatorId = ref<number | null>(Number(route.query.creator) || null);
+const loading = ref(true);
+const loadError = ref("");
+const versionLoading = ref(false);
+const versionError = ref("");
+const saving = ref(false);
+let versionRequest = 0;
+const current = computed(() => ruleId.value ? all.value.find((r) => r.rule.id === ruleId.value) ?? null : all.value.find((r) => r.rule.creatorId === selectedCreatorId.value) ?? null);
+watch(() => library.creators, (creators) => { if (!selectedCreatorId.value && !ruleId.value) selectedCreatorId.value = creators[0]?.id ?? null; }, { immediate: true });
+watch([() => route.path, () => route.query.creator], ([path, id]) => { if (path === "/rules" && Number(id)) selectedCreatorId.value = Number(id); });
+function selectCreator(id: number): void { selectedCreatorId.value = id; void router.replace({ path: "/rules", query: { creator: String(id) } }); }
+function openExtraction(): void { void router.push(creator.value ? `/creators/${creator.value.id}?tab=rules` : "/creators?add=1"); }
+async function loadRules(): Promise<void> {
+  loading.value = true; loadError.value = "";
+  try { all.value = await ruleApi.all(); }
+  catch (e) { loadError.value = errorMessage(e); }
+  finally { loading.value = false; }
+}
 const versionId = ref<number | null>(null);
 const version = ref<RuleVersion | null>(null);
 const body = ref<RuleBody | null>(null);
@@ -49,56 +69,59 @@ function addSample(aid: number): void {
 }
 const editingKey = ref<keyof RuleBody | null>(null);
 const dirty = ref(false);
-const creator = computed(() => library.creator(current.value?.rule.creatorId));
-const siblings = computed(() => all.value.filter((r) => r.rule.creatorId === current.value?.rule.creatorId));
+const creator = computed(() => library.creator(current.value?.rule.creatorId ?? selectedCreatorId.value));
+const siblings = computed(() => all.value.filter((r) => r.rule.creatorId === (current.value?.rule.creatorId ?? selectedCreatorId.value)));
 const SECTIONS: [keyof RuleBody, string][] = [["strategy", "选题与策略"], ["structure", "文案与表达结构"], ["audiovisual", "镜头与视听节奏"],
   ["variables", "模板变量"], ["examples", "使用示例"], ["checklist", "自检与注意事项"], ["evidence", "证据"], ["counterExamples", "反例与不确定"]];
 
-useReturnRefresh(async () => { all.value = await ruleApi.all(); });
-onMounted(async () => {
-  try {
-    all.value = await ruleApi.all();
-  } catch (e) {
-    toast.error(errorMessage(e));
-  }
-});
-
-watch(current, (r) => { versionId.value = r?.current?.id ?? r?.versions[0]?.id ?? null; }, { immediate: true });
-watch(versionId, async (id) => {
-  version.value = null;
-  body.value = null;
+useReturnRefresh(() => { if (!dirty.value) return loadRules(); });
+onMounted(loadRules);
+onDeactivated(() => { pickerOpen.value = false; });
+onBeforeUnmount(() => { versionRequest++; });
+watch(current, (r) => {
+  if (r) selectedCreatorId.value = r.rule.creatorId;
+  versionId.value = r?.current?.id ?? r?.versions[0]?.id ?? null;
+}, { immediate: true });
+watch(versionId, (id) => { void loadVersion(id); });
+async function loadVersion(id: number | null): Promise<void> {
+  const request = ++versionRequest;
+  version.value = null; body.value = null; samples.value = []; analyses.value = []; analyzed.value = [];
+  versionError.value = ""; editingKey.value = null; dirty.value = false;
+  versionLoading.value = Boolean(id);
   if (!id) return;
-  const d = await ruleApi.version(id);
-  version.value = d.version;
-  body.value = d.body;
-  samples.value = d.sampleAnalysisIds;
-  dirty.value = false;
   const creatorId = current.value?.rule.creatorId ?? null;
-  const [refs, list] = await Promise.all([referenceApi.list({ creatorId, analysisStatus: "DONE", pageSize: 100 }),
-    creatorId ? creatorApi.analyses(creatorId) : Promise.resolve([] as AnalysisRow[])]);
-  analyzed.value = refs.list;
-  // 样本可能是旧分析版本（列表只含最新版）：逐个补查
-  const missing = d.sampleAnalysisIds.filter((aid) => !list.some((a) => a.id === aid));
-  const extra = await Promise.all(missing.map((aid) => referenceApi.analysis(aid).then((r) => r.row).catch(() => null)));
-  analyses.value = [...list, ...extra.filter((a): a is AnalysisRow => a !== null)];
-});
+  try {
+    const d = await ruleApi.version(id);
+    if (request !== versionRequest) return;
+    version.value = d.version; body.value = d.body; samples.value = d.sampleAnalysisIds;
+    const [refs, list] = await Promise.all([referenceApi.list({ creatorId, analysisStatus: "DONE", pageSize: 100 }), creatorId ? creatorApi.analyses(creatorId) : Promise.resolve([] as AnalysisRow[])]);
+    const missing = d.sampleAnalysisIds.filter((aid) => !list.some((a) => a.id === aid));
+    const extra = await Promise.all(missing.map((aid) => referenceApi.analysis(aid).then((r) => r.row).catch(() => null)));
+    if (request !== versionRequest) return;
+    analyzed.value = refs.list;
+    analyses.value = [...list, ...extra.filter((a): a is AnalysisRow => a !== null)];
+  } catch (e) { if (request === versionRequest) versionError.value = errorMessage(e); }
+  finally { if (request === versionRequest) versionLoading.value = false; }
+}
 
 async function save(): Promise<void> {
-  if (!current.value || !body.value) return;
+  if (!current.value || !body.value || saving.value) return;
+  const target = current.value.rule;
+  saving.value = true;
   try {
-    const saved = await ruleApi.edit(current.value.rule.creatorId, current.value.rule.seriesName, body.value, samples.value);
+    const saved = await ruleApi.edit(target.creatorId, target.seriesName, body.value, samples.value);
     toast.success(`已保存并采用 v${saved.versionNo}`);
     all.value = await ruleApi.all();
-    versionId.value = saved.id;
-  } catch (e) {
-    toast.error(errorMessage(e));
-  }
+    if (current.value?.rule.id === target.id) { versionId.value = saved.id; dirty.value = false; }
+  } catch (e) { toast.error(errorMessage(e)); }
+  finally { saving.value = false; }
 }
 
 async function adopt(): Promise<void> {
   if (!version.value) return;
   try {
-    await ruleApi.adopt(version.value.id);
+    const adopted = await ruleApi.adopt(version.value.id);
+    if (version.value?.id === adopted.id) version.value = adopted;
     toast.success("已采用该版本，后续创作可选用");
     all.value = await ruleApi.all();
   } catch (e) {
@@ -111,107 +134,113 @@ function lines(text: string | null): string[] {
 }
 </script>
 
+
 <template>
-  <div class="page">
-    <h1 class="page-title drag head">创作规则</h1>
-    <div v-if="!all.length" class="empty card">还没有创作规则。在博主详情的“创作规则”中选择已分析样本提炼。<button type="button" class="btn primary" @click="router.push('/creators')">去我的博主</button></div>
-    <div v-else class="cols">
-      <aside class="series card">
-        <div class="who"><UserAvatar :src="creator?.avatarUrl" :name="creator?.nickname ?? '?'" :size="58" /><div><strong>{{ creator?.nickname }}</strong><div class="muted small">{{ creator?.tags.join(" · ") }}</div></div></div>
-        <div class="sh"><strong>内容系列</strong><button type="button" class="btn sm" @click="router.push(`/creators/${current?.rule.creatorId}?tab=rules`)"><VIcon name="plus" :size="14" />新建系列</button></div>
-        <button v-for="r in siblings" :key="r.rule.id" type="button" class="s" :class="{ on: r.rule.id === current?.rule.id }" @click="router.push(`/rules/${r.rule.id}`)">
-          <strong>{{ r.rule.seriesName }} <small>v{{ r.current?.versionNo ?? r.versions[0]?.versionNo }}</small></strong>
-          <small class="muted">{{ r.current ? "已采用" : "草案待确认" }}</small></button>
-        <div v-if="all.some((x) => x.rule.creatorId !== current?.rule.creatorId)" class="other muted small">其他博主：
-          <button v-for="r in all.filter((x) => x.rule.creatorId !== current?.rule.creatorId)" :key="r.rule.id" type="button" class="link-btn" @click="router.push(`/rules/${r.rule.id}`)">{{ library.creator(r.rule.creatorId)?.nickname }} · {{ r.rule.seriesName }}</button></div>
-      </aside>
-      <main v-if="current && version && body" class="body card">
-        <div class="bh">
-          <h2>{{ current.rule.seriesName }}</h2>
-          <select v-model="versionId" class="vsel" aria-label="规则版本"><option v-for="v in current.versions" :key="v.id" :value="v.id">v{{ v.versionNo }}{{ v.status === "ADOPTED" ? " · 已采用" : v.status === "DRAFT" ? " · 草案" : "" }}</option></select>
-          <span class="grow" />
-          <button type="button" class="btn primary" :disabled="version.status !== 'ADOPTED'" @click="router.push({ path: '/workbench/new', query: { creator: String(current.rule.creatorId) } })"><VIcon name="play-fill" :size="14" />用于创作</button>
-          <button v-if="version.status === 'DRAFT'" type="button" class="btn soft" @click="adopt"><VIcon name="check" />确认采用</button>
-          <button type="button" class="btn" :disabled="!dirty" @click="save"><VIcon name="file" />保存修改</button>
-          <button type="button" class="btn" @click="router.push(`/creators/${current.rule.creatorId}?tab=rules`)"><VIcon name="wand" />提炼新规则</button>
-        </div>
-        <p class="muted">样本 {{ version.sampleCount }} 条 · {{ body.confidence === "STABLE" ? "稳定规律" : "初步规律（样本较少）" }} · {{ version.author === "AGENT" ? "Agent 草案" : "用户编辑" }} · {{ dateOnly(version.createdAt) }}
-          <span v-if="version.isDev" class="tag dev">开发模拟</span></p>
-        <div class="intro">基于已分析的参考视频，总结该系列的创作风格、内容结构和表现方式。你可以直接修改，保存后生成新版本。</div>
-        <div v-for="([key, label], i) in SECTIONS" :key="key" class="sec">
-          <div class="sech"><span class="no">{{ i + 1 }}</span><strong class="grow">{{ label }}</strong>
-            <button type="button" class="link-btn" @click="editingKey = editingKey === key ? null : key"><VIcon name="edit" :size="14" />{{ editingKey === key ? "完成" : "编辑" }}</button></div>
-          <textarea v-if="editingKey === key" v-model="body[key] as string" class="input" rows="4" @input="dirty = true" />
-          <ul v-else><li v-for="(l, j) in lines(body[key] as string | null)" :key="j">{{ l }}</li><li v-if="!lines(body[key] as string | null).length" class="muted">未提供</li></ul>
-        </div>
-      </main>
-      <aside class="evidence card">
-        <div class="sh"><h3>来源与证据</h3><small class="muted"><VIcon name="info" :size="13" /> 基于以下参考视频</small></div>
-        <div v-for="(r, i) in sampleRefs.slice(0, 6)" :key="r.analysisId" class="ev">
-          <span class="no">{{ i + 1 }}</span><span class="mini"><img v-if="r.video?.coverUrl" :src="r.video.coverUrl" alt="" /><i v-if="r.video?.durationMs">{{ duration(r.video.durationMs) }}</i></span>
-          <div class="grow"><div class="t">{{ r.video?.title ?? `分析 #${r.analysisId}` }}</div><small class="muted">{{ r.video ? dateOnly(r.video.publishedAt) : "参考视频已移除" }}</small></div>
-        </div>
-        <div class="range"><VIcon name="file" /><div class="grow"><strong>样本范围</strong><div class="muted small">来自 {{ samples.length }} 个已分析的抖音视频</div></div>
-          <button type="button" class="btn sm" @click="router.push(`/creators/${current?.rule.creatorId}?tab=rules`)">管理样本 <VIcon name="arrow-right" :size="14" /></button></div>
-      </aside>
+  <div class="page rules-page">
+    <PageHeader title="创作规则" description="从参考视频中整理内容风格、表达结构与镜头习惯，沉淀为可复用的创作规则。"><button type="button" class="btn primary" @click="openExtraction"><VIcon :name="creator ? 'wand' : 'plus'" :size="16" />{{ creator ? '提炼规则' : '添加博主' }}</button></PageHeader>
+    <div v-if="library.creators.length" class="creator-strip" role="group" aria-label="选择规则所属博主"><button v-for="c in library.creators" :key="c.id" type="button" :class="{ active: c.id === selectedCreatorId }" :aria-pressed="c.id === selectedCreatorId" @click="selectCreator(c.id)"><UserAvatar :src="c.avatarUrl" :name="c.nickname" :size="32" /><span class="creator-name">{{ c.nickname }}</span><small>{{ all.filter(r => r.rule.creatorId === c.id).length }} 个系列</small></button></div>
+    <ContentTransition :view-key="selectedCreatorId ?? 'all'" :pending="loading && !all.length" fill>
+      <div v-if="loading && !all.length" class="rules-loading skeleton" aria-label="正在加载创作规则" />
+    <div v-else-if="loadError" class="empty card"><p>{{ loadError }}</p><button type="button" class="btn" @click="loadRules">重新加载</button></div>
+    <div v-else-if="!current" class="rules-intro">
+      <section class="intro-card card"><div class="intro-copy"><span class="intro-label"><VIcon name="sparkle" :size="15" />让灵感有迹可循</span><h2>{{ creator ? `为${creator.nickname}整理第一份规则` : '把喜欢的风格，变成自己的创作方法' }}</h2><p>选取已分析的参考视频，提炼选题、文案和镜头节奏。确认采用后，下次创作就能直接使用。</p><div class="intro-actions"><button type="button" class="btn primary" @click="openExtraction">{{ creator ? '选择样本，提炼规则' : '添加参考博主' }}<VIcon name="arrow-right" :size="16" /></button><button type="button" class="btn ghost" @click="router.push({ path: '/references', query: creator ? { creator: String(creator.id) } : {} })">浏览参考视频</button></div></div><div class="rule-art" aria-hidden="true"><div class="art-sheet"><span class="art-stamp"><VIcon name="text" :size="26" :stroke="1.5" /></span><i /><i /><i /><div class="art-check"><VIcon name="check" :size="14" />创作风格</div><div class="art-check"><VIcon name="check" :size="14" />内容结构</div><div class="art-check"><VIcon name="check" :size="14" />镜头节奏</div></div><span class="art-spark"><VIcon name="sparkle" :size="26" /></span></div></section>
+      <div class="guide-steps"><article><span class="step-icon"><VIcon name="play" :size="21" /></span><div><small>01</small><h3>选择参考视频</h3><p>收录博主作品，挑选有代表性的内容。</p></div></article><article><span class="step-icon"><VIcon name="wand" :size="21" /></span><div><small>02</small><h3>分析内容样本</h3><p>了解选题、表达方式和镜头组织。</p></div></article><article><span class="step-icon"><VIcon name="check-circle" :size="21" /></span><div><small>03</small><h3>确认并用于创作</h3><p>检查规则，按自己的需要调整后采用。</p></div></article></div>
     </div>
-    <div v-if="current && version" class="picker card">
-      <VIcon name="play" :size="20" /><div class="ph"><strong>从已分析视频选择</strong><small class="muted">规则的样本范围，已选 <b>{{ samples.length }}</b> 条；修改后保存为新版本</small></div>
-      <div class="chips">
-        <div v-for="r in sampleRefs" :key="r.analysisId" class="chip-v"><span class="mini"><img v-if="r.video?.coverUrl" :src="r.video.coverUrl" alt="" /></span>
-          <div class="grow"><div class="t">{{ r.video?.title ?? `分析 #${r.analysisId}` }}</div><small class="muted">{{ r.video ? dateOnly(r.video.publishedAt) : "" }}</small></div>
-          <button type="button" class="x" :aria-label="`移除样本 ${r.video?.title ?? r.analysisId}`" @click="removeSample(r.analysisId)"><VIcon name="close" :size="13" /></button></div>
-        <button type="button" class="more" :disabled="!pickable.length" @click="pickerOpen = true"><VIcon name="plus" />选择更多视频</button>
-      </div>
+    <div v-else class="rules-workspace">
+      <aside class="series card"><div class="series-heading"><span>内容系列</span><button type="button" class="btn icon sm" aria-label="新建内容系列" @click="openExtraction"><VIcon name="plus" :size="15" /></button></div><button v-for="r in siblings" :key="r.rule.id" type="button" class="series-item" :class="{ active: r.rule.id === current.rule.id }" @click="router.push(`/rules/${r.rule.id}`)"><strong>{{ r.rule.seriesName }}</strong><span><small>v{{ r.current?.versionNo ?? r.versions[0]?.versionNo }}</small><small :class="{ adopted: r.current }">{{ r.current ? '已采用' : '待确认' }}</small></span></button></aside>
+      <section class="rule-document card" :aria-busy="versionLoading">
+        <header class="document-head"><div class="document-title"><h2>{{ current.rule.seriesName }}</h2><select v-model="versionId" class="version-select" aria-label="规则版本"><option v-for="v in current.versions" :key="v.id" :value="v.id">v{{ v.versionNo }}{{ v.status === 'ADOPTED' ? ' · 已采用' : v.status === 'DRAFT' ? ' · 草案' : '' }}</option></select></div><div class="row"><button v-if="version?.status === 'DRAFT'" type="button" class="btn soft sm" @click="adopt"><VIcon name="check" :size="14" />确认采用</button><button type="button" class="btn sm" :disabled="!dirty || saving || versionLoading" @click="save">{{ saving ? '保存中…' : '保存修改' }}</button><button type="button" class="btn primary sm" :disabled="versionLoading || version?.status !== 'ADOPTED'" @click="router.push({ path: '/workbench/new', query: { creator: String(current.rule.creatorId) } })">用于创作<VIcon name="arrow-right" :size="14" /></button></div></header>
+          <div class="document-meta"><template v-if="version"><span>{{ version.sampleCount }} 条样本</span><span>{{ body?.confidence === 'STABLE' ? '稳定规律' : '初步规律' }}</span><span>{{ dateOnly(version.createdAt) }}</span><span v-if="version.isDev" class="tag dev">开发模拟</span><span v-if="dirty" class="tag warn">有未保存的修改</span></template><span v-else>正在读取规则…</span></div>
+          <ContentTransition :view-key="version?.id ?? 'loading'" :pending="versionLoading && !version" fill class="document-motion">
+            <div v-if="versionError" class="empty"><p>{{ versionError }}</p><button type="button" class="btn" @click="loadVersion(versionId)">重新加载</button></div>
+          <div v-else-if="!version || !body" class="document-loading skeleton" />
+          <div v-else class="document-content"><div class="rule-sections"><section v-for="([key, label], i) in SECTIONS" :key="key" class="rule-section"><div class="section-heading"><span class="section-number">{{ String(i + 1).padStart(2, '0') }}</span><h3>{{ label }}</h3><button type="button" class="link-btn" :aria-label="`${editingKey === key ? '完成编辑' : '编辑'}${label}`" @click="editingKey = editingKey === key ? null : key"><VIcon :name="editingKey === key ? 'check' : 'edit'" :size="14" />{{ editingKey === key ? '完成' : '编辑' }}</button></div><textarea v-if="editingKey === key" v-model="body[key] as string" class="input" :aria-label="label" rows="5" @input="dirty = true" /><ul v-else><li v-for="(line, j) in lines(body[key] as string | null)" :key="j">{{ line }}</li><li v-if="!lines(body[key] as string | null).length" class="muted">暂无内容</li></ul></section></div>
+            <section class="sample-section"><div class="sample-heading"><div><h3>参考样本</h3><p class="muted">{{ samples.length }} 条已分析视频，为规则提供依据。</p></div><button type="button" class="btn sm" @click="pickerOpen = true"><VIcon name="plus" :size="14" />管理样本</button></div><div class="sample-list"><div v-for="r in sampleRefs" :key="r.analysisId" class="sample-card"><span class="sample-cover"><img v-if="r.video?.coverUrl" :src="r.video.coverUrl" alt="" loading="lazy" /><small v-if="r.video?.durationMs">{{ duration(r.video.durationMs) }}</small></span><div class="grow"><strong>{{ r.video?.title ?? `分析 #${r.analysisId}` }}</strong><small class="muted">{{ r.video ? dateOnly(r.video.publishedAt) : '参考视频已移除' }}</small></div><button type="button" class="btn icon sm" :aria-label="`移除样本 ${r.video?.title ?? r.analysisId}`" @click="removeSample(r.analysisId)"><VIcon name="close" :size="14" /></button></div></div></section>
+          </div>
+          </ContentTransition>
+      </section>
     </div>
-    <ModalDialog :open="pickerOpen" title="选择已分析视频" :width="640" @close="pickerOpen = false">
-      <div v-if="!pickable.length" class="muted">没有可加入的已分析视频</div>
-      <button v-for="p in pickable" :key="p.analysis.id" type="button" class="pick" @click="addSample(p.analysis.id); pickerOpen = false">
-        <span class="mini"><img v-if="p.video?.coverUrl" :src="p.video.coverUrl" alt="" /></span>
-        <div class="grow"><div class="t">{{ p.video?.title ?? `分析 #${p.analysis.id}` }}</div><small class="muted">分析 v{{ p.analysis.versionNo }} · {{ p.analysis.summary ?? "" }}</small></div>
-        <VIcon name="plus" /></button>
-    </ModalDialog>
+    </ContentTransition>
+    <ModalDialog :open="pickerOpen" title="管理参考样本" :width="660" @close="pickerOpen = false"><p class="muted">已选择 {{ samples.length }} 条样本。修改后保存规则，生成新版本。</p><button v-for="r in sampleRefs" :key="r.analysisId" type="button" class="sample-option selected" @click="removeSample(r.analysisId)"><span class="sample-cover"><img v-if="r.video?.coverUrl" :src="r.video.coverUrl" alt="" /></span><span class="grow">{{ r.video?.title ?? `分析 #${r.analysisId}` }}</span><VIcon name="check-circle" :size="19" /></button><button v-for="p in pickable" :key="p.analysis.id" type="button" class="sample-option" @click="addSample(p.analysis.id)"><span class="sample-cover"><img v-if="p.video?.coverUrl" :src="p.video.coverUrl" alt="" /></span><span class="grow">{{ p.video?.title ?? `分析 #${p.analysis.id}` }}</span><VIcon name="plus" :size="19" /></button><p v-if="!pickable.length" class="muted">没有更多可加入的已分析视频。</p><template #footer><button type="button" class="btn primary" @click="pickerOpen = false">完成选择</button></template></ModalDialog>
   </div>
 </template>
 
 <style scoped>
-.head { padding-top: 22px; }
-.cols { display: grid; grid-template-columns: 236px minmax(0, 1fr) 340px; gap: 12px; align-items: start; }
-.card { box-shadow: none; }
-.series { padding: 16px; display: flex; flex-direction: column; gap: 8px; }
-.who { display: flex; gap: 12px; align-items: center; padding-bottom: 12px; }
-.small { font-size: 12.5px; }
-.sh { display: flex; justify-content: space-between; align-items: center; margin: 4px 0; }
-.sh h3 { margin: 0; }
-.s { display: flex; flex-direction: column; gap: 4px; padding: 12px; border-radius: 10px; border: 0; background: none; text-align: left; border-left: 3px solid transparent; }
-.s.on { background: var(--primary-soft); border-left-color: var(--primary); }
-.s small { font-weight: 400; color: var(--muted); }
-.other { margin-top: 12px; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
-.body { padding: 18px 20px; }
-.bh { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; row-gap: 10px; }
-.bh h2 { margin: 0; font-size: 26px; white-space: nowrap; }
-.vsel { height: 34px; border-radius: 8px; border: 1px solid var(--border); background: var(--primary-soft); color: var(--primary-text); font-weight: 600; padding: 0 8px; }
-.intro { padding: 14px; border-radius: 10px; background: var(--surface-soft); color: var(--text-2); font-size: 14px; margin-bottom: 12px; }
-.sec { border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; margin-bottom: 10px; }
-.sech { display: flex; align-items: center; gap: 12px; }
-.no { width: 26px; height: 26px; border-radius: 50%; background: #f0f3f1; display: grid; place-items: center; font-size: 13px; flex: none; }
-.sec ul { margin: 8px 0 0 38px; padding-left: 14px; color: var(--text-2); line-height: 1.75; font-size: 14.5px; }
-.evidence { padding: 16px; }
-.ev { display: flex; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border); }
-.mini { position: relative; width: 112px; height: 72px; border-radius: 8px; overflow: hidden; background: #e8eeea; flex: none; }
-.mini img { width: 100%; height: 100%; object-fit: cover; }
-.mini i { position: absolute; right: 4px; bottom: 4px; font-style: normal; background: rgba(0, 0, 0, .55); color: #fff; font-size: 12px; padding: 0 5px; border-radius: 4px; }
-.t { font-weight: 600; font-size: 14px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.range { display: flex; gap: 10px; align-items: center; margin-top: 14px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; }
-.picker { position: sticky; bottom: 0; z-index: 4; display: flex; align-items: center; gap: 14px; padding: 12px 16px; margin-top: 12px; box-shadow: 0 -6px 18px rgba(23, 35, 29, .06); }
-.ph { display: flex; flex-direction: column; gap: 4px; width: 240px; flex: none; }
-.chips { flex: 1; display: flex; gap: 10px; overflow-x: auto; }
-.chip-v { display: flex; align-items: center; gap: 10px; width: 236px; flex: none; padding: 6px 8px; border: 1px solid var(--accent); border-radius: 10px; background: var(--surface-soft); }
-.chip-v .t, .pick .t { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chip-v .grow { min-width: 0; }
-.x { border: 0; background: none; color: var(--muted); padding: 4px; }
-.chip-v .mini, .pick .mini { width: 64px; height: 46px; }
-.more { width: 200px; flex: none; border: 1.5px dashed var(--border-strong); border-radius: 10px; background: #fff; display: inline-flex; align-items: center; justify-content: center; gap: 6px; color: var(--text-2); }
-.pick { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px; border: 0; border-bottom: 1px solid var(--border); background: none; text-align: left; }
-.pick .grow { min-width: 0; }
+.rules-page { display: flex; flex-direction: column; min-height: 0; overflow: hidden; padding-bottom: 18px; scrollbar-gutter: auto; }
+.creator-strip { display: flex; flex: none; gap: 10px; overflow-x: auto; padding: 2px 1px 16px; }
+.creator-strip button { display: flex; align-items: center; gap: 10px; flex: none; padding: 9px 13px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); }
+.creator-strip button.active { background: var(--primary-soft); border-color: var(--primary); color: var(--primary-text); }
+.creator-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+.creator-strip small { color: var(--muted); font-size: 11px; }
+.rules-loading { height: 320px; flex: none; }
+.rules-intro { min-height: 0; overflow: auto; }
+.intro-card { display: flex; align-items: center; justify-content: space-between; gap: 28px; padding: 40px 44px; background: linear-gradient(115deg, #fff 42%, #edf6f0); box-shadow: none; }
+.intro-copy { max-width: 580px; min-width: 0; }
+.intro-label { display: inline-flex; align-items: center; gap: 7px; color: var(--primary-text); font-size: 12px; }
+.intro-copy h2 { margin: 18px 0 12px; font-size: 25px; font-weight: 600; line-height: 1.55; text-wrap: balance; overflow-wrap: anywhere; }
+.intro-copy p { color: var(--muted); font-size: 14px; line-height: 1.9; max-width: 490px; margin: 0; }
+.intro-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 26px; }
+.rule-art { width: 228px; min-width: 180px; height: 240px; position: relative; display: grid; place-items: center; flex: none; }
+.art-sheet { width: 174px; height: 220px; padding: 20px; background: white; border: 1px solid #d7e7dc; border-radius: 16px; transform: rotate(5deg); box-shadow: 0 12px 30px #2b684217; }
+.art-stamp { display: grid; place-items: center; width: 43px; height: 43px; border-radius: 11px; background: var(--primary-soft); color: var(--primary); margin-bottom: 18px; }
+.art-sheet>i { display: block; height: 5px; width: 100%; border-radius: 3px; background: #e8f0eb; margin-bottom: 8px; }
+.art-sheet>i:nth-of-type(2) { width: 78%; }
+.art-sheet>i:nth-of-type(3) { width: 58%; margin-bottom: 18px; }
+.art-check { display: flex; align-items: center; gap: 7px; font-size: 11px; line-height: 1.9; color: #5d816a; }
+.art-spark { position: absolute; top: 6px; right: 0; color: #74a684; }
+.guide-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; padding: 28px 4px; }
+.guide-steps article { display: flex; align-items: flex-start; gap: 14px; }
+.step-icon { width: 42px; height: 42px; border-radius: 12px; background: #e7f0ea; color: #557961; display: grid; place-items: center; flex: none; }
+.guide-steps small { font-size: 10px; color: #97ab9d; }
+.guide-steps h3 { font-size: 14px; font-weight: 600; margin: 2px 0 8px; }
+.guide-steps p { color: var(--muted); font-size: 12px; line-height: 1.8; margin: 0; }
+.rules-workspace { flex: 1; min-height: 0; min-width: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 16px; }
+.series { overflow: auto; box-shadow: none; padding: 14px 10px; }
+.series-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 5px 10px; font-size: 12px; color: var(--muted); }
+.series-item { display: flex; flex-direction: column; gap: 10px; width: 100%; border: 0; background: transparent; text-align: left; padding: 13px 12px; border-radius: 9px; margin-bottom: 4px; }
+.series-item.active { background: var(--primary-soft); color: var(--primary-text); }
+.series-item strong { font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.series-item>span { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--muted); }
+.adopted { color: var(--primary-text); }
+.rule-document { display: flex; flex-direction: column; min-height: 0; box-shadow: none; overflow: hidden; }
+.document-loading { flex: 1; min-height: 0; margin: 20px; }
+.document-head { flex: none; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; padding: 20px 24px 12px; }
+.document-title { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-width: 0; }
+.document-title h2 { font-size: 20px; margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
+.version-select { border: 1px solid var(--border); border-radius: 7px; background: var(--surface-soft); height: 30px; padding: 0 7px; font-size: 12px; }
+.document-meta { min-height: 36px; display: flex; align-items: center; flex-wrap: wrap; gap: 14px; padding: 0 24px 18px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--border); }
+.document-content { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 24px 24px; }
+.rule-section { padding: 21px 0; border-bottom: 1px solid var(--border); }
+.section-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.section-number { color: #94ab9b; font-size: 12px; font-variant-numeric: tabular-nums; }
+.section-heading h3 { flex: 1; margin: 0; font-size: 15px; font-weight: 600; }
+.section-heading button { font-size: 12px; }
+.rule-section ul { margin: 0; padding-left: 22px; color: var(--text-2); font-size: 13px; line-height: 1.95; }
+.rule-section li { margin-bottom: 4px; overflow-wrap: anywhere; }
+.sample-section { padding-top: 24px; }
+.sample-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.sample-heading h3 { margin: 0; font-size: 15px; }
+.sample-heading p { margin: 6px 0 0; font-size: 12px; }
+.sample-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(245px, 1fr)); gap: 10px; }
+.sample-card { display: flex; align-items: center; gap: 10px; border: 1px solid var(--border); padding: 9px; border-radius: 9px; min-width: 0; }
+.sample-card strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 12px; line-height: 1.6; font-weight: 500; }
+.sample-card .grow>small { display: block; margin-top: 6px; font-size: 11px; }
+.sample-cover { position: relative; display: block; width: 72px; height: 50px; flex: none; background: var(--bg-mint); border-radius: 6px; overflow: hidden; }
+.sample-cover img { width: 100%; height: 100%; object-fit: cover; }
+.sample-cover>small { position: absolute; bottom: 3px; right: 3px; padding: 0 3px; background: #0008; color: white; border-radius: 3px; font-size: 10px; }
+.sample-option { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 4px; border: 0; border-bottom: 1px solid var(--border); background: transparent; text-align: left; font-size: 13px; }
+.sample-option.selected { color: var(--primary-text); }
+@media (max-width: 1200px) { .intro-card { padding: 30px; gap: 20px; }
+.rule-art { width: 180px; transform: scale(.9); }
+.guide-steps { gap: 18px; }
+.rules-workspace { grid-template-columns: 175px minmax(0, 1fr); }
+.document-head, .document-meta { padding-left: 18px; padding-right: 18px; }
+.document-content { padding-left: 18px; padding-right: 18px; } }
+@media (max-width: 1000px) { .rule-art { display: none; }
+.guide-steps { grid-template-columns: 1fr; gap: 20px; }
+.rules-workspace { grid-template-columns: 1fr; }
+.series { display: flex; gap: 6px; overflow-x: auto; padding: 8px; }
+.series-heading { flex: none; padding: 0 5px; }
+.series-item { flex: none; width: 160px; margin: 0; }
+.rules-workspace { grid-template-rows: auto minmax(0, 1fr); } }
 </style>

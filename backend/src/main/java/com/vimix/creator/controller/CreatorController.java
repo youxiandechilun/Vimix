@@ -40,7 +40,7 @@ public class CreatorController {
     public record TagsRequest(List<String> tags, @Size(max = 64) String category) {
     }
 
-    public record SyncRequest(Integer pages) {
+    public record SyncRequest(Integer pages, Boolean resume) {
     }
 
     public record ConnectRequest(@NotBlank String cookie, @Size(max = 300) String userAgent) {
@@ -86,7 +86,7 @@ public class CreatorController {
     @PostMapping("/creators")
     public ApiResponse<CreatorDetail> add(CurrentUser user, @Valid @RequestBody AddCreatorRequest request) {
         CreatorRow row = creators.add(user.userId(), request.url(), request.tags(),
-                request.initialPages() == null ? 1 : request.initialPages());
+                request.initialPages() == null ? CreatorSyncService.DEFAULT_PAGE_LIMIT : request.initialPages());
         return ApiResponse.ok(detail(user.userId(), row.id()));
     }
 
@@ -103,8 +103,8 @@ public class CreatorController {
 
     @PostMapping("/creators/{id}/sync")
     public ApiResponse<SyncJobRow> sync(CurrentUser user, @PathVariable long id, @RequestBody SyncRequest request) {
-        int pages = request.pages() == null ? 3 : Math.max(1, Math.min(request.pages(), 20));
-        return ApiResponse.ok(sync.start(user.userId(), id, pages));
+        int pages = request.pages() == null ? CreatorSyncService.DEFAULT_PAGE_LIMIT : request.pages();
+        return ApiResponse.ok(sync.start(user.userId(), id, pages, !Boolean.FALSE.equals(request.resume())));
     }
 
     @DeleteMapping("/creators/{id}")

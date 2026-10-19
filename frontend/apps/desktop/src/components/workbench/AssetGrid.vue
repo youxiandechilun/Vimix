@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import ContentTransition from "@/components/common/ContentTransition.vue";
+import { onBeforeUnmount, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import VIcon from "@/components/common/VIcon.vue";
 import { assetApi } from "@/api/modules";
@@ -12,17 +13,25 @@ const emit = defineEmits<{ toggle: [id: number, selected: boolean] }>();
 const router = useRouter();
 const type = ref<AssetType | null>(null);
 const assets = ref<Asset[]>([]);
+const contentKey = ref("initial");
 const loading = ref(false);
+let loadSequence = 0;
 
 async function load(): Promise<void> {
+  const request = ++loadSequence;
+  const selectedType = type.value;
   loading.value = true;
   try {
-    assets.value = (await assetApi.list(type.value, "", 1, 40)).list;
+    const result = await assetApi.list(selectedType, "", 1, 40);
+    if (request !== loadSequence) return;
+    assets.value = result.list;
+    contentKey.value = selectedType ?? "ALL";
   } finally {
-    loading.value = false;
+    if (request === loadSequence) loading.value = false;
   }
 }
 watch(type, load, { immediate: true });
+onBeforeUnmount(() => { loadSequence++; });
 defineExpose({ reload: load });
 
 const isOn = (id: number) => props.selections.some((s) => s.itemType === "ASSET" && s.itemId === id);
@@ -36,7 +45,8 @@ const TYPES: [AssetType | null, string][] = [[null, "全部"], ["IMAGE", "图片
     <div class="types">
       <button v-for="[t, l] in TYPES" :key="String(t)" type="button" class="chip" :class="{ active: type === t }" @click="type = t">{{ l }}</button>
     </div>
-    <div class="grid">
+    <ContentTransition :view-key="contentKey" :pending="loading && !assets.length" fill>
+      <div class="grid">
       <div v-if="loading && !assets.length" class="skeleton" style="height: 120px; grid-column: span 2" />
       <div v-else-if="!assets.length" class="empty" style="grid-column: span 2">还没有素材，可点输入框左下“+”上传</div>
       <div v-for="a in assets" :key="a.id" class="cell">
@@ -53,6 +63,7 @@ const TYPES: [AssetType | null, string][] = [[null, "全部"], ["IMAGE", "图片
           <button type="button" class="more" :aria-label="`${a.name} 详情`" @click="router.push(`/assets/${a.id}`)"><VIcon name="more" :size="16" :stroke="3" /></button></div>
       </div>
     </div>
+    </ContentTransition>
     <div class="foot muted"><span><VIcon name="info" :size="14" /> 选择后加入当前创作</span><span>素材永久保留</span></div>
   </div>
 </template>

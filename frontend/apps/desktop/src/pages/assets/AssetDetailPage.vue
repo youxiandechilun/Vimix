@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ContentTransition from "@/components/common/ContentTransition.vue";
+import PageHeader from "@/components/common/PageHeader.vue";
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import VIcon from "@/components/common/VIcon.vue";
@@ -24,7 +26,7 @@ const name = ref("");
 const description = ref("");
 const text = ref("");
 const removeOpen = ref(false);
-const uploadOpen = ref(true);
+const uploadOpen = ref(false);
 
 async function load(): Promise<void> {
   detail.value = await assetApi.get(id.value);
@@ -74,9 +76,9 @@ async function download(): Promise<void> {
 <template>
   <div class="layout">
     <div class="page">
-      <div class="crumbs drag"><button type="button" class="link-btn muted no-drag" @click="router.back()"><VIcon name="arrow-left" />返回素材库</button>
-        <span class="faint">|</span><strong>素材详情</strong><span class="faint">/</span><strong class="ellipsis">{{ detail?.asset.name }}</strong></div>
-      <div v-if="!detail" class="skeleton" style="height: 500px" />
+      <PageHeader title="素材详情" :description="detail?.asset.name ?? '查看素材内容、说明与关联信息。'"><button type="button" class="btn" @click="router.back()"><VIcon name="arrow-left" :size="16" />返回素材库</button><button type="button" class="btn primary" @click="uploadOpen = true"><VIcon name="upload" :size="16" />上传素材</button></PageHeader>
+      <ContentTransition :view-key="detail?.asset.id ?? 'loading'">
+        <div v-if="!detail" class="skeleton" style="height: 500px" />
       <div v-else class="cols">
         <div class="preview card">
           <img v-if="detail.asset.assetType === 'IMAGE' && detail.asset.url" :src="detail.asset.url" :alt="detail.asset.name" />
@@ -108,8 +110,9 @@ async function download(): Promise<void> {
           </div>
         </div>
       </div>
+      </ContentTransition>
     </div>
-    <UploadPanel v-if="uploadOpen" @close="uploadOpen = false" @uploaded="toast.success('上传完成')" />
+    <UploadPanel :open="uploadOpen" @close="uploadOpen = false" @uploaded="toast.success('上传完成')" />
     <ModalDialog :open="removeOpen" title="删除素材" @close="removeOpen = false">
       <p>删除后不可恢复。</p>
       <p v-if="detail?.references.length" class="warn">该素材正被 {{ detail.references.length }} 处引用：{{ detail.references.map((r) => r.label).join("、") }}。删除后这些方案需要重新选择素材。</p>
@@ -120,8 +123,7 @@ async function download(): Promise<void> {
 
 <style scoped>
 .layout { display: flex; height: 100%; }
-.page { flex: 1; }
-.crumbs { display: flex; align-items: center; gap: 12px; height: 92px; padding-top: 20px; border-bottom: 1px solid var(--border); margin-bottom: 22px; font-size: 17px; }
+.page { flex: 1; min-width: 0; }
 .cols { display: grid; grid-template-columns: 372px 1fr; gap: 28px; }
 .preview { height: 536px; overflow: hidden; display: grid; place-items: center; box-shadow: none; background: #eef2ef; }
 .preview img, .preview video { width: 100%; height: 100%; object-fit: cover; }

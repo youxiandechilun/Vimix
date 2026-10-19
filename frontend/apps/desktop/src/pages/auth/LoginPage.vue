@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ContentTransition from "@/components/common/ContentTransition.vue";
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import AuthInput from "@/components/auth/AuthInput.vue";
@@ -95,7 +96,8 @@ function onSent(delivery: string): void {
         </button>
       </div>
       <form class="form" @submit.prevent="submit">
-        <template v-if="method === 'PASSWORD'">
+        <ContentTransition :view-key="method" preserve class="auth-form-motion">
+          <template v-if="method === 'PASSWORD'">
           <AuthInput v-model="identifier" icon="user" label="账号" placeholder="请输入账号、已绑定邮箱或手机号" autocomplete="username" />
           <AuthInput v-model="password" icon="lock" type="password" label="密码" placeholder="请输入密码" autocomplete="current-password" />
         </template>
@@ -115,6 +117,7 @@ function onSent(delivery: string): void {
         <div v-if="error" class="error" role="alert">{{ error }}</div>
         <div v-else-if="notice" class="ok" role="status">{{ notice }}</div>
         <button type="submit" class="btn primary submit" :disabled="busy">{{ busy ? "登录中…" : "登录" }}</button>
+        </ContentTransition>
       </form>
       <div class="foot">
         <RouterLink to="/recover" class="muted">忘记密码？</RouterLink>

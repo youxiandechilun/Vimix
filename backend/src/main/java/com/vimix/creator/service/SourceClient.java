@@ -53,10 +53,12 @@ public class SourceClient {
             .proxy(HttpClient.Builder.NO_PROXY).build();
     private final JsonMapper json;
     private final VimixProperties properties;
+    private final SourceConnectionService connections;
 
-    public SourceClient(JsonMapper json, VimixProperties properties) {
+    public SourceClient(JsonMapper json, VimixProperties properties, SourceConnectionService connections) {
         this.json = json;
         this.properties = properties;
+        this.connections = connections;
     }
 
     public ParsedLink parse(String url) {
@@ -84,6 +86,10 @@ public class SourceClient {
                 CommentPage.class, session);
     }
 
+    public com.vimix.creator.model.SourceDtos.SessionCheck checkSession(SourceSession session) {
+        return call("/session/check", Map.of(), com.vimix.creator.model.SourceDtos.SessionCheck.class, session);
+    }
+
     /** 下载到 sidecar 的受控暂存目录，返回路径必须位于本机 data\temporary\source-downloads 内。 */
     public Path download(String url, SourceSession session) {
         Download result = call("/media/download", Map.of("url", url), Download.class, session);
@@ -96,6 +102,7 @@ public class SourceClient {
     }
 
     private <T> T call(String path, Map<String, Object> params, Class<T> type, SourceSession session) {
+        if (!path.equals("/session/check")) connections.requireUsable(session);
         Map<String, Object> body = new LinkedHashMap<>(params);
         if (session != null) {
             body.put("cookie", session.cookie());
@@ -122,6 +129,7 @@ public class SourceClient {
         JsonNode error = root.get("error");
         if (error != null && !error.isNull()) {
             SourceErrorBody e = json.treeToValue(error, SourceErrorBody.class);
+            connections.recordFailure(session, e.code(), e.message(), e.verificationUrl());
             throw new SourceFailure(e.code(), e.message(), Boolean.TRUE.equals(e.retryable()));
         }
         if (response.statusCode() != 200 || root.get("data") == null) {
@@ -131,6 +139,8 @@ public class SourceClient {
     }
 
     /** 本次调用所用的采集会话（来自当前用户的连接）；为空时 sidecar 使用访客身份，覆盖受限。 */
-    public record SourceSession(String cookie, String userAgent) {
+    public record SourceSession(String cookie, String userAgent, Long userId, Long accountId) {
+        public SourceSession(String cookie, String userAgent) { this(cookie, userAgent, null, null); }
+        @Override public String toString() { return "SourceSession[accountId=" + accountId + "]"; }
     }
 }

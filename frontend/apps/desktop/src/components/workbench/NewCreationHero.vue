@@ -11,13 +11,26 @@ const props = defineProps<{ creators: Creator[]; creatorId: number | null; ruleV
 const emit = defineEmits<{ creator: [id: number | null]; rule: [versionId: number | null]; suggest: [] }>();
 const router = useRouter();
 const rules = ref<RuleView[]>([]);
+const rulesLoading = ref(false);
 const open = ref<"creator" | "rule" | null>(null);
 const creator = computed(() => props.creators.find((c) => c.id === props.creatorId) ?? null);
 const rule = computed(() => rules.value.find((r) => r.current?.id === props.ruleVersionId) ?? null);
 
-watch(() => props.creatorId, async (id) => {
-  rules.value = id ? await creatorApi.rules(id).catch(() => []) : [];
+watch(() => props.creatorId, async (id, _previous, onCleanup) => {
+  let current = true;
+  onCleanup(() => { current = false; });
+  rules.value = [];
+  open.value = null;
+  rulesLoading.value = Boolean(id);
+  if (!id) return;
+  const loaded = await creatorApi.rules(id).catch(() => []);
+  if (current) {
+    rules.value = loaded;
+    rulesLoading.value = false;
+  }
 }, { immediate: true });
+
+watch(() => props.mode, () => { open.value = null; });
 </script>
 
 <template>
@@ -30,9 +43,16 @@ watch(() => props.creatorId, async (id) => {
       <path d="M30 82l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" fill="#3aa36f" /><path d="M40 98l1.5 4 4 1.5-4 1.5-1.5 4-1.5-4-4-1.5 4-1.5z" fill="#3aa36f" />
     </svg>
     <h1>今天想创作什么？</h1>
-    <p v-if="mode === 'SAME_STYLE'" class="muted">告诉我你的想法，我可以帮你准备符合博主风格的视频方案<br />你也可以参考博主的已分析视频或使用素材来获得灵感。</p>
-    <p v-else class="muted">在右侧选择一条参考视频或粘贴视频链接，再说明想保留和替换的内容<br />人物／商品替换是复刻的快捷子模式。</p>
-    <div v-if="mode === 'SAME_STYLE'" class="pickers">
+    <div class="intro mode-layers" aria-live="polite">
+      <p class="muted mode-layer" :class="{ 'is-active': mode === 'SAME_STYLE' }" :aria-hidden="mode !== 'SAME_STYLE'">
+        告诉我你的想法，一起准备符合博主风格的视频方案<br />也可以从已分析的视频和素材中寻找灵感。
+      </p>
+      <p class="muted mode-layer" :class="{ 'is-active': mode === 'REFERENCE' }" :aria-hidden="mode !== 'REFERENCE'">
+        在右侧选择参考视频，或粘贴视频链接<br />告诉我想保留什么、调整什么，也可以替换人物或商品。
+      </p>
+    </div>
+    <div class="options mode-layers">
+    <div class="pickers mode-layer" :class="{ 'is-active': mode === 'SAME_STYLE' }" :aria-hidden="mode !== 'SAME_STYLE'" :inert="mode !== 'SAME_STYLE'">
       <div class="picker card">
         <button type="button" class="pick" :aria-expanded="open === 'creator'" @click="open = open === 'creator' ? null : 'creator'">
           <UserAvatar v-if="creator" :src="creator.avatarUrl" :name="creator.nickname" :size="48" />
@@ -47,9 +67,9 @@ watch(() => props.creatorId, async (id) => {
         </div>
       </div>
       <div class="picker card">
-        <button type="button" class="pick" :disabled="!creator" :aria-expanded="open === 'rule'" @click="open = open === 'rule' ? null : 'rule'">
+        <button type="button" class="pick" :disabled="!creator || rulesLoading" :aria-expanded="open === 'rule'" @click="open = open === 'rule' ? null : 'rule'">
           <span class="ph"><VIcon name="text" /></span>
-          <span class="grow"><small>系列与规则</small><strong>{{ rule?.rule.seriesName ?? (creator ? (rules.length ? "未选用规则" : "暂无已采用规则") : "先选择博主") }}</strong></span>
+          <span class="grow"><small>系列与规则</small><strong>{{ rule?.rule.seriesName ?? (creator ? (rulesLoading ? "正在加载规则…" : rules.some(r => r.current) ? "未选用规则" : "暂无已采用规则") : "先选择博主") }}</strong></span>
           <VIcon name="chevron-down" />
         </button>
         <div v-if="open === 'rule'" class="drop">
@@ -58,6 +78,10 @@ watch(() => props.creatorId, async (id) => {
             {{ r.rule.seriesName }} v{{ r.current!.versionNo }}</button>
         </div>
       </div>
+    </div>
+    <div class="reference-options mode-layer" :class="{ 'is-active': mode === 'REFERENCE' }" :aria-hidden="mode !== 'REFERENCE'" :inert="mode !== 'REFERENCE'">
+      <slot name="reference-options" />
+    </div>
     </div>
     <div class="links">
       <button type="button" class="link-btn" :disabled="!creator" @click="creator && router.push(`/creators/${creator.id}`)">查看博主资料 <VIcon name="arrow-right" :size="16" /></button>
@@ -68,15 +92,18 @@ watch(() => props.creatorId, async (id) => {
 </template>
 
 <style scoped>
-.hero { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 40px 20px; margin: auto; }
+.hero { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; width: 100%; max-width: 760px; flex: none; padding: 40px 20px; margin: auto; }
 .art { width: 210px; height: 130px; }
 h1 { font-size: 30px; margin: 22px 0 12px; }
-p { font-size: 17px; line-height: 1.9; margin: 0; }
-.pickers { display: flex; gap: 18px; margin-top: 40px; }
-.picker { position: relative; width: 280px; border-radius: 12px; box-shadow: none; }
+.intro { width: 100%; }
+p { font-size: 16px; line-height: 1.9; margin: 0; text-wrap: pretty; }
+.options { width: min(100%, 578px); min-height: 82px; margin-top: 36px; align-items: center; }
+.pickers { display: flex; gap: 18px; }
+.picker { position: relative; flex: 1; min-width: 0; border-radius: 12px; box-shadow: none; }
+.reference-options { display: flex; align-items: center; justify-content: center; min-height: 82px; }
 .pick { width: 100%; display: flex; align-items: center; gap: 14px; padding: 16px 18px; border: 0; background: none; text-align: left; }
 .pick small { display: block; color: var(--muted); font-size: 13px; }
-.pick strong { font-size: 17px; }
+.pick strong { display: block; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ph { width: 48px; height: 48px; border-radius: 50%; background: var(--surface-soft); border: 1px solid var(--border); display: grid; place-items: center; }
 .drop { position: absolute; top: 86px; left: 0; right: 0; z-index: 20; background: #fff; border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lg); padding: 6px; max-height: 260px; overflow: auto; }
 .drop button { width: 100%; text-align: left; padding: 10px 12px; border: 0; background: none; border-radius: 8px; font-size: 14px; }

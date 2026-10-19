@@ -4,6 +4,7 @@ import com.vimix.asset.model.StorageRows.MediaKind;
 import com.vimix.asset.model.StorageRows.ObjectRow;
 import com.vimix.asset.model.StorageRows.Scope;
 import com.vimix.asset.service.StorageService;
+import com.vimix.common.web.BusinessException;
 import com.vimix.creator.service.SourceClient.SourceFailure;
 import com.vimix.creator.service.SourceClient.SourceSession;
 import java.io.IOException;
@@ -47,7 +48,7 @@ public class SourceMediaService {
                 return Optional.empty();
             }
             return Optional.of(storage.commit(userId, Scope.REFERENCE, staged));
-        } catch (SourceFailure | IOException ex) {
+        } catch (SourceFailure | IOException | BusinessException ex) {
             log.info("参考媒体获取失败：{}", ex.getMessage());
             return Optional.empty();
         } finally {
