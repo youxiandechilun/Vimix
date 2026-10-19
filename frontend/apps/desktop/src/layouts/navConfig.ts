@@ -43,7 +43,7 @@ export const NAV_GROUPS: NavGroup[] = [
     key: "works",
     label: "作品库",
     icon: "play",
-    // 二级项为“全部博主 + 各来源分组”，由 SideNav 按作品分组动态生成（见 worksChildren）
+    // 二级项为“全部博主 + 各来源分组 + 恢复区”，由 SideNav 动态生成（见 worksChildren）。
     children: [],
   },
   {
@@ -77,16 +77,17 @@ export const SETTINGS_NAV_GROUP: NavGroup = {
   ],
 };
 
-/** 作品库二级导航：全部博主 → 各来源分组（博主或原作者快照） → 未归属。恢复区由页面入口进入。 */
+/** 作品库二级导航：全部博主 → 各来源分组（博主或原作者快照） → 未归属 → 恢复区。 */
 export function worksChildren(groups: { sourceGroupKey: string; sourceGroupName: string; sourceCreatorId: number | null }[],
   avatarOf: (creatorId: number | null) => string | null): NavChild[] {
   const inGroup = (key: string | null) => (p: string, q: Record<string, unknown>) =>
-    (p === "/works" || p === "/works/recovery") && (q.group ?? null) === key;
+    p === "/works" && (q.group ?? null) === key;
   const named = groups.filter((g) => g.sourceGroupKey !== "unassigned");
   return [
     { key: "all", label: "全部博主", icon: "users", to: "/works", match: inGroup(null) },
     ...named.map((g) => ({ key: g.sourceGroupKey, label: g.sourceGroupName, icon: "creator", to: `/works?group=${encodeURIComponent(g.sourceGroupKey)}`,
       avatar: { src: avatarOf(g.sourceCreatorId), name: g.sourceGroupName }, match: inGroup(g.sourceGroupKey) })),
     { key: "unassigned", label: "未归属博主", icon: "user", to: "/works?group=unassigned", match: inGroup("unassigned") },
+    { key: "recovery", label: "恢复区", icon: "restore", to: "/works/recovery", match: (p) => p === "/works/recovery" },
   ];
 }

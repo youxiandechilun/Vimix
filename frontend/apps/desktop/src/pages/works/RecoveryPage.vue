@@ -26,6 +26,9 @@ const keyword = ref("");
 const sort = ref<"EXPIRES" | "PURGE">("PURGE");
 const works = ref<Work[]>([]);
 const contentKey = ref("initial");
+// 展示内容与已完成的查询一起切换，空态不能在旧面板淡出前改成新分类。
+const displayedType = ref<WorkType>(type.value);
+const resolved = ref(false);
 const loading = ref(false);
 let loadSequence = 0;
 const busy = ref<number | null>(null);
@@ -39,6 +42,8 @@ async function load(): Promise<void> {
     const result = await workApi.list(query);
     if (request !== loadSequence) return;
     works.value = result.list;
+    displayedType.value = query.type;
+    resolved.value = true;
     contentKey.value = JSON.stringify(query);
   } catch (e) {
     if (request === loadSequence) toast.error(errorMessage(e));
@@ -81,13 +86,13 @@ async function act(w: Work, kind: "recover" | "move"): Promise<void> {
           <option v-for="g in library.workGroups" :key="g.sourceGroupKey" :value="g.sourceGroupKey">{{ g.sourceGroupKey === "unassigned" ? "未归属博主" : g.sourceGroupName }}</option></select></div></div>
     <div class="info"><VIcon name="info" :size="22" /><div>到期作品保留30天，期间可下载、恢复或移入素材库。<br />会员到期不会缩短已有作品期限，素材仍永久保留。</div></div>
     <div class="tabs" role="tablist"><button v-for="t in TYPES" :key="t.key" type="button" role="tab" :aria-selected="type === t.key" :class="{ on: type === t.key }" @click="type = t.key">{{ t.label }}</button></div>
-    <div class="table card">
+    <div class="table card" :aria-busy="loading">
       <div class="th"><span>作品</span>
         <button type="button" :class="{ on: sort === 'EXPIRES' }" @click="sort = 'EXPIRES'">原到期时间 <VIcon name="chevron-down" :size="14" /></button>
         <button type="button" :class="{ on: sort === 'PURGE' }" @click="sort = 'PURGE'">最终清理时间 <VIcon name="chevron-down" :size="14" /></button><span>操作</span></div>
-      <ContentTransition :view-key="contentKey" :pending="loading && !works.length">
-        <div v-if="loading && !works.length" class="skeleton" style="height: 300px; margin: 12px" />
-      <div v-else-if="!works.length" class="empty muted">恢复区暂无{{ TYPES.find((t) => t.key === type)?.label }}作品</div>
+      <ContentTransition :view-key="contentKey" :pending="loading && !resolved">
+        <div v-if="loading && !resolved" class="skeleton" style="height: 300px; margin: 12px" />
+      <div v-else-if="!works.length" class="empty muted">恢复区暂无{{ TYPES.find((t) => t.key === displayedType)?.label }}作品</div>
       <div v-for="w in works" :key="w.id" class="tr">
         <div class="wk"><span class="thumb"><video v-if="w.workType === 'VIDEO' && w.previewUrl" :src="w.previewUrl + '#t=0.5'" preload="metadata" muted />
           <img v-else-if="w.workType === 'IMAGE' && w.previewUrl" :src="w.previewUrl" :alt="w.title" /><small v-else class="tx">{{ w.textContent }}</small>
@@ -119,6 +124,8 @@ async function act(w: Work, kind: "recover" | "move"): Promise<void> {
 .tabs button { border: 0; background: none; font-size: 18px; padding: 4px 4px 8px; color: var(--text-2); border-bottom: 3px solid transparent; }
 .tabs button.on { color: var(--primary-text); font-weight: 700; border-color: var(--primary); }
 .table { box-shadow: none; overflow: hidden; }
+.table :deep(.route-motion-enter-active), .table :deep(.route-motion-leave-active) { transition-property: opacity; will-change: opacity; }
+.table :deep(.route-motion-enter-from), .table :deep(.route-motion-leave-to) { transform: none; }
 .th, .tr { display: grid; grid-template-columns: 470px 202px 206px 1fr; align-items: center; padding: 0 22px; }
 .th { height: 58px; background: #f6f9f7; border-bottom: 1px solid var(--border); color: var(--text-2); }
 .th button { border: 0; background: none; text-align: left; color: var(--text-2); display: inline-flex; align-items: center; gap: 4px; font-size: 15px; }
