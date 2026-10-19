@@ -6,6 +6,7 @@ import { useAdmin } from "@/session";
 import { errorMessage, isCancelled } from "@/api";
 import { safeReturnPath } from "@/auth/return-path";
 import { menu } from "@/navigation";
+import AdminBrand from "@/components/AdminBrand.vue";
 
 const admin = useAdmin();
 const router = useRouter();
@@ -56,7 +57,8 @@ async function submit(): Promise<void> {
 <template>
   <main class="login-page" aria-labelledby="login-title">
     <section class="login-panel">
-      <h1 id="login-title">Vimix 管理后台</h1>
+      <AdminBrand class="login-brand" large />
+      <h1 id="login-title">管理员登录</h1>
       <p class="login-hint">请使用独立的管理员账号登录。</p>
       <el-alert v-if="submissionError" class="login-error" type="error" :closable="false" show-icon>
         {{ submissionError }}
@@ -84,6 +86,7 @@ async function submit(): Promise<void> {
 <style scoped>
 .login-page { min-height: 100%; min-height: 100dvh; box-sizing: border-box; display: grid; place-items: center; padding: 32px 20px; background: #f0f2f5; }
 .login-panel { width: min(100%, 420px); box-sizing: border-box; padding: 36px; border: 1px solid #e4e7ed; border-radius: 4px; background: #fff; }
+.login-brand { margin-bottom: 28px; }
 h1 { margin: 0 0 10px; color: #303133; font-size: 24px; line-height: 1.4; font-weight: 600; overflow-wrap: anywhere; }
 .login-hint { margin: 0 0 28px; color: #606266; font-size: 14px; line-height: 1.6; }
 .login-error { margin-bottom: 20px; overflow-wrap: anywhere; }

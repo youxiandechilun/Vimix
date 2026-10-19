@@ -8,6 +8,7 @@ import { useResource } from "@/composables/use-resource";
 import AdminNav from "./AdminNav.vue";
 import PageState from "./PageState.vue";
 import AdminPageView from "./AdminPageView.vue";
+import AdminBrand from "./AdminBrand.vue";
 
 /** 后台外壳：按权限码显示菜单；无权限的页面服务端同样拒绝。 */
 const admin = useAdmin();
@@ -46,7 +47,7 @@ async function logout(): Promise<void> {
   <div class="shell" :class="{ 'sidebar-hidden': sidebarHidden }">
     <a href="#main-content" class="skip-link" @click.prevent="mainContent?.focus()">跳到页面内容</a>
     <aside class="aside">
-      <div class="brand">Vimix <small>管理后台</small></div>
+      <div class="brand"><AdminBrand inverted /></div>
       <AdminNav v-if="admin.me" />
     </aside>
     <div class="workspace">
@@ -54,7 +55,7 @@ async function logout(): Promise<void> {
         <el-button class="desktop-nav-toggle" text :aria-expanded="!sidebarHidden" @click="sidebarHidden = !sidebarHidden">{{ sidebarHidden ? '展开导航' : '收起导航' }}</el-button>
         <el-button class="mobile-nav-toggle" text :aria-expanded="mobileOpen" @click="mobileOpen = true">打开导航</el-button>
         <el-breadcrumb separator="/" class="breadcrumb" aria-label="当前位置">
-          <el-breadcrumb-item>{{ currentGroup?.title ?? '管理后台' }}</el-breadcrumb-item>
+          <el-breadcrumb-item>{{ currentGroup?.standalone ? '管理后台' : currentGroup?.title ?? '管理后台' }}</el-breadcrumb-item>
           <el-breadcrumb-item>{{ route.meta.title ?? '管理后台' }}</el-breadcrumb-item>
         </el-breadcrumb>
         <span class="grow" />
@@ -72,6 +73,9 @@ async function logout(): Promise<void> {
       </main>
     </div>
     <el-drawer v-model="mobileOpen" title="管理导航" direction="ltr" size="min(300px, 88vw)" class="mobile-navigation">
+      <template #header="{ titleId, titleClass }">
+        <div :id="titleId" :class="titleClass"><AdminBrand inverted /></div>
+      </template>
       <AdminNav v-if="admin.me" @select="mobileOpen = false" />
     </el-drawer>
   </div>
@@ -82,8 +86,7 @@ async function logout(): Promise<void> {
 .shell.sidebar-hidden { grid-template-columns: minmax(0, 1fr); }
 .sidebar-hidden .aside { display: none; }
 .aside { background: #001529; height: 100dvh; position: sticky; top: 0; overflow-y: auto; }
-.brand { min-height: 56px; display: flex; align-items: center; gap: 10px; padding: 0 24px; font-size: 22px; font-weight: 700; color: #fff; border-bottom: 1px solid #193047; }
-.brand small { font-size: 12px; color: #b8c6d4; font-weight: 400; }
+.brand { min-height: 56px; display: flex; align-items: center; padding: 0 24px; border-bottom: 1px solid #193047; }
 .workspace { min-width: 0; }
 .header { display: flex; align-items: center; gap: 12px; padding: 0 20px; background: #fff; border-bottom: 1px solid var(--vx-border); min-height: 56px; }
 .breadcrumb { min-width: 0; }

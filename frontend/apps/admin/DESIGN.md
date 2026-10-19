@@ -30,6 +30,17 @@ colors:
   success: "#2e7d32"
   warning: "#8c6200"
   danger: "#c03434"
+  sidebar-divider: "#193047"
+  brand-on-dark-secondary: "#b8c6d4"
+  pending-background: "#fff7e6"
+  pending-text: "#805900"
+  chart-guide: "#909399"
+  chart-neutral: "#52647d"
+  chart-teal: "#087e8b"
+  chart-purple: "#7455b4"
+  chart-amber: "#9b6900"
+  chart-magenta: "#a34380"
+  chart-slate: "#496592"
 typography:
   title: { fontSize: "18px", fontWeight: 600, lineHeight: 1.4 }
   body: { fontFamily: '"Microsoft YaHei", "PingFang SC", system-ui, sans-serif', fontSize: "14px", lineHeight: 1.6 }
@@ -82,6 +93,8 @@ components:
 
 成功绿、警告棕黄和危险红仅表达状态或操作语义；成功绿不作为界面主色。
 
+图表以主蓝为首系列，青、紫、棕黄、红、灰蓝、洋红等前置图表色用于区分并列系列，状态图采用固定状态映射，不扩展为页面主题。刷新条件变化而仍保留旧结果时，使用浅黄提示底与深棕文字；深色品牌区域的辅助文字与分隔线使用专属令牌。
+
 ## Typography
 
 正文使用前置令牌中的系统中文字体栈。页面标题清晰、克制；辅助信息使用较小字号，标识符使用等宽字体。窄屏（不超过 560px）正文与输入文字增至 16px，页面标题保持标题令牌字号。
@@ -110,6 +123,8 @@ components:
 - **表单与对话框：** 沿用 Element Plus 字段与校验反馈，对话框标题、正文、底部操作之间使用分隔线。正文可滚动，最大宽度为 `calc(100vw - 32px)`；编辑失败保留输入，关闭与写操作沿用已有草稿保护和原因确认。
 - **页面与弹层过渡：** 进入 180ms、退出 120ms，仅改变透明度；页面先退出再进入，并暂存高度以减轻内容跳变。查询参数变化不重建页面；对话框在退出动画结束后完成关闭。抽屉和确认框保持淡入淡出，不使用位移或缩放。
 - **减少动态效果：** 当 `prefers-reduced-motion: reduce` 生效时，过渡与动画时长缩短至 0.01ms，并取消平滑滚动。
+- **首页：** 使用独立一级首页入口及房屋图标，沿用页面淡入淡出。筛选、指标与图表采用白色细边框面板，放在原有灰底上。完整权限下显示六个指标；模型总数和启用数显示在模型图说明中。桌面图表两列，不超过 760px 时一列；不超过 560px 时指标两列。图表提供单位、图例、空态、加载失败重试和可展开文字明细；图形随容器变化调整尺寸，减少动态效果时关闭图表动画。
+- **品牌：** `@vimix/brand/mark.svg` 是客户端和后台共同使用的原绿色 V 标识。侧栏采用白色 Vimix 字样，登录页采用深色字样；图形尺寸通常为 32px，登录页为 44px。浏览器图标引用同一资产。
 
 ## Do's and Don'ts
 

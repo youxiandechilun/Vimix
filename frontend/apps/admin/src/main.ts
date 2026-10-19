@@ -6,5 +6,9 @@ import "element-plus/dist/index.css";
 import App from "./App.vue";
 import { router } from "./router";
 import "./styles.css";
+import brandMark from "@vimix/brand/mark.svg";
+
+const favicon = document.querySelector<HTMLLinkElement>("#vimix-favicon");
+if (favicon) favicon.href = brandMark;
 
 createApp(App).use(createPinia()).use(router).use(ElementPlus, { locale: zhCn }).mount("#app");

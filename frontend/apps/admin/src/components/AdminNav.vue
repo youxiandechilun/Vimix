@@ -12,7 +12,7 @@ const menu = ref<MenuInstance>();
 const groups = computed(() => navigation.map((group) => ({
   ...group, items: group.items.filter((item) => admin.can(item.permission)),
 })).filter((group) => group.items.length > 0));
-const activeGroup = computed(() => groups.value.find((group) => group.items.some((item) => item.path === route.path))?.key);
+const activeGroup = computed(() => groups.value.find((group) => !group.standalone && group.items.some((item) => item.path === route.path))?.key);
 watch(activeGroup, async (group) => {
   await nextTick();
   if (group) menu.value?.open(group);
@@ -23,12 +23,17 @@ watch(activeGroup, async (group) => {
   <nav aria-label="后台导航">
     <el-menu ref="menu" :default-active="route.path" :default-openeds="activeGroup ? [activeGroup] : []"
       router unique-opened class="admin-menu" @select="$emit('select')">
-      <el-sub-menu v-for="group in groups" :key="group.key" :index="group.key">
+      <template v-for="group in groups" :key="group.key">
+      <el-menu-item v-if="group.standalone && group.items[0]" :index="group.items[0].path" class="standalone-menu">
+        <el-icon aria-hidden="true"><component :is="group.icon" /></el-icon><span>{{ group.title }}</span>
+      </el-menu-item>
+      <el-sub-menu v-else :index="group.key">
         <template #title><el-icon aria-hidden="true"><component :is="group.icon" /></el-icon><span>{{ group.title }}</span></template>
         <el-menu-item v-for="item in group.items" :key="item.path" :index="item.path">
           <el-icon aria-hidden="true"><component :is="item.icon" /></el-icon><span>{{ item.title }}</span>
         </el-menu-item>
       </el-sub-menu>
+      </template>
     </el-menu>
   </nav>
 </template>
@@ -38,6 +43,7 @@ watch(activeGroup, async (group) => {
 .admin-menu :deep(.el-menu) { background: #000f1f; }
 .admin-menu :deep(.el-sub-menu__title) { height: 48px; font-size: 14px; }
 .admin-menu :deep(.el-menu-item) { height: 42px; line-height: 42px; margin: 2px 0; }
+.admin-menu :deep(.standalone-menu) { height: 48px; }
 .admin-menu :deep(.el-menu-item.is-active) { background: var(--vx-primary); color: #fff; }
 .admin-menu :deep(.el-icon) { font-size: 17px; margin-inline-end: 10px; }
 </style>

@@ -60,6 +60,8 @@ export const useAdmin = defineStore("admin", () => {
   }
 
   function can(permission: string): boolean {
+    // 首页只要求登录；各统计分区仍由服务端按原有业务权限逐项过滤。
+    if (permission === "dashboard") return me.value !== null;
     return me.value?.permissions.includes(permission) ?? false;
   }
 

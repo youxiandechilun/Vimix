@@ -1,6 +1,6 @@
 import type { RouteComponent } from "vue-router";
 import type { Component } from "vue";
-import { UserFilled, User, Tickets, Coin, ShoppingCart, Wallet, DataAnalysis, DocumentChecked, Connection, List, Monitor, Key, Message, Lock, MessageBox, CreditCard, Setting, Notebook } from "@element-plus/icons-vue";
+import { House, UserFilled, User, Tickets, Coin, ShoppingCart, Wallet, DataAnalysis, DocumentChecked, Connection, List, Monitor, Key, Message, Lock, MessageBox, CreditCard, Setting, Notebook } from "@element-plus/icons-vue";
 
 interface NavigationItem {
   path: string;
@@ -9,10 +9,13 @@ interface NavigationItem {
   icon: Component;
   component: () => Promise<RouteComponent>;
 }
-interface NavigationGroup { key: string; title: string; icon: Component; items: NavigationItem[] }
+interface NavigationGroup { key: string; title: string; icon: Component; standalone?: boolean; items: NavigationItem[] }
 
 /** 路由、菜单、面包屑与权限展示的同一来源。服务端仍校验每次操作。 */
 export const navigation: NavigationGroup[] = [
+  { key: "dashboard", title: "首页", icon: House, standalone: true, items: [
+    { path: "/dashboard", title: "首页", permission: "dashboard", icon: House, component: () => import("./pages/DashboardPage.vue") },
+  ] },
   { key: "accounts", title: "用户与商品", icon: UserFilled, items: [
     { path: "/users", title: "用户管理", permission: "users", icon: User, component: () => import("./pages/UsersPage.vue") },
     { path: "/plans", title: "会员套餐", permission: "plans", icon: Tickets, component: () => import("./pages/PlansPage.vue") },

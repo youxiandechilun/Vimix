@@ -1,0 +1,10 @@
+{
+  "name": "@vimix/brand",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Vimix 共享品牌矢量资产",
+  "type": "module",
+  "exports": {
+    "./mark.svg": "./assets/vimix-mark.svg"
+  }
+}
