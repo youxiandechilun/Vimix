@@ -4,6 +4,7 @@ import { Kernel, parseConfig, type ReasoningEffort } from "@local/agent-foundati
 import type { BackendClient } from "./backend-client.js";
 import type { HostConfig } from "./config.js";
 import type { StepUsage, UnitRequest, UnitResult, UnitStatus } from "./contracts.js";
+import type { StreamGuard } from "./stream-guard.js";
 import { businessIntegration } from "./tools.js";
 
 /**
@@ -16,6 +17,7 @@ export class UnitRunner {
   constructor(
     private readonly config: HostConfig,
     private readonly backend: BackendClient,
+    private readonly guard: StreamGuard,
     private readonly onTrace: (unitId: string, trace: string) => void = () => undefined,
   ) {}
 
@@ -43,9 +45,11 @@ export class UnitRunner {
     let error: string | null = null;
     let sdkRunId: string | null = null;
     let kernel: Kernel | null = null;
+    // 真实模型经本机转发收齐整段流；开发模拟模型本就在宿主内，不需要
+    const guarded = req.route.isDev ? null : this.guard.register(req.route.baseUrl);
     try {
       await mkdir(path.join(dir, "workspace"), { recursive: true });
-      kernel = new Kernel(this.kernelConfig(req, dir), {
+      kernel = new Kernel(this.kernelConfig(req, dir, guarded?.baseUrl ?? req.route.baseUrl), {
         integrations: [businessIntegration(this.backend, req.unitId, req.unitToken, req.tools)],
       });
       this.active.set(req.unitId, { kernel, runId: null });
@@ -91,6 +95,7 @@ export class UnitRunner {
         ({ finalText, usages } = collect(kernel, req.unitId, sdkRunId));
       }
     } finally {
+      guarded?.release();
       this.active.delete(req.unitId);
       if (kernel) await kernel.close().catch(() => undefined);
     }
@@ -99,7 +104,7 @@ export class UnitRunner {
     await this.backend.result(result, req.unitToken);
   }
 
-  private kernelConfig(req: UnitRequest, dir: string) {
+  private kernelConfig(req: UnitRequest, dir: string, baseUrl: string) {
     const route = req.route;
     return parseConfig({
       dataDir: path.join(dir, "sdk"),
@@ -110,7 +115,7 @@ export class UnitRunner {
           kind: "text",
           adapter: route.adapter,
           model: route.model,
-          baseUrl: route.baseUrl,
+          baseUrl,
           ...(route.apiKeyEnv ? { apiKeyEnv: route.apiKeyEnv } : {}),
           acceptsImages: route.acceptsImages,
           reasoning: isEffort(route.reasoningEffort),
@@ -119,6 +124,9 @@ export class UnitRunner {
             ? { supportedReasoningEfforts: route.supportedReasoningEfforts.filter(isEffort) } : {}),
           contextWindow: route.contextWindow,
           maxOutputTokens: route.maxOutputTokens,
+          // 整段缓冲后才返回，长输出需要更宽的单次时限；被拦截的断流／过载按 SDK 同路由重试
+          timeoutMs: 300_000,
+          retry: { maxRetries: 3, initialDelayMs: 2_000, maxDelayMs: 20_000 },
         },
       },
       memory: { enabled: false, autoExtract: false },

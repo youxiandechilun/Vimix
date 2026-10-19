@@ -6,6 +6,7 @@ import { BackendClient } from "./backend-client.js";
 import { loadConfig } from "./config.js";
 import { ContractError, parseUnitRequest } from "./contracts.js";
 import { handleDevSimulator } from "./dev-simulator.js";
+import { StreamGuard } from "./stream-guard.js";
 import { UnitRunner } from "./unit-runner.js";
 
 const SDK_SHA256 = "1afed89e2b4c07ab1a7c10a2e85e43ed7c1868580b77f2a4c765e764c21db186";
@@ -14,7 +15,8 @@ const SDK_COMMIT = "e096487441c93ca5b9d1bc69aafee01fe825ecf9";
 const config = loadConfig();
 const backend = new BackendClient(config);
 const logDir = path.resolve(config.unitsRoot, "..", "..", "..", "logs");
-const runner = new UnitRunner(config, backend, (unitId, trace) => log(`unit ${unitId} trace ${trace}`));
+const guard = new StreamGuard(config.port, (message) => log(message));
+const runner = new UnitRunner(config, backend, guard, (unitId, trace) => log(`unit ${unitId} trace ${trace}`));
 mkdirSync(logDir, { recursive: true });
 
 /** 宿主日志只记录单元标识、状态与耗时，不记录提示词、回复正文或密钥。 */
@@ -57,6 +59,10 @@ const server = createServer((req, res) => {
     if (url.pathname.startsWith("/dev-sim/v1/chat/completions") && req.method === "POST") {
       if (config.environment !== "local") return send(res, 404, { error: "not found" });
       return handleDevSimulator(req, res, await readJson(req));
+    }
+    // SDK 文本请求的本机转发：路径中的单元登记令牌即授权，只转发到该单元的上游地址
+    if (guard.matches(url.pathname)) {
+      return guard.handle(req, res);
     }
     if (req.headers["x-internal-token"] !== config.internalToken) {
       return send(res, 401, { code: "UNAUTHENTICATED", message: "未授权" });

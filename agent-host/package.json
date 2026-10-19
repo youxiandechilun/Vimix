@@ -11,7 +11,7 @@
     "build": "tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/main.js",
-    "test": "node --test dist/test/"
+    "test": "node --test \"dist/test/**/*.test.js\""
   },
   "dependencies": {
     "@local/agent-foundation": "file:vendor/local-agent-foundation-0.12.1.tgz"
