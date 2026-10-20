@@ -1,5 +1,6 @@
 package com.vimix.analysis.service;
 
+import com.vimix.agent.model.AgentModels.InlineSkill;
 import com.vimix.analysis.mapper.AnalysisMapper;
 import com.vimix.analysis.model.AnalysisModels.CreatorRuleBody;
 import com.vimix.analysis.model.AnalysisModels.RuleRow;
@@ -9,8 +10,11 @@ import com.vimix.common.web.ErrorCode;
 import com.vimix.common.web.GeneratedId;
 import com.vimix.creator.model.CreatorRows.CreatorRow;
 import com.vimix.creator.service.CreatorService;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
@@ -24,6 +28,10 @@ public class RuleService {
 
     public record RuleView(RuleRow rule, RuleVersionRow current, List<RuleVersionRow> versions) {
     }
+
+    /** 规则 Skill 的 SKILL.md 上限（UTF-8 字节）；宿主同样校验，超出部分截断。 */
+    public static final int MAX_SKILL_BYTES = 48 * 1024;
+    private static final Pattern SKILL_NAME = Pattern.compile("\\A---\\r?\\nname: (creator-[a-z0-9-]{3,56})\\r?\\ndescription: \"");
 
     private final AnalysisMapper mapper;
     private final CreatorService creators;
@@ -102,6 +110,44 @@ public class RuleService {
         return mapper.ruleVersion(versionId).orElseThrow();
     }
 
+    /**
+     * 版本对应的规则 Skill：优先使用保存时生成的 SKILL.md；早期版本描述未加引号（博主昵称可能破坏 YAML），
+     * 按同一版本的结构化规则重新生成。工作台加载与“查看／导出”使用同一份文本。
+     */
+    public InlineSkill skill(long userId, RuleVersionRow version) {
+        String source = version.skillMarkdown();
+        Matcher m = source == null ? null : SKILL_NAME.matcher(source);
+        if (m == null || !m.find()) {
+            RuleRow rule = mapper.rule(userId, version.ruleId()).orElseThrow(BusinessException::notFound);
+            source = skillMarkdown(creators.get(userId, rule.creatorId()), rule.seriesName(), body(version),
+                    version.sampleCount());
+            m = SKILL_NAME.matcher(source);
+            m.find();
+        }
+        return new InlineSkill(m.group(1), capBytes(source));
+    }
+
+    private static String capBytes(String source) {
+        if (source.getBytes(StandardCharsets.UTF_8).length <= MAX_SKILL_BYTES) {
+            return source;
+        }
+        String note = "\n\n（规则内容过长，已截断）\n";
+        int budget = MAX_SKILL_BYTES - note.getBytes(StandardCharsets.UTF_8).length;
+        StringBuilder out = new StringBuilder();
+        int used = 0;
+        for (int i = 0; i < source.length(); ) {
+            int cp = source.codePointAt(i);
+            int len = new String(Character.toChars(cp)).getBytes(StandardCharsets.UTF_8).length;
+            if (used + len > budget) {
+                break;
+            }
+            out.appendCodePoint(cp);
+            used += len;
+            i += Character.charCount(cp);
+        }
+        return out + note;
+    }
+
     private RuleView view(RuleRow rule) {
         List<RuleVersionRow> versions = mapper.ruleVersions(rule.id());
         RuleVersionRow current = rule.currentVersionId() == null ? null
@@ -112,12 +158,25 @@ public class RuleService {
     /** 生成当前用户可由 SDK SkillManager 加载的博主风格 Skill 文本：只含规则、变量、示例与边界。 */
     static String skillMarkdown(CreatorRow creator, String series, CreatorRuleBody b, int samples) {
         String name = ("creator-" + creator.id() + "-" + Math.abs(series.hashCode())).toLowerCase();
-        return "---\nname: " + name + "\ndescription: " + creator.nickname() + "「" + series
-                + "」系列的创作规则（样本 " + samples + " 条，" + ("STABLE".equals(b.confidence()) ? "稳定" : "初步")
-                + "），用于同风格创作；不包含参考商品事实。\nversion: 1.0.0\n---\n\n"
+        String description = creator.nickname() + "「" + series + "」系列的创作规则（样本 " + samples + " 条，"
+                + ("STABLE".equals(b.confidence()) ? "稳定" : "初步") + "），用于同风格创作；不包含参考商品事实。";
+        return "---\nname: " + name + "\ndescription: " + yamlQuote(description) + "\nversion: 1.0.0\n---\n\n"
                 + "## 创作策略\n" + nz(b.strategy()) + "\n\n## 表达结构\n" + nz(b.structure()) + "\n\n## 视听方法\n"
                 + nz(b.audiovisual()) + "\n\n## 模板变量\n" + nz(b.variables()) + "\n\n## 证据与反例\n" + nz(b.evidence())
                 + "\n" + nz(b.counterExamples()) + "\n\n## 使用示例\n" + nz(b.examples()) + "\n\n## 自检\n" + nz(b.checklist()) + "\n";
+    }
+
+    /** YAML 双引号字符串：转义反斜杠、引号与控制字符，昵称中的冒号、井号等不再破坏 frontmatter。 */
+    static String yamlQuote(String value) {
+        StringBuilder out = new StringBuilder("\"");
+        for (char c : value.toCharArray()) {
+            switch (c) {
+                case '\\' -> out.append("\\\\");
+                case '"' -> out.append("\\\"");
+                default -> out.append(c < 0x20 || c == 0x7f ? ' ' : c);
+            }
+        }
+        return out.append('"').toString();
     }
 
     private static String nz(String value) {

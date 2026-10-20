@@ -82,6 +82,32 @@ def check_unit(admin: AdminApi, auth_id: int, price: dict, label: str, lines: li
     return ok and settle_ok
 
 
+HOST_LOG = ROOT / "logs" / "agent-host.log"
+
+
+def check_rule_skill(api: Api, admin: AdminApi, model: dict, creator: dict, draft: dict, lines: list[str]) -> bool:
+    """采用本次提炼的规则版本，在选用该版本的项目里对话一轮，从宿主 trace 核对规则 Skill 已安装并被 skill_load 读取。"""
+    adopted = api.ok("POST", f"/rule-versions/{draft['id']}/adopt")
+    skill = api.ok("GET", f"/rule-versions/{adopted['id']}/skill")
+    offset = HOST_LOG.stat().st_size if HOST_LOG.exists() else 0
+    project = api.ok("POST", "/projects", {"creatorId": creator["id"], "mode": "SAME_STYLE", "title": "规则 Skill 联调",
+                                           "ruleVersionId": adopted["id"]})["project"]
+    api.ok("POST", f"/projects/{project['id']}/messages", {"text": "按这个博主的规则，为我的保温杯准备一条 15 秒、3 个镜头的拍摄方案。",
+                                                          "clientMessageId": uuid.uuid4().hex, "textModelId": model["id"],
+                                                          "reasoningEffort": None, "maxPoints": 50})
+    task = wait(lambda: next((t for t in admin.ok("GET", "/tasks?type=CHAT&page=1&pageSize=5")["list"]
+                              if t["projectId"] == project["id"] and t["status"] not in ("QUEUED", "RUNNING")), None), timeout=600, interval=3)
+    with HOST_LOG.open("rb") as log:
+        log.seek(offset)
+        traces = [line for line in log.read().decode("utf-8", "replace").splitlines() if " trace skills:" in line]
+    installed = any(f"skills:vimix-reference-recreation,{skill['name']} " in line for line in traces)
+    loaded = any(f"skill_load({skill['name']})" in line for line in traces)
+    lines.append(f"\n## 规则 Skill 对话（规则版本 #{adopted['id']} 已采用，Skill `{skill['name']}`，"
+                 f"{len(skill['source'].encode('utf-8'))} 字节；任务 #{task['id']}：{task['status']}）")
+    lines.append(f"- 宿主安装规则 Skill：{'是' if installed else '否'}；模型 skill_load 读取规则 Skill：{'是' if loaded else '否'}")
+    return task["status"] == "SUCCEEDED" and installed and loaded
+
+
 def main(argv: list[str]) -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser()
@@ -137,6 +163,12 @@ def main(argv: list[str]) -> int:
             admin_task = next(t for t in admin.ok("GET", "/tasks?type=ANALYSIS&page=1&pageSize=10")["list"] if t["id"] == task["id"])
             results.append(("分析", check_unit(admin, admin_task["authorizationId"], price, "视频分析", lines)))
             versions = api.ok("GET", f"/references/{ref_id}/analyses")["versions"]
+            latest = versions[0] if versions and versions[0].get("taskId") == task["id"] else None
+            findings = (json.loads(latest["reportJson"] or "{}").get("findings") or []) if latest else []
+            comment_findings = [f for f in findings if f.get("basis") == "COMMENT"]
+            lines.append(f"评论依据：本次分析 {len(findings)} 条结论中 {len(comment_findings)} 条标注为 COMMENT"
+                         + (f"（例：{comment_findings[0].get('claim', '')[:60]}）" if comment_findings else ""))
+            results.append(("分析含评论依据", bool(comment_findings)))
             print("3) 规则提炼")
             ids = [v["id"] for v in versions[:1]] + [a["id"] for a in api.ok("GET", f"/creators/{creator['id']}/analyses")[:2]]
             ids = list(dict.fromkeys(ids))
@@ -146,12 +178,25 @@ def main(argv: list[str]) -> int:
             lines.append(f"\n## 规则提炼（任务 #{dtask['id']}：{dfinal['status']}）")
             admin_d = next(t for t in admin.ok("GET", "/tasks?type=DISTILL&page=1&pageSize=10")["list"] if t["id"] == dtask["id"])
             results.append(("提炼", check_unit(admin, admin_d["authorizationId"], price, "规则提炼", lines)))
+            print("4) 规则 Skill 对话")
+            rule = next((r for r in api.ok("GET", f"/creators/{creator['id']}/rules") if r["rule"]["seriesName"] == "真实模型联调"), None)
+            draft = max(rule["versions"], key=lambda v: v["id"]) if rule and rule["versions"] else None
+            if dfinal["status"] != "SUCCEEDED" or draft is None:
+                lines.append("\n## 规则 Skill 对话\n跳过：本次提炼没有产出规则版本。")
+                results.append(("规则 Skill", False))
+            else:
+                results.append(("规则 Skill", check_rule_skill(api, admin, model, creator, draft, lines)))
 
     lines.append("\n## 结论\n")
     for name, ok in results:
         lines.append(f"- {name}：{'通过' if ok else '未通过，见上表'}")
     OUT.mkdir(parents=True, exist_ok=True)
-    report = OUT / f"{model['code']}-{dt.date.today().isoformat()}.md"
+    # 当天已有报告时追加序号，不覆盖之前的联调记录
+    stem, n = f"{model['code']}-{dt.date.today().isoformat()}", 1
+    report = OUT / f"{stem}.md"
+    while report.exists():
+        n += 1
+        report = OUT / f"{stem}-{n}.md"
     report.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"报告：{report}")
     return 0 if all(ok for _, ok in results) else 1

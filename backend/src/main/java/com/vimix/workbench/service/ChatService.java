@@ -1,5 +1,6 @@
 package com.vimix.workbench.service;
 
+import com.vimix.agent.model.AgentModels.InlineSkill;
 import com.vimix.agent.model.AgentModels.UnitImage;
 import com.vimix.agent.model.AgentModels.UnitResult;
 import com.vimix.agent.service.AgentUnitService;
@@ -53,6 +54,7 @@ public class ChatService implements CompletionHandler {
     }
 
     private final ProjectService projects;
+    private final ProjectBriefService briefs;
     private final ProjectMapper projectMapper;
     private final TaskMapper tasks;
     private final ModelCatalogService catalog;
@@ -65,10 +67,11 @@ public class ChatService implements CompletionHandler {
     private final JsonMapper json;
     private final Clock clock;
 
-    public ChatService(ProjectService projects, ProjectMapper projectMapper, TaskMapper tasks, ModelCatalogService catalog,
+    public ChatService(ProjectService projects, ProjectBriefService briefs, ProjectMapper projectMapper, TaskMapper tasks, ModelCatalogService catalog,
             BillingService billing, AgentUnitService units, AssetService assets, StorageService storage,
             TransactionTemplate transactions, @Lazy RepeatConfigService repeatConfigs, JsonMapper json, Clock clock) {
         this.projects = projects;
+        this.briefs = briefs;
         this.projectMapper = projectMapper;
         this.tasks = tasks;
         this.catalog = catalog;
@@ -122,10 +125,11 @@ public class ChatService implements CompletionHandler {
             return new Created(agentMessage.value(), tasks.find(taskKey.value()).orElseThrow());
         });
         try {
+            InlineSkill ruleSkill = briefs.ruleSkill(userId, projectId);
             units.start(new StartRequest(userId, created.task(), projectId, "CHAT", null, project.creatorId(),
-                    created.agentMessageId(), resolved.model(), effort, instructions(project), text,
+                    created.agentMessageId(), resolved.model(), effort, instructions(project, ruleSkill), text,
                     images(userId, projectId, resolved.model().acceptsImages()), List.of("vimix-reference-recreation"),
-                    List.of("vimix_project_get", "vimix_plan_save", "vimix_analysis_get"), 12));
+                    ruleSkill == null ? List.of() : List.of(ruleSkill), List.of("vimix_project_get", "vimix_plan_save", "vimix_analysis_get"), 12));
         } catch (BusinessException ex) {
             billing.releaseUnused(auth.id());
             tasks.updateStatus(created.task().id(), "FAILED", ex.code().name(), ex.getMessage(), clock.instant());
@@ -186,7 +190,7 @@ public class ChatService implements CompletionHandler {
         return images;
     }
 
-    static String instructions(ProjectRow project) {
+    static String instructions(ProjectRow project, InlineSkill ruleSkill) {
         String mode = "REFERENCE".equals(project.mode())
                 ? "参考视频复刻" + switch (project.replaceMode()) {
                     case "PERSON" -> "（人物替换）";
@@ -197,6 +201,8 @@ public class ChatService implements CompletionHandler {
                 : "同风格创作";
         return "你是 Vimix 的创作助手，帮助用户基于抖音参考博主风格或具体参考视频准备可编辑的拍摄方案。\n"
                 + "当前模式：" + mode + "。\n"
+                + (ruleSkill == null ? "" : "项目已选用博主创作规则 Skill「" + ruleSkill.name() + "」：准备方案前先用 skill_load"
+                        + " 加载它，按其中的策略、表达结构与视听方法组织方案；规则只约束风格，不是用户商品或人物事实。\n")
                 + "用户需要方案、脚本或分镜时：先用 vimix_project_get 读取项目资料，再用 vimix_plan_save 保存方案。"
                 + "保存后简要说明方案要点、待补素材与需要确认的地方。\n"
                 + "不要声称已经开始生成、已经扣费或已经保存到作品库；生成必须由用户在界面确认。\n"

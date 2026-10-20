@@ -179,6 +179,53 @@ export interface AnalysisReport {
   template: string | null;
   findings: { claim: string; basis: "OBSERVED" | "COMMENT" | "INFERRED"; evidence: string | null }[] | null;
   uncertainties: string[] | null;
+  /** 元素拆解（元素画布节点）；旧版本报告为 null。 */
+  elements?: VideoElement[] | null;
+}
+
+export type ElementType = "CHARACTER" | "PRODUCT" | "SCENE" | "PLOT" | "VOICE" | "MUSIC" | "SFX";
+
+export interface VideoElement {
+  id: string;
+  type: ElementType;
+  name: string;
+  description: string;
+  shots: number[] | null;
+  startSec: number | null;
+  endSec: number | null;
+  evidence: string | null;
+}
+
+export type ElementAction = "KEEP" | "REPLACE" | "REMOVE";
+
+export interface ElementReplacement {
+  kind: "ASSET" | "PROFILE" | "TEXT";
+  id: number | null;
+  name: string | null;
+  /** 素材类型（IMAGE／AUDIO）或资料类型（PERSON／PRODUCT） */
+  assetType: string | null;
+  previewUrl: string | null;
+  text: string | null;
+  assetIds: number[];
+}
+
+export interface CanvasElementView {
+  element: VideoElement;
+  action: ElementAction;
+  replacement: ElementReplacement | null;
+  /** 选择基于旧分析版本，需要重新确认 */
+  stale: boolean;
+}
+
+export interface CanvasView {
+  projectId: number;
+  projectTitle: string;
+  referenceId: number;
+  referenceTitle: string | null;
+  durationMs: number | null;
+  analysis: AnalysisRow | null;
+  report: AnalysisReport | null;
+  elements: CanvasElementView[];
 }
 
 export interface RuleBody {
@@ -203,6 +250,12 @@ export interface RuleVersion {
   author: "AGENT" | "USER";
   isDev: boolean;
   createdAt: IsoTime;
+}
+
+/** 规则版本生成的 SKILL.md；采用后的版本在创作对话中作为同名 Skill 加载。 */
+export interface RuleSkill {
+  name: string;
+  source: string;
 }
 
 export interface RuleView {

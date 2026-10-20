@@ -97,7 +97,15 @@ function decide(purpose: string, system: string, messages: ChatMessage[], tools:
             structure: { hook: "开场直接抛出问题", progression: "细节特写推进", sellingPoints: "以真实使用呈现", ending: "引导评论互动" },
             template: "【钩子提问】→【细节特写】→【使用演示】→【互动收尾】，主体与卖点可替换。",
             findings: [{ claim: "开场 3 秒内出现人物正脸", basis: "OBSERVED", evidence: "frame-1" }, { claim: "节奏偏快", basis: "INFERRED", evidence: "镜头平均时长" }],
-            uncertainties: ["未转写口播内容", "未分析背景音乐"],
+            uncertainties: ["未分析背景音乐"],
+            elements: [
+              { id: "P1", type: "CHARACTER", name: "出镜博主", description: "（开发模拟）年轻女性，浅色上衣，面向镜头讲述", shots: cuts.map((_, i) => i + 1).slice(0, 3), evidence: "frame-1" },
+              { id: "G1", type: "PRODUCT", name: "主推商品", description: "（开发模拟）手持展示的护肤品瓶", shots: [Math.min(2, Math.max(1, cuts.length))], evidence: "frame-2" },
+              { id: "S1", type: "SCENE", name: "居家窗边", description: "（开发模拟）明亮客厅窗边，自然光", shots: cuts.map((_, i) => i + 1), evidence: "frame-1" },
+              { id: "B1", type: "PLOT", name: "钩子提问", description: "（开发模拟）开场抛出痛点问题", shots: [1], startSec: 0, endSec: cuts[0]?.endSec ?? 3 },
+              { id: "B2", type: "PLOT", name: "展示与收尾", description: "（开发模拟）展示细节并引导评论", shots: cuts.map((_, i) => i + 1).slice(1), startSec: cuts[0]?.endSec ?? 3, endSec: cuts.at(-1)?.endSec ?? 10 },
+              { id: "M1", type: "MUSIC", name: "背景音乐", description: "（开发模拟，推断）轻快背景音乐", shots: cuts.map((_, i) => i + 1), evidence: "INFERRED" },
+            ],
           },
         },
       };

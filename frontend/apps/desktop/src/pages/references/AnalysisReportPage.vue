@@ -6,7 +6,7 @@ import { useFrames } from "@/composables/useFrames";
 import { useRoute, useRouter } from "vue-router";
 import UserAvatar from "@/components/common/UserAvatar.vue";
 import VIcon from "@/components/common/VIcon.vue";
-import { referenceApi } from "@/api/modules";
+import { canvasApi, referenceApi } from "@/api/modules";
 import { errorMessage } from "@/api/http";
 import { useLibrary } from "@/stores/library";
 import { useToast } from "@/stores/toast";
@@ -67,6 +67,16 @@ const frames = useFrames(computed(() => (video.value?.mediaUrl ? id.value : null
 const byBasis = (basis: string) => (report.value?.findings ?? []).filter((f) => f.basis === basis);
 const BASIS: Record<string, [string, string]> = { OBSERVED: ["观察事实", "ok"], COMMENT: ["评论反馈", "info"], INFERRED: ["推断", "infer"] };
 
+/** 打开元素画布：沿用该视频最近的复刻项目，没有就新建（不调用模型、不扣积分）。 */
+async function openCanvas(): Promise<void> {
+  try {
+    const { projectId } = await canvasApi.open(id.value);
+    void router.push(`/workbench/${projectId}/canvas`);
+  } catch (e) {
+    toast.error(errorMessage(e));
+  }
+}
+
 async function saveEdit(): Promise<void> {
   if (!row.value || !report.value) return;
   try {
@@ -95,6 +105,7 @@ function toggleMark(i: number): void {
   <div class="page">
     <PageHeader title="视频分析报告" :description="video ? `${video.title.slice(0, 40)} · 分析版本 ${row ? `v${row.versionNo}` : '—'}` : '查看参考视频的内容结构与分析结果。'">
       <button type="button" class="btn primary" @click="router.push({ path: '/workbench/new', query: { reference: String(id), ...(video?.creatorId ? { creator: String(video.creatorId) } : {}) } })"><VIcon name="play-fill" :size="15" />用于创作</button>
+      <button type="button" class="btn soft" :disabled="!row" @click="openCanvas"><VIcon name="layers" :size="16" />元素画布</button>
       <button type="button" class="btn" :disabled="!row" @click="startEdit"><VIcon name="edit" :size="16" />编辑分析</button>
       <button type="button" class="btn" :disabled="!video?.creatorId" @click="router.push(`/creators/${video?.creatorId}?tab=rules`)"><VIcon name="plus" :size="16" />加入规则</button>
     </PageHeader>

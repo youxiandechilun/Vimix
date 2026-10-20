@@ -6,8 +6,8 @@ import type {
 import type {
   AnalysisReport, AnalysisRow, Asset, AssetDetail, AssetType, CommentList, ConnectionStatus, ContextEstimate, Creator,
   CreatorDetail, CreatorPreview, MessageView, Notification, PlanDetail, ProfileView, ProjectDetail, Project, Quote,
-  ReferenceVideo, RepeatConfig, RuleBody, RuleVersion, RuleView, Selection, SyncJob, Tag, TaskRow, Work, WorkEvent,
-  WorkGroup, SourceAccount, SourceAccountPool, SourceAccountPolicy, ReferencePlayback,
+  ReferenceVideo, RepeatConfig, RuleBody, RuleSkill, RuleVersion, RuleView, Selection, SyncJob, Tag, TaskRow, Work, WorkEvent,
+  WorkGroup, SourceAccount, SourceAccountPool, SourceAccountPolicy, ReferencePlayback, CanvasView, ElementAction,
 } from "@/types/content";
 
 /** 各业务模块接口；页面只调用这里，不拼接地址。 */
@@ -128,6 +128,8 @@ export const ruleApi = {
   edit: (creatorId: number, seriesName: string, body: RuleBody, analysisIds: number[]) =>
     http.post<RuleVersion>("/api/v1/rules/versions", { creatorId, seriesName, body, analysisIds }),
   adopt: (id: number) => http.post<RuleVersion>(`/api/v1/rule-versions/${id}/adopt`),
+  /** 版本对应的 SKILL.md（与创作对话加载的规则 Skill 同一份文本）。 */
+  skill: (id: number) => http.get<RuleSkill>(`/api/v1/rule-versions/${id}/skill`),
 };
 
 export const assetApi = {
@@ -200,4 +202,14 @@ export const workbenchApi = {
   repeatConfig: (id: number) => http.get<RepeatConfig | null>(`/api/v1/projects/${id}/repeat-config`),
   saveRepeatConfig: (id: number, body: { enabled: boolean; planVersionId: number | null; imageModelId: number | null; videoModelId: number | null; maxPoints: number; pauseOnMissingAsset: boolean; pauseOnCapabilityChange: boolean }) =>
     http.put<RepeatConfig>(`/api/v1/projects/${id}/repeat-config`, body),
+};
+
+/** 元素画布：拆解元素与替换选择。只保存选择，不调用模型、不扣积分。 */
+export const canvasApi = {
+  open: (referenceId: number) => http.post<{ projectId: number }>(`/api/v1/references/${referenceId}/canvas`),
+  get: (projectId: number) => http.get<CanvasView>(`/api/v1/projects/${projectId}/canvas`),
+  bind: (projectId: number, elementId: string, body: { action: ElementAction; assetId?: number | null; profileId?: number | null; text?: string | null }) =>
+    http.put<CanvasView>(`/api/v1/projects/${projectId}/canvas/elements/${encodeURIComponent(elementId)}`, body),
+  reset: (projectId: number, elementId: string) =>
+    http.del<CanvasView>(`/api/v1/projects/${projectId}/canvas/elements/${encodeURIComponent(elementId)}`),
 };

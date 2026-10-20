@@ -25,6 +25,7 @@ const routes: RouteRecordRaw[] = [
       { path: "workbench/new", component: () => import("@/pages/workbench/WorkbenchPage.vue"), meta: { nav: "workbench" } },
       { path: "workbench/:projectId(\\d+)", component: () => import("@/pages/workbench/WorkbenchPage.vue"), meta: { nav: "workbench" } },
       { path: "workbench/:projectId(\\d+)/plan", component: () => import("@/pages/workbench/PlanEditorPage.vue"), meta: { nav: "workbench" } },
+      { path: "workbench/:projectId(\\d+)/canvas", component: () => import("@/pages/workbench/ElementCanvasPage.vue"), meta: { nav: "creators", sub: "references" } },
       { path: "creators", component: () => import("@/pages/creators/CreatorsPage.vue"), meta: { nav: "creators", sub: "creators" } },
       { path: "source-accounts", component: () => import("@/pages/creators/SourceAccountsPage.vue"), meta: { nav: "source-accounts" } },
       { path: "creators/:creatorId(\\d+)", component: () => import("@/pages/creators/CreatorDetailPage.vue"), meta: { nav: "creators", sub: "creators" } },

@@ -1,5 +1,6 @@
 package com.vimix.analysis.controller;
 
+import com.vimix.agent.model.AgentModels.InlineSkill;
 import com.vimix.analysis.model.AnalysisModels.AnalysisRow;
 import com.vimix.analysis.model.AnalysisModels.CreatorRuleBody;
 import com.vimix.analysis.model.AnalysisModels.RuleVersionRow;
@@ -115,6 +116,12 @@ public class AnalysisController {
     public ApiResponse<RuleVersionView> ruleVersion(CurrentUser user, @PathVariable long id) {
         RuleVersionRow version = rules.version(user.userId(), id);
         return ApiResponse.ok(new RuleVersionView(version, rules.body(version), rules.samples(id)));
+    }
+
+    /** 规则版本对应的 SKILL.md（与工作台对话加载的文本一致），用于查看与导出。 */
+    @GetMapping("/rule-versions/{id}/skill")
+    public ApiResponse<InlineSkill> ruleSkill(CurrentUser user, @PathVariable long id) {
+        return ApiResponse.ok(rules.skill(user.userId(), rules.version(user.userId(), id)));
     }
 
     @PostMapping("/rules/versions")

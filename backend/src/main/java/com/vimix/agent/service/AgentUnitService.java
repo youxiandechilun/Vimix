@@ -1,5 +1,6 @@
 package com.vimix.agent.service;
 
+import com.vimix.agent.model.AgentModels.InlineSkill;
 import com.vimix.agent.model.AgentModels.StepUsage;
 import com.vimix.agent.model.AgentModels.UnitImage;
 import com.vimix.agent.model.AgentModels.UnitRequest;
@@ -39,7 +40,15 @@ public class AgentUnitService {
     /** 一次单元启动所需的业务上下文；实际模型与价格已固定在任务授权中。 */
     public record StartRequest(long userId, TaskRow task, Long projectId, String purpose, Long referenceVideoId,
             Long creatorId, Long agentMessageId, ModelRow model, String reasoningEffort, String instructions, String text,
-            List<UnitImage> images, List<String> skills, List<String> tools, int maxSteps) {
+            List<UnitImage> images, List<String> skills, List<InlineSkill> inlineSkills, List<String> tools,
+            int maxSteps) {
+
+        public StartRequest(long userId, TaskRow task, Long projectId, String purpose, Long referenceVideoId,
+                Long creatorId, Long agentMessageId, ModelRow model, String reasoningEffort, String instructions,
+                String text, List<UnitImage> images, List<String> skills, List<String> tools, int maxSteps) {
+            this(userId, task, projectId, purpose, referenceVideoId, creatorId, agentMessageId, model, reasoningEffort,
+                    instructions, text, images, skills, List.of(), tools, maxSteps);
+        }
     }
 
     /** 各业务用途在单元终态时的处理（聊天、分析、规则提炼）。 */
@@ -79,7 +88,8 @@ public class AgentUnitService {
                 m.maxOutputTokens() == null ? 4096 : m.maxOutputTokens(), m.isDev());
         String instructions = "单元用途：" + req.purpose() + "\n" + req.instructions();
         host.start(new UnitRequest(unitId, token, req.purpose(), route, instructions, req.text(),
-                req.images() == null ? List.of() : req.images(), req.skills(), req.tools(), req.maxSteps()));
+                req.images() == null ? List.of() : req.images(), req.skills(),
+                req.inlineSkills() == null ? List.of() : req.inlineSkills(), req.tools(), req.maxSteps()));
         tasks.markUnitRunning(unitId);
         return unitId;
     }

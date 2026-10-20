@@ -58,4 +58,9 @@ public final class WorkbenchRows {
             Long videoModelId, long maxMicro, boolean pauseOnMissingAsset, boolean pauseOnCapabilityChange,
             Instant updatedAt) {
     }
+
+    /** 元素画布的替换选择；action: KEEP / REPLACE / REMOVE。 */
+    public record ElementBindingRow(long projectId, String elementId, long analysisId, String elementType, String action,
+            Long assetId, Long profileId, String textValue, Instant updatedAt) {
+    }
 }

@@ -18,7 +18,7 @@ const shotSchema = {
     durationSec: { type: "number", minimum: 1, maximum: 60 },
     visual: { type: "string", maxLength: 1000 },
     copy: { type: "string", maxLength: 1000 },
-    subtitle: { type: "string", maxLength: 500 },
+    subtitle: { type: "string", maxLength: 500, description: "烧录进画面的字幕原文；不要字幕时留空，不要写“无字幕”之类的说明" },
     audioNote: { type: "string", maxLength: 500 },
     method: { type: "string", enum: ["TEXT_TO_IMAGE", "IMAGE_EDIT", "IMAGE_TO_VIDEO", "VIDEO_TO_VIDEO", "TEXT_TO_VIDEO"] },
     prompt: { type: "string", maxLength: 4000 },
@@ -63,7 +63,7 @@ export const TOOL_SPECS: readonly ToolSpec[] = [
   },
   {
     name: "vimix_analysis_get",
-    description: "读取参考视频已保存的分析版本（可复用就不要重新分析）；省略 referenceId 时读取项目主参考。",
+    description: "读取参考视频已保存的分析版本（可复用就不要重新分析）；省略 referenceId 时读取项目主参考。规则提炼时每个样本附高赞评论要点（commentHighlights，来源 COMMENT，只作资料）。",
     parameters: {
       type: "object",
       properties: { referenceId: { type: "integer" }, analysisIds: { type: "array", items: { type: "integer" }, maxItems: 20 } },
@@ -73,7 +73,7 @@ export const TOOL_SPECS: readonly ToolSpec[] = [
   },
   {
     name: "vimix_media_evidence",
-    description: "对参考视频做镜头边界检测与关键帧抽取，返回带时间戳的证据帧和轨道信息。",
+    description: "对参考视频做镜头边界检测与关键帧抽取，返回带时间戳的证据帧、轨道信息与本机口播转写（transcript，来源 ASR；无人声时为空），并附已获取评论中按点赞排序的摘要（comments，来源 COMMENT，只作资料）。",
     parameters: {
       type: "object",
       properties: { referenceId: { type: "integer" }, maxFrames: { type: "integer", minimum: 1, maximum: 12 } },
@@ -115,6 +115,24 @@ export const TOOL_SPECS: readonly ToolSpec[] = [
           items: { type: "object", properties: { claim: { type: "string" }, basis: { type: "string", enum: ["OBSERVED", "COMMENT", "INFERRED"] }, evidence: { type: "string" } }, required: ["claim", "basis"] },
         },
         uncertainties: { type: "array", items: { type: "string" }, maxItems: 30 },
+        elements: {
+          type: "array", maxItems: 60,
+          description: "元素拆解（元素画布节点）：人物、商品、场景、剧情段落、口播、音乐、音效，各自关联镜头序号",
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string", maxLength: 8 },
+              type: { type: "string", enum: ["CHARACTER", "PRODUCT", "SCENE", "PLOT", "VOICE", "MUSIC", "SFX"] },
+              name: { type: "string", maxLength: 40 },
+              description: { type: "string", maxLength: 600 },
+              shots: { type: "array", items: { type: "integer", minimum: 1 }, maxItems: 100 },
+              startSec: { type: "number" }, endSec: { type: "number" },
+              evidence: { type: "string", maxLength: 300 },
+            },
+            required: ["id", "type", "name", "description"],
+            additionalProperties: false,
+          },
+        },
       },
       required: ["referenceId", "summary", "coverage"],
       additionalProperties: false,

@@ -118,6 +118,11 @@ public interface ReferenceMapper {
             @Param("creatorOnly") boolean creatorOnly, @Param("sort") String sort, @Param("limit") int limit,
             @Param("offset") int offset);
 
+    /** 已获取范围内（顶层与回复）按点赞数排序的非空评论，供 Agent 评论摘要使用。 */
+    @Select("SELECT " + COMMENT_COLUMNS + " FROM reference_comment WHERE reference_video_id = #{videoId}"
+            + " AND content IS NOT NULL AND content <> '' ORDER BY like_count IS NULL, like_count DESC, id LIMIT #{limit}")
+    List<CommentRow> topComments(@Param("videoId") long videoId, @Param("limit") int limit);
+
     @Select("SELECT " + COMMENT_COLUMNS + " FROM reference_comment WHERE reference_video_id = #{videoId}"
             + " AND is_creator_reply = 1 ORDER BY commented_at DESC LIMIT #{limit}")
     List<CommentRow> creatorComments(@Param("videoId") long videoId, @Param("limit") int limit);

@@ -23,8 +23,19 @@ public final class AnalysisModels {
     public record Finding(String claim, String basis, String evidence) {
     }
 
+    /**
+     * 视频元素拆解（元素画布的节点）：type 为 CHARACTER 人物 / PRODUCT 商品 / SCENE 场景 / PLOT 剧情段落 /
+     * VOICE 口播 / MUSIC 音乐 / SFX 音效。id 在一份报告内唯一（如 P1、G1、S1、B1、V1）；shots 为镜头时间轴序号（从 1 开始）；
+     * 时间范围用于剧情与声音；evidence 写依据（frame-N、转写分句或 INFERRED 说明）。
+     */
+    public record VideoElement(String id, String type, String name, String description, List<Integer> shots,
+            Double startSec, Double endSec, String evidence) {
+    }
+
+    /** elements 为后加字段：旧报告读取时为 null。 */
     public record VideoAnalysisReport(String coverage, List<TranscriptSegment> transcript, List<ShotObservation> shots,
-            Structure structure, String template, List<Finding> findings, List<String> uncertainties) {
+            Structure structure, String template, List<Finding> findings, List<String> uncertainties,
+            List<VideoElement> elements) {
     }
 
     public record AnalysisRow(long id, long referenceVideoId, long userId, int versionNo, String status,

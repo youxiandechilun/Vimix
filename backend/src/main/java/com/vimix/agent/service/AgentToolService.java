@@ -9,9 +9,11 @@ import com.vimix.analysis.service.AnalysisService;
 import com.vimix.analysis.service.MediaEvidenceService;
 import com.vimix.analysis.service.MediaEvidenceService.Evidence;
 import com.vimix.analysis.service.RuleService;
+import com.vimix.analysis.service.TranscriptService;
 import com.vimix.asset.service.StorageService;
 import com.vimix.common.web.BusinessException;
 import com.vimix.creator.model.CreatorRows.ReferenceRow;
+import com.vimix.creator.service.CommentService;
 import com.vimix.creator.service.ReferenceService;
 import com.vimix.modelcfg.service.ModelCatalogService;
 import com.vimix.workbench.mapper.TaskMapper;
@@ -20,6 +22,7 @@ import com.vimix.workbench.model.WorkbenchRows.TaskRow;
 import com.vimix.workbench.service.PlanService;
 import com.vimix.workbench.service.PlanService.PlanDraft;
 import com.vimix.workbench.service.PlanService.ShotDraft;
+import com.vimix.workbench.service.ElementCanvasService;
 import com.vimix.workbench.service.ProjectBriefService;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -28,6 +31,7 @@ import java.util.Map;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * SDK 回调的业务工具执行体：身份、项目与授权全部来自单元登记，模型传入的 ID 只在本人数据范围内查找。
@@ -40,7 +44,8 @@ public class AgentToolService {
             List<com.vimix.analysis.model.AnalysisModels.TranscriptSegment> transcript,
             List<com.vimix.analysis.model.AnalysisModels.ShotObservation> shots,
             com.vimix.analysis.model.AnalysisModels.Structure structure, String template,
-            List<com.vimix.analysis.model.AnalysisModels.Finding> findings, List<String> uncertainties) {
+            List<com.vimix.analysis.model.AnalysisModels.Finding> findings, List<String> uncertainties,
+            List<com.vimix.analysis.model.AnalysisModels.VideoElement> elements) {
     }
 
     public record ProfileSave(long creatorId, String seriesName, String strategy, String structure, String audiovisual,
@@ -63,13 +68,19 @@ public class AgentToolService {
     private final RuleService rules;
     private final ReferenceService references;
     private final MediaEvidenceService evidence;
+    private final CommentService comments;
     private final StorageService storage;
     private final ModelCatalogService catalog;
     private final JsonMapper json;
+    private final TranscriptService transcripts;
+    private final ElementCanvasService canvas;
 
     public AgentToolService(TaskMapper tasks, ProjectBriefService briefs, PlanService plans, AnalysisService analyses,
-            RuleService rules, ReferenceService references, MediaEvidenceService evidence, StorageService storage,
-            ModelCatalogService catalog, JsonMapper json) {
+            RuleService rules, ReferenceService references, MediaEvidenceService evidence, CommentService comments,
+            StorageService storage,
+            ModelCatalogService catalog, JsonMapper json, TranscriptService transcripts, ElementCanvasService canvas) {
+        this.transcripts = transcripts;
+        this.canvas = canvas;
         this.tasks = tasks;
         this.briefs = briefs;
         this.plans = plans;
@@ -77,6 +88,7 @@ public class AgentToolService {
         this.rules = rules;
         this.references = references;
         this.evidence = evidence;
+        this.comments = comments;
         this.storage = storage;
         this.catalog = catalog;
         this.json = json;
@@ -107,7 +119,13 @@ public class AgentToolService {
         if (unit.projectId() == null) {
             return ToolReply.error("当前单元没有关联创作项目");
         }
-        return ToolReply.ok(json.writeValueAsString(briefs.brief(unit.userId(), unit.projectId())));
+        JsonNode brief = json.valueToTree(briefs.brief(unit.userId(), unit.projectId()));
+        // 元素画布上的替换选择（没有时不附加）：逐镜方案按它绑定素材、改写剧情与口播
+        var elementCanvas = canvas.brief(unit.userId(), unit.projectId());
+        if (elementCanvas != null && brief instanceof ObjectNode node) {
+            node.set("elementCanvas", json.valueToTree(elementCanvas));
+        }
+        return ToolReply.ok(json.writeValueAsString(brief));
     }
 
     private ToolReply planSave(AgentUnitRow unit, PlanArgs args) {
@@ -132,7 +150,7 @@ public class AgentToolService {
         if (args.has("analysisIds") && args.get("analysisIds").isArray()) {
             for (JsonNode id : args.get("analysisIds")) {
                 var view = analyses.get(unit.userId(), id.asLong());
-                items.add(analysisItem(view.row(), view.report()));
+                items.add(analysisItem(unit, view.row(), view.report()));
             }
         } else {
             Long referenceId = args.hasNonNull("referenceId") ? args.get("referenceId").asLong() : unit.referenceVideoId();
@@ -146,7 +164,7 @@ public class AgentToolService {
             if (view == null) {
                 return ToolReply.ok("该参考视频尚无分析版本，需要先在参考视频库主动发起分析。");
             }
-            items.add(analysisItem(view.row(), view.report()));
+            items.add(analysisItem(unit, view.row(), view.report()));
         }
         return ToolReply.ok(json.writeValueAsString(Map.of("analyses", items)));
     }
@@ -172,7 +190,10 @@ public class AgentToolService {
         summary.put("method", ev.method());
         summary.put("shots", ev.shots());
         summary.put("frames", ev.frames().stream().map(f -> Map.of("label", f.label(), "atSec", f.atSec())).toList());
-        summary.put("transcript", "未接入转写工具：口播内容未分析");
+        var transcript = transcripts.transcribe(object.id(), storage.path(object), ev.hasAudio());
+        summary.put("transcript", Map.of("available", transcript.available(), "note", transcript.note(),
+                "segments", transcript.segments()));
+        summary.put("comments", comments.digest(unit.userId(), referenceId, 30, 200, true));
         summary.put("visionInput", vision ? "已附证据帧图片" : "当前模型不支持看图，未附图片");
         List<ToolPart> parts = new ArrayList<>();
         parts.add(ToolPart.text(json.writeValueAsString(summary)));
@@ -188,7 +209,7 @@ public class AgentToolService {
         }
         TaskRow task = tasks.find(unit.taskId()).orElseThrow();
         VideoAnalysisReport report = new VideoAnalysisReport(a.coverage(), a.transcript(), a.shots(), a.structure(),
-                a.template(), a.findings(), a.uncertainties());
+                a.template(), a.findings(), a.uncertainties(), a.elements());
         AnalysisRow saved = analyses.save(unit.userId(), a.referenceId(), a.contentType(), a.summary(), report,
                 task.modelConfigId() == null ? null : catalog.model(task.modelConfigId()).code(), task.id(), false,
                 task.isDev());
@@ -208,7 +229,8 @@ public class AgentToolService {
         return ToolReply.ok("已保存规则草案 v" + version.versionNo() + "，等待用户确认采用。");
     }
 
-    private Map<String, Object> analysisItem(AnalysisRow row, VideoAnalysisReport report) {
+    /** 提炼单元额外附带每个样本的高赞评论要点（COMMENT 来源，只作资料）。 */
+    private Map<String, Object> analysisItem(AgentUnitRow unit, AnalysisRow row, VideoAnalysisReport report) {
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("analysisId", row.id());
         item.put("referenceId", row.referenceVideoId());
@@ -217,6 +239,9 @@ public class AgentToolService {
         item.put("contentType", row.contentType());
         item.put("summary", row.summary());
         item.put("report", report);
+        if ("DISTILL".equals(unit.purpose())) {
+            item.put("commentHighlights", comments.digest(unit.userId(), row.referenceVideoId(), 10, 120, false));
+        }
         return item;
     }
 }

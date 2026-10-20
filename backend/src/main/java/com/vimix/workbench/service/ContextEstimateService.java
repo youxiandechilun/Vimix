@@ -54,7 +54,9 @@ public class ContextEstimateService {
         } catch (BusinessException ex) {
             return new ContextEstimate(null, null, null, null, null, "当前没有可用的文本模型，无法估算", null, clock.instant());
         }
-        String material = ChatService.instructions(project) + json.writeValueAsString(briefs.brief(userId, projectId))
+        var ruleSkill = briefs.ruleSkill(userId, projectId);
+        String material = ChatService.instructions(project, ruleSkill) + (ruleSkill == null ? "" : ruleSkill.source())
+                + json.writeValueAsString(briefs.brief(userId, projectId))
                 + (project.draftText() == null ? "" : project.draftText());
         long estimated = Math.round(material.length() / 2.0) + 1200;
         Integer window = resolved.model().contextWindow();

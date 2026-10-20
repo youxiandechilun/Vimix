@@ -1,6 +1,8 @@
 package com.vimix.workbench.service;
 
+import com.vimix.agent.model.AgentModels.InlineSkill;
 import com.vimix.analysis.model.AnalysisModels.CreatorRuleBody;
+import com.vimix.analysis.model.AnalysisModels.RuleVersionRow;
 import com.vimix.analysis.service.AnalysisService;
 import com.vimix.analysis.service.RuleService;
 import com.vimix.asset.model.AssetRows.AssetListRow;
@@ -58,6 +60,25 @@ public class ProjectBriefService {
         this.rules = rules;
         this.assets = assets;
         this.profiles = profiles;
+    }
+
+    /**
+     * 项目选用的已采用规则版本对应的 Skill（选中的 RULE 资料优先于项目设置）；草案或未选用时为 null。
+     * 只来自后端按版本生成的 SKILL.md，Agent 单元据此安装规则 Skill。
+     */
+    public InlineSkill ruleSkill(long userId, long projectId) {
+        ProjectRow p = projects.get(userId, projectId);
+        Long versionId = p.ruleVersionId();
+        for (SelectionRow s : projects.selections(userId, projectId)) {
+            if ("RULE".equals(s.itemType())) {
+                versionId = s.itemId();
+            }
+        }
+        if (versionId == null) {
+            return null;
+        }
+        RuleVersionRow version = rules.version(userId, versionId);
+        return "DRAFT".equals(version.status()) ? null : rules.skill(userId, version);
     }
 
     public Brief brief(long userId, long projectId) {

@@ -7,9 +7,12 @@ import com.vimix.common.config.VimixProperties;
 import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
 import com.vimix.common.web.GeneratedId;
+import com.vimix.asset.service.AssetService;
+import com.vimix.workbench.mapper.ElementBindingMapper;
 import com.vimix.workbench.mapper.ProjectMapper;
 import com.vimix.workbench.mapper.TaskMapper;
 import com.vimix.workbench.model.WorkbenchRows.CandidateRow;
+import com.vimix.workbench.model.WorkbenchRows.ElementBindingRow;
 import com.vimix.workbench.model.WorkbenchRows.PlanRow;
 import com.vimix.workbench.model.WorkbenchRows.ShotRow;
 import com.vimix.workbench.model.WorkbenchRows.TaskRow;
@@ -28,19 +31,24 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 合成：只拼接用户明确选定、仍有效的镜头候选（受控 FFmpeg，固定参数），不调用模型、不扣积分、不加水印。
- * 缺镜头时拒绝并列出缺项，不无提示输出不完整成片。
+ * 缺镜头时拒绝并列出缺项，不无提示输出不完整成片。音轨保留各镜原声，并叠加元素画布里替换的口播／背景音乐；
+ * 方案中的每镜字幕烧录进画面（见 ComposeCommand）。
  */
 @Service
 public class ComposeService {
 
     public record MissingShots(List<Integer> shotNos) {
     }
+
+    private static final Logger log = LoggerFactory.getLogger(ComposeService.class);
 
     private final PlanService plans;
     private final CandidateService candidates;
@@ -51,10 +59,14 @@ public class ComposeService {
     private final Executor executor;
     private final JsonMapper json;
     private final Clock clock;
+    private final ElementBindingMapper bindings;
+    private final AssetService assets;
 
     public ComposeService(PlanService plans, CandidateService candidates, TaskMapper tasks, ProjectMapper projectMapper,
             StorageService storage, VimixProperties properties, @Qualifier("jobExecutor") Executor executor,
-            JsonMapper json, Clock clock) {
+            JsonMapper json, Clock clock, ElementBindingMapper bindings, AssetService assets) {
+        this.bindings = bindings;
+        this.assets = assets;
         this.plans = plans;
         this.candidates = candidates;
         this.tasks = tasks;
@@ -91,32 +103,31 @@ public class ComposeService {
         projectMapper.insertMessage(message, projectId, "AGENT", "TASK", "正在合成成片（不调用模型、不扣积分）。",
                 json.writeValueAsString(new TaskCard(taskId.value())), null, "DONE", now);
         tasks.link(taskId.value(), message.value(), null, null, null, now);
-        executor.execute(() -> run(userId, projectId, taskId.value(), ordered, isDev));
+        executor.execute(() -> run(userId, projectId, taskId.value(), ordered, shots, isDev));
         return tasks.find(taskId.value()).orElseThrow();
     }
 
-    private void run(long userId, long projectId, long taskId, List<CandidateRow> ordered, boolean isDev) {
+    private void run(long userId, long projectId, long taskId, List<CandidateRow> ordered, List<ShotRow> shots,
+            boolean isDev) {
         Path dir = properties.dataPath().resolve("temporary").resolve("compose").resolve(String.valueOf(taskId));
         try {
             Files.createDirectories(dir);
-            List<String> cmd = new ArrayList<>(List.of(properties.ffmpegTool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-y"));
-            StringBuilder filter = new StringBuilder();
+            List<ComposeCommand.Clip> clips = new ArrayList<>();
             for (int i = 0; i < ordered.size(); i++) {
-                cmd.addAll(List.of("-i", storage.path(storage.object(ordered.get(i).objectId())).toString()));
-                filter.append('[').append(i).append(":v]scale=720:1280:force_original_aspect_ratio=decrease,")
-                        .append("pad=720:1280:(ow-iw)/2:(oh-ih)/2,fps=30,format=yuv420p,setsar=1[v").append(i).append("];");
+                Path file = storage.path(storage.object(ordered.get(i).objectId()));
+                ShotRow shot = shots.get(i);
+                String subtitle = ComposeCommand.subtitleText(shot.subtitle(), shot.copyText());
+                clips.add(new ComposeCommand.Clip(file, duration(file, shot.durationMs() / 1000.0), hasAudio(file), subtitle));
             }
-            for (int i = 0; i < ordered.size(); i++) {
-                filter.append("[v").append(i).append(']');
+            if (ComposeCommand.hasSubtitles(clips)) {
+                Files.writeString(dir.resolve(ComposeCommand.SUBTITLE_FILE), ComposeCommand.ass(clips), StandardCharsets.UTF_8);
             }
-            filter.append("concat=n=").append(ordered.size()).append(":v=1:a=0[out]");
             Path out = dir.resolve("composed.mp4");
-            cmd.addAll(List.of("-filter_complex", filter.toString(), "-map", "[out]", "-c:v", "libx264", "-movflags",
-                    "+faststart", out.toString()));
-            Process process = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-            String log = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            List<String> cmd = ComposeCommand.build(properties.ffmpegTool("ffmpeg"), clips, soundtrack(userId, projectId), out);
+            Process process = new ProcessBuilder(cmd).directory(dir.toFile()).redirectErrorStream(true).start();
+            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
             if (!process.waitFor(600, TimeUnit.SECONDS) || process.exitValue() != 0) {
-                throw new IOException("FFmpeg 合成失败 " + log.substring(0, Math.min(log.length(), 200)));
+                throw new IOException("FFmpeg 合成失败 " + output.substring(0, Math.min(output.length(), 300)));
             }
             ObjectRow object;
             try (InputStream in = Files.newInputStream(out)) {
@@ -126,6 +137,7 @@ public class ComposeService {
             tasks.updateProgress(taskId, 1, 1, clock.instant());
             tasks.updateStatus(taskId, "SUCCEEDED", null, null, clock.instant());
         } catch (IOException | RuntimeException ex) {
+            log.warn("合成失败 task={}：{}", taskId, ex.getMessage());
             tasks.updateStatus(taskId, "FAILED", "COMPOSE_FAILED", "合成失败，可重新合成；不会重新生成镜头", clock.instant());
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
@@ -136,6 +148,70 @@ public class ComposeService {
             } catch (IOException ignored) {
                 // 临时目录清理失败不影响结果
             }
+        }
+    }
+
+    /**
+     * 画布里的声音替换：口播／背景音乐用音频素材替换时混入成片；替换或去掉原音乐、换口播时，各镜原声压低为环境声。
+     * 素材已删除时忽略该项。
+     */
+    private ComposeCommand.Soundtrack soundtrack(long userId, long projectId) {
+        Path voice = null;
+        Path music = null;
+        boolean musicRemoved = false;
+        for (ElementBindingRow b : bindings.list(projectId)) {
+            if ("REMOVE".equals(b.action()) && "MUSIC".equals(b.elementType())) {
+                musicRemoved = true;
+            }
+            if (!"REPLACE".equals(b.action()) || b.assetId() == null) {
+                continue;
+            }
+            try {
+                var asset = assets.get(userId, b.assetId());
+                if (!"AUDIO".equals(asset.assetType()) || asset.objectId() == null) {
+                    continue;
+                }
+                Path file = storage.path(storage.object(asset.objectId()));
+                if ("VOICE".equals(b.elementType()) && voice == null) {
+                    voice = file;
+                } else if ("MUSIC".equals(b.elementType()) && music == null) {
+                    music = file;
+                }
+            } catch (RuntimeException ex) {
+                log.warn("画布音频素材不可用 project={} element={}", projectId, b.elementId());
+            }
+        }
+        double clipVolume = voice != null || music != null ? 0.25 : musicRemoved ? 0.15 : 1.0;
+        return new ComposeCommand.Soundtrack(voice, music, clipVolume);
+    }
+
+    private double duration(Path file, double fallback) {
+        String out = probe(file, List.of("-show_entries", "format=duration"));
+        try {
+            double value = Double.parseDouble(out.trim());
+            return value > 0 ? value : fallback;
+        } catch (NumberFormatException ex) {
+            return fallback > 0 ? fallback : 1;
+        }
+    }
+
+    private boolean hasAudio(Path file) {
+        return !probe(file, List.of("-select_streams", "a", "-show_entries", "stream=index")).isBlank();
+    }
+
+    private String probe(Path file, List<String> args) {
+        List<String> cmd = new ArrayList<>(List.of(properties.ffmpegTool("ffprobe"), "-v", "error"));
+        cmd.addAll(args);
+        cmd.addAll(List.of("-of", "csv=p=0", file.toString()));
+        try {
+            Process process = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+            String out = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            return process.waitFor(30, TimeUnit.SECONDS) ? out : "";
+        } catch (IOException ex) {
+            return "";
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return "";
         }
     }
 }

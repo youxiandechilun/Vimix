@@ -11,7 +11,7 @@ import ModalDialog from "@/components/common/ModalDialog.vue";
 import { errorMessage } from "@/api/http";
 import { useLibrary } from "@/stores/library";
 import { useToast } from "@/stores/toast";
-import type { AnalysisRow, ReferenceVideo, RuleBody, RuleVersion, RuleView } from "@/types/content";
+import type { AnalysisRow, ReferenceVideo, RuleBody, RuleSkill, RuleVersion, RuleView } from "@/types/content";
 import { dateOnly, duration } from "@/utils/format";
 
 /** UI-14：博主／系列创作规则；Agent 产出为草案，用户确认采用后用于创作；编辑保存为新版本，不改写已提交项目。 */
@@ -129,6 +129,36 @@ async function adopt(): Promise<void> {
   }
 }
 
+/** 查看／导出该版本的 SKILL.md：与创作对话加载的规则 Skill 同一份文本（未保存的修改不包含在内）。 */
+const skillOpen = ref(false);
+const skill = ref<RuleSkill | null>(null);
+const skillError = ref("");
+let skillRequest = 0;
+async function openSkill(): Promise<void> {
+  if (!version.value) return;
+  const request = ++skillRequest;
+  skillOpen.value = true; skill.value = null; skillError.value = "";
+  try {
+    const loaded = await ruleApi.skill(version.value.id);
+    if (request === skillRequest) skill.value = loaded;
+  } catch (e) { if (request === skillRequest) skillError.value = errorMessage(e); }
+}
+async function copySkill(): Promise<void> {
+  if (!skill.value) return;
+  try { await navigator.clipboard.writeText(skill.value.source); toast.success("SKILL.md 已复制"); }
+  catch { toast.error("复制失败，请手动选择文本"); }
+}
+function exportSkill(): void {
+  if (!skill.value) return;
+  const url = URL.createObjectURL(new Blob([skill.value.source], { type: "text/markdown;charset=utf-8" }));
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `${skill.value.name}-SKILL.md`;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+onDeactivated(() => { skillOpen.value = false; });
+
 function lines(text: string | null): string[] {
   return (text ?? "").split(/[\n；;]/).map((s) => s.trim()).filter(Boolean);
 }
@@ -149,7 +179,7 @@ function lines(text: string | null): string[] {
     <div v-else class="rules-workspace">
       <aside class="series card"><div class="series-heading"><span>内容系列</span><button type="button" class="btn icon sm" aria-label="新建内容系列" @click="openExtraction"><VIcon name="plus" :size="15" /></button></div><button v-for="r in siblings" :key="r.rule.id" type="button" class="series-item" :class="{ active: r.rule.id === current.rule.id }" @click="router.push(`/rules/${r.rule.id}`)"><strong>{{ r.rule.seriesName }}</strong><span><small>v{{ r.current?.versionNo ?? r.versions[0]?.versionNo }}</small><small :class="{ adopted: r.current }">{{ r.current ? '已采用' : '待确认' }}</small></span></button></aside>
       <section class="rule-document card" :aria-busy="versionLoading">
-        <header class="document-head"><div class="document-title"><h2>{{ current.rule.seriesName }}</h2><select v-model="versionId" class="version-select" aria-label="规则版本"><option v-for="v in current.versions" :key="v.id" :value="v.id">v{{ v.versionNo }}{{ v.status === 'ADOPTED' ? ' · 已采用' : v.status === 'DRAFT' ? ' · 草案' : '' }}</option></select></div><div class="row"><button v-if="version?.status === 'DRAFT'" type="button" class="btn soft sm" @click="adopt"><VIcon name="check" :size="14" />确认采用</button><button type="button" class="btn sm" :disabled="!dirty || saving || versionLoading" @click="save">{{ saving ? '保存中…' : '保存修改' }}</button><button type="button" class="btn primary sm" :disabled="versionLoading || version?.status !== 'ADOPTED'" @click="router.push({ path: '/workbench/new', query: { creator: String(current.rule.creatorId) } })">用于创作<VIcon name="arrow-right" :size="14" /></button></div></header>
+        <header class="document-head"><div class="document-title"><h2>{{ current.rule.seriesName }}</h2><select v-model="versionId" class="version-select" aria-label="规则版本"><option v-for="v in current.versions" :key="v.id" :value="v.id">v{{ v.versionNo }}{{ v.status === 'ADOPTED' ? ' · 已采用' : v.status === 'DRAFT' ? ' · 草案' : '' }}</option></select></div><div class="row"><button v-if="version?.status === 'DRAFT'" type="button" class="btn soft sm" @click="adopt"><VIcon name="check" :size="14" />确认采用</button><button type="button" class="btn ghost sm" :disabled="!version || versionLoading" @click="openSkill"><VIcon name="file" :size="14" />SKILL.md</button><button type="button" class="btn sm" :disabled="!dirty || saving || versionLoading" @click="save">{{ saving ? '保存中…' : '保存修改' }}</button><button type="button" class="btn primary sm" :disabled="versionLoading || version?.status !== 'ADOPTED'" @click="router.push({ path: '/workbench/new', query: { creator: String(current.rule.creatorId) } })">用于创作<VIcon name="arrow-right" :size="14" /></button></div></header>
           <div class="document-meta"><template v-if="version"><span>{{ version.sampleCount }} 条样本</span><span>{{ body?.confidence === 'STABLE' ? '稳定规律' : '初步规律' }}</span><span>{{ dateOnly(version.createdAt) }}</span><span v-if="version.isDev" class="tag dev">开发模拟</span><span v-if="dirty" class="tag warn">有未保存的修改</span></template><span v-else>正在读取规则…</span></div>
           <ContentTransition :view-key="version?.id ?? 'loading'" :pending="versionLoading && !version" fill class="document-motion">
             <div v-if="versionError" class="empty"><p>{{ versionError }}</p><button type="button" class="btn" @click="loadVersion(versionId)">重新加载</button></div>
@@ -162,6 +192,7 @@ function lines(text: string | null): string[] {
     </div>
     </ContentTransition>
     <ModalDialog :open="pickerOpen" title="管理参考样本" :width="660" @close="pickerOpen = false"><p class="muted">已选择 {{ samples.length }} 条样本。修改后保存规则，生成新版本。</p><button v-for="r in sampleRefs" :key="r.analysisId" type="button" class="sample-option selected" @click="removeSample(r.analysisId)"><span class="sample-cover"><img v-if="r.video?.coverUrl" :src="r.video.coverUrl" alt="" /></span><span class="grow">{{ r.video?.title ?? `分析 #${r.analysisId}` }}</span><VIcon name="check-circle" :size="19" /></button><button v-for="p in pickable" :key="p.analysis.id" type="button" class="sample-option" @click="addSample(p.analysis.id)"><span class="sample-cover"><img v-if="p.video?.coverUrl" :src="p.video.coverUrl" alt="" /></span><span class="grow">{{ p.video?.title ?? `分析 #${p.analysis.id}` }}</span><VIcon name="plus" :size="19" /></button><p v-if="!pickable.length" class="muted">没有更多可加入的已分析视频。</p><template #footer><button type="button" class="btn primary" @click="pickerOpen = false">完成选择</button></template></ModalDialog>
+    <ModalDialog :open="skillOpen" title="规则 Skill（SKILL.md）" :width="720" @close="skillOpen = false"><p class="muted skill-note">{{ version?.status === 'DRAFT' ? '草案确认采用后，创作对话才会加载这份 Skill。' : '项目选用该版本时，创作对话会把这份文本作为 Skill 加载。' }}<template v-if="dirty">当前有未保存的修改，保存后生成新版本。</template></p><div v-if="skillError" class="empty"><p>{{ skillError }}</p><button type="button" class="btn" @click="openSkill">重新加载</button></div><div v-else-if="!skill" class="skill-loading skeleton" aria-label="正在读取 SKILL.md" /><pre v-else class="skill-source" tabindex="0" :aria-label="`${skill.name} 的 SKILL.md`">{{ skill.source }}</pre><template #footer><button type="button" class="btn" :disabled="!skill" @click="copySkill">复制</button><button type="button" class="btn primary" :disabled="!skill" @click="exportSkill"><VIcon name="download" :size="15" />导出 SKILL.md</button></template></ModalDialog>
   </div>
 </template>
 
@@ -230,6 +261,9 @@ function lines(text: string | null): string[] {
 .sample-cover>small { position: absolute; bottom: 3px; right: 3px; padding: 0 3px; background: #0008; color: white; border-radius: 3px; font-size: 10px; }
 .sample-option { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 4px; border: 0; border-bottom: 1px solid var(--border); background: transparent; text-align: left; font-size: 13px; }
 .sample-option.selected { color: var(--primary-text); }
+.skill-note { margin: 0 0 12px; font-size: 12px; line-height: 1.8; }
+.skill-loading { height: 280px; }
+.skill-source { margin: 0; max-height: 52vh; overflow: auto; padding: 14px 16px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-soft); font-size: 12px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 1200px) { .intro-card { padding: 30px; gap: 20px; }
 .rule-art { width: 180px; transform: scale(.9); }
 .guide-steps { gap: 18px; }

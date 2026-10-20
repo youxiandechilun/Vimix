@@ -22,6 +22,16 @@ export interface UnitImage {
   readonly base64: string;
 }
 
+/** 后端按规则版本生成的 SKILL.md；只接受 creator- 前缀名称，正文 frontmatter 名称必须一致。 */
+export interface InlineSkill {
+  readonly name: string;
+  readonly source: string;
+}
+
+export const INLINE_SKILL_NAME = /^creator-[a-z0-9-]{3,56}$/;
+export const INLINE_SKILL_MAX_BYTES = 64 * 1024;
+const INLINE_SKILL_MAX_COUNT = 2;
+
 export interface UnitRequest {
   readonly unitId: string;
   readonly unitToken: string;
@@ -31,6 +41,7 @@ export interface UnitRequest {
   readonly text: string;
   readonly images: readonly UnitImage[];
   readonly skillNames: readonly string[];
+  readonly inlineSkills: readonly InlineSkill[];
   readonly tools: readonly string[];
   readonly maxSteps: number;
 }
@@ -93,6 +104,25 @@ function int(record: Record<string, unknown>, key: string, min: number, max: num
   return value;
 }
 
+function inlineSkills(record: Record<string, unknown>): InlineSkill[] {
+  const value = record.inlineSkills;
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > INLINE_SKILL_MAX_COUNT) throw new ContractError("inlineSkills 无效");
+  return value.map((item) => {
+    if (!isRecord(item)) throw new ContractError("inlineSkills 无效");
+    const name = str(item, "name", 64);
+    const source = str(item, "source", INLINE_SKILL_MAX_BYTES);
+    if (!INLINE_SKILL_NAME.test(name)) throw new ContractError("规则 Skill 名称无效");
+    if (Buffer.byteLength(source, "utf8") > INLINE_SKILL_MAX_BYTES) throw new ContractError("规则 Skill 超出大小上限");
+    // 只接受后端生成的规则 Skill：frontmatter 首行即同名 name（能力声明在安装后校验）
+    const head = /^---\r?\nname: ([^\r\n]*)\r?\n/.exec(source);
+    if (head?.[1] !== name) {
+      throw new ContractError("规则 Skill 内容与名称不符");
+    }
+    return { name, source };
+  });
+}
+
 const ADAPTERS: readonly TextAdapter[] = ["openai-completions", "openai-responses", "anthropic-messages"];
 const PURPOSES: readonly UnitPurpose[] = ["CHAT", "ANALYSIS", "DISTILL"];
 
@@ -132,6 +162,7 @@ export function parseUnitRequest(raw: unknown): UnitRequest {
     text: str(raw, "text", 100_000),
     images,
     skillNames: strArray(raw, "skillNames"),
+    inlineSkills: inlineSkills(raw),
     tools: strArray(raw, "tools"),
     maxSteps: int(raw, "maxSteps", 1, 64),
   };

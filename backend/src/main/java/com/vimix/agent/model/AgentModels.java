@@ -16,8 +16,13 @@ public final class AgentModels {
     public record UnitImage(String name, String mimeType, String base64) {
     }
 
+    /** 后端生成的规则 Skill（SKILL.md 全文）；宿主只接受 creator- 前缀名称并限制大小。 */
+    public record InlineSkill(String name, String source) {
+    }
+
     public record UnitRequest(String unitId, String unitToken, String purpose, UnitRoute route, String instructions,
-            String text, List<UnitImage> images, List<String> skillNames, List<String> tools, int maxSteps) {
+            String text, List<UnitImage> images, List<String> skillNames, List<InlineSkill> inlineSkills,
+            List<String> tools, int maxSteps) {
     }
 
     public record StepUsage(String requestId, boolean reported, Long input, Long output, Long cacheRead, Long cacheWrite) {

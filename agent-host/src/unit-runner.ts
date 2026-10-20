@@ -60,6 +60,13 @@ export class UnitRunner {
         const source = await readFile(path.join(this.config.skillsDir, `${name}.md`), "utf8");
         skillIds.push(kernel.skills.install(source).id);
       }
+      // 规则 Skill 由后端按已采用的规则版本生成，只作风格指引：不得与内置 Skill 重名，也不得声明任何能力
+      for (const inline of req.inlineSkills) {
+        if (skillIds.includes(inline.name)) throw new Error("规则 Skill 名称冲突");
+        const skill = kernel.skills.install(inline.source);
+        if (skill.id !== inline.name || skill.capabilities.length > 0) throw new Error("规则 Skill 内容与名称不符");
+        skillIds.push(skill.id);
+      }
       kernel.agents.put({
         id: "vimix-agent",
         name: "Vimix 创作助手",
@@ -88,7 +95,7 @@ export class UnitRunner {
       error = run.error ?? null;
       let trace: string;
       ({ finalText, usages, trace } = collect(kernel, req.unitId, sdkRunId));
-      this.onTrace(req.unitId, trace);
+      this.onTrace(req.unitId, `skills:${skillIds.join(",")} | ${trace}`);
     } catch (caught) {
       error = caught instanceof Error ? caught.message : "工作单元执行失败";
       if (kernel && sdkRunId) {
@@ -158,7 +165,12 @@ function collect(kernel: Kernel, unitId: string, runId: string): { finalText: st
   for (const event of kernel.store.replay(runId)) {
     const data = event.data as Record<string, unknown>;
     if (event.type.startsWith("tool.") || event.type.startsWith("approval.") || event.type === "run.status") {
-      const name = typeof data.name === "string" ? data.name : typeof data.tool === "string" ? data.tool : "";
+      let name = typeof data.name === "string" ? data.name : typeof data.tool === "string" ? data.tool : "";
+      // skill_load 记录加载的是哪个 Skill，便于核对规则 Skill 确实被读取
+      const args = data.args as { skillId?: unknown } | undefined;
+      if (event.type === "tool.requested" && name === "skill_load" && typeof args?.skillId === "string") {
+        name += `(${args.skillId.slice(0, 64)})`;
+      }
       const status = typeof data.status === "string" ? data.status : typeof data.reason === "string" ? data.reason : "";
       let detail = "";
       if (event.type === "tool.settled" && data.isError === true) {
