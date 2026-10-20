@@ -7,7 +7,9 @@ import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
 import com.vimix.common.web.GeneratedId;
 import java.time.Clock;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -40,6 +42,22 @@ public class ProfileService {
     public ProfileDetail get(long userId, long id) {
         ProfileRow row = mapper.profile(userId, id).orElseThrow(BusinessException::notFound);
         return new ProfileDetail(row, mapper.profileItems(id));
+    }
+
+    /**
+     * 用户全部人物／商品资料的图片素材：素材 ID → 所在资料的全部图片素材 ID（按资料内顺序，含自身）。
+     * 一张图属于多份资料时合并去重。供生成时把资料多角度图作为外观参考。
+     */
+    public Map<Long, List<Long>> imageGroups(long userId) {
+        Map<Long, List<Long>> index = new LinkedHashMap<>();
+        for (ProfileRow row : mapper.profiles(userId, null)) {
+            List<Long> images = mapper.profileItems(row.id()).stream().filter(i -> "IMAGE".equals(i.assetType()))
+                    .map(ProfileItemRow::assetId).toList();
+            for (Long id : images) {
+                index.merge(id, images, (a, b) -> java.util.stream.Stream.concat(a.stream(), b.stream()).distinct().toList());
+            }
+        }
+        return index;
     }
 
     @Transactional

@@ -25,6 +25,7 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -38,6 +39,7 @@ import org.springframework.stereotype.Component;
 /**
  * 逐单位执行生成：结果先进入临时候选（自生成完成起最长 24 小时），成功单位按固定积分结算，
  * 技术失败未交付不扣，结果未知保留预占待核；不自动保存到作品库。
+ * 同一镜的图片单位（关键帧或图像编辑出的首帧）成功后作为该镜视频单位的输入；参考图按方案单位逐个取用户素材文件。
  */
 @Component
 public class GenerationRunner {
@@ -163,8 +165,12 @@ public class GenerationRunner {
                     inputImage = path;
                 }
             }
+            List<Path> references = new ArrayList<>();
+            for (Long assetId : unit.referenceAssetIds()) {
+                references.add(storage.path(storage.object(assets.get(task.userId(), assetId).objectId())));
+            }
             Input input = new Input(model, Kind.valueOf(step.stepType()), unit.prompt(), unit.durationMs(), inputImage,
-                    inputVideo, "9:16", workDir);
+                    inputVideo, references, "9:16", workDir);
             MediaAdapter.Submission submission = adapter.submit(input);
             tasks.updateStep(step.id(), "RUNNING", submission.providerTaskId(), null, null, clock.instant());
             Path result = submission.resultFile();

@@ -23,7 +23,12 @@ const shotSchema = {
     method: { type: "string", enum: ["TEXT_TO_IMAGE", "IMAGE_EDIT", "IMAGE_TO_VIDEO", "VIDEO_TO_VIDEO", "TEXT_TO_VIDEO"] },
     prompt: { type: "string", maxLength: 4000 },
     sourceRange: { type: "string", maxLength: 40 },
-    assetIds: { type: "array", items: { type: "integer" }, maxItems: 10 },
+    assetIds: {
+      type: "array",
+      items: { type: "integer" },
+      maxItems: 10,
+      description: "本镜画面用到的素材 ID。画面出现用户商品或人物时必须包含其资料图（profiles[].assetIds），主视角放第一位。",
+    },
   },
   required: ["durationSec", "visual", "method", "prompt"],
   additionalProperties: false,

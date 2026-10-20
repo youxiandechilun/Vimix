@@ -10,6 +10,7 @@ import com.vimix.modelcfg.model.ModelRows.ModelRow;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -23,8 +24,10 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * OpenAI 兼容接口的图片／视频适配（含中转站）：
  * <ul>
- * <li>协议 openai-image：无输入图 POST {baseUrl}/images/generations；有输入图 POST {baseUrl}/images/edits（multipart，图像编辑）。同步返回。</li>
- * <li>协议 openai-video：POST {baseUrl}/videos 提交（文生视频；有输入图时作为首帧 input_reference），GET {baseUrl}/videos/{id} 查询。</li>
+ * <li>协议 openai-image：无输入图 POST {baseUrl}/images/generations；有输入图 POST {baseUrl}/images/edits（multipart，图像编辑，
+ * 主图之后附带参考图，同为 image[]，合计最多 4 张）。同步返回。</li>
+ * <li>协议 openai-video：POST {baseUrl}/videos 提交（文生视频；有输入图时作为首帧 input_reference；参考图以 data URI 放入
+ * reference_images，最多 7 张），GET {baseUrl}/videos/{id} 查询。</li>
  * </ul>
  * 图片默认 2K 档（竖屏 1152x2048），实际像素以供应商返回为准；视频 720p、按秒数提交（1—15 秒），下载后按方案时长截取。
  * 视频查询返回的结构在不同上游间不一致（平铺或 data.data 包裹、done／completed 等），解析按字段兼容，不认识的状态记为未知。
@@ -37,6 +40,11 @@ public class OpenAiMediaAdapter implements MediaAdapter {
             "not_start", "in_queue");
     private static final List<String> SUCCEEDED = List.of("done", "completed", "succeeded", "success");
     private static final List<String> FAILED = List.of("failed", "failure", "cancelled", "canceled", "expired", "error");
+
+    /** /images/edits 一次最多带的输入图（主图 + 参考图）。 */
+    static final int MAX_EDIT_IMAGES = 4;
+    /** /videos 的 reference_images 上限（中转站文档：最多 7 张，接受 data URI）。 */
+    static final int MAX_VIDEO_REFERENCES = 7;
 
     private final MediaHttp http;
 
@@ -63,7 +71,11 @@ public class OpenAiMediaAdapter implements MediaAdapter {
             fields.put("prompt", input.prompt());
             fields.put("size", size);
             fields.put("n", "1");
-            result = http.postMultipart(input.model(), "/images/edits", fields, Map.of("image[]", input.inputImage()));
+            List<Map.Entry<String, Path>> images = new ArrayList<>();
+            images.add(Map.entry("image[]", input.inputImage()));
+            input.referenceImages().stream().filter(r -> !r.equals(input.inputImage())).limit(MAX_EDIT_IMAGES - 1)
+                    .forEach(r -> images.add(Map.entry("image[]", r)));
+            result = http.postMultipart(input.model(), "/images/edits", fields, images);
         } else {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("model", input.model().modelId());
@@ -104,6 +116,11 @@ public class OpenAiMediaAdapter implements MediaAdapter {
         body.put("resolution", "720p");
         if (input.inputImage() != null) {
             body.put("input_reference", Map.of("image_url", dataUri(input.inputImage())));
+        }
+        List<String> references = input.referenceImages().stream().filter(r -> !r.equals(input.inputImage()))
+                .limit(MAX_VIDEO_REFERENCES).map(MediaHttp::dataUri).toList();
+        if (!references.isEmpty()) {
+            body.put("reference_images", references);
         }
         JsonNode result = http.post(input.model(), "/videos", body);
         String id = text(result, "task_id").isBlank() ? text(result, "id") : text(result, "task_id");

@@ -32,6 +32,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -146,6 +147,77 @@ class OpenAiMediaAdapterTest {
     }
 
     @Test
+    void videoSendsReferenceImagesAsDataUrisCappedAtSeven() throws Exception {
+        List<Path> refs = new java.util.ArrayList<>();
+        for (int i = 0; i < 9; i++) {
+            Path ref = dir.resolve("ref" + i + (i % 2 == 0 ? ".png" : ".jpg"));
+            Files.write(ref, png);
+            refs.add(ref);
+        }
+        Input input = new Input(model("openai-video", 15), Kind.VIDEO, "p", 4000, null, null, refs, "9:16", dir);
+        adapter().submit(input);
+        JsonNode body = JsonMapper.builder().build().readTree(lastBodies.get("/v1/videos"));
+        JsonNode sent = body.path("reference_images");
+        assertEquals(OpenAiMediaAdapter.MAX_VIDEO_REFERENCES, sent.size());
+        assertTrue(sent.get(0).asString().startsWith("data:image/png;base64,"), sent.get(0).asString());
+        assertTrue(sent.get(1).asString().startsWith("data:image/jpeg;base64,"));
+        assertTrue(body.path("input_reference").isMissingNode(), "只有参考图时不当作首帧");
+    }
+
+    @Test
+    void videoWithoutReferencesOmitsField() {
+        adapter().submit(input(model("openai-video", 15), Kind.VIDEO, 3000, null));
+        assertFalse(lastBodies.get("/v1/videos").contains("reference_images"));
+    }
+
+    /** 资料图镜头的两步：先 /images/edits（主图 + 其他角度）出本镜首帧，再 /videos 以首帧 + 参考图做图生视频。 */
+    @Test
+    void editThenImageToVideoKeepsMaterialAcrossBothSteps() throws Exception {
+        Path front = dir.resolve("front.png");
+        Path side = dir.resolve("side.png");
+        Path back = dir.resolve("back.jpg");
+        for (Path p : List.of(front, side, back)) {
+            Files.write(p, png);
+        }
+        OpenAiMediaAdapter adapter = adapter();
+        Input edit = new Input(model("openai-image", 0), Kind.IMAGE, "以输入图中的商品为准：桌面场景", 0, front, null,
+                List.of(side, back), "9:16", dir);
+        Submission frame = adapter.submit(edit);
+        assertNotNull(frame.resultFile());
+        String multipart = lastBodies.get("/v1/images/edits");
+        assertEquals(3, imageParts(multipart), "主图与两张参考图都作为 image[]");
+        assertTrue(multipart.indexOf("filename=\"front.png\"") < multipart.indexOf("filename=\"side.png\""), "主图在前");
+        assertTrue(multipart.contains("filename=\"back.jpg\"\r\nContent-Type: image/jpeg"));
+
+        Input video = new Input(model("openai-video", 15), Kind.VIDEO, "桌面场景，镜头缓慢推近", 3000, frame.resultFile(), null,
+                List.of(front, side, back), "9:16", dir);
+        Submission s = adapter.submit(video);
+        JsonNode body = JsonMapper.builder().build().readTree(lastBodies.get("/v1/videos"));
+        String first = body.path("input_reference").path("image_url").asString();
+        assertEquals(MediaHttp.dataUri(frame.resultFile()), first, "首帧是编辑结果，而不是原商品图");
+        assertEquals(3, body.path("reference_images").size());
+        assertEquals(MediaHttp.dataUri(front), body.path("reference_images").get(0).asString());
+        adapter.poll(video, s.providerTaskId());
+        adapter.poll(video, s.providerTaskId());
+        assertEquals("SUCCEEDED", adapter.poll(video, s.providerTaskId()).status());
+    }
+
+    @Test
+    void editCapsInputImagesAtFour() throws Exception {
+        Path main = dir.resolve("main.png");
+        Files.write(main, png);
+        List<Path> refs = new java.util.ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            Path ref = dir.resolve("r" + i + ".png");
+            Files.write(ref, png);
+            refs.add(ref);
+        }
+        adapter().submit(new Input(model("openai-image", 0), Kind.IMAGE, "p", 0, main, null, refs, "9:16", dir));
+        String multipart = lastBodies.get("/v1/images/edits");
+        assertEquals(OpenAiMediaAdapter.MAX_EDIT_IMAGES, imageParts(multipart));
+    }
+
+    @Test
     void longShotIsCappedAt15Seconds() {
         adapter().submit(input(model("openai-video", 0), Kind.VIDEO, 40_000, null));
         assertTrue(lastBodies.get("/v1/videos").contains("\"seconds\":\"15\""));
@@ -203,6 +275,14 @@ class OpenAiMediaAdapterTest {
 
     private Input input(ModelRow model, Kind kind, int durationMs, Path image) {
         return new Input(model, kind, "测试提示词", durationMs, image, null, "9:16", dir);
+    }
+
+    private static int imageParts(String multipart) {
+        int count = 0;
+        for (int i = multipart.indexOf("name=\"image[]\""); i >= 0; i = multipart.indexOf("name=\"image[]\"", i + 1)) {
+            count++;
+        }
+        return count;
     }
 
     private void record(HttpExchange ex) throws IOException {

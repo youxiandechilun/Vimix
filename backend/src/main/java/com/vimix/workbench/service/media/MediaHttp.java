@@ -71,7 +71,8 @@ final class MediaHttp {
     }
 
     /** multipart/form-data 提交（如 OpenAI 图片编辑）；files 的值为本地受控文件，语义同 {@link #post}。 */
-    JsonNode postMultipart(ModelRow model, String path, Map<String, String> fields, Map<String, Path> files) {
+    /** files 允许同名字段重复（如多张 image[]），按列表顺序写入。 */
+    JsonNode postMultipart(ModelRow model, String path, Map<String, String> fields, List<Map.Entry<String, Path>> files) {
         String boundary = "vimix" + UUID.randomUUID().toString().replace("-", "");
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try {
@@ -79,7 +80,7 @@ final class MediaHttp {
                 out.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + e.getKey() + "\"\r\n\r\n"
                         + e.getValue() + "\r\n").getBytes(StandardCharsets.UTF_8));
             }
-            for (Map.Entry<String, Path> e : files.entrySet()) {
+            for (Map.Entry<String, Path> e : files) {
                 Path file = e.getValue();
                 out.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + e.getKey() + "\"; filename=\""
                         + file.getFileName() + "\"\r\nContent-Type: " + mime(file) + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));

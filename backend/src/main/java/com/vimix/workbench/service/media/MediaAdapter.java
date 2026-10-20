@@ -2,6 +2,7 @@ package com.vimix.workbench.service.media;
 
 import com.vimix.modelcfg.model.ModelRows.ModelRow;
 import java.nio.file.Path;
+import java.util.List;
 
 /**
  * 图片／视频供应商适配边界：素材上传、提交、查询、结果提取、错误与用量。
@@ -11,9 +12,22 @@ public interface MediaAdapter {
 
     enum Kind { IMAGE, VIDEO }
 
-    /** inputImage / inputVideo 为受控本地文件；prompt 为方案中用户可编辑的提示词。 */
+    /**
+     * inputImage / inputVideo 为受控本地文件；prompt 为方案中用户可编辑的提示词。
+     * referenceImages 为保持外观用的参考图（本镜绑定的人物／商品资料多角度图）：图像编辑时与 inputImage 一起作为编辑输入，
+     * 视频时作为参考图（不是首帧）；供应商不支持时由适配忽略。
+     */
     record Input(ModelRow model, Kind kind, String prompt, int durationMs, Path inputImage, Path inputVideo,
-            String aspectRatio, Path workDir) {
+            List<Path> referenceImages, String aspectRatio, Path workDir) {
+
+        public Input {
+            referenceImages = referenceImages == null ? List.of() : List.copyOf(referenceImages);
+        }
+
+        public Input(ModelRow model, Kind kind, String prompt, int durationMs, Path inputImage, Path inputVideo,
+                String aspectRatio, Path workDir) {
+            this(model, kind, prompt, durationMs, inputImage, inputVideo, List.of(), aspectRatio, workDir);
+        }
     }
 
     /** 同步完成时 resultFile 非空；异步时返回 providerTaskId 待查询。 */

@@ -94,7 +94,8 @@ public class ProjectBriefService {
         return new Brief(p.id(), p.mode(), p.replaceMode(), p.title(), p.creatorId(), creatorName, p.referenceVideoId(),
                 main, others, ruleVersionId, rule, assetBriefs, profileBriefs, latest == null ? null : latest.title(),
                 latest == null ? null : latest.versionNo(), latest == null ? null : latest.status(),
-                "商品与人物事实只以 profiles.facts 与用户输入为准；参考文案中的卖点不是用户商品事实。");
+                "商品与人物事实只以 profiles.facts 与用户输入为准；参考文案中的卖点不是用户商品事实。"
+                        + "画面出现用户商品或人物的每个镜头都要在 assetIds 绑定其资料图（profiles.assetIds），生成时据此保持外观一致。");
     }
 
     private ReferenceBrief reference(long userId, long id) {
