@@ -1,7 +1,6 @@
 package com.vimix.account.service;
 
 import com.vimix.account.model.AuthModels.ChannelRow;
-import com.vimix.common.config.SecretResolver;
 import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
 import jakarta.mail.internet.InternetAddress;
@@ -28,7 +27,7 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * 通用邮件／短信发送：
  * <ul>
- * <li>SMTP：任意标准 SMTP 服务（QQ、163、阿里云、腾讯企业邮等），配置主机、端口、加密方式、账号；密码按 secretEnv 解析。</li>
+ * <li>SMTP：标准 SMTP 服务，密码由消息通道专用加密存储解析。</li>
  * <li>HTTP_SMS：任意 HTTP 短信网关，按模板填充 URL、请求头和请求体；占位符 {phone} {code} {content} {sender} {secret}。</li>
  * </ul>
  * 发送成功仅表示服务商已受理，不代表已送达；日志不记录验证码、密钥与手机号全文。
@@ -48,9 +47,9 @@ public class MessageSenders {
 
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     private final JsonMapper json;
-    private final SecretResolver secrets;
+    private final MessageChannelCredentials secrets;
 
-    public MessageSenders(JsonMapper json, SecretResolver secrets) {
+    public MessageSenders(JsonMapper json, MessageChannelCredentials secrets) {
         this.json = json;
         this.secrets = secrets;
     }
@@ -85,8 +84,8 @@ public class MessageSenders {
         }
         if (!blank(c.username())) {
             sender.setUsername(c.username());
-            sender.setPassword(secrets.resolve(row.secretEnv())
-                    .orElseThrow(() -> unavailable("未配置 SMTP 密码（环境变量 " + row.secretEnv() + "）")));
+            sender.setPassword(secrets.resolve(row)
+                    .orElseThrow(() -> unavailable("请在邮件通道表单填写密码或授权码")));
             props.put("mail.smtp.auth", "true");
         }
         try {
@@ -98,8 +97,8 @@ public class MessageSenders {
             helper.setText(text, false);
             sender.send(message);
         } catch (Exception ex) {
-            log.warn("SMTP 发送失败 host={}：{}", c.host(), ex.getMessage());
-            throw unavailable("邮件发送失败：" + rootMessage(ex));
+            log.warn("SMTP 发送失败 type={}", ex.getClass().getSimpleName());
+            throw unavailable("邮件发送失败，请检查服务器连接、发件账号和密码或授权码");
         }
     }
 
@@ -108,43 +107,57 @@ public class MessageSenders {
         if (c == null || blank(c.url())) {
             throw unavailable("短信通道缺少网关地址");
         }
-        String secret = secrets.resolve(row.secretEnv()).orElse("");
+        String secret = secrets.resolve(row).orElse("");
+        if (secret.isEmpty() && row.configJson().contains("{secret}")) throw unavailable("请在短信通道表单填写 API Key");
         Map<String, String> values = new LinkedHashMap<>();
         values.put("phone", phone);
         values.put("code", code == null ? "" : code);
         values.put("content", content);
         values.put("sender", row.sender() == null ? "" : row.sender());
         values.put("secret", secret);
-        String type = c.contentType() == null ? "JSON" : c.contentType().toUpperCase();
-        String method = c.method() == null ? "POST" : c.method().toUpperCase();
-        String url = fill(c.url(), values, v -> URLEncoder.encode(v, StandardCharsets.UTF_8));
-        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(15));
-        if (c.headers() != null) {
-            c.headers().forEach((k, v) -> request.header(k, fill(v, values, UnaryOperator.identity())));
-        }
-        if ("GET".equals(method) || "NONE".equals(type) || blank(c.body())) {
-            request.method(method, HttpRequest.BodyPublishers.noBody());
-        } else {
-            String body = "FORM".equals(type)
-                    ? fill(c.body(), values, v -> URLEncoder.encode(v, StandardCharsets.UTF_8))
-                    : fill(c.body(), values, MessageSenders::jsonEscape);
-            request.header("Content-Type", "FORM".equals(type) ? "application/x-www-form-urlencoded; charset=UTF-8"
-                    : "application/json; charset=UTF-8");
-            request.method(method, HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
-        }
+        HttpRequest request = smsRequest(c, values);
         HttpResponse<String> response;
         try {
-            response = http.send(request.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         } catch (IOException ex) {
-            throw unavailable("短信网关不可达：" + ex.getMessage());
+            log.warn("短信网关不可达 type={}", ex.getClass().getSimpleName());
+            throw unavailable("短信网关不可达，请检查服务地址和网络连接");
+        } catch (IllegalArgumentException ex) {
+            throw unavailable("短信请求配置无效，请检查地址、请求头及 API Key 格式");
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw unavailable("短信发送被中断");
         }
         String body = response.body() == null ? "" : response.body();
         if (response.statusCode() / 100 != 2 || (!blank(c.successContains()) && !body.contains(c.successContains()))) {
-            log.warn("短信网关拒绝 status={} body={}", response.statusCode(), body.substring(0, Math.min(body.length(), 200)));
-            throw unavailable("短信网关返回失败（HTTP " + response.statusCode() + "）：" + body.substring(0, Math.min(body.length(), 120)));
+            log.warn("短信网关拒绝 status={}", response.statusCode());
+            throw unavailable("短信网关返回失败（HTTP " + response.statusCode() + "），请检查发送参数及 API Key");
+        }
+    }
+
+    /** URL、请求头校验异常可能包含填入的密钥，只返回固定错误，不携带原异常。 */
+    private HttpRequest smsRequest(SmsConfig c, Map<String, String> values) {
+        try {
+            String type = c.contentType() == null ? "JSON" : c.contentType().toUpperCase();
+            String method = c.method() == null ? "POST" : c.method().toUpperCase();
+            String url = fill(c.url(), values, v -> URLEncoder.encode(v, StandardCharsets.UTF_8));
+            HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(15));
+            if (c.headers() != null) {
+                c.headers().forEach((k, v) -> request.header(k, fill(v, values, UnaryOperator.identity())));
+            }
+            if ("GET".equals(method) || "NONE".equals(type) || blank(c.body())) {
+                request.method(method, HttpRequest.BodyPublishers.noBody());
+            } else {
+                String body = "FORM".equals(type)
+                        ? fill(c.body(), values, v -> URLEncoder.encode(v, StandardCharsets.UTF_8))
+                        : fill(c.body(), values, MessageSenders::jsonEscape);
+                request.header("Content-Type", "FORM".equals(type) ? "application/x-www-form-urlencoded; charset=UTF-8"
+                        : "application/json; charset=UTF-8");
+                request.method(method, HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
+            }
+            return request.build();
+        } catch (IllegalArgumentException ex) {
+            throw unavailable("短信请求配置无效，请检查地址、请求头及 API Key 格式");
         }
     }
 
@@ -187,15 +200,6 @@ public class MessageSenders {
         } catch (RuntimeException ex) {
             throw unavailable("通道配置格式错误");
         }
-    }
-
-    private static String rootMessage(Throwable ex) {
-        Throwable t = ex;
-        while (t.getCause() != null && t.getCause() != t) {
-            t = t.getCause();
-        }
-        String m = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
-        return m.substring(0, Math.min(m.length(), 160));
     }
 
     private static boolean blank(String s) {

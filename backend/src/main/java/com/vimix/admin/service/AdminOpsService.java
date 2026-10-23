@@ -2,6 +2,7 @@ package com.vimix.admin.service;
 
 import com.vimix.account.mapper.VerificationMapper;
 import com.vimix.account.service.MessageChannelService;
+import com.vimix.account.service.MessageChannelCredentials;
 import com.vimix.account.model.AuthModels.ChannelRow;
 import com.vimix.account.model.AuthModels.DevMailRow;
 import com.vimix.account.model.AuthModels.MethodRow;
@@ -26,6 +27,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -33,12 +35,16 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 public class AdminOpsService {
 
-    public record AccessConfig(List<MethodRow> methods, List<ChannelRow> channels, PolicyRow policy) {
+    public record ChannelView(String channel, String provider, String status, String sender, boolean hasSecret,
+            String configJson, java.time.Instant lastTestAt, String lastTestResult) { }
+
+    public record AccessConfig(List<MethodRow> methods, List<ChannelView> channels, PolicyRow policy) {
     }
 
     /** config：SMTP 为 host／port／security／username／fromName；HTTP_SMS 为 url／method／contentType／headers／body／successContains。 */
-    public record ChannelInput(String provider, String sender, String secretEnv, java.util.Map<String, Object> config,
+    public record ChannelInput(String provider, String sender, String secret, java.util.Map<String, Object> config,
             String reason) {
+        @Override public String toString() { return "ChannelInput[provider=" + provider + ", secret=[REDACTED]]"; }
     }
 
     private final VerificationMapper verification;
@@ -51,11 +57,13 @@ public class AdminOpsService {
     private final Clock clock;
     private final MessageChannelService messages;
     private final JsonMapper json;
+    private final MessageChannelCredentials credentials;
 
     public AdminOpsService(VerificationMapper verification, AdminQueryMapper queries, AdminMapper adminMapper,
             OrderMapper orders, AgentHostClient host, AdminAuthService audit, VimixProperties properties, Clock clock,
-            MessageChannelService messages, JsonMapper json) {
+            MessageChannelService messages, JsonMapper json, MessageChannelCredentials credentials) {
         this.messages = messages;
+        this.credentials = credentials;
         this.json = json;
         this.verification = verification;
         this.queries = queries;
@@ -69,7 +77,9 @@ public class AdminOpsService {
 
     public AccessConfig access(AdminPrincipal admin) {
         admin.require("channels");
-        return new AccessConfig(verification.methods(), verification.channels(), verification.policy());
+        return new AccessConfig(verification.methods(), verification.channels().stream().map(row ->
+                new ChannelView(row.channel(), row.provider(), row.status(), row.sender(), credentials.hasSecret(row),
+                        row.configJson(), row.lastTestAt(), row.lastTestResult())).toList(), verification.policy());
     }
 
     /** 关闭某注册方式立即阻止新注册，不影响既有账号登录；邮箱／手机号方式需通道已验证才对客户端展示。 */
@@ -83,6 +93,7 @@ public class AdminOpsService {
         return access(admin);
     }
 
+    @Transactional
     public AccessConfig setChannel(AdminPrincipal admin, String channel, ChannelInput in) {
         admin.require("channels");
         if (!Set.of("EMAIL", "SMS").contains(channel)) {
@@ -101,15 +112,21 @@ public class AdminOpsService {
                 || !(String.valueOf(cfg.get("url")).startsWith("https://") || properties.isLocal() && String.valueOf(cfg.get("url")).startsWith("http://")))) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "短信网关地址需为 https");
         }
-        if (in.secretEnv() != null && !in.secretEnv().isBlank() && !in.secretEnv().matches("^[A-Za-z_][A-Za-z0-9_]*$")) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "密钥只填写环境变量名");
-        }
         if ("DEV_MAILBOX".equals(in.provider()) && !properties.isLocal()) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "开发信箱仅限本机环境");
         }
-        verification.updateChannel(channel, in.provider(), "NONE".equals(in.provider()) ? "UNCONFIGURED" : "UNVERIFIED",
-                in.sender(), blankToNull(in.secretEnv()), cfg.isEmpty() ? null : json.writeValueAsString(cfg), clock.instant());
-        audit.audit(admin.adminId(), "MESSAGE_CHANNEL", "channel", channel, in.reason(), in.provider());
+        ChannelRow previous = verification.lockChannel(channel);
+        if (previous == null) throw BusinessException.notFound();
+        String config = "NONE".equals(in.provider()) || "DEV_MAILBOX".equals(in.provider()) || cfg.isEmpty()
+                ? null : json.writeValueAsString(cfg);
+        boolean required = "SMTP".equals(in.provider()) && !blank(cfg.get("username"))
+                || "HTTP_SMS".equals(in.provider()) && config != null && config.contains("{secret}");
+        String ciphertext = credentials.save(previous, in.secret(), in.provider(), required);
+        int changed = verification.updateChannel(channel, in.provider(), "NONE".equals(in.provider()) ? "UNCONFIGURED" : "UNVERIFIED",
+                in.sender(), ciphertext, config, previous.configVersion(), clock.instant());
+        if (changed != 1) throw new BusinessException(ErrorCode.CONFLICT);
+        audit.audit(admin.adminId(), "MESSAGE_CHANNEL", "channel", channel,
+                credentials.auditReason(previous, in.reason(), in.secret(), ciphertext), in.provider());
         return access(admin);
     }
 
@@ -119,7 +136,7 @@ public class AdminOpsService {
         admin.require("channels");
         ChannelRow row = verification.channel(channel);
         if (row == null || "NONE".equals(row.provider())) {
-            verification.recordTest(channel, "UNCONFIGURED", "通道未配置", clock.instant());
+            if (row != null) verification.recordTest(channel, "UNCONFIGURED", "通道未配置", row.configVersion(), clock.instant());
             return access(admin);
         }
         String to = row.isDevMailbox() ? "admin-test" : target == null ? "" : target.strip();
@@ -128,10 +145,13 @@ public class AdminOpsService {
         }
         try {
             String via = messages.sendTest(row, to);
-            verification.recordTest(channel, "VERIFIED", "DEV_MAILBOX".equals(via) ? "开发信箱写入成功（非真实送达）"
-                    : "服务商已受理测试消息（请确认已收到）", clock.instant());
+            int changed = verification.recordTest(channel, "VERIFIED", "DEV_MAILBOX".equals(via) ? "开发信箱写入成功（非真实送达）"
+                    : "服务商已受理测试消息（请确认已收到）", row.configVersion(), clock.instant());
+            if (changed != 1) throw new BusinessException(ErrorCode.CONFLICT, "通道配置已变更，请按最新配置重新测试");
         } catch (BusinessException ex) {
-            verification.recordTest(channel, "FAILED", ex.getMessage().substring(0, Math.min(ex.getMessage().length(), 190)), clock.instant());
+            if (ex.code() == ErrorCode.CONFLICT) throw ex;
+            int changed = verification.recordTest(channel, "FAILED", ex.getMessage().substring(0, Math.min(ex.getMessage().length(), 190)), row.configVersion(), clock.instant());
+            if (changed != 1) throw new BusinessException(ErrorCode.CONFLICT, "通道配置已变更，请按最新配置重新测试");
         }
         audit.audit(admin.adminId(), "MESSAGE_CHANNEL_TEST", "channel", channel, null, row.provider());
         return access(admin);
@@ -139,10 +159,6 @@ public class AdminOpsService {
 
     private static boolean blank(Object v) {
         return v == null || String.valueOf(v).isBlank();
-    }
-
-    private static String blankToNull(String v) {
-        return v == null || v.isBlank() ? null : v.strip();
     }
 
     public AccessConfig setPolicy(AdminPrincipal admin, PolicyRow policy, String reason) {

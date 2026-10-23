@@ -3,9 +3,12 @@ package com.vimix.account.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.mockito.Mockito.mock;
 
 import com.sun.net.httpserver.HttpServer;
 import com.vimix.account.model.AuthModels.ChannelRow;
+import com.vimix.account.mapper.VerificationMapper;
 import com.vimix.common.config.SecretResolver;
 import com.vimix.common.config.VimixProperties;
 import com.vimix.common.web.BusinessException;
@@ -49,13 +52,14 @@ class MessageSendersTest {
                     + "\"headers\":{\"Authorization\":\"Bearer {secret}\"},"
                     + "\"body\":\"{\\\"to\\\":\\\"{phone}\\\",\\\"code\\\":\\\"{code}\\\",\\\"sign\\\":\\\"{sender}\\\"}\","
                     + "\"successContains\":\"\\\"OK\\\"\"}";
-            ChannelRow row = new ChannelRow("SMS", "HTTP_SMS", "UNVERIFIED", "Vimix", "SMS_TEST_KEY", config, null, null);
+            String cipher = new MessageSecretVault(properties()).encrypt("SMS", "sms-secret", false);
+            ChannelRow row = new ChannelRow("SMS", "HTTP_SMS", "UNVERIFIED", "Vimix", null, config, null, null, cipher, 1);
             senders().sendSms(row, "13800000000", "123456", "【Vimix】验证码 123456");
             assertEquals("{\"to\":\"13800000000\",\"code\":\"123456\",\"sign\":\"Vimix\"}", body.get());
             assertEquals("Bearer sms-secret", auth.get());
 
-            ChannelRow failing = new ChannelRow("SMS", "HTTP_SMS", "UNVERIFIED", "Vimix", "SMS_TEST_KEY",
-                    config.replace("\\\"OK\\\"", "\\\"SENT\\\""), null, null);
+            ChannelRow failing = new ChannelRow("SMS", "HTTP_SMS", "UNVERIFIED", "Vimix", null,
+                    config.replace("\\\"OK\\\"", "\\\"SENT\\\""), null, null, cipher, 1);
             assertThrows(BusinessException.class, () -> senders().sendSms(failing, "13800000000", "1", "x"));
         } finally {
             server.stop(0);
@@ -69,7 +73,7 @@ class MessageSendersTest {
             Thread smtp = new Thread(() -> serveOnce(ss, received));
             smtp.start();
             String config = "{\"host\":\"127.0.0.1\",\"port\":" + ss.getLocalPort() + ",\"security\":\"NONE\",\"fromName\":\"Vimix\"}";
-            ChannelRow row = new ChannelRow("EMAIL", "SMTP", "UNVERIFIED", "noreply@vimix.test", null, config, null, null);
+            ChannelRow row = new ChannelRow("EMAIL", "SMTP", "UNVERIFIED", "noreply@vimix.test", null, config, null, null, null, 1);
             senders().sendMail(row, "user@vimix.test", "【Vimix】验证码", "【Vimix】验证码 654321");
             smtp.join(5000);
         }
@@ -78,12 +82,36 @@ class MessageSendersTest {
         assertTrue(data.contains("MAIL FROM:<noreply@vimix.test>"), data);
     }
 
-    private MessageSenders senders() throws Exception {
-        Files.createDirectories(dir.resolve("secrets"));
-        Files.writeString(dir.resolve("secrets").resolve("backend.env"), "SMS_TEST_KEY=sms-secret\n");
-        VimixProperties props = new VimixProperties("local", dir.toString(), 24, 24, "t", "k", "p", "http://h", "http://s",
+    private VimixProperties properties() {
+        return new VimixProperties("local", dir.toString(), 24, 24, "t", "k", "p", "http://h", "http://s",
                 "http://b", null, 0);
-        return new MessageSenders(JsonMapper.builder().build(), new SecretResolver(props));
+    }
+
+    private MessageSenders senders() {
+        return new MessageSenders(JsonMapper.builder().build(), new MessageChannelCredentials(
+                mock(VerificationMapper.class), new MessageSecretVault(properties()), new SecretResolver(properties())));
+    }
+
+    @Test
+    void smsFailureNeverEchoesProviderBodyOrSecret() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/sms", ex -> {
+            byte[] out = "rejected secret=sms-private-key code=123456".getBytes(StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(403, out.length);
+            ex.getResponseBody().write(out);
+            ex.close();
+        });
+        server.start();
+        try {
+            String config = "{\"url\":\"http://127.0.0.1:" + server.getAddress().getPort() + "/sms\","
+                    + "\"headers\":{\"Authorization\":\"Bearer {secret}\"}}";
+            String cipher = new MessageSecretVault(properties()).encrypt("SMS", "sms-private-key", false);
+            ChannelRow row = new ChannelRow("SMS", "HTTP_SMS", "UNVERIFIED", "Vimix", null, config, null, null, cipher, 1);
+            BusinessException error = assertThrows(BusinessException.class, () -> senders().sendSms(row, "13800000000", "123456", "test"));
+            assertTrue(error.getMessage().contains("403"));
+            assertFalse(error.getMessage().contains("sms-private-key"));
+            assertFalse(error.getMessage().contains("123456"));
+        } finally { server.stop(0); }
     }
 
     /** 最小 SMTP 会话：记录命令，DATA 段读到“.”为止。 */

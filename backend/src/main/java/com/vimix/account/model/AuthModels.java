@@ -26,9 +26,11 @@ public final class AuthModels {
     public record PolicyRow(int codeLength, int ttlSeconds, int resendSeconds, int maxAttempts) {
     }
 
-    /** provider：NONE / DEV_MAILBOX / SMTP / HTTP_SMS；configJson 为非密钥参数，密钥值按 secretEnv 解析。 */
+    /** 数据库投影，不可直接公开；旧 secretEnv 仅用于未编辑记录，保存后迁入加密凭据。 */
     public record ChannelRow(String channel, String provider, String status, String sender, String secretEnv,
-            String configJson, Instant lastTestAt, String lastTestResult) {
+            String configJson, Instant lastTestAt, String lastTestResult, String secretCiphertext, long configVersion) {
+
+        @Override public String toString() { return "ChannelRow[channel=" + channel + ", secret=[REDACTED]]"; }
 
         public boolean usable() {
             return !"NONE".equals(provider) && "VERIFIED".equals(status);

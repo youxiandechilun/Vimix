@@ -3,7 +3,7 @@ import type { ChannelInput, ChannelRow, MessageProvider } from "./types";
 type StoredValue = string | number | boolean | null | StoredValue[] | { [key: string]: StoredValue };
 interface StoredConfig { [key: string]: StoredValue }
 export interface ChannelDraft {
-  provider: MessageProvider; sender: string; secretEnv: string; host: string; port: number; security: string;
+  provider: MessageProvider; sender: string; secret: string; host: string; port: number; security: string;
   username: string; fromName: string; url: string; method: string; contentType: string;
   headers: string; body: string; successContains: string;
   /** 后端允许扩展连接参数；仅保留已校验的历史 JSON 值，不把它们暴露为代码编辑器。 */
@@ -55,7 +55,7 @@ export function channelDraft(row: ChannelRow): ChannelDraft {
   const contentType = text("contentType", "JSON");
   storedConfig(parsed);
   return {
-    provider: row.provider, sender: row.sender ?? "", secretEnv: row.secretEnv ?? "", host: text("host"),
+    provider: row.provider, sender: row.sender ?? "", secret: "", host: text("host"),
     port: typeof parsed.port === "number" ? parsed.port : 465, security, username: text("username"),
     fromName: text("fromName", "Vimix"), url: text("url"), method, contentType,
     headers, body: text("body"), successContains: text("successContains"), originalConfigJson: row.configJson || "{}", originalHeaders, originalHeadersText: headers, originalProvider: row.provider,
@@ -81,7 +81,8 @@ export function channelInput(form: ChannelDraft, reason: string): ChannelInput {
   if (!object(parsed)) throw new Error("无法读取原有连接设置，请重新打开配置。");
   const original = form.provider === form.originalProvider ? storedConfig(parsed) : {};
   return {
-    provider: form.provider, sender: form.sender.trim() || null, secretEnv: form.secretEnv.trim() || null, reason,
+    provider: form.provider, sender: form.sender.trim() || null,
+    secret: form.provider === "SMTP" || form.provider === "HTTP_SMS" ? form.secret || null : null, reason,
     config: form.provider === "SMTP"
       ? { ...original, host: form.host.trim(), port: form.port, security: form.security, username: form.username.trim() || null, fromName: form.fromName.trim() || null }
       : form.provider === "HTTP_SMS"

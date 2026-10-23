@@ -74,24 +74,34 @@ public interface VerificationMapper {
             + " resend_seconds = #{p.resendSeconds}, max_attempts = #{p.maxAttempts}, updated_at = #{now} WHERE id = 1")
     int updatePolicy(@Param("p") PolicyRow policy, @Param("now") Instant now);
 
-    @Select("SELECT channel, provider, status, sender, secret_env, config_json, last_test_at, last_test_result FROM message_channel"
+    String CHANNEL_COLUMNS = "channel, provider, status, sender, secret_env, config_json, last_test_at, last_test_result, secret_ciphertext, config_version";
+
+    @Select("SELECT " + CHANNEL_COLUMNS + " FROM message_channel"
             + " WHERE channel = #{channel}")
     ChannelRow channel(@Param("channel") String channel);
 
-    @Select("SELECT channel, provider, status, sender, secret_env, config_json, last_test_at, last_test_result FROM message_channel"
+    @Select("SELECT " + CHANNEL_COLUMNS + " FROM message_channel WHERE channel = #{channel} FOR UPDATE")
+    ChannelRow lockChannel(@Param("channel") String channel);
+
+    @Select("SELECT COUNT(*) FROM message_channel WHERE secret_ciphertext IS NOT NULL AND secret_ciphertext <> ''")
+    long configuredChannelSecrets();
+
+    @Select("SELECT " + CHANNEL_COLUMNS + " FROM message_channel"
             + " ORDER BY channel")
     List<ChannelRow> channels();
 
     @Update("UPDATE message_channel SET provider = #{provider}, status = #{status}, sender = #{sender},"
-            + " secret_env = #{secretEnv}, config_json = #{configJson}, updated_at = #{now} WHERE channel = #{channel}")
+            + " secret_env = NULL, secret_ciphertext = #{secretCiphertext}, config_json = #{configJson},"
+            + " last_test_at = NULL, last_test_result = NULL, config_version = config_version + 1, updated_at = #{now}"
+            + " WHERE channel = #{channel} AND config_version = #{version}")
     int updateChannel(@Param("channel") String channel, @Param("provider") String provider,
-            @Param("status") String status, @Param("sender") String sender, @Param("secretEnv") String secretEnv,
-            @Param("configJson") String configJson, @Param("now") Instant now);
+            @Param("status") String status, @Param("sender") String sender, @Param("secretCiphertext") String secretCiphertext,
+            @Param("configJson") String configJson, @Param("version") long version, @Param("now") Instant now);
 
     @Update("UPDATE message_channel SET last_test_at = #{now}, last_test_result = #{result}, status = #{status},"
-            + " updated_at = #{now} WHERE channel = #{channel}")
+            + " updated_at = #{now} WHERE channel = #{channel} AND config_version = #{version}")
     int recordTest(@Param("channel") String channel, @Param("status") String status,
-            @Param("result") String result, @Param("now") Instant now);
+            @Param("result") String result, @Param("version") long version, @Param("now") Instant now);
 
     @Select("SELECT method, enabled FROM registration_method ORDER BY FIELD(method,'PASSWORD','EMAIL','PHONE')")
     List<MethodRow> methods();
