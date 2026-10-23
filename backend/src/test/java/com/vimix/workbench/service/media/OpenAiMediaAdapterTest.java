@@ -5,12 +5,17 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import com.vimix.common.config.SecretResolver;
 import com.vimix.common.config.VimixProperties;
 import com.vimix.modelcfg.model.ModelRows.ModelRow;
+import com.vimix.modelcfg.mapper.ModelConnectionMapper;
+import com.vimix.modelcfg.mapper.ModelConnectionMapper.ConnectionRow;
+import com.vimix.modelcfg.service.ModelSecretVault;
 import com.vimix.workbench.service.media.MediaAdapter.Input;
 import com.vimix.workbench.service.media.MediaAdapter.Kind;
 import com.vimix.workbench.service.media.MediaAdapter.Poll;
@@ -25,6 +30,7 @@ import java.nio.file.Path;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.imageio.ImageIO;
@@ -110,6 +116,25 @@ class OpenAiMediaAdapterTest {
         String body = lastBodies.get("/v1/images/generations");
         assertTrue(body.contains("\"model\":\"gpt-image-test\""), body);
         assertTrue(body.contains("\"size\":\"1152x2048\""), body);
+    }
+
+    @Test
+    void encryptedSharedConnectionSuppliesTheCurrentUrlAndImageRequestCredential() throws Exception {
+        VimixProperties props = new VimixProperties("local", dir.toString(), 24, 24, "t", "k", "p", "http://h", "http://s", "http://b", null, 0);
+        ModelSecretVault vault = new ModelSecretVault(props);
+        String cipher = vault.encrypt("7", "shared-image-key", false);
+        ModelConnectionMapper connections = mock(ModelConnectionMapper.class);
+        when(connections.find(7)).thenReturn(Optional.of(new ConnectionRow(7, "共享服务", base + "/v1", null, cipher, null)));
+        ModelRow m = model("openai-image", 0);
+        ModelRow connected = new ModelRow(m.id(), m.code(), m.displayName(), m.kind(), m.protocol(), m.provider(),
+                "http://127.0.0.1:1/old", null, m.modelId(), m.acceptsImages(), m.reasoningEfforts(), m.contextWindow(),
+                m.maxOutputTokens(), m.inputTypes(), m.maxDurationSeconds(), m.supportsCancel(), m.usageMappingVersion(),
+                m.enabled(), m.isDefault(), m.isDev(), null, 7L);
+        OpenAiMediaAdapter adapter = new OpenAiMediaAdapter(JsonMapper.builder().build(), new SecretResolver(props, connections, vault), props);
+        Submission result = adapter.submit(input(connected, Kind.IMAGE, 0, null));
+        assertNotNull(result.resultFile());
+        assertEquals("Bearer shared-image-key", lastTypes.get("/v1/images/generations-auth"));
+        assertTrue(lastBodies.get("/v1/images/generations").contains("gpt-image-test"));
     }
 
     @Test
@@ -270,7 +295,7 @@ class OpenAiMediaAdapterTest {
         boolean image = protocol.equals("openai-image");
         return new ModelRow(1, "oai-test", "中转测试", image ? "IMAGE" : "VIDEO", protocol, "relay", base + "/v1", "OAI_TEST_KEY",
                 image ? "gpt-image-test" : "video-test", false, null, null, null, "text,image", maxSeconds == 0 ? null : maxSeconds,
-                false, null, true, false, false, null);
+                false, null, true, false, false, null, null);
     }
 
     private Input input(ModelRow model, Kind kind, int durationMs, Path image) {
@@ -288,6 +313,7 @@ class OpenAiMediaAdapterTest {
     private void record(HttpExchange ex) throws IOException {
         String path = ex.getRequestURI().getPath();
         lastTypes.put(path, String.valueOf(ex.getRequestHeaders().getFirst("Content-Type")));
+        lastTypes.put(path + "-auth", String.valueOf(ex.getRequestHeaders().getFirst("Authorization")));
         lastBodies.put(path, new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
     }
 

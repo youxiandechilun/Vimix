@@ -22,6 +22,8 @@ python scripts\manage.py start source host backend admin desktop
 python scripts\manage.py status
 ```
 
+启动目标包含 `backend` 时，会先检查并执行尚未应用的数据库升级；升级失败会中止启动。`python scripts\manage.py db status` 同时显示已执行、待执行（`PENDING`）以及内容已变更（`CHANGED`）的迁移，便于核对代码与本机数据库是否同步。
+
 | 服务 | 地址 |
 |---|---|
 | 桌面端（Electron，渲染层 Vite） | `http://127.0.0.1:18173` |

@@ -11,14 +11,14 @@ const MAX_BODY = 32 * 1024 * 1024;
 const PASS_HEADERS = ["authorization", "content-type", "accept", "x-api-key", "anthropic-version", "anthropic-beta"];
 
 export class StreamGuard {
-  private readonly upstreams = new Map<string, string>();
+  private readonly upstreams = new Map<string, { baseUrl: string; apiKey: string | null; adapter: string }>();
 
   constructor(private readonly port: number, private readonly log: (message: string) => void = () => undefined) {}
 
   /** 为一个单元登记上游地址，返回交给 SDK 的本机地址。 */
-  register(upstreamBaseUrl: string): { baseUrl: string; release: () => void } {
+  register(upstreamBaseUrl: string, apiKey: string | null = null, adapter = "openai-completions"): { baseUrl: string; release: () => void } {
     const token = randomBytes(18).toString("base64url");
-    this.upstreams.set(token, upstreamBaseUrl.replace(/\/+$/, ""));
+    this.upstreams.set(token, { baseUrl: upstreamBaseUrl.replace(/\/+$/, ""), apiKey, adapter });
     return { baseUrl: `http://127.0.0.1:${this.port}/guard/${token}`, release: () => this.upstreams.delete(token) };
   }
 
@@ -40,9 +40,17 @@ export class StreamGuard {
       const value = req.headers[name];
       if (typeof value === "string") headers[name] = value;
     }
+    if (upstream.apiKey) {
+      delete headers.authorization;
+      delete headers["x-api-key"];
+      if (upstream.adapter === "anthropic-messages") headers["x-api-key"] = upstream.apiKey;
+      else headers.authorization = `Bearer ${upstream.apiKey}`;
+    }
+    const requestPath = match[2] ?? "/";
+    const suffix = upstream.baseUrl.endsWith("/v1") && requestPath.startsWith("/v1/") ? requestPath.slice(3) : requestPath;
     let response: Response;
     try {
-      response = await fetch(upstream + match[2], { method: "POST", headers, body: new Uint8Array(body), signal: abort.signal, redirect: "error" });
+      response = await fetch(upstream.baseUrl + suffix, { method: "POST", headers, body: new Uint8Array(body), signal: abort.signal, redirect: "error" });
     } catch (error) {
       if (abort.signal.aborted) return;
       return reply(res, 502, `上游连接失败：${error instanceof Error ? error.message : "未知错误"}`);
@@ -59,10 +67,12 @@ export class StreamGuard {
     if (response.ok && contentType.includes("text/event-stream")) {
       const verdict = inspectStream(text);
       if (verdict !== "ok") {
-        this.log(`stream-guard intercepted ${verdict.status}: ${verdict.reason.slice(0, 160)}`);
-        return reply(res, verdict.status, verdict.reason);
+        const reason = redact(verdict.reason, upstream.apiKey);
+        this.log(`stream-guard intercepted ${verdict.status}: ${reason.slice(0, 160)}`);
+        return reply(res, verdict.status, reason);
       }
     }
+    if (!response.ok) text = redact(text, upstream.apiKey);
     const out: Record<string, string> = { "Content-Type": contentType };
     for (const name of ["retry-after", "retry-after-ms"]) {
       const value = response.headers.get(name);
@@ -72,6 +82,8 @@ export class StreamGuard {
     res.end(text);
   }
 }
+
+function redact(text: string, key: string | null): string { return key ? text.split(key).join("[已隐藏]") : text; }
 
 type Verdict = "ok" | { status: 502 | 503; reason: string };
 

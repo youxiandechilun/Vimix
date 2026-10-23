@@ -10,7 +10,8 @@ public final class AgentModels {
 
     public record UnitRoute(String adapter, String model, String baseUrl, String apiKeyEnv, boolean acceptsImages,
             String reasoningEffort, List<String> supportedReasoningEfforts, int contextWindow, int maxOutputTokens,
-            boolean isDev) {
+            boolean isDev, String apiKey) {
+        @Override public String toString() { return "UnitRoute[adapter=" + adapter + ", model=" + model + ", apiKey=[REDACTED]]"; }
     }
 
     public record UnitImage(String name, String mimeType, String base64) {

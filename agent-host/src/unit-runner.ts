@@ -46,7 +46,7 @@ export class UnitRunner {
     let sdkRunId: string | null = null;
     let kernel: Kernel | null = null;
     // 真实模型经本机转发收齐整段流；开发模拟模型本就在宿主内，不需要
-    const guarded = req.route.isDev ? null : this.guard.register(req.route.baseUrl);
+    const guarded = req.route.isDev ? null : this.guard.register(req.route.baseUrl, req.route.apiKey, req.route.adapter);
     try {
       await mkdir(path.join(dir, "workspace"), { recursive: true });
       kernel = new Kernel(this.kernelConfig(req, dir, guarded?.baseUrl ?? req.route.baseUrl), {
@@ -107,7 +107,7 @@ export class UnitRunner {
       if (kernel) await kernel.close().catch(() => undefined);
     }
     const cleaned = await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }).then(() => true, () => false);
-    const result: UnitResult = { unitId: req.unitId, status, finalText, usages, error: sanitize(error), sdkRunId, cleaned };
+    const result: UnitResult = { unitId: req.unitId, status, finalText, usages, error: sanitize(error, req.route.apiKey), sdkRunId, cleaned };
     await this.backend.result(result, req.unitToken);
   }
 
@@ -123,7 +123,7 @@ export class UnitRunner {
           adapter: route.adapter,
           model: route.model,
           baseUrl,
-          ...(route.apiKeyEnv ? { apiKeyEnv: route.apiKeyEnv } : {}),
+          ...(!route.apiKey && route.apiKeyEnv ? { apiKeyEnv: route.apiKeyEnv } : {}),
           acceptsImages: route.acceptsImages,
           reasoning: isEffort(route.reasoningEffort),
           ...(isEffort(route.reasoningEffort) ? { reasoningEffort: route.reasoningEffort } : {}),
@@ -204,7 +204,8 @@ function numberOrNull(value: unknown): number | null {
 }
 
 /** 错误说明不回传密钥或完整上游响应。 */
-function sanitize(error: string | null): string | null {
+function sanitize(error: string | null, apiKey: string | null): string | null {
   if (!error) return null;
+  if (apiKey) error = error.split(apiKey).join("[已隐藏]");
   return error.replace(/(sk|key|token)[-_A-Za-z0-9]{8,}/gi, "[已隐藏]").slice(0, 500);
 }

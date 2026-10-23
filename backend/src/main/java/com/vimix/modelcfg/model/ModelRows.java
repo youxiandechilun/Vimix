@@ -16,7 +16,7 @@ public final class ModelRows {
             String baseUrl, String apiKeyEnv, String modelId, boolean acceptsImages, String reasoningEfforts,
             Integer contextWindow, Integer maxOutputTokens, String inputTypes, Integer maxDurationSeconds,
             boolean supportsCancel, String usageMappingVersion, boolean enabled, boolean isDefault, boolean isDev,
-            Instant updatedAt) {
+            Instant updatedAt, Long connectionId) {
 
         public List<String> efforts() {
             return reasoningEfforts == null || reasoningEfforts.isBlank() ? List.of()

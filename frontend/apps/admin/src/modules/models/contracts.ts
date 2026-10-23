@@ -1,9 +1,10 @@
 import { array, boolean, instant, integer, member, micro, nullable, numeric, record, text } from "../settings/contracts";
-import type { ModelRow, ModelView, PriceRow } from "./types";
+import type { ModelConnection, ModelRow, ModelView, PriceRow } from "./types";
 
 function parseModel(value: unknown): ModelRow {
   const row = record(value);
   return {
+    connectionId: row.connectionId == null ? null : integer(row.connectionId, 1),
     id: integer(row.id, 1), code: text(row.code), displayName: text(row.displayName), kind: member(row.kind, ["TEXT", "IMAGE", "VIDEO"]),
     protocol: text(row.protocol), provider: text(row.provider), baseUrl: nullable(row.baseUrl, text), apiKeyEnv: nullable(row.apiKeyEnv, text), modelId: text(row.modelId),
     acceptsImages: boolean(row.acceptsImages), reasoningEfforts: nullable(row.reasoningEfforts, text), contextWindow: nullable(row.contextWindow, integer),
@@ -30,3 +31,10 @@ export function parseModelView(value: unknown): ModelView {
   return { model, prices };
 }
 export function parseModels(value: unknown): ModelView[] { return array(value, parseModelView); }
+
+export function parseConnection(value: unknown): ModelConnection {
+  const row = record(value);
+  return { id: integer(row.id, 1), displayName: text(row.displayName), baseUrl: text(row.baseUrl),
+    hasApiKey: boolean(row.hasApiKey), modelCount: integer(row.modelCount, 0), updatedAt: nullable(row.updatedAt, instant) };
+}
+export function parseConnections(value: unknown): ModelConnection[] { return array(value, parseConnection); }

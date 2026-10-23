@@ -74,7 +74,7 @@ const server = createServer((req, res) => {
     if (url.pathname === "/units" && req.method === "POST") {
       const request = parseUnitRequest(await readJson(req));
       if (runner.isActive(request.unitId)) return send(res, 409, { code: "CONFLICT", message: "单元已在运行" });
-      if (request.route.apiKeyEnv && !process.env[request.route.apiKeyEnv]) {
+      if (!request.route.apiKey && request.route.apiKeyEnv && !process.env[request.route.apiKeyEnv]) {
         return send(res, 503, { code: "MODEL_UNAVAILABLE", message: "该模型未在宿主配置凭据（未接入）" });
       }
       const started = Date.now();

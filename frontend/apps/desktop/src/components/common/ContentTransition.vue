@@ -24,14 +24,14 @@ onBeforeUpdate(() => {
   clearGhost();
   const element = surface.value;
   if (!props.preserve || !element || !canAnimate() || element.querySelector("video, audio, iframe")) return;
-  const bounds = element.getBoundingClientRect();
   const previousStyle = getComputedStyle(element);
   ghost = element.cloneNode(true) as HTMLElement;
   ghost.classList.add("content-transition-ghost");
   ghost.setAttribute("aria-hidden", "true");
   ghost.setAttribute("inert", "");
   for (const node of [ghost, ...ghost.querySelectorAll("[id]")]) node.removeAttribute("id");
-  Object.assign(ghost.style, { left: `${element.offsetLeft}px`, top: `${element.offsetTop}px`, width: `${bounds.width}px`, height: `${bounds.height}px` });
+  // 副本仍在同一坐标系内；使用布局尺寸，避免登录画布缩放后再次缩小副本。
+  Object.assign(ghost.style, { left: `${element.offsetLeft}px`, top: `${element.offsetTop}px`, width: `${element.offsetWidth}px`, height: `${element.offsetHeight}px` });
   element.parentElement?.append(ghost);
   const currentGhost = ghost;
   ghostAnimation = ghost.animate([{ opacity: previousStyle.opacity, transform: previousStyle.transform }, { opacity: 0, transform: "translateY(-4px)" }], { duration: 180, easing: "ease" });

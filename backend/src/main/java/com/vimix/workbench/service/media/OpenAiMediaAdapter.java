@@ -174,7 +174,7 @@ public class OpenAiMediaAdapter implements MediaAdapter {
                 http.download(url, file, null);
             } else {
                 // 只给出相对地址时按原任务的 content 接口带密钥下载
-                String base = input.model().baseUrl().replaceAll("/+$", "");
+                String base = http.baseUrl(input.model()).replaceAll("/+$", "");
                 http.download(base + "/videos/" + providerTaskId + "/content", file, input.model());
             }
             return new Poll("SUCCEEDED", http.trimToPlan(file, input.durationMs()), null);

@@ -1,7 +1,7 @@
 /* 登录、注册、找回密码卡片共用样式：同宽同位，切换时只换内容。 */
-.panel { width: 100%; padding: 64px 56px 44px 62px; border-radius: 18px; position: relative; }
+.panel { width: 100%; padding: var(--auth-card-padding-top, 64px) 56px 44px 62px; border-radius: 18px; position: relative; }
 .back { position: absolute; top: 22px; left: 30px; display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); font-size: 15px; }
-h2 { margin: 0; font-size: 36px; font-weight: 800; }
+h2 { margin: 0; font-size: 36px; line-height: 1.25; font-weight: 800; }
 .sub { margin: 12px 0 30px; color: var(--muted); font-size: 18px; }
 .small { font-size: 13.5px; }
 .tabs { display: flex; border-bottom: 1px solid var(--border); margin-bottom: 30px; }

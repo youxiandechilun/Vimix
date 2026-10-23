@@ -151,7 +151,18 @@ def reset(target: DbTarget, with_dev_seed: bool) -> None:
 def status(target: DbTarget) -> None:
     with connect(target, with_database=True) as conn:
         ensure_migration_table(conn)
-        for key, (checksum, state) in sorted(applied_files(conn).items()):
+        done = applied_files(conn)
+        expected = dict(ordered_files(with_dev_seed=target.environment == "local"))
+        for key in sorted(done.keys() | expected.keys()):
+            previous = done.get(key)
+            if previous is None:
+                print(f"{'PENDING':8} {key}")
+                continue
+            checksum, state = previous
+            if key in expected:
+                current = hashlib.sha256(expected[key].read_text(encoding="utf-8").encode("utf-8")).hexdigest()
+                if checksum != current:
+                    state = "CHANGED"
             print(f"{state:8} {key} {checksum[:12]}")
 
 

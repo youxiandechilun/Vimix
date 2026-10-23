@@ -5,6 +5,8 @@ import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
 import com.vimix.common.web.GeneratedId;
 import com.vimix.modelcfg.mapper.ModelMapper;
+import com.vimix.modelcfg.service.ModelConnectionService;
+import com.vimix.modelcfg.service.ModelConnectionService.ConnectionInput;
 import com.vimix.modelcfg.model.ModelRows.ModelRow;
 import com.vimix.modelcfg.model.ModelRows.PriceRow;
 import java.math.BigDecimal;
@@ -17,7 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 模型路由、启停、分类默认与价格版本。三文本协议走 SDK 原生 provider；图片／视频按适配器代码逐个接入。
- * 价格须附成本依据；新价格只影响此后的提交，运行中任务保留原价格快照。密钥只填环境变量名，不录入明文。
+ * 价格须附成本依据；新价格只影响此后的提交。新模型通过服务连接共享 URL 与凭据。
  */
 @Service
 public class AdminModelService {
@@ -35,11 +37,13 @@ public class AdminModelService {
     private final ModelMapper mapper;
     private final AdminAuthService audit;
     private final Clock clock;
+    private final ModelConnectionService connections;
 
-    public AdminModelService(ModelMapper mapper, AdminAuthService audit, Clock clock) {
+    public AdminModelService(ModelMapper mapper, AdminAuthService audit, Clock clock, ModelConnectionService connections) {
         this.mapper = mapper;
         this.audit = audit;
         this.clock = clock;
+        this.connections = connections;
     }
 
     public List<ModelView> list(AdminPrincipal admin) {
@@ -49,7 +53,21 @@ public class AdminModelService {
 
     @Transactional
     public ModelView save(AdminPrincipal admin, ModelRow input, String reason) {
+        return save(admin, input, reason, null);
+    }
+
+    /** 直接填写 URL / Key 时，连接与模型在同一事务内保存。 */
+    @Transactional
+    public ModelView save(AdminPrincipal admin, ModelRow input, String reason, ConnectionInput connection) {
         admin.require("models");
+        if (connection != null) {
+            if (input.isDev()) throw new BusinessException(ErrorCode.BAD_REQUEST, "开发模拟模型不能填写真实接口");
+            var saved = connections.save(admin, new ConnectionInput(connection.id(), connection.displayName(),
+                    connection.baseUrl(), connection.apiKey(), reason));
+            input = connections.bind(input, saved.id());
+        } else {
+            input = connections.bind(input);
+        }
         validate(input);
         Instant now = clock.instant();
         long id;
@@ -126,6 +144,12 @@ public class AdminModelService {
     }
 
     private static void validate(ModelRow m) {
+        if (m.displayName() == null || m.displayName().isBlank() || m.displayName().length() > 64) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请填写模型名称，最多 64 个字");
+        }
+        if (m.modelId() == null || m.modelId().isBlank() || m.modelId().length() > 200) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请填写服务商提供的模型 ID，最多 200 个字符");
+        }
         if (m.code() == null || !m.code().matches("^[a-z0-9][a-z0-9._-]{1,63}$")) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "模型代码需为小写字母、数字、点、下划线或连字符");
         }
@@ -135,10 +159,19 @@ public class AdminModelService {
         if ("TEXT".equals(m.kind()) && !TEXT_PROTOCOLS.contains(m.protocol())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "文本模型协议需为三种 SDK 原生协议之一");
         }
+        if ("IMAGE".equals(m.kind()) && !Set.of("openai-image", "ark-image", "dev-image").contains(m.protocol())
+                || "VIDEO".equals(m.kind()) && !Set.of("openai-video", "ark-video", "dev-video").contains(m.protocol())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "模型类型与接口协议不匹配");
+        }
+        if ("TEXT".equals(m.kind()) && (m.contextWindow() == null || m.contextWindow() < 512 || m.contextWindow() > 10_000_000
+                || m.maxOutputTokens() == null || m.maxOutputTokens() < 64 || m.maxOutputTokens() > 1_000_000
+                || m.maxOutputTokens() > m.contextWindow())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请填写有效的上下文窗口及最大输出 Token，最大输出不能超过上下文窗口");
+        }
         if (m.apiKeyEnv() != null && !m.apiKeyEnv().isBlank() && !m.apiKeyEnv().matches("^[A-Za-z_][A-Za-z0-9_]*$")) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "密钥只填写环境变量名");
         }
-        if (!m.isDev() && (m.baseUrl() == null || !m.baseUrl().startsWith("https://"))) {
+        if (!m.isDev() && m.connectionId() == null && (m.baseUrl() == null || !m.baseUrl().startsWith("https://"))) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "非开发模型的服务地址需为 https");
         }
     }

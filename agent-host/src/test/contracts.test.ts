@@ -20,6 +20,14 @@ test("未提供 inlineSkills 时为空数组", () => {
   assert.deepEqual(parseUnitRequest(base).inlineSkills, []);
 });
 
+test("内部连接凭据可随单元传入，拒绝换行与超长值", () => {
+  assert.equal(parseUnitRequest({ ...base, route: { ...base.route, apiKey: "connection-test-key" } }).route.apiKey, "connection-test-key");
+  assert.equal(parseUnitRequest(base).route.apiKey, null);
+  for (const apiKey of ["a\r\nb", "x".repeat(4097)]) {
+    assert.throws(() => parseUnitRequest({ ...base, route: { ...base.route, apiKey } }), ContractError);
+  }
+});
+
 test("接受后端生成的规则 Skill", () => {
   const req = parseUnitRequest({ ...base, inlineSkills: [{ name: "creator-12-345678", source: skill("creator-12-345678") }] });
   assert.equal(req.inlineSkills.length, 1);

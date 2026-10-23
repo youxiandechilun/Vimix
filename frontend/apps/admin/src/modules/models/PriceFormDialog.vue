@@ -2,10 +2,8 @@
 import { ref } from "vue";
 import type { FormInstance, FormRules } from "element-plus";
 import { points, run, time } from "@/api";
-import { askReason } from "@/components/ReasonDialog";
 import AdminDialog from "@/components/AdminDialog.vue";
 import type { AdminDialogHandle } from "@/components/admin-dialog";
-import { useSettingsClose } from "../settings/use-settings-close";
 import { addModelPrice } from "./api";
 import type { ModelView, PriceDraft, PriceInput } from "./types";
 
@@ -20,7 +18,7 @@ const form = ref<PriceDraft>({
 const formRef = ref<FormInstance>();
 const dialogRef = ref<AdminDialogHandle>();
 const saving = ref(false);
-const { close } = useSettingsClose(() => JSON.stringify(form.value), () => saving.value, () => dialogRef.value?.close());
+async function close(): Promise<void> { if (!saving.value) await dialogRef.value?.close(); }
 const rateRule: FormRules<PriceDraft>["rateOutput"] = [{ validator: (_rule, value: number, callback) => callback(Number.isFinite(value) && value >= 0 ? undefined : new Error("请填写非负费率，可为 0")), trigger: "change" }];
 const rules: FormRules<PriceDraft> = {
   rateUncachedInput: rateRule, rateOutput: rateRule, rateCacheRead: rateRule, rateCacheWrite: rateRule,
@@ -32,8 +30,7 @@ async function save(): Promise<void> {
   if (saving.value || !await formRef.value?.validate().catch(() => false)) return;
   saving.value = true;
   try {
-    const reason = await askReason(`发布「${props.model.model.displayName}」价格新版本`, "新价格仅影响之后提交的任务，运行中的任务保留原价格。");
-    if (!reason) return;
+    const reason = '管理后台发布模型价格';
     const price = form.value;
     const input: PriceInput = props.model.model.kind === "TEXT"
       ? { rateUncachedInput: price.rateUncachedInput, rateOutput: price.rateOutput, rateCacheRead: price.rateCacheRead, rateCacheWrite: price.rateCacheWrite, costEvidence: price.costEvidence.trim(), reason }
@@ -48,13 +45,12 @@ async function save(): Promise<void> {
   <AdminDialog ref="dialogRef" :title="`发布价格 · ${model.model.displayName}`" width="min(620px, calc(100vw - 32px))" :before-close="close" :close-on-click-modal="false" @closed="emit('close')">
     <el-form ref="formRef" :model="form" :rules="rules" label-position="top" :disabled="saving">
       <section class="form-section">
-        <h3>使用价格</h3>
+        <h3>{{ model.model.kind === 'TEXT' ? '使用价格（积分／百万 Token）' : '使用价格' }}</h3>
         <div v-if="model.model.kind === 'TEXT'" class="form-grid">
           <el-form-item label="文字输入价格" prop="rateUncachedInput"><el-input-number v-model="form.rateUncachedInput" :min="0" :precision="12" /></el-form-item>
           <el-form-item label="文字输出价格" prop="rateOutput"><el-input-number v-model="form.rateOutput" :min="0" :precision="12" /></el-form-item>
           <el-form-item label="缓存读取价格" prop="rateCacheRead"><el-input-number v-model="form.rateCacheRead" :min="0" :precision="12" /></el-form-item>
           <el-form-item label="缓存写入价格" prop="rateCacheWrite"><el-input-number v-model="form.rateCacheWrite" :min="0" :precision="12" /></el-form-item>
-          <p class="form-hint form-field-wide">以上价格单位为“积分 / 百万模型计量单位”。计量单位由服务商统计，不等于汉字字数。</p>
         </div>
         <el-form-item v-else :label="`每成功${model.model.kind === 'IMAGE' ? '张图片' : '条视频'}的积分`" prop="unitPrice"><el-input-number v-model="form.unitPrice" :min="0.000001" :precision="6" /></el-form-item>
       </section>

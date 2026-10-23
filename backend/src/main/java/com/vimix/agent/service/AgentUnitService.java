@@ -7,6 +7,7 @@ import com.vimix.agent.model.AgentModels.UnitRequest;
 import com.vimix.agent.model.AgentModels.UnitResult;
 import com.vimix.agent.model.AgentModels.UnitRoute;
 import com.vimix.common.auth.Tokens;
+import com.vimix.common.config.SecretResolver;
 import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
 import com.vimix.credit.service.BillingService;
@@ -63,29 +64,32 @@ public class AgentUnitService {
     private final BillingService billing;
     private final List<CompletionHandler> handlers;
     private final Clock clock;
+    private final SecretResolver secrets;
 
     public AgentUnitService(AgentHostClient host, TaskMapper tasks, BillingService billing,
-            @Lazy List<CompletionHandler> handlers, Clock clock) {
+            @Lazy List<CompletionHandler> handlers, Clock clock, SecretResolver secrets) {
         this.host = host;
         this.tasks = tasks;
         this.billing = billing;
         this.handlers = handlers;
         this.clock = clock;
+        this.secrets = secrets;
     }
 
     public String start(StartRequest req) {
         String unitId = "u" + HexFormat.of().formatHex(randomBytes(12));
         String token = Tokens.newToken();
+        ModelRow m = req.model();
+        var credentials = m.isDev() ? null : secrets.forTextModel(m);
         tasks.insertUnit(new AgentUnitRow(unitId, req.userId(), req.task().id(), req.projectId(), req.purpose(),
                 Tokens.sha256(token), "STARTING", req.referenceVideoId(), req.creatorId(), null, null, null,
                 req.agentMessageId(), null, false, null, null, null), clock.instant());
         tasks.link(req.task().id(), req.agentMessageId(), unitId, null, null, clock.instant());
-        ModelRow m = req.model();
-        String baseUrl = m.isDev() ? host.devSimulatorBaseUrl() : m.baseUrl();
-        UnitRoute route = new UnitRoute(m.protocol(), m.modelId(), baseUrl, m.isDev() ? null : m.apiKeyEnv(),
+        String baseUrl = m.isDev() ? host.devSimulatorBaseUrl() : credentials.baseUrl();
+        UnitRoute route = new UnitRoute(m.protocol(), m.modelId(), baseUrl, credentials == null ? null : credentials.apiKeyEnv(),
                 m.acceptsImages(), req.reasoningEffort(), m.efforts(),
                 m.contextWindow() == null ? 32_000 : m.contextWindow(),
-                m.maxOutputTokens() == null ? 4096 : m.maxOutputTokens(), m.isDev());
+                m.maxOutputTokens() == null ? 4096 : m.maxOutputTokens(), m.isDev(), credentials == null ? null : credentials.apiKey());
         String instructions = "单元用途：" + req.purpose() + "\n" + req.instructions();
         host.start(new UnitRequest(unitId, token, req.purpose(), route, instructions, req.text(),
                 req.images() == null ? List.of() : req.images(), req.skills(),

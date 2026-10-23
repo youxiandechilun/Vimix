@@ -59,7 +59,7 @@ class GenerationPlannerTest {
             Kind kind = inv.getArgument(1);
             ModelRow model = new ModelRow(kind == Kind.IMAGE ? 1 : 2, "m", "模型", kind.name(), "openai-" + kind.name().toLowerCase(),
                     "relay", "http://x", "K", "m", true, null, null, null, "text,image", 15, false, null, true, true, false,
-                    null);
+                    null, null);
             PriceRow price = new PriceRow(3, model.id(), 1, null, null, null, null, kind == Kind.IMAGE ? 4_000_000L : 30_000_000L,
                     null, Instant.EPOCH, true, Instant.EPOCH);
             return new Resolved(model, price, "DEFAULT");

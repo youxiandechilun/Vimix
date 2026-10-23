@@ -19,7 +19,7 @@ public interface ModelMapper {
 
     String COLUMNS = "id, code, display_name, kind, protocol, provider, base_url, api_key_env, model_id, accepts_images,"
             + " reasoning_efforts, context_window, max_output_tokens, input_types, max_duration_seconds, supports_cancel,"
-            + " usage_mapping_version, enabled, is_default, is_dev, updated_at";
+            + " usage_mapping_version, enabled, is_default, is_dev, updated_at, connection_id";
     String PRICE_COLUMNS = "id, model_config_id, version_no, rate_uncached_input, rate_output, rate_cache_read,"
             + " rate_cache_write, unit_price_micro, cost_evidence, effective_at, enabled, created_at";
 
@@ -49,11 +49,11 @@ public interface ModelMapper {
 
     @Insert("INSERT INTO model_config (code, display_name, kind, protocol, provider, base_url, api_key_env, model_id,"
             + " accepts_images, reasoning_efforts, context_window, max_output_tokens, input_types, max_duration_seconds,"
-            + " supports_cancel, usage_mapping_version, enabled, is_default, is_dev, created_at, updated_at) VALUES"
+            + " supports_cancel, usage_mapping_version, enabled, is_default, is_dev, created_at, updated_at, connection_id) VALUES"
             + " (#{m.code}, #{m.displayName}, #{m.kind}, #{m.protocol}, #{m.provider}, #{m.baseUrl}, #{m.apiKeyEnv},"
             + " #{m.modelId}, #{m.acceptsImages}, #{m.reasoningEfforts}, #{m.contextWindow}, #{m.maxOutputTokens},"
             + " #{m.inputTypes}, #{m.maxDurationSeconds}, #{m.supportsCancel}, #{m.usageMappingVersion}, #{m.enabled},"
-            + " 0, #{m.isDev}, #{now}, #{now})")
+            + " 0, #{m.isDev}, #{now}, #{now}, #{m.connectionId})")
     @Options(useGeneratedKeys = true, keyProperty = "key.id")
     int insert(@Param("key") GeneratedId key, @Param("m") ModelRow model, @Param("now") Instant now);
 
@@ -63,7 +63,7 @@ public interface ModelMapper {
             + " context_window = #{m.contextWindow}, max_output_tokens = #{m.maxOutputTokens},"
             + " input_types = #{m.inputTypes}, max_duration_seconds = #{m.maxDurationSeconds},"
             + " supports_cancel = #{m.supportsCancel}, usage_mapping_version = #{m.usageMappingVersion},"
-            + " updated_at = #{now} WHERE id = #{m.id}")
+            + " connection_id = #{m.connectionId}, updated_at = #{now} WHERE id = #{m.id}")
     int update(@Param("m") ModelRow model, @Param("now") Instant now);
 
     @Update("UPDATE model_config SET enabled = #{enabled}, is_default = IF(#{enabled}, is_default, 0), updated_at = #{now}"

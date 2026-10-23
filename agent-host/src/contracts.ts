@@ -8,6 +8,7 @@ export interface UnitRoute {
   readonly model: string;
   readonly baseUrl: string;
   readonly apiKeyEnv: string | null;
+  readonly apiKey: string | null;
   readonly acceptsImages: boolean;
   readonly reasoningEffort: string | null;
   readonly supportedReasoningEfforts: readonly string[];
@@ -151,6 +152,7 @@ export function parseUnitRequest(raw: unknown): UnitRequest {
       model: str(routeRaw, "model", 200),
       baseUrl: str(routeRaw, "baseUrl", 500),
       apiKeyEnv: optStr(routeRaw, "apiKeyEnv"),
+      apiKey: modelKey(routeRaw),
       acceptsImages: routeRaw.acceptsImages === true,
       reasoningEffort: optStr(routeRaw, "reasoningEffort"),
       supportedReasoningEfforts: strArray(routeRaw, "supportedReasoningEfforts"),
@@ -166,4 +168,10 @@ export function parseUnitRequest(raw: unknown): UnitRequest {
     tools: strArray(raw, "tools"),
     maxSteps: int(raw, "maxSteps", 1, 64),
   };
+}
+
+function modelKey(route: Record<string, unknown>): string | null {
+  const value = optStr(route, "apiKey");
+  if (value && (value.length > 4096 || /[\r\n]/.test(value))) throw new ContractError("模型凭据格式无效");
+  return value;
 }

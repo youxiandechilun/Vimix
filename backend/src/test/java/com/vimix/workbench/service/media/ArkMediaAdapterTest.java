@@ -136,7 +136,7 @@ class ArkMediaAdapterTest {
     void missingKeyFailsBeforeAnyRequest() {
         ModelRow m = model("ark-image", 0);
         ModelRow noKey = new ModelRow(m.id(), m.code(), m.displayName(), m.kind(), m.protocol(), m.provider(), m.baseUrl(),
-                "ARK_MISSING_KEY", m.modelId(), false, null, null, null, null, null, true, null, true, false, false, null);
+                "ARK_MISSING_KEY", m.modelId(), false, null, null, null, null, null, true, null, true, false, false, null, null);
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> adapter().submit(input(noKey, Kind.IMAGE, 0, null)));
         assertTrue(ex.getMessage().contains("ARK_MISSING_KEY"));
@@ -152,7 +152,7 @@ class ArkMediaAdapterTest {
     private ModelRow model(String protocol, int maxSeconds) {
         return new ModelRow(1, "ark-test", "方舟测试", protocol.equals("ark-image") ? "IMAGE" : "VIDEO", protocol, "volcengine-ark",
                 base + "/api/v3", "ARK_TEST_KEY", protocol.equals("ark-image") ? "seedream-test" : "seedance-test", false, null,
-                null, null, "text,image", maxSeconds == 0 ? null : maxSeconds, true, null, true, false, false, null);
+                null, null, "text,image", maxSeconds == 0 ? null : maxSeconds, true, null, true, false, false, null, null);
     }
 
     private Input input(ModelRow model, Kind kind, int durationMs, Path image) {

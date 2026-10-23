@@ -5,16 +5,24 @@ import static org.mockito.Mockito.*;
 
 import com.vimix.admin.service.AdminAuthService;
 import com.vimix.admin.service.AdminCatalogDeletionService;
+import com.vimix.admin.service.AdminModelService;
 import com.vimix.common.auth.AdminPrincipal;
+import com.vimix.common.config.SecretResolver;
 import com.vimix.common.web.BusinessException;
 import com.vimix.credit.mapper.OrderMapper;
 import com.vimix.membership.mapper.MembershipMapper;
 import com.vimix.modelcfg.mapper.ModelMapper;
+import com.vimix.modelcfg.mapper.ModelConnectionMapper;
+import com.vimix.modelcfg.model.ModelRows.ModelRow;
+import com.vimix.modelcfg.service.ModelConnectionService;
+import com.vimix.modelcfg.service.ModelConnectionService.ConnectionInput;
+import com.vimix.modelcfg.service.ModelSecretVault;
 import java.io.Reader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.Statement;
+import java.time.Clock;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -68,7 +76,7 @@ class AdminCatalogDeletionMysqlTest {
             runner.setStopOnError(true);
             Path root = Files.isDirectory(Path.of("database")) ? Path.of("database") : Path.of("..", "database");
             for (String script : new String[] { "schema/001_account_billing.sql", "schema/002_content_workbench.sql",
-                    "seed/001_required_seed.sql" }) {
+                    "seed/001_required_seed.sql", "upgrade/011_model_connections.sql" }) {
                 try (Reader reader = Files.newBufferedReader(root.resolve(script))) { runner.runScript(reader); }
             }
         }
@@ -78,6 +86,7 @@ class AdminCatalogDeletionMysqlTest {
         config.setArgNameBasedConstructorAutoMapping(true);
         config.addMapper(AdminCatalogDeletionMapper.class);
         config.addMapper(ModelMapper.class);
+        config.addMapper(ModelConnectionMapper.class);
         config.addMapper(OrderMapper.class);
         config.addMapper(MembershipMapper.class);
         factory = new SqlSessionFactoryBuilder().build(config);
@@ -115,6 +124,47 @@ class AdminCatalogDeletionMysqlTest {
         transactions.executeWithoutResult(status -> {
             try { action.run(); } finally { status.setRollbackOnly(); }
         });
+    }
+
+    private AdminModelService modelService() {
+        var session = new SqlSessionTemplate(factory);
+        var audit = mock(AdminAuthService.class);
+        var vault = mock(ModelSecretVault.class);
+        when(vault.encrypt(anyString(), anyString(), anyBoolean())).thenReturn("encrypted-fixture");
+        var connections = new ModelConnectionService(session.getMapper(ModelConnectionMapper.class), vault,
+                mock(SecretResolver.class), audit, Clock.systemUTC());
+        return new AdminModelService(session.getMapper(ModelMapper.class), audit, Clock.systemUTC(), connections);
+    }
+
+    private ModelRow directModel(String code, int context) {
+        return new ModelRow(0, code, "直接配置模型", "TEXT", "openai-completions", "", null, null, "unknown-model",
+                false, null, context, 4096, "text", null, false, null, false, false, false, null, null);
+    }
+
+    @Test
+    void modelAndInlineCredentialsAreSavedTogetherWithoutASeparateConnectionStep() {
+        rollback(() -> {
+            var saved = modelService().save(admin, directModel("inline-model", 32000), "直接添加模型",
+                    new ConnectionInput(0, "模型接口", "http://127.0.0.1:19999/v1", "test-key", null));
+            assertNotNull(saved.model().connectionId());
+            assertEquals("http://127.0.0.1:19999/v1", saved.model().baseUrl());
+            assertNull(saved.model().reasoningEfforts());
+            var connection = new SqlSessionTemplate(factory).getMapper(ModelConnectionMapper.class)
+                    .find(saved.model().connectionId()).orElseThrow();
+            assertEquals("encrypted-fixture", connection.secretCiphertext());
+            assertNull(saved.model().apiKeyEnv());
+        });
+    }
+
+    @Test
+    void invalidModelRollsBackItsInlineConnectionInsteadOfLeavingAnUnusedKey() {
+        var connections = new SqlSessionTemplate(factory).getMapper(ModelConnectionMapper.class);
+        int count = connections.list().size();
+        assertThrows(BusinessException.class, () -> transactions.execute(status -> modelService().save(admin,
+                directModel("inline-invalid-model", 0), "验证回滚",
+                new ConnectionInput(0, "无效模型接口", "http://127.0.0.1:19999/v1", "test-key", null))));
+        assertEquals(count, connections.list().size());
+        assertTrue(new SqlSessionTemplate(factory).getMapper(ModelMapper.class).findByCode("inline-invalid-model").isEmpty());
     }
 
     @Test

@@ -145,6 +145,11 @@ def run_steps(steps: list[tuple[str, list[str], Path]]) -> int:
     return 0
 
 
+def run_database(args: list[str]) -> int:
+    return subprocess.run([str(VENV_PY), str(ROOT / "database" / "manage_db.py"), *args],
+                          env=os.environ.copy() | {"PYTHONIOENCODING": "utf-8"}).returncode
+
+
 def main(argv: list[str]) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -155,10 +160,14 @@ def main(argv: list[str]) -> int:
     command, rest = argv[0], argv[1:]
     order = ["source", "host", "backend", "admin", "renderer", "desktop"]
     if command == "db":
-        return subprocess.run([str(VENV_PY), str(ROOT / "database" / "manage_db.py"), *rest],
-                              env=os.environ.copy() | {"PYTHONIOENCODING": "utf-8"}).returncode
+        return run_database(rest)
     if command == "start":
         targets = rest or ["source", "host", "backend"]
+        if "backend" in targets:
+            print("检查数据库升级", flush=True)
+            code = run_database(["migrate"])
+            if code != 0:
+                return code
         if "desktop" in targets and "renderer" not in targets:
             targets = [*targets, "renderer"]  # 未打包的 Electron 加载本机 Vite 渲染层
         return max([start(n) for n in order if n in targets] or [0])

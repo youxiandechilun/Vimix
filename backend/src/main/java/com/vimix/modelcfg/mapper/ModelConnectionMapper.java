@@ -1,0 +1,56 @@
+package com.vimix.modelcfg.mapper;
+
+import com.vimix.common.web.GeneratedId;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+@Mapper
+public interface ModelConnectionMapper {
+    record ConnectionRow(long id, String displayName, String baseUrl, String apiKeyEnv, String secretCiphertext,
+            Instant updatedAt) { }
+
+    String COLUMNS = "id, display_name, base_url, api_key_env, secret_ciphertext, updated_at";
+
+    @Select("SELECT " + COLUMNS + " FROM model_connection ORDER BY id")
+    List<ConnectionRow> list();
+
+    @Select("SELECT " + COLUMNS + " FROM model_connection WHERE id = #{id}")
+    Optional<ConnectionRow> find(long id);
+
+    @Select("SELECT " + COLUMNS + " FROM model_connection WHERE id = #{id} FOR UPDATE")
+    Optional<ConnectionRow> lock(long id);
+
+    @Select("SELECT " + COLUMNS + " FROM model_connection WHERE id = #{id} FOR SHARE")
+    Optional<ConnectionRow> share(long id);
+
+    @Insert("INSERT INTO model_connection (display_name, base_url, created_at, updated_at) VALUES (#{name}, #{url}, #{now}, #{now})")
+    @Options(useGeneratedKeys = true, keyProperty = "key.id")
+    int insert(@Param("key") GeneratedId key, @Param("name") String name, @Param("url") String url, @Param("now") Instant now);
+
+    @Update("UPDATE model_connection SET display_name = #{name}, base_url = #{url}, api_key_env = #{env},"
+            + " secret_ciphertext = #{secret}, updated_at = #{now} WHERE id = #{id}")
+    int update(@Param("id") long id, @Param("name") String name, @Param("url") String url,
+            @Param("env") String env, @Param("secret") String secret, @Param("now") Instant now);
+
+    @Select("SELECT COUNT(*) FROM model_config WHERE connection_id = #{id}")
+    long modelCount(long id);
+
+    @Select("SELECT COUNT(*) FROM model_connection WHERE secret_ciphertext IS NOT NULL AND secret_ciphertext <> ''")
+    long storedSecrets();
+
+    @Update("UPDATE model_config SET provider = #{name}, base_url = #{url}, api_key_env = #{env}, updated_at = #{now}"
+            + " WHERE connection_id = #{id}")
+    int refreshModels(@Param("id") long id, @Param("name") String name, @Param("url") String url,
+            @Param("env") String env, @Param("now") Instant now);
+
+    @Delete("DELETE FROM model_connection WHERE id = #{id}")
+    int delete(long id);
+}

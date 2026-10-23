@@ -86,7 +86,7 @@ function onSent(delivery: string): void {
 </script>
 
 <template>
-  <section class="panel card" aria-labelledby="login-title">
+  <section class="panel card login-panel" aria-labelledby="login-title">
       <h2 id="login-title">登录 Vimix</h2>
       <p class="sub">开启 AI 视频创作之旅</p>
       <div v-if="loginMethods.length > 1" class="tabs" role="tablist">
@@ -127,3 +127,7 @@ function onSent(delivery: string): void {
 </template>
 
 <style scoped src="./auth-card.css"></style>
+<style scoped>
+.login-panel .form { flex: 1; justify-content: center; min-height: 280px; }
+.login-panel .foot { flex: none; }
+</style>

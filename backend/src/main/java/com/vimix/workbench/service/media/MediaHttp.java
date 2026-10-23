@@ -137,17 +137,18 @@ final class MediaHttp {
     }
 
     private HttpRequest.Builder request(ModelRow model, String path) {
-        String key = secrets.resolve(model.apiKeyEnv())
-                .orElseThrow(() -> new IllegalStateException("未配置模型密钥（环境变量 " + model.apiKeyEnv() + "）"));
-        String base = model.baseUrl() == null ? "" : model.baseUrl().replaceAll("/+$", "");
-        return HttpRequest.newBuilder(URI.create(base + path)).timeout(REQUEST_TIMEOUT).header("Authorization", "Bearer " + key);
+        var credentials = secrets.forModel(model);
+        String base = credentials.baseUrl() == null ? "" : credentials.baseUrl().replaceAll("/+$", "");
+        return HttpRequest.newBuilder(URI.create(base + path)).timeout(REQUEST_TIMEOUT).header("Authorization", "Bearer " + credentials.apiKey());
     }
+
+    String baseUrl(ModelRow model) { return model.connectionId() == null ? model.baseUrl() : secrets.forModel(model).baseUrl(); }
 
     /** 下载结果；authModel 非空时附带该模型密钥（供应商结果需鉴权下载时）。 */
     void download(String url, Path target, ModelRow authModel) throws IOException {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofMinutes(5)).GET();
         if (authModel != null) {
-            secrets.resolve(authModel.apiKeyEnv()).ifPresent(key -> builder.header("Authorization", "Bearer " + key));
+            builder.header("Authorization", "Bearer " + secrets.forModel(authModel).apiKey());
         }
         try {
             HttpResponse<InputStream> response = http.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());

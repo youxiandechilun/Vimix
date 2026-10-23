@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import ContentTransition from "@/components/common/ContentTransition.vue";
 import PageHeader from "@/components/common/PageHeader.vue";
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import VIcon from "@/components/common/VIcon.vue";
 import { billingApi } from "@/api/modules";
 import { PAY_TYPE_LABELS, usePayment } from "@/composables/usePayment";
@@ -22,6 +22,9 @@ const toast = useToast();
 const ui = useUi();
 const membership = ref<MembershipView | null>(null);
 const credits = ref<CreditOverview | null>(null);
+const loading = ref(true);
+const loadError = ref<string | null>(null);
+let loadRequest = 0;
 const buying = ref<number | null>(null);
 const payType = ref<string | null>(null);
 const flow = usePayment(async (o) => {
@@ -32,13 +35,24 @@ const flow = usePayment(async (o) => {
 const order = flow.order;
 
 async function load(): Promise<void> {
-  const [m, c] = await Promise.all([billingApi.membership(), billingApi.credits()]);
-  membership.value = m;
-  credits.value = c;
+  const request = ++loadRequest;
+  loading.value = true;
+  loadError.value = null;
+  try {
+    const [m, c] = await Promise.all([billingApi.membership(), billingApi.credits()]);
+    if (request !== loadRequest) return;
+    membership.value = m;
+    credits.value = c;
+  } catch (error) {
+    if (request === loadRequest) loadError.value = errorMessage(error);
+  } finally {
+    if (request === loadRequest) loading.value = false;
+  }
 }
-onMounted(() => void load().catch((e) => toast.error(errorMessage(e))));
+onMounted(() => void load());
+onBeforeUnmount(() => { loadRequest++; });
 useReturnRefresh(load);
-watch(() => ui.shortfall, (s) => { if (s === null) void load().catch(() => undefined); });
+watch(() => ui.shortfall, (s) => { if (s === null) void load(); });
 watch(() => credits.value?.payment.payTypes, (types) => { if (!payType.value) payType.value = types?.[0] ?? null; });
 
 const plan = computed(() => membership.value?.plan);
@@ -80,9 +94,13 @@ async function subscribe(p: PlanVersion): Promise<void> {
 <template>
   <div class="page membership-page">
     <PageHeader title="会员订阅" description="管理会员权益、套餐与订阅。" />
-    <ContentTransition :view-key="membership && credits ? 'ready' : 'loading'">
-      <div v-if="!membership || !credits" class="skeleton" style="height: 600px" />
-    <template v-else>
+    <div v-if="loadError" class="load-error" role="alert">
+      <span>会员信息加载失败：{{ loadError }}</span>
+      <button type="button" class="btn" :disabled="loading" @click="load">重试</button>
+    </div>
+    <ContentTransition :view-key="membership && credits ? 'ready' : loading ? 'loading' : 'error'">
+      <div v-if="(!membership || !credits) && loading" class="skeleton" style="height: 600px" role="status" aria-label="正在加载会员信息" />
+    <template v-else-if="membership && credits">
       <div class="cur card">
         <span class="crown"><VIcon name="crown" :size="30" /></span>
         <div><div class="name"><strong>{{ plan?.planName }}</strong><span class="tag warn">当前等级</span>
@@ -130,6 +148,7 @@ async function subscribe(p: PlanVersion): Promise<void> {
 
 <style scoped>
 .card { box-shadow: none; }
+.load-error { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; padding: 16px 20px; border-radius: var(--radius); background: var(--danger-soft); color: var(--danger); }
 .cur { display: flex; gap: 20px; padding: 16px 18px; background: var(--bg-mint); }
 .crown, .coin, .pc { width: 62px; height: 62px; border-radius: 50%; display: grid; place-items: center; flex: none; background: #fdebc8; color: #c98a12; }
 .coin { background: var(--primary-soft); color: var(--primary); }

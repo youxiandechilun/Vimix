@@ -18,6 +18,7 @@ import com.vimix.admin.service.AdminCommerceService.PaymentChannelView;
 import com.vimix.admin.service.AdminModelService;
 import com.vimix.admin.service.AdminModelService.ModelView;
 import com.vimix.admin.service.AdminModelService.PriceInput;
+import com.vimix.modelcfg.service.ModelConnectionService.ConnectionInput;
 import com.vimix.admin.service.AdminOpsService;
 import com.vimix.admin.service.AdminOpsService.AccessConfig;
 import com.vimix.admin.service.AdminUserService;
@@ -59,7 +60,7 @@ public class AdminController {
     public record ReasonRequest(String reason, Boolean enabled, String status, Long points) {
     }
 
-    public record ModelSaveRequest(ModelRow model, String reason) {
+    public record ModelSaveRequest(ModelRow model, String reason, ConnectionInput connection) {
     }
 
     private final AdminAuthService auth;
@@ -169,7 +170,7 @@ public class AdminController {
 
     @PostMapping("/models")
     public ApiResponse<ModelView> saveModel(AdminPrincipal admin, @RequestBody ModelSaveRequest request) {
-        return ApiResponse.ok(models.save(admin, request.model(), request.reason()));
+        return ApiResponse.ok(models.save(admin, request.model(), request.reason(), request.connection()));
     }
 
     @PostMapping("/models/{id}/enabled")
