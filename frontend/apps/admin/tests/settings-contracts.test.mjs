@@ -17,7 +17,7 @@ const { defaultSmsFields, readSmsTemplate, smsBody, smsHeaders, smsGatewayUrl, r
 
 const instant = "2026-10-19T00:00:00Z";
 const channel = {
-  channel: "EMAIL", provider: "SMTP", status: "VERIFIED", sender: "noreply@example.com", secretEnv: "SMTP_PASSWORD",
+  channel: "EMAIL", provider: "SMTP", status: "VERIFIED", sender: "noreply@example.com", hasSecret: true,
   configJson: '{"host":"smtp.example.com","port":465,"security":"SSL","username":"mail@example.com","fromName":"Vimix"}',
   lastTestAt: instant, lastTestResult: "服务商已受理",
 };
@@ -36,6 +36,8 @@ test("登录注册配置拒绝缺失字段、未知状态、通道错配和无�
     { ...access, channels: [{ ...channel, status: "ENABLED" }] },
     { ...access, channels: [{ ...channel, provider: "HTTP_SMS" }] },
     { ...access, channels: [{ ...channel, sender: undefined }] },
+    { ...access, channels: [{ ...channel, hasSecret: undefined }] },
+    { ...access, channels: [{ ...channel, hasSecret: "true" }] },
     { ...access, policy: { ...access.policy, resendSeconds: 9 } },
     { ...access, policy: { ...access.policy, ttlSeconds: Infinity } },
     { ...access, methods: [...access.methods, ...access.methods] }]) assert.throws(() => parseAccessConfig(invalid));
@@ -44,7 +46,16 @@ test("登录注册配置拒绝缺失字段、未知状态、通道错配和无�
 test("消息配置完整回填且请求头逐项校验，异常 JSON 不生成空配置", () => {
   const draft = channelDraft(channel);
   assert.equal(draft.host, "smtp.example.com");
+  assert.equal(draft.secret, "", "已配置密码不回填到编辑草稿");
   assert.deepEqual(channelInput(draft, "更新配置").config, JSON.parse(channel.configJson));
+  assert.equal(channelInput(draft, "更新配置").secret, null, "留空时保留原密码");
+  const updated = channelInput({ ...draft, secret: "mail-test-key" }, "更换密码");
+  assert.equal(updated.secret, "mail-test-key");
+  assert.deepEqual(updated.config, JSON.parse(channel.configJson), "密码独立写入，不混入连接配置");
+  for (const provider of ["NONE", "DEV_MAILBOX"]) {
+    assert.equal(channelInput({ ...draft, provider, secret: "mail-test-key" }, "切换通道").secret, null);
+  }
+  assert.deepEqual(parseAccessConfig({ ...access, channels: [{ ...channel, secret: "never-return", secretCiphertext: "never-return", secretEnv: "legacy" }] }), access, "响应边界不携带任何多余密钥字段");
   assert.deepEqual(parseHeaders("Authorization: Bearer {secret}\nX-Trace: a:b"), { Authorization: "Bearer {secret}", "X-Trace": "a:b" });
   for (const configJson of ["{", "null", "[]", '{"host":123}', '{"port":"465"}', '{"headers":{"Authorization":12}}', '{"extra":1e309}']) {
     assert.throws(() => channelDraft({ ...channel, configJson }));
@@ -83,10 +94,11 @@ test("地址请求发送保留动态参数并独立修改服务地址", () => {
 
 test("历史复杂短信模板和扩展连接配置只读保留，修改签名不重写原模板", () => {
   const original = { url: "https://sms.example.com/send?apiKey={secret}", method: "PATCH", contentType: "JSON", headers: { Authorization: "Signature {secret}={sender}", "X-Custom": "fixed" }, body: '{"templateParam":{"code":"{code}"},"mobile":"{phone}"}', successContains: "accepted", vendorOptions: { retries: 2, metadata: ["a", true, null] } };
-  const draft = channelDraft({ ...channel, channel: "SMS", provider: "HTTP_SMS", sender: "原签名", secretEnv: "EXISTING_SMS_CREDENTIAL", configJson: JSON.stringify(original) });
+  const draft = channelDraft({ ...channel, channel: "SMS", provider: "HTTP_SMS", sender: "原签名", configJson: JSON.stringify(original) });
   assert.equal(readSmsTemplate(draft.method, draft.contentType, draft.body, draft.headers, draft.url).supported, false);
   const input = channelInput({ ...draft, sender: "新签名" }, "更新签名");
-  assert.equal(input.secretEnv, "EXISTING_SMS_CREDENTIAL");
+  assert.equal(input.secret, null, "不修改密钥时保留原值");
+  assert.equal(channelInput({ ...draft, secret: "sms-test-key" }, "更换密钥").secret, "sms-test-key");
   assert.deepEqual(input.config, original);
   assert.equal(input.sender, "新签名");
   const custom = readSmsTemplate("POST", "JSON", '{"vendorCustom":"fixed"}', "X-Vendor: fixed", "https://sms.example.com/send");

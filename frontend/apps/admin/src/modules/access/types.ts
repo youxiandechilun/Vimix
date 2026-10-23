@@ -4,7 +4,7 @@ export type MessageProvider = "NONE" | "DEV_MAILBOX" | "SMTP" | "HTTP_SMS";
 export interface MethodRow { method: AccessMethod; enabled: boolean }
 export interface ChannelRow {
   channel: MessageChannel; provider: MessageProvider; status: "UNCONFIGURED" | "UNVERIFIED" | "VERIFIED" | "FAILED";
-  sender: string | null; secretEnv: string | null; configJson: string | null; lastTestAt: string | null; lastTestResult: string | null;
+  sender: string | null; hasSecret: boolean; configJson: string | null; lastTestAt: string | null; lastTestResult: string | null;
 }
 export interface PolicyRow { codeLength: number; ttlSeconds: number; resendSeconds: number; maxAttempts: number }
 export interface AccessConfig { methods: MethodRow[]; channels: ChannelRow[]; policy: PolicyRow }
@@ -14,7 +14,7 @@ export interface SmsConfig {
   url: string; method: string; contentType: string; headers: Record<string, string>; body: string | null; successContains: string | null;
 }
 export interface ChannelInput {
-  provider: MessageProvider; sender: string | null; secretEnv: string | null; config: SmtpConfig | SmsConfig | null; reason: string;
+  provider: MessageProvider; sender: string | null; secret: string | null; config: SmtpConfig | SmsConfig | null; reason: string;
 }
 export const methodLabels: Record<AccessMethod, string> = {
   PASSWORD: "账号密码注册", EMAIL: "邮箱验证码注册与登录", PHONE: "手机号验证码注册与登录",

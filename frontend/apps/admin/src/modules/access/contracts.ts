@@ -12,7 +12,7 @@ function parseChannel(value: unknown): ChannelRow {
   if (channel === "EMAIL" && provider === "HTTP_SMS" || channel === "SMS" && provider === "SMTP") throw new Error("消息通道与服务商不匹配");
   return {
     channel, provider, status: member(row.status, ["UNCONFIGURED", "UNVERIFIED", "VERIFIED", "FAILED"]),
-    sender: nullable(row.sender, text), secretEnv: nullable(row.secretEnv, text), configJson: nullable(row.configJson, text),
+    sender: nullable(row.sender, text), hasSecret: boolean(row.hasSecret), configJson: nullable(row.configJson, text),
     lastTestAt: nullable(row.lastTestAt, instant), lastTestResult: nullable(row.lastTestResult, text),
   };
 }

@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 
 import com.vimix.account.mapper.VerificationMapper;
 import com.vimix.account.service.MessageChannelService;
+import com.vimix.account.service.MessageChannelCredentials;
 import com.vimix.admin.mapper.AdminMapper;
 import com.vimix.admin.mapper.AdminQueryMapper;
 import com.vimix.agent.service.AgentHostClient;
@@ -25,7 +26,8 @@ class AdminOrderDateFiltersTest {
     private final OrderMapper orders = mock(OrderMapper.class);
     private final AdminOpsService service = new AdminOpsService(mock(VerificationMapper.class), mock(AdminQueryMapper.class),
             mock(AdminMapper.class), orders, mock(AgentHostClient.class), mock(AdminAuthService.class),
-            mock(VimixProperties.class), Clock.systemUTC(), mock(MessageChannelService.class), JsonMapper.builder().build());
+            mock(VimixProperties.class), Clock.systemUTC(), mock(MessageChannelService.class), JsonMapper.builder().build(),
+            mock(MessageChannelCredentials.class));
     private final AdminPrincipal admin = new AdminPrincipal(1, "测试管理员", Set.of("credits"));
 
     @Test
