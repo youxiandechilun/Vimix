@@ -68,10 +68,10 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onDoc));
 </template>
 
 <style scoped>
-.mc { position: relative; }
-.trigger { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 10px; max-width: 200px; border: 1px solid var(--border);
-  border-radius: 8px; background: var(--surface); font-size: 12px; color: var(--text); }
-.trigger:hover { border-color: var(--accent); }
+.mc { position: relative; min-width: 0; }
+.trigger { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 8px; max-width: 200px; min-width: 0; width: 100%; border: 0;
+  border-radius: 8px; background: transparent; font-size: 14px; color: var(--text); }
+.trigger:hover { background: var(--surface-soft); }
 .menu { position: absolute; right: 0; bottom: calc(100% + 10px); width: 340px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
   box-shadow: var(--shadow-lg); padding: 12px; z-index: 40; }
 .head { color: var(--muted); font-size: 13px; padding: 4px 8px 8px; }
