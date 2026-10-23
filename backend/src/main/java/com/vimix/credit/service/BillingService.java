@@ -5,6 +5,7 @@ import com.vimix.common.web.ErrorCode;
 import com.vimix.common.web.GeneratedId;
 import com.vimix.credit.mapper.BillingMapper;
 import com.vimix.credit.mapper.CreditMapper;
+import com.vimix.credit.mapper.SdkBillingMapper;
 import com.vimix.credit.model.CreditModels.AccountRow;
 import com.vimix.credit.model.CreditModels.AllocationRow;
 import com.vimix.credit.model.CreditModels.AuthorizationRow;
@@ -44,12 +45,15 @@ public class BillingService {
     private final CreditMapper creditMapper;
     private final BillingMapper billingMapper;
     private final ModelCatalogService catalog;
+    private final SdkBillingMapper sdkCalls;
     private final Clock clock;
 
-    public BillingService(CreditMapper creditMapper, BillingMapper billingMapper, ModelCatalogService catalog, Clock clock) {
+    public BillingService(CreditMapper creditMapper, BillingMapper billingMapper, ModelCatalogService catalog,
+            SdkBillingMapper sdkCalls, Clock clock) {
         this.creditMapper = creditMapper;
         this.billingMapper = billingMapper;
         this.catalog = catalog;
+        this.sdkCalls = sdkCalls;
         this.clock = clock;
     }
 
@@ -104,29 +108,6 @@ public class BillingService {
         }
         creditMapper.adjustAccount(req.userId(), 0, req.maxMicro(), 0, now);
         return billingMapper.find(key.value()).orElseThrow();
-    }
-
-    /** 记录一次真实请求的 usage；同一 businessRequestId 只记一次，重复事件不重复计费。 */
-    @Transactional
-    public UsageResult recordUsage(long authorizationId, String businessRequestId, String providerRequestId,
-            RawUsage raw) {
-        AuthorizationRow auth = billingMapper.lock(authorizationId).orElseThrow(BusinessException::notFound);
-        var model = catalog.model(auth.modelConfigId());
-        var price = catalog.price(auth.priceVersionId());
-        Rates rates = new Rates(price.rateUncachedInput(), price.rateOutput(), price.rateCacheRead(), price.rateCacheWrite());
-        Normalized n = UsageNormalizer.normalize(model.protocol(), raw, rates);
-        UsageRow usage = new UsageRow(0, authorizationId, businessRequestId, model.code(), model.protocol(),
-                n.uncachedInput(), n.output(), n.cacheRead(), n.cacheWrite(), n.exactPoints(), n.integrity(), null);
-        billingMapper.insertUsage(authorizationId, usage, providerRequestId, UsageNormalizer.MAPPING_VERSION,
-                auth.priceVersionId(), raw == null ? null : raw.input(), raw == null ? null : raw.output(),
-                raw == null ? null : raw.cacheRead(), raw == null ? null : raw.cacheWrite(), clock.instant());
-        BigDecimal exact = completeExact(billingMapper.usages(authorizationId));
-        long textNeed = UsageNormalizer.toMicroCeil(exact);
-        long remaining = auth.maxMicro() - auth.settledMediaMicro() - textNeed;
-        if (!"RUNNING".equals(auth.status())) {
-            billingMapper.updateStatus(authorizationId, "RUNNING", clock.instant());
-        }
-        return new UsageResult(n.integrity(), Math.max(remaining, 0));
     }
 
     /** 媒体成功单位按固定积分结算；失败不扣；未知保留预占待核。同一 unitKey 只结算一次。 */
@@ -190,9 +171,8 @@ public class BillingService {
         }
         UsageRow row = billingMapper.usages(authorizationId).stream().filter(u -> u.id() == usageId).findFirst()
                 .orElseThrow(BusinessException::notFound);
-        var model = catalog.model(auth.modelConfigId());
         var price = catalog.price(auth.priceVersionId());
-        Normalized n = UsageNormalizer.normalize(model.protocol(),
+        Normalized n = UsageNormalizer.normalize(row.protocol(),
                 raw, new Rates(price.rateUncachedInput(), price.rateOutput(), price.rateCacheRead(), price.rateCacheWrite()));
         if (!"COMPLETE".equals(n.integrity())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "补录的计量不完整或与协议映射矛盾，请核对原始用量");
@@ -202,6 +182,7 @@ public class BillingService {
         if (billingMapper.resolveUsage(resolved, raw.input(), raw.output(), raw.cacheRead(), raw.cacheWrite()) != 1) {
             throw new BusinessException(ErrorCode.CONFLICT, "该用量已核实，无需重复补录");
         }
+        sdkCalls.reconciled(authorizationId, row.businessRequestId(), clock.instant());
         return finalizeAuthorization(authorizationId);
     }
 
@@ -213,6 +194,7 @@ public class BillingService {
             throw new BusinessException(ErrorCode.CONFLICT, "该计费单元不在待对账状态");
         }
         billingMapper.waiveUsages(authorizationId);
+        sdkCalls.waive(authorizationId, clock.instant());
         billingMapper.waiveMediaUnits(authorizationId, clock.instant());
         return finalizeAuthorization(authorizationId);
     }
@@ -233,6 +215,12 @@ public class BillingService {
 
     public AuthorizationRow authorization(long authorizationId) {
         return billingMapper.find(authorizationId).orElseThrow(BusinessException::notFound);
+    }
+
+    /** 单元完成与请求授权遵守同一锁顺序：授权 → 单元，避免结束期间新增请求。 */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public AuthorizationRow lockAuthorization(long authorizationId) {
+        return billingMapper.lock(authorizationId).orElseThrow(BusinessException::notFound);
     }
 
     public List<UsageRow> usages(long authorizationId) {

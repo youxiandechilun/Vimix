@@ -161,7 +161,11 @@ public class ChatService implements CompletionHandler {
             tasks.updateStatus(task.id(), taskStatus, ok ? null : "UNIT_" + result.status().toUpperCase(),
                     ok ? null : result.error(), clock.instant());
         });
-        if (ok && unit.savedPlanId() != null && unit.projectId() != null) {
+    }
+
+    @Override
+    public void afterComplete(AgentUnitRow unit, UnitResult result) {
+        if ("completed".equals(result.status()) && unit.savedPlanId() != null && unit.projectId() != null) {
             repeatConfigs.maybeAutoGenerate(unit.userId(), unit.projectId(), unit.savedPlanId());
         }
     }

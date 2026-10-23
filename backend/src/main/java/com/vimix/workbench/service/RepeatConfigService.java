@@ -2,7 +2,6 @@ package com.vimix.workbench.service;
 
 import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
-import com.vimix.common.web.GeneratedId;
 import com.vimix.credit.model.CreditModels;
 import com.vimix.modelcfg.model.ModelRows.Kind;
 import com.vimix.modelcfg.service.ModelCatalogService;
@@ -75,6 +74,9 @@ public class RepeatConfigService {
 
     /** Agent 新保存方案后调用：仅在用户已开启时尝试；任何超出配置的情况暂停并返回原因。 */
     public void maybeAutoGenerate(long userId, long projectId, long planId) {
+        String noticeKey = "auto-plan-paused:" + planId;
+        if (generation.submission(userId, planId, "auto-" + planId) != null
+                || mapper.messageByClientId(projectId, noticeKey).isPresent()) return;
         RepeatConfigRow config = find(projectId);
         if (config == null || !config.enabled()) {
             return;
@@ -95,7 +97,6 @@ public class RepeatConfigService {
         } catch (BusinessException ex) {
             reason = ex.getMessage();
         }
-        mapper.insertMessage(new GeneratedId(), projectId, "AGENT", "NOTICE", "已暂停直接出片：" + reason + "。请确认后手动开始。",
-                null, null, "DONE", clock.instant());
+        mapper.insertNoticeOnce(projectId, noticeKey, "已暂停直接出片：" + reason + "。请确认后手动开始。", clock.instant());
     }
 }

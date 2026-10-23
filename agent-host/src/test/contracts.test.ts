@@ -6,6 +6,7 @@ import { ContractError, INLINE_SKILL_MAX_BYTES, parseUnitRequest } from "../cont
 const base = {
   unitId: "u0123456789abcdef",
   unitToken: "token",
+  billingAccount: "user:42",
   purpose: "CHAT",
   route: { adapter: "openai-responses", model: "m", baseUrl: "http://127.0.0.1:1", contextWindow: 32000, maxOutputTokens: 4096 },
   instructions: "",
@@ -18,6 +19,13 @@ const skill = (name: string, body = "## 创作策略\n先抛问题") =>
 
 test("未提供 inlineSkills 时为空数组", () => {
   assert.deepEqual(parseUnitRequest(base).inlineSkills, []);
+});
+
+test("计费账户必须由后端明确提供，且使用用户账户格式", () => {
+  assert.equal(parseUnitRequest(base).billingAccount, "user:42");
+  for (const billingAccount of [undefined, null, "", "42", "user:", "project:42", "user:42\n"]) {
+    assert.throws(() => parseUnitRequest({ ...base, billingAccount }), ContractError);
+  }
 });
 
 test("内部连接凭据可随单元传入，拒绝换行与超长值", () => {

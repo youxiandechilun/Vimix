@@ -79,6 +79,12 @@ public interface ProjectMapper {
     @Select("SELECT " + MESSAGE_COLUMNS + " FROM project_message WHERE project_id = #{projectId} AND client_message_id = #{clientId}")
     Optional<MessageRow> messageByClientId(@Param("projectId") long projectId, @Param("clientId") String clientMessageId);
 
+    @Insert("INSERT INTO project_message (project_id, role, kind, content, client_message_id, status, created_at)"
+            + " VALUES (#{projectId}, 'AGENT', 'NOTICE', #{content}, #{key}, 'DONE', #{now})"
+            + " ON DUPLICATE KEY UPDATE client_message_id = client_message_id")
+    int insertNoticeOnce(@Param("projectId") long projectId, @Param("key") String noticeKey,
+            @Param("content") String content, @Param("now") Instant now);
+
     @Insert("INSERT INTO project_message (project_id, role, kind, content, payload_json, client_message_id, status, created_at)"
             + " VALUES (#{projectId}, #{role}, #{kind}, #{content}, #{payload}, #{clientId}, #{status}, #{now})")
     @Options(useGeneratedKeys = true, keyProperty = "key.id")
