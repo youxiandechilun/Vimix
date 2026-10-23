@@ -6,7 +6,7 @@ const taskTypeLabels: Readonly<Record<string, string>> = {
   CHAT: "对话", ANALYSIS: "视频分析", DISTILL: "规则提炼", GENERATE: "生成",
   REDO: "单镜重做", REDO_SHOT: "单镜重做", COMPOSE: "合成", SYNC: "同步",
 };
-const modelKindLabels: Readonly<Record<string, string>> = { TEXT: "文本", IMAGE: "图片", VIDEO: "视频" };
+const modelKindLabels: Readonly<Record<string, string>> = { TEXT: "文本", IMAGE: "图片", VIDEO: "视频", TRANSCRIPTION: "语音转写" };
 const orderStatusLabels: Readonly<Record<string, string>> = {
   CREATED: "已创建", PAYING: "支付中", PAID_PENDING_CREDIT: "已付待到账", CREDITED: "已到账",
   FAILED: "支付失败", CLOSED: "已关闭", REFUNDING: "退款中", REFUNDED: "已退款", RECONCILING: "对账中",

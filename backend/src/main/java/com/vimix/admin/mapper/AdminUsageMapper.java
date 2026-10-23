@@ -26,9 +26,11 @@ public interface AdminUsageMapper {
     record TaskRow(long id, String taskType, String status, String errorCode, String errorMessage,
             Instant createdAt, Instant updatedAt) { }
 
-    String CONTENT_TYPE = "CASE WHEN m.kind IN ('TEXT','IMAGE','VIDEO') THEN m.kind ELSE 'OTHER' END";
+    String CONTENT_TYPE = "CASE WHEN COALESCE(m.kind,h.kind) IN ('TEXT','IMAGE','VIDEO','TRANSCRIPTION')"
+            + " THEN COALESCE(m.kind,h.kind) ELSE 'OTHER' END";
     String FROM = " FROM billing_authorization a JOIN user_account u ON u.id = a.user_id"
-            + " LEFT JOIN model_config m ON m.id = a.model_config_id";
+            + " LEFT JOIN model_config m ON m.id = a.model_config_id"
+            + " LEFT JOIN model_billing_identity h ON h.model_config_id = a.model_config_id";
     String FILTER = "<where><if test='type != null'>" + CONTENT_TYPE + " = #{type}</if>"
             + "<if test='keyword != null'> AND (u.nickname LIKE CONCAT('%', #{keyword}, '%') ESCAPE '!'"
             + " OR u.account_name LIKE CONCAT('%', #{keyword}, '%') ESCAPE '!')</if>"
@@ -36,7 +38,7 @@ public interface AdminUsageMapper {
             + "<if test='start != null'> AND a.created_at &gt;= #{start}</if>"
             + "<if test='end != null'> AND a.created_at &lt; #{end}</if></where>";
     String COLUMNS = "SELECT a.id, a.user_id, u.nickname, u.account_name, " + CONTENT_TYPE + " AS content_type,"
-            + " a.purpose, COALESCE(m.display_name, '历史模型') AS model_name, COALESCE(m.code, '') AS model_code,"
+            + " a.purpose, COALESCE(m.display_name, h.display_name, '历史模型') AS model_name, COALESCE(m.code, h.code, '') AS model_code,"
             + " a.status, a.media_units AS media_total, a.settled_text_micro, a.settled_media_micro, a.max_micro, a.is_dev, a.created_at";
 
     @Select("<script>" + COLUMNS + FROM + FILTER + " ORDER BY a.id DESC LIMIT #{limit} OFFSET #{offset}</script>")

@@ -236,7 +236,7 @@ export interface Shortfall {
   shortfallMicro: MicroString;
 }
 
-export type ModelKind = "TEXT" | "IMAGE" | "VIDEO";
+export type ModelKind = "TEXT" | "IMAGE" | "VIDEO" | "TRANSCRIPTION";
 
 export interface ModelOption {
   id: number;

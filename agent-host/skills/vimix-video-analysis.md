@@ -12,15 +12,15 @@ version: 0.1.0
 
 vimix_media_evidence 同时返回评论摘要（comments）：已获取范围内按点赞数排序的前若干条评论与回复，正文已截断，scope 说明实际覆盖。用它归纳观众关注点、疑问、共鸣点和对节奏或卖点的反馈；结论写入 findings 时标为 COMMENT，evidence 写明依据的评论 ID 与点赞数，并在覆盖说明中写明评论范围。评论很少、未获取或获取失败时如实说明，不把个别评论当作普遍反馈，也不用评论推断画面内容。
 
-vimix_media_evidence 的 transcript 是本机 Whisper 对音轨的转写（available、note、segments）。有分句时把它们按时间写入 transcript（source 填 ASR），据此分析口播文案、话术结构和节奏；转写可能有同音字错误，明显错字可结合画面字幕修正并在 uncertainties 说明，不要改写原意。segments 为空且 note 说明未检测到人声时，记为“无口播”（多为纯音乐或环境声）；available 为 false 时把口播标为未分析。音乐风格、音效和语气仍无法从转写得知，只能依据画面线索推断并标为 INFERRED。
+vimix_media_evidence 的 transcript 是语音转写模型或本机 Whisper 对音轨的转写（available、note、segments）。有分句时原样保留已有时间戳并写入 transcript（source 填 ASR），据此分析口播文案、话术结构；没有时间戳时保留 null，不虚构时间或据此判断说话节奏。转写可能有同音字错误，明显错字可结合画面字幕修正并在 uncertainties 说明，不要改写原意。segments 为空且 available 为 true、note 明确说明未检测到人声时，记为“未识别到口播”；available 为 false 时把口播标为未分析并保留实际原因。音乐风格、音效和真实语气无法从转写得知，保持未分析，不凭画面或文案推断。
 
 同时把视频拆成可替换的元素（elements），供用户在元素画布上逐个替换：
 - CHARACTER 人物：每个出镜人物一个（P1、P2…），description 写外观、穿着、身份角色、动作习惯；
 - PRODUCT 商品：每个出现的商品或道具一个（G1…），写品类、外观、颜色、包装、展示方式，不把文案卖点当作商品事实；
 - SCENE 场景：每个不同的地点或布景一个（S1…），写空间、陈设、光线和色调；
 - PLOT 剧情段落：按叙事功能切分（B1…，如钩子、痛点、展示、转折、行动号召），写这一段讲了什么，带 startSec／endSec；
-- VOICE 口播：有人声时按说话人一个（V1…），description 写语气、语速与主要内容，startSec／endSec 覆盖说话范围；
-- MUSIC 音乐、SFX 音效：hasAudio 为真且转写未检测到人声时，音轨本身就是依据——必须列一个 MUSIC 元素（M1，名称写“背景音乐／环境声”，shots 覆盖全部镜头，description 说明风格未经听辨、evidence 写 hasAudio 与转写结果），方便用户替换成自己的音乐；有口播时如画面线索表明另有配乐也可列出并标为推断。音效只在有依据时列出。
+- VOICE 口播：取得转写文字时列出口播元素（V1…），description 只写主要内容；仅在转写证据明确区分说话人时分别建元素。有真实时间戳才填写 startSec／endSec，缺失时保留 null，不推断语气、语速或说话人；
+- MUSIC 音乐、SFX 音效：hasAudio 为真且转写未识别到人声时，可列一个供替换的 MUSIC 元素（M1，名称写“音轨（内容待听辨）”，shots 覆盖全部镜头，description 说明没有口播识别结果、音轨内容未经听辨，evidence 写 hasAudio 与转写结果）。不能据无人声识别结果断言存在音乐或环境声；音效只在实际音频证据明确时列出。
 每个元素的 shots 列出它出现的镜头序号（对应 shots 时间轴，从 1 开始），evidence 写 frame-N 或转写分句时间。同一人物或商品在多个镜头出现时只建一个元素，不要重复。
 
 输出来源与覆盖、转写时间轴、镜头时间轴、内容结构、可复用模板、元素拆解、证据及不确定项。将视频观察（OBSERVED）、评论意见（COMMENT）和模型推断（INFERRED）分别标记。

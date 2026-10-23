@@ -244,7 +244,10 @@ public class GenerationRunner {
         if (authId == null || step.shotId() == null) {
             return;
         }
-        ModelRow model = catalog.model(billing.authorization(authId).modelConfigId());
+        var authorization = billing.authorization(authId);
+        // 已结清或管理员已豁免的请求不再向供应商查询，配置之后可以物理删除。
+        if (List.of("SETTLED", "RELEASED").contains(authorization.status())) return;
+        ModelRow model = catalog.model(authorization.modelConfigId());
         MediaAdapter adapter = adapters.stream().filter(a -> a.supports(model)).findFirst().orElse(null);
         var shot = plans.detail(task.userId(), task.planVersionId()).shots().stream()
                 .filter(s -> s.id() == step.shotId()).findFirst().orElse(null);

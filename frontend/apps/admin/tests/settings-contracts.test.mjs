@@ -114,6 +114,10 @@ test("模型与价格按类型校验，并保留零费率和字符串微积分",
   const media = { model: { ...blankModel("IMAGE"), id: 2, code: "image-model", displayName: "图片模型", provider: "ark", modelId: "image", updatedAt: instant }, prices: [{ ...textPrice, rateUncachedInput: null, rateOutput: null, rateCacheRead: null, rateCacheWrite: null, unitPriceMicro: "9223372036854775807" }] };
   assert.equal(parseModelView(media).prices[0].unitPriceMicro, "9223372036854775807");
   assert.equal(parseModelView({ ...media, prices: [{ ...media.prices[0], unitPriceMicro: 1000000 }] }).prices[0].unitPriceMicro, "1000000");
+  const transcription = { model: { ...blankModel("TRANSCRIPTION"), id: 3, code: "transcription-model", displayName: "语音转写", provider: "openai-compatible", modelId: "configured-transcription", updatedAt: instant }, prices: [{ ...media.prices[0], unitPriceMicro: "1234567" }] };
+  assert.equal(parseModelView(transcription).model.kind, "TRANSCRIPTION");
+  assert.equal(parseModelView(transcription).prices[0].unitPriceMicro, "1234567");
+  assert.throws(() => parseModelView({ ...transcription, prices: [{ ...transcription.prices[0], unitPriceMicro: null }] }));
   for (const invalid of [null, [{ model: { ...textModel, kind: "AUDIO" }, prices: [] }],
     [{ model: { ...textModel, enabled: 1 }, prices: [] }],
     [{ model: { ...textModel, id: Number.MAX_SAFE_INTEGER + 1 }, prices: [] }],

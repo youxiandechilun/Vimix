@@ -62,7 +62,7 @@ export const billingApi = {
 };
 
 export const modelApi = {
-  preferences: () => http.get<KindPreference[]>("/api/v1/models/preferences"),
+  preferences: (signal?: AbortSignal) => http.get<KindPreference[]>("/api/v1/models/preferences", signal),
   update: (kind: ModelKind, modelId: number | null, reasoningEffort: string | null) =>
     http.put<KindPreference>(`/api/v1/models/preferences/${kind}`, { modelId, reasoningEffort }),
 };

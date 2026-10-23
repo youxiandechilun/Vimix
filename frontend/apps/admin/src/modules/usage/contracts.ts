@@ -13,7 +13,7 @@ const micro: Parser<string> = (value) => typeof value === "string" && /^\d+$/.te
 const decimal: Parser<string> = (value) => typeof value === "string" && /^\d+(\.\d+)?$/.test(value) ? value : invalid();
 export const parseUsageSummary = shape<UsageSummary>({
   id, user: shape({ id, nickname: text, accountName: nullable(text) }),
-  contentType: oneOf("TEXT", "IMAGE", "VIDEO", "OTHER"), purpose: text, modelName: text, modelCode: text,
+  contentType: oneOf("TEXT", "IMAGE", "VIDEO", "TRANSCRIPTION", "OTHER"), purpose: text, modelName: text, modelCode: text,
   status: oneOf("RESERVED", "RUNNING", "AWAITING_USAGE", "PARTIALLY_SETTLED", "RECONCILING", "SETTLED", "RELEASED"),
   usageCalls: count, textTokens: nullable(count), mediaDelivered: count, mediaTotal: count,
   consumedMicro: micro, isDev: flag, createdAt: instant,

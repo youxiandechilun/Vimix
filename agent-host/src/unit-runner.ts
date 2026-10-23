@@ -216,6 +216,8 @@ export class UnitRunner {
       dataDir: path.join(dir, "sdk"),
       workspaceRoots: [path.join(dir, "workspace")],
       defaultRoutes: { chat: "main", code: "main", office: "main" },
+      // 分析工具包含抽取音轨与转写；SDK 的单元截止时间同时约束工具 HTTP 和模型调用。
+      ...(req.purpose === "ANALYSIS" ? { limits: { maxRunMs: 20 * 60_000 } } : {}),
       routes: {
         main: {
           kind: "text",

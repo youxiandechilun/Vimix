@@ -1,18 +1,26 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
+import { useTranscriptionPrice } from "@/composables/useTranscriptionPrice";
 import VIcon from "@/components/common/VIcon.vue";
 import ContextRing from "./ContextRing.vue";
 import ModelControl from "./ModelControl.vue";
 import type { ModelOption } from "@/types/api";
 import type { Asset, ContextEstimate } from "@/types/content";
+import { points } from "@/utils/format";
 
 /** 底部常驻输入：左下紧凑“+”添加素材，已选素材为可移除标签；Enter 发送、Shift+Enter 换行。 */
 const props = defineProps<{ modelValue: string; placeholder: string; sending: boolean; assets: Asset[];
-  models: ModelOption[]; defaultModel: ModelOption | null; modelId: number | null; effort: string | null; estimate: ContextEstimate | null }>();
+  models: ModelOption[]; defaultModel: ModelOption | null; modelId: number | null; effort: string | null; estimate: ContextEstimate | null;
+  maxTextPoints: number }>();
 const emit = defineEmits<{ "update:modelValue": [value: string]; send: []; removeAsset: [asset: Asset]; pickAssets: [];
   upload: [file: File]; modelChange: [modelId: number | null, effort: string | null] }>();
 const menu = ref(false);
 const fileInput = ref<HTMLInputElement | null>(null);
+const hasAudioSource = computed(() => props.assets.some(asset => asset.assetType === "AUDIO"));
+const { notice: transcriptionPrice, unitPriceMicro } = useTranscriptionPrice(hasAudioSource);
+const totalBudget = computed(() => unitPriceMicro.value === null ? null : points(
+  (BigInt(props.maxTextPoints) * 1_000_000n
+    + unitPriceMicro.value * BigInt(props.assets.filter(asset => asset.assetType === "AUDIO").length)).toString(), 6));
 
 function onKey(event: KeyboardEvent): void {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -63,11 +71,13 @@ function kindLabel(a: Asset): string {
         <span v-else class="spinner" />
       </button>
     </div>
+    <p class="billing-note">文字模型每轮授权上限 {{ maxTextPoints }} 积分，按实际用量结算。<template v-if="hasAudioSource">{{ transcriptionPrice }}<template v-if="totalBudget !== null">本轮文字与所选音频合计最多 {{ totalBudget }} 积分。</template></template></p>
   </div>
 </template>
 
 <style scoped>
 .composer { padding: 12px 14px; border-radius: 16px; }
+.billing-note { margin: 8px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .chips { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
 .asset-chip { display: flex; align-items: center; gap: 6px; }
 .asset-chip img, .thumb { width: 66px; height: 44px; border-radius: 8px; object-fit: cover; display: grid; place-items: center; background: var(--bg-mint); }

@@ -23,6 +23,9 @@ test("使用记录保留未确认用量、零用量与完整积分整数串", ()
   assert.equal(usageQuantity({ ...summary, usageCalls: 0 }), "尚无用量");
   assert.equal(usageQuantity({ ...summary, textTokens: 0 }), "0 个计量单位");
   assert.equal(usageQuantity({ ...summary, contentType: "IMAGE", mediaDelivered: 2, mediaTotal: 3 }), "2 / 3 张");
+  const transcription = { ...summary, contentType: "TRANSCRIPTION", purpose: "TRANSCRIPTION", mediaDelivered: 1, mediaTotal: 1 };
+  assert.equal(parseUsagePage({ ...page, list: [transcription] }).list[0].contentType, "TRANSCRIPTION");
+  assert.equal(usageQuantity(transcription), "1 / 1 次转写");
 });
 test("缺失字段、未知类型、损坏金额和负数量不能进入页面", () => {
   for (const row of [{ ...summary, contentType: "AUDIO" }, { ...summary, status: "UNKNOWN" }, { ...summary, textTokens: -1 },

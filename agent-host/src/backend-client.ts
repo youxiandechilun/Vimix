@@ -65,6 +65,7 @@ export class BackendClient {
         "X-Unit-Token": unitToken,
       },
       body: JSON.stringify(body),
+      // SDK 工具信号已包含单元截止时间及用户取消；保留该预算，避免长转写被再次截成 120 秒。
       signal: signal ?? AbortSignal.timeout(120_000),
     });
     const text = await response.text();

@@ -114,9 +114,9 @@ public class BillingService {
     @Transactional
     public void recordMediaUnit(long authorizationId, String unitKey, Long stepId, String status) {
         AuthorizationRow auth = billingMapper.lock(authorizationId).orElseThrow(BusinessException::notFound);
-        var model = catalog.model(auth.modelConfigId());
+        String modelCode = billingMapper.modelCode(auth.modelConfigId()).orElseThrow(BusinessException::notFound);
         Instant now = clock.instant();
-        int inserted = billingMapper.insertMediaUnit(authorizationId, unitKey, stepId, model.code(),
+        int inserted = billingMapper.insertMediaUnit(authorizationId, unitKey, stepId, modelCode,
                 auth.mediaUnitPriceMicro(), status, now);
         boolean newlyDelivered = "DELIVERED".equals(status)
                 && (inserted == 1 || billingMapper.resolveMediaUnit(unitKey, status, now) == 1);

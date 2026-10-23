@@ -20,6 +20,11 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 public interface BillingMapper {
 
+    /** 计费身份按配置 ID 固定；模型物理删除后仍可记录迟到或重投的媒体结果。 */
+    @Select("SELECT code FROM model_config WHERE id = #{modelId} UNION ALL"
+            + " SELECT code FROM model_billing_identity WHERE model_config_id = #{modelId} LIMIT 1")
+    Optional<String> modelCode(@Param("modelId") long modelId);
+
     String AUTH_COLUMNS = "id, user_id, idempotency_key, purpose, project_id, message_id, plan_version_id, model_config_id,"
             + " price_version_id, max_micro, media_units, media_unit_price_micro, status, settled_text_micro,"
             + " settled_media_micro, exact_text_points, is_dev, created_at";

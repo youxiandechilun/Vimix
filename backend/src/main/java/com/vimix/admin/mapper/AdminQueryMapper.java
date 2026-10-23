@@ -53,13 +53,14 @@ public interface AdminQueryMapper {
             + " GROUP BY entry_type ORDER BY entry_type")
     List<CreditStatRow> creditStats();
 
-    @Select("SELECT a.id AS authorization_id, a.user_id, a.purpose, m.code AS model_code, a.status, a.max_micro,"
+    @Select("SELECT a.id AS authorization_id, a.user_id, a.purpose, COALESCE(m.code,h.code,'') AS model_code, a.status, a.max_micro,"
             + " a.settled_text_micro, a.settled_media_micro,"
             + " (SELECT COUNT(*) FROM usage_call c WHERE c.authorization_id = a.id) AS usage_calls,"
             + " (SELECT COUNT(*) FROM usage_call c WHERE c.authorization_id = a.id AND c.integrity <> 'COMPLETE') AS pending_usage,"
             + " (SELECT COUNT(*) FROM media_delivery_unit d WHERE d.authorization_id = a.id) AS media_units,"
             + " (SELECT COUNT(*) FROM media_delivery_unit d WHERE d.authorization_id = a.id AND d.status = 'UNKNOWN') AS unknown_media,"
-            + " a.is_dev, a.created_at FROM billing_authorization a JOIN model_config m ON m.id = a.model_config_id"
+            + " a.is_dev, a.created_at FROM billing_authorization a LEFT JOIN model_config m ON m.id = a.model_config_id"
+            + " LEFT JOIN model_billing_identity h ON h.model_config_id = a.model_config_id"
             + " ORDER BY a.id DESC LIMIT #{limit} OFFSET #{offset}")
     List<CostRow> costs(@Param("limit") int limit, @Param("offset") int offset);
 

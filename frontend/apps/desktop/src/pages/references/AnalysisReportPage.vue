@@ -24,6 +24,8 @@ const versions = ref<AnalysisRow[]>([]);
 const task = ref<TaskRow | null>(null);
 const row = ref<AnalysisRow | null>(null);
 const report = ref<AnalysisReport | null>(null);
+const transcriptionNote = computed(() => report.value?.transcription?.note
+  || (report.value?.transcript?.length ? "已取得语音转写文字。" : "本版报告未提供口播转写文字，请结合覆盖说明查看实际分析范围。"));
 const tab = ref<"overview" | "copy" | "shots" | "audio" | "comments">("overview");
 const editing = ref(false);
 const editSummary = ref("");
@@ -156,15 +158,16 @@ function toggleMark(i: number): void {
             <div v-if="report.template" class="block"><VIcon name="layers" /><strong>可复用模板</strong><p>{{ report.template }}</p></div>
           </template>
           <template v-else-if="tab === 'copy'">
-            <div v-if="!report.transcript?.length" class="note warn"><VIcon name="alert" />未接入转写工具：口播内容未分析。原发布文案如下（来源：发布文案）。</div>
+            <div class="note" :class="{ warn: report.transcription?.available === false }"><VIcon name="info" />{{ transcriptionNote }}</div>
+            <small class="muted">原发布文案（来源：发布文案）</small>
             <p class="prose">{{ video.description || "（无发布文案）" }}</p>
-            <div v-for="(t, i) in report.transcript ?? []" :key="i" class="tl"><span class="time">{{ duration((t.startSec ?? 0) * 1000) }}</span>{{ t.text }} <small class="muted">{{ t.source }}</small></div>
+            <div v-for="(t, i) in report.transcript ?? []" :key="i" class="tl"><span class="time">{{ t.startSec == null ? '未提供时间戳' : duration(t.startSec * 1000) }}</span>{{ t.text }} <small class="muted">{{ t.source }}</small></div>
           </template>
           <template v-else-if="tab === 'shots'">
             <table class="table"><thead><tr><th>时间</th><th>景别</th><th>主体</th><th>动作</th><th>转场</th></tr></thead>
               <tbody><tr v-for="(s, i) in report.shots ?? []" :key="i"><td>{{ duration((s.startSec ?? 0) * 1000) }}–{{ duration((s.endSec ?? 0) * 1000) }}</td><td>{{ s.framing ?? "—" }}</td><td>{{ s.subject ?? "—" }}</td><td>{{ s.action ?? "—" }}</td><td>{{ s.transition ?? "—" }}</td></tr></tbody></table>
           </template>
-          <template v-else-if="tab === 'audio'"><div class="note warn"><VIcon name="alert" />未接入音频解释工具：配音、音乐与环境声标为未分析，不凭画面或文案推断。</div></template>
+          <template v-else-if="tab === 'audio'"><div class="note"><VIcon name="info" />口播转写：{{ transcriptionNote }}</div><div class="note warn"><VIcon name="alert" />音乐、音效、环境声和真实语气尚未接入音频解释工具，标为未分析；口播文字可在“文案”中查看。</div></template>
           <template v-else>
             <div v-if="!byBasis('COMMENT').length" class="note warn"><VIcon name="alert" />未获取完整评论，相关结论仅覆盖已取得范围；本版分析未引用评论。</div>
             <div v-for="(f, i) in byBasis('COMMENT')" :key="i" class="block"><strong>{{ f.claim }}</strong><p>{{ f.evidence }}</p></div>

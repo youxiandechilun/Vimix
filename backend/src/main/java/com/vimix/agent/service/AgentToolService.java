@@ -2,9 +2,11 @@ package com.vimix.agent.service;
 
 import com.vimix.agent.model.AgentModels.ToolPart;
 import com.vimix.agent.model.AgentModels.ToolReply;
+import com.vimix.agent.mapper.AgentTranscriptMapper;
 import com.vimix.analysis.model.AnalysisModels.AnalysisRow;
 import com.vimix.analysis.model.AnalysisModels.CreatorRuleBody;
 import com.vimix.analysis.model.AnalysisModels.VideoAnalysisReport;
+import com.vimix.analysis.model.AnalysisModels.TranscriptionCoverage;
 import com.vimix.analysis.service.AnalysisService;
 import com.vimix.analysis.service.MediaEvidenceService;
 import com.vimix.analysis.service.MediaEvidenceService.Evidence;
@@ -74,11 +76,13 @@ public class AgentToolService {
     private final JsonMapper json;
     private final TranscriptService transcripts;
     private final ElementCanvasService canvas;
+    private final AgentTranscriptMapper transcriptEvidence;
 
     public AgentToolService(TaskMapper tasks, ProjectBriefService briefs, PlanService plans, AnalysisService analyses,
             RuleService rules, ReferenceService references, MediaEvidenceService evidence, CommentService comments,
             StorageService storage,
-            ModelCatalogService catalog, JsonMapper json, TranscriptService transcripts, ElementCanvasService canvas) {
+            ModelCatalogService catalog, JsonMapper json, TranscriptService transcripts, ElementCanvasService canvas,
+            AgentTranscriptMapper transcriptEvidence) {
         this.transcripts = transcripts;
         this.canvas = canvas;
         this.tasks = tasks;
@@ -92,6 +96,7 @@ public class AgentToolService {
         this.storage = storage;
         this.catalog = catalog;
         this.json = json;
+        this.transcriptEvidence = transcriptEvidence;
     }
 
     public ToolReply handle(AgentUnitRow unit, String tool, JsonNode args) {
@@ -190,7 +195,11 @@ public class AgentToolService {
         summary.put("method", ev.method());
         summary.put("shots", ev.shots());
         summary.put("frames", ev.frames().stream().map(f -> Map.of("label", f.label(), "atSec", f.atSec())).toList());
-        var transcript = transcripts.transcribe(object.id(), storage.path(object), ev.hasAudio());
+        String previous = transcriptEvidence.find(unit.unitId(), unit.userId());
+        var transcript = previous == null
+                ? transcripts.transcribe(unit.userId(), object.id(), storage.path(object), ev.hasAudio(), object.durationMs())
+                : json.readValue(previous, TranscriptService.Transcript.class);
+        if (previous == null) transcriptEvidence.save(unit.unitId(), unit.userId(), json.writeValueAsString(transcript));
         summary.put("transcript", Map.of("available", transcript.available(), "note", transcript.note(),
                 "segments", transcript.segments()));
         summary.put("comments", comments.digest(unit.userId(), referenceId, 30, 200, true));
@@ -208,8 +217,12 @@ public class AgentToolService {
             return ToolReply.error("只能保存本次授权参考视频的分析");
         }
         TaskRow task = tasks.find(unit.taskId()).orElseThrow();
-        VideoAnalysisReport report = new VideoAnalysisReport(a.coverage(), a.transcript(), a.shots(), a.structure(),
-                a.template(), a.findings(), a.uncertainties(), a.elements());
+        String evidenceJson = transcriptEvidence.find(unit.unitId(), unit.userId());
+        var actual = evidenceJson == null ? null : json.readValue(evidenceJson, TranscriptService.Transcript.class);
+        VideoAnalysisReport report = new VideoAnalysisReport(a.coverage(), actual == null ? List.of() : actual.segments(),
+                a.shots(), a.structure(), a.template(), a.findings(), a.uncertainties(), a.elements(),
+                actual == null ? new TranscriptionCoverage(false, "尚未取得实际转写证据")
+                        : new TranscriptionCoverage(actual.available(), actual.note()));
         AnalysisRow saved = analyses.save(unit.userId(), a.referenceId(), a.contentType(), a.summary(), report,
                 task.modelConfigId() == null ? null : catalog.model(task.modelConfigId()).code(), task.id(), false,
                 task.isDev());

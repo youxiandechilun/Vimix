@@ -13,18 +13,21 @@ const emit = defineEmits<{ change: [modelId: number | null, effort: string | nul
 const open = ref(false);
 const root = ref<HTMLElement | null>(null);
 
-const current = computed(() => props.options.find((o) => o.id === props.modelId) ?? props.defaultModel);
+const current = computed(() => props.modelId === null ? props.defaultModel
+  : props.options.find((o) => o.id === props.modelId) ?? null);
+const unavailable = computed(() => props.modelId !== null && current.value === null);
 const efforts = computed(() => current.value?.reasoningEfforts ?? []);
 const effectiveEffort = computed(() => (props.effort && efforts.value.includes(props.effort) ? props.effort
   : efforts.value.includes("medium") ? "medium" : efforts.value[0] ?? null));
 const label = computed(() => {
+  if (unavailable.value) return "原模型已不可用，请重新选择";
   if (!current.value) return "无可用文本模型";
   const name = current.value.displayName.replace(/（开发模拟）/, "");
   return effectiveEffort.value ? `${name} · ${EFFORT_LABELS[effectiveEffort.value] ?? effectiveEffort.value}` : name;
 });
 
 function pickModel(id: number | null): void {
-  const target = props.options.find((o) => o.id === id) ?? props.defaultModel;
+  const target = id === null ? props.defaultModel : props.options.find((o) => o.id === id);
   const keep = props.effort && target?.reasoningEfforts.includes(props.effort) ? props.effort : null;
   emit("change", id, keep);
 }
@@ -38,11 +41,12 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onDoc));
 
 <template>
   <div ref="root" class="mc">
-    <button type="button" class="trigger" :aria-expanded="open" aria-haspopup="dialog" @click="open = !open">
+    <button type="button" class="trigger" :title="label" :aria-expanded="open" aria-haspopup="dialog" @click="open = !open">
       <span class="ellipsis">{{ label }}</span><VIcon name="chevron-down" :size="14" />
     </button>
     <div v-if="open" class="menu" role="dialog" aria-label="文本模型与思考强度">
       <div class="head">选择模型</div>
+      <p v-if="unavailable" class="unavailable" role="status">原模型已删除或停用。请选择可用模型，或明确选择使用管理员默认。</p>
       <button type="button" class="opt" :class="{ on: modelId === null }" @click="pickModel(null)">
         <span class="grow">使用管理员默认</span>
         <VIcon v-if="modelId === null" name="check" />
@@ -73,6 +77,7 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onDoc));
 .menu { position: absolute; right: 0; bottom: calc(100% + 10px); width: 340px; background: #fff; border: 1px solid var(--border); border-radius: 14px;
   box-shadow: var(--shadow-lg); padding: 12px; z-index: 40; }
 .head { color: var(--muted); font-size: 13px; padding: 4px 8px 8px; }
+.unavailable { margin: 0 8px 8px; color: var(--text); font-size: 13px; line-height: 1.6; }
 .opt { width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 0; background: none; border-radius: 10px; text-align: left; font-size: 15px; }
 .opt:hover:not(:disabled) { background: var(--bg-mint); }
 .opt.on { background: var(--primary-soft); color: var(--primary-text); }

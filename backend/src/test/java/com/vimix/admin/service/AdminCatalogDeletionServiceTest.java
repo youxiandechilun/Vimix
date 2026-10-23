@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.vimix.admin.mapper.AdminCatalogDeletionMapper;
-import com.vimix.admin.mapper.AdminCatalogDeletionMapper.ModelReferences;
 import com.vimix.admin.mapper.AdminCatalogDeletionMapper.ModelTarget;
 import com.vimix.admin.mapper.AdminCatalogDeletionMapper.PackageTarget;
 import com.vimix.admin.mapper.AdminCatalogDeletionMapper.PlanReferences;
@@ -31,8 +30,7 @@ class AdminCatalogDeletionServiceTest {
 
     private void model() {
         when(mapper.lockModel(7)).thenReturn(Optional.of(new ModelTarget(7, "image-demo", "图片模型", false)));
-        when(mapper.modelReferences(7, "image-demo")).thenReturn(new ModelReferences(false, false, false, false,
-                false, false, false, false));
+        when(mapper.preserveModelIdentity(7)).thenReturn(1);
     }
 
     private BusinessException conflict(Runnable action) {
@@ -118,41 +116,37 @@ class AdminCatalogDeletionServiceTest {
     }
 
     @Test
-    void currentDefaultModelRequiresExplicitReplacement() {
+    void currentDefaultModelCanBePhysicallyDeleted() {
+        model();
         when(mapper.lockModel(7)).thenReturn(Optional.of(new ModelTarget(7, "demo", "默认模型", true)));
-        assertTrue(conflict(() -> service.deleteModel(admin, 7, "清理")).getMessage().contains("先将同类型"));
+        when(mapper.deleteModel(7)).thenReturn(1);
+        service.deleteModel(admin, 7, "清理");
+        verify(mapper).deleteModel(7);
+    }
+
+    @Test
+    void onlyWorkStillDependingOnConfigurationBlocksDeletion() {
+        model();
+        when(mapper.modelHasActiveWork(7)).thenReturn(true);
+        assertTrue(conflict(() -> service.deleteModel(admin, 7, "清理")).getMessage().contains("正在执行"));
+        verify(mapper, never()).preserveModelIdentity(anyLong());
         verify(mapper, never()).deleteModel(anyLong());
         verifyNoInteractions(audit);
     }
 
     @Test
-    void everyHistoricalOrProjectModelReferenceBlocksDeletion() {
+    void modelDeletionPreservesBillingIdentityBeforeDeletingConfigurationAndAudits() {
         model();
-        for (int field = 0; field < 8; field++) {
-            when(mapper.modelReferences(7, "image-demo")).thenReturn(new ModelReferences(field == 0, field == 1,
-                    field == 2, field == 3, field == 4, field == 5, field == 6, field == 7));
-            conflict(() -> service.deleteModel(admin, 7, "清理"));
-        }
-        verify(mapper, never()).deleteModelPreferences(anyLong());
-        verify(mapper, never()).deleteModelPrices(anyLong());
-        verify(mapper, never()).deleteModel(anyLong());
-        verifyNoInteractions(audit);
-    }
-
-    @Test
-    void unusedModelDeletesDependentConfigurationBeforeParentAndAudits() {
-        model();
-        when(mapper.deleteModelPreferences(7)).thenReturn(2);
-        when(mapper.deleteModelPrices(7)).thenReturn(3);
+        when(mapper.disableRepeatModels(7)).thenReturn(2);
         when(mapper.deleteModel(7)).thenReturn(1);
         service.deleteModel(admin, 7, "误建模型");
         var ordered = inOrder(mapper, audit);
         ordered.verify(mapper).lockModel(7);
-        ordered.verify(mapper).modelReferences(7, "image-demo");
-        ordered.verify(mapper).deleteModelPreferences(7);
-        ordered.verify(mapper).deleteModelPrices(7);
+        ordered.verify(mapper).modelHasActiveWork(7);
+        ordered.verify(mapper).preserveModelIdentity(7);
+        ordered.verify(mapper).disableRepeatModels(7);
         ordered.verify(mapper).deleteModel(7);
-        ordered.verify(audit).audit(1L, "MODEL_DELETE", "model", "7", "误建模型", "图片模型；清理未使用价格 3 条、用户偏好 2 条");
+        ordered.verify(audit).audit(1L, "MODEL_DELETE", "model", "7", "误建模型", "图片模型；保留历史账单和价格，原选择标记为不可用，停用重复配置 2 条");
     }
 
     @Test
