@@ -17,7 +17,7 @@ const form = ref<ModelDraft>({ ...props.initial, code: props.initial.id ? props.
   accessMode: props.initial.connectionId ? 'existing' : 'direct', directBaseUrl: props.initial.baseUrl ?? '', directApiKey: '' });
 const available = computed(() => props.connections);
 const reasoningMode = ref<ReasoningMode>(splitOptions(props.initial.reasoningEfforts).length ? 'manual' : 'provider');
-const protocolLabels: Record<string, string> = { 'openai-completions': 'OpenAI 兼容 · Chat Completions', 'openai-responses': 'OpenAI 兼容 · Responses', 'anthropic-messages': 'Anthropic · Messages', 'openai-image': 'OpenAI 兼容 · 图片', 'ark-image': '火山方舟 · 图片', 'openai-video': 'OpenAI 兼容 · 视频', 'ark-video': '火山方舟 · 视频', 'dev-image': '本机图片模拟', 'dev-video': '本机视频模拟' };
+const protocolLabels: Record<string, string> = { 'openai-completions': 'OpenAI 兼容 · Chat Completions', 'openai-responses': 'OpenAI 兼容 · Responses', 'anthropic-messages': 'Anthropic · Messages', 'openai-image': 'OpenAI 兼容 · 图片', 'ark-image': '火山方舟 · 图片', 'openai-video': 'OpenAI 兼容 · 视频', 'ark-video': '火山方舟 · 视频', 'openai-transcription': 'OpenAI 兼容 · 语音转写', 'dev-image': '本机图片模拟', 'dev-video': '本机视频模拟' };
 const protocolOptions = computed(() => protocols[form.value.kind].filter(value => form.value.isDev || !value.startsWith('dev-')));
 const reasoning = computed({ get: () => splitOptions(form.value.reasoningEfforts), set: (value: string[]) => { form.value.reasoningEfforts = value.join(",") || null; } });
 const inputTypes = computed({ get: () => splitOptions(form.value.inputTypes), set: (value: string[]) => { form.value.inputTypes = value.join(",") || null; } });
@@ -36,6 +36,7 @@ const rules: FormRules<ModelDraft> = {
   protocol: [{ required: true, message: '请选择接口协议', trigger: 'change' }],
   contextWindow: [{ validator: (_rule, value, callback) => callback(form.value.kind === 'TEXT' && (!Number.isInteger(value) || value < 512 || value > 10000000) ? new Error('请填写 512—10000000 的上下文窗口') : undefined), trigger: 'blur' }],
   maxOutputTokens: [{ validator: (_rule, value, callback) => callback(form.value.kind === 'TEXT' && (!Number.isInteger(value) || value < 64 || value > 1000000 || value > (form.value.contextWindow ?? 0)) ? new Error('请填写有效的最大输出，且不能超过上下文窗口') : undefined), trigger: 'blur' }],
+  maxDurationSeconds: [{ validator: (_rule, value, callback) => callback(form.value.kind === 'TRANSCRIPTION' && (!Number.isInteger(value) || value < 1 || value > 900) ? new Error('请填写 1—900 秒的音频时长上限') : undefined), trigger: 'blur' }],
 };
 function selectConnection(id: number): void {
   const source = available.value.find(row => row.id === id);
@@ -100,6 +101,11 @@ async function save(): Promise<void> {
             <el-form-item label="上下文窗口（Token）" prop="contextWindow"><el-input-number v-model="form.contextWindow" :min="512" :max="10000000" :step="1024" :precision="0" placeholder="按模型实际能力填写" /></el-form-item>
             <el-form-item label="最大输出（Token）" prop="maxOutputTokens"><el-input-number v-model="form.maxOutputTokens" :min="64" :max="1000000" :step="256" :precision="0" placeholder="按模型实际能力填写" /></el-form-item>
             <el-form-item label="允许识别图片"><el-switch v-model="form.acceptsImages" inline-prompt active-text="允许" inactive-text="关闭" /></el-form-item>
+          </template>
+          <template v-else-if="form.kind === 'TRANSCRIPTION'">
+            <p class="form-field-wide">接收音频并转写为文字，交给文本模型继续理解和分析。视频会先提取音轨；音乐风格、音效与语气不属于语音转写结果。</p>
+            <el-form-item label="单次音频最长时长（秒）" prop="maxDurationSeconds"><el-input-number v-model="form.maxDurationSeconds" :min="1" :max="900" :precision="0" /></el-form-item>
+            <p class="form-field-wide">填写服务商实际提供的语音转写模型 ID，并确认该接口支持 OpenAI 兼容的音频转写请求。保存后还需配置价格并启用模型。</p>
           </template>
           <template v-else>
             <el-form-item label="可接收的内容" class="form-field-wide"><el-select v-model="inputTypes" multiple placeholder="选择内容类型"><el-option v-for="option in inputOptions" :key="option.value" :value="option.value" :label="option.label" /></el-select></el-form-item>

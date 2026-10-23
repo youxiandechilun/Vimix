@@ -3,9 +3,11 @@ package com.vimix.admin.mapper;
 import java.util.List;
 import java.util.Optional;
 import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 /** 删除目录条目前锁定父记录；所有关联查询明确区分会员套餐与创作方案。 */
 @Mapper
@@ -14,8 +16,6 @@ public interface AdminCatalogDeletionMapper {
     record PackageTarget(long id, long packageId, String name, int versionNo) { }
     record ModelTarget(long id, String code, String name, boolean isDefault) { }
     record PlanReferences(boolean orders, boolean entitlements, boolean works) { }
-    record ModelReferences(boolean authorizations, boolean tasks, boolean usages, boolean media,
-            boolean analyses, boolean projects, boolean repeats, boolean steps) { }
 
     /** 基础套餐可能属于不同套餐族，先统一锁其父行，避免并发删光全部启用版本。 */
     @Select("SELECT id FROM membership_plan WHERE is_base = 1 ORDER BY id FOR UPDATE")
@@ -50,24 +50,34 @@ public interface AdminCatalogDeletionMapper {
     @Select("SELECT id, code, display_name AS name, is_default FROM model_config WHERE id = #{id} FOR UPDATE")
     Optional<ModelTarget> lockModel(@Param("id") long id);
 
-    @Select("SELECT EXISTS(SELECT 1 FROM billing_authorization WHERE model_config_id = #{id} OR price_version_id IN"
-            + " (SELECT id FROM model_price_version WHERE model_config_id = #{id})) AS authorizations,"
-            + " EXISTS(SELECT 1 FROM business_task WHERE model_config_id = #{id} OR price_version_id IN"
-            + " (SELECT id FROM model_price_version WHERE model_config_id = #{id})) AS tasks,"
-            + " EXISTS(SELECT 1 FROM usage_call WHERE model_code = #{code} OR price_version_id IN"
-            + " (SELECT id FROM model_price_version WHERE model_config_id = #{id})) AS usages,"
-            + " EXISTS(SELECT 1 FROM media_delivery_unit WHERE model_code = #{code}) AS media,"
-            + " EXISTS(SELECT 1 FROM video_analysis WHERE model_code = #{code}) AS analyses,"
-            + " EXISTS(SELECT 1 FROM project WHERE text_model_id = #{id}) AS projects,"
-            + " EXISTS(SELECT 1 FROM repeat_config WHERE image_model_id = #{id} OR video_model_id = #{id}) AS repeats,"
-            + " EXISTS(SELECT 1 FROM task_step WHERE provider_code = CONCAT('model:', #{id})) AS steps")
-    ModelReferences modelReferences(@Param("id") long id, @Param("code") String code);
+    /** 已完成历史不阻止删除；仅保留仍需目录/连接执行或查询供应商结果的任务。 */
+    @Select("SELECT EXISTS(SELECT 1 FROM billing_authorization a WHERE a.model_config_id = #{id}"
+            + " AND a.status IN ('RESERVED','RUNNING'))"
+            + " OR EXISTS(SELECT 1 FROM business_task t WHERE t.status IN ('QUEUED','RUNNING','CANCEL_REQUESTED')"
+            + " AND (t.model_config_id = #{id} OR t.price_version_id IN"
+            + " (SELECT id FROM model_price_version WHERE model_config_id = #{id})"
+            + " OR t.authorization_id IN (SELECT id FROM billing_authorization WHERE model_config_id = #{id})"
+            + " OR t.id IN (SELECT ta.task_id FROM task_authorization ta JOIN billing_authorization a"
+            + " ON a.id = ta.authorization_id WHERE a.model_config_id = #{id})))"
+            + " OR EXISTS(SELECT 1 FROM agent_unit u JOIN business_task t ON t.id = u.task_id"
+            + " WHERE u.status IN ('STARTING','RUNNING') AND (t.model_config_id = #{id} OR t.authorization_id IN"
+            + " (SELECT id FROM billing_authorization WHERE model_config_id = #{id})))"
+            + " OR EXISTS(SELECT 1 FROM task_step s WHERE s.provider_code = CONCAT('model:', #{id})"
+            + " AND (s.status IN ('QUEUED','PENDING','RUNNING') OR (s.status = 'UNKNOWN' AND EXISTS"
+            + " (SELECT 1 FROM task_authorization ta JOIN billing_authorization a ON a.id = ta.authorization_id"
+            + " WHERE ta.task_id = s.task_id AND a.model_config_id = #{id} AND a.status NOT IN ('SETTLED','RELEASED')))))"
+            + " OR EXISTS(SELECT 1 FROM media_delivery_unit d JOIN billing_authorization a ON a.id = d.authorization_id"
+            + " WHERE a.model_config_id = #{id} AND d.status = 'UNKNOWN')")
+    boolean modelHasActiveWork(@Param("id") long id);
 
-    @Delete("DELETE FROM user_model_preference WHERE model_config_id = #{id}")
-    int deleteModelPreferences(@Param("id") long id);
+    @Insert("INSERT INTO model_billing_identity (model_config_id, code, display_name, kind, protocol, model_id, captured_at)"
+            + " SELECT id, code, display_name, kind, protocol, model_id, UTC_TIMESTAMP(3) FROM model_config WHERE id = #{id}")
+    int preserveModelIdentity(@Param("id") long id);
 
-    @Delete("DELETE FROM model_price_version WHERE model_config_id = #{id}")
-    int deleteModelPrices(@Param("id") long id);
+    /** 保留失效选择并停用，不能清掉选择后悄悄改用另一个默认模型。 */
+    @Update("UPDATE repeat_config SET enabled = 0, updated_at = UTC_TIMESTAMP(3)"
+            + " WHERE image_model_id = #{id} OR video_model_id = #{id}")
+    int disableRepeatModels(@Param("id") long id);
 
     @Delete("DELETE FROM model_config WHERE id = #{id}")
     int deleteModel(@Param("id") long id);

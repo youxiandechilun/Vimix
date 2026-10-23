@@ -98,16 +98,26 @@ public class AgentUnitService {
         UnitRoute route = new UnitRoute(m.protocol(), m.modelId(), baseUrl, credentials == null ? null : credentials.apiKeyEnv(),
                 m.acceptsImages(), req.reasoningEffort(), m.efforts(),
                 m.contextWindow(), m.maxOutputTokens(), m.isDev(), credentials == null ? null : credentials.apiKey());
-        tasks.insertUnit(new AgentUnitRow(unitId, req.userId(), req.task().id(), req.projectId(), req.purpose(),
-                Tokens.sha256(token), "STARTING", req.referenceVideoId(), req.creatorId(), null, null, null,
-                req.agentMessageId(), null, false, null, null, null),
-                new UnitRouteRow(m.code(), m.modelId(), m.protocol(), m.contextWindow(), m.maxOutputTokens()), clock.instant());
-        tasks.link(req.task().id(), req.agentMessageId(), unitId, null, null, clock.instant());
+        transactions.executeWithoutResult(ignored -> {
+            if (req.task().authorizationId() != null) billing.lockAuthorization(req.task().authorizationId());
+            TaskRow task = tasks.lockTask(req.task().id()).filter(t -> t.userId() == req.userId())
+                    .orElseThrow(BusinessException::notFound);
+            if (!List.of("QUEUED", "RUNNING").contains(task.status()) || task.sdkUnitId() != null) {
+                throw new BusinessException(ErrorCode.CONFLICT, "任务已取消、结束或已启动，不能再次启动文字模型");
+            }
+            tasks.insertUnit(new AgentUnitRow(unitId, req.userId(), task.id(), req.projectId(), req.purpose(),
+                    Tokens.sha256(token), "STARTING", req.referenceVideoId(), req.creatorId(), null, null, null,
+                    req.agentMessageId(), null, false, null, null, null),
+                    new UnitRouteRow(m.code(), m.modelId(), m.protocol(), m.contextWindow(), m.maxOutputTokens()), clock.instant());
+            tasks.link(task.id(), req.agentMessageId(), unitId, null, null, clock.instant());
+        });
         String instructions = "单元用途：" + req.purpose() + "\n" + req.instructions();
         host.start(new UnitRequest(unitId, token, "user:" + req.userId(), req.purpose(), route, instructions, req.text(),
                 req.images() == null ? List.of() : req.images(), req.skills(),
                 req.inlineSkills() == null ? List.of() : req.inlineSkills(), req.tools(), req.maxSteps()));
         tasks.markUnitRunning(unitId);
+        // 取消可能恰好发生在登记完成、宿主尚未接收请求之间；接收后再补发一次取消。
+        if (tasks.find(req.task().id()).map(t -> "CANCEL_REQUESTED".equals(t.status())).orElse(false)) host.cancel(unitId);
         return unitId;
     }
 
@@ -168,12 +178,24 @@ public class AgentUnitService {
 
     public boolean cancel(long userId, long taskId) {
         TaskRow task = tasks.find(taskId).filter(t -> t.userId() == userId).orElseThrow(BusinessException::notFound);
-        AgentUnitRow unit = tasks.unitByTask(task.id()).orElse(null);
-        if (unit == null || !List.of("STARTING", "RUNNING").contains(unit.status())) {
-            return false;
-        }
-        tasks.updateStatus(task.id(), "CANCEL_REQUESTED", null, null, clock.instant());
-        return host.cancel(unit.unitId());
+        record Cancellation(boolean accepted, String unitId) { }
+        Cancellation result = transactions.execute(ignored -> {
+            if (task.authorizationId() != null) billing.lockAuthorization(task.authorizationId());
+            TaskRow current = tasks.lockTask(taskId).orElseThrow(BusinessException::notFound);
+            if ("CANCELLED".equals(current.status())) return new Cancellation(true, null);
+            AgentUnitRow unit = tasks.unitByTask(taskId).orElse(null);
+            if (unit == null && tasks.cancelChatPreparation(taskId, userId, clock.instant()) == 1) {
+                if (current.authorizationId() != null) billing.releaseUnused(current.authorizationId());
+                if (current.messageId() != null) tasks.cancelPreparationMessage(current.messageId());
+                return new Cancellation(true, null);
+            }
+            if (unit == null || !List.of("STARTING", "RUNNING").contains(unit.status())) return new Cancellation(false, null);
+            tasks.updateStatus(taskId, "CANCEL_REQUESTED", null, null, clock.instant());
+            return new Cancellation(true, unit.unitId());
+        });
+        if (result == null) throw new IllegalStateException("取消事务未返回结果");
+        if (result.unitId() != null) host.cancel(result.unitId());
+        return result.accepted();
     }
 
     /** 宿主异常退出导致长时间无终态的单元：标记结果未知并保留预占待核，不重新提交。 */

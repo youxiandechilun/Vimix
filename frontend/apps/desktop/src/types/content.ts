@@ -172,6 +172,8 @@ export interface AnalysisRow {
 
 export interface AnalysisReport {
   coverage: string;
+  /** 实际转写结果状态；旧版本报告未记录时缺省。 */
+  transcription?: { available: boolean; note: string } | null;
   transcript: { startSec: number | null; endSec: number | null; text: string; source: string | null }[] | null;
   shots: { startSec: number | null; endSec: number | null; framing: string | null; subject: string | null; action: string | null;
     scene: string | null; subtitle: string | null; transition: string | null; evidenceFrame: string | null }[] | null;

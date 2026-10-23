@@ -31,6 +31,10 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.concurrent.Executor;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -66,10 +70,13 @@ public class ChatService implements CompletionHandler {
     private final RepeatConfigService repeatConfigs;
     private final JsonMapper json;
     private final Clock clock;
+    private final ChatAudioService audio;
+    private final Executor executor;
 
     public ChatService(ProjectService projects, ProjectBriefService briefs, ProjectMapper projectMapper, TaskMapper tasks, ModelCatalogService catalog,
             BillingService billing, AgentUnitService units, AssetService assets, StorageService storage,
-            TransactionTemplate transactions, @Lazy RepeatConfigService repeatConfigs, JsonMapper json, Clock clock) {
+            TransactionTemplate transactions, @Lazy RepeatConfigService repeatConfigs, JsonMapper json, Clock clock,
+            ChatAudioService audio, @Qualifier("jobExecutor") Executor executor) {
         this.projects = projects;
         this.briefs = briefs;
         this.projectMapper = projectMapper;
@@ -83,6 +90,8 @@ public class ChatService implements CompletionHandler {
         this.repeatConfigs = repeatConfigs;
         this.json = json;
         this.clock = clock;
+        this.audio = audio;
+        this.executor = executor;
     }
 
     public void send(long userId, long projectId, SendRequest req) {
@@ -103,6 +112,7 @@ public class ChatService implements CompletionHandler {
             throw new BusinessException(ErrorCode.CAPABILITY_UNSUPPORTED, "当前模型不支持所选思考强度");
         }
         long points = req.maxPoints() == null ? DEFAULT_TURN_POINTS : Math.max(1, Math.min(req.maxPoints(), 500));
+        var preparation = audio.prepare(userId, projectId);
         AuthorizationRow auth = billing.authorize(new AuthorizationRequest(userId, "chat:" + projectId + ":"
                 + req.clientMessageId(), "CHAT", projectId, null, null, resolved.model().id(), resolved.price().id(),
                 points * CreditModels.MICRO, 0, 0, resolved.model().isDev()));
@@ -125,15 +135,56 @@ public class ChatService implements CompletionHandler {
             return new Created(agentMessage.value(), tasks.find(taskKey.value()).orElseThrow());
         });
         try {
-            InlineSkill ruleSkill = briefs.ruleSkill(userId, projectId);
-            units.start(new StartRequest(userId, created.task(), projectId, "CHAT", null, project.creatorId(),
-                    created.agentMessageId(), resolved.model(), effort, instructions(project, ruleSkill), text,
-                    images(userId, projectId, resolved.model().acceptsImages()), List.of("vimix-reference-recreation"),
-                    ruleSkill == null ? List.of() : List.of(ruleSkill), List.of("vimix_project_get", "vimix_plan_save", "vimix_analysis_get"), 12));
-        } catch (BusinessException ex) {
-            billing.releaseUnused(auth.id());
-            tasks.updateStatus(created.task().id(), "FAILED", ex.code().name(), ex.getMessage(), clock.instant());
-            projectMapper.updateMessage(created.agentMessageId(), "未能开始：" + ex.getMessage(), "FAILED", null);
+            if (preparation.inputs().isEmpty()) {
+                start(project, created.task(), created.agentMessageId(), resolved, effort, text);
+            } else {
+                projectMapper.updateMessage(created.agentMessageId(), "正在转写所选音频，完成后交给文字模型…", "RUNNING", null);
+                executor.execute(() -> {
+                    try {
+                        String content = audio.text(userId, text, preparation,
+                                () -> tasks.find(created.task().id()).map(t -> !"RUNNING".equals(t.status())).orElse(true));
+                        start(project, created.task(), created.agentMessageId(), resolved, effort, content);
+                    } catch (RuntimeException ex) {
+                        failed(created.task(), created.agentMessageId(), ex);
+                    }
+                });
+            }
+        } catch (RuntimeException ex) {
+            failed(created.task(), created.agentMessageId(), ex);
+        }
+    }
+
+    private void start(ProjectRow project, TaskRow task, long messageId, Resolved resolved, String effort, String text) {
+        if (tasks.find(task.id()).map(t -> !"RUNNING".equals(t.status())).orElse(true)) {
+            throw new BusinessException(ErrorCode.CONFLICT, "本轮已停止，不再启动文字模型");
+        }
+        InlineSkill ruleSkill = briefs.ruleSkill(project.userId(), project.id());
+        units.start(new StartRequest(project.userId(), task, project.id(), "CHAT", null, project.creatorId(),
+                messageId, resolved.model(), effort, instructions(project, ruleSkill), text,
+                images(project.userId(), project.id(), resolved.model().acceptsImages()), List.of("vimix-reference-recreation"),
+                ruleSkill == null ? List.of() : List.of(ruleSkill),
+                List.of("vimix_project_get", "vimix_plan_save", "vimix_analysis_get"), 12));
+    }
+
+    private void failed(TaskRow task, long messageId, RuntimeException ex) {
+        transactions.executeWithoutResult(ignored -> {
+            billing.lockAuthorization(task.authorizationId());
+            var current = tasks.lockTask(task.id()).orElse(null);
+            if (current == null || !"RUNNING".equals(current.status())) return;
+            billing.releaseUnused(task.authorizationId());
+            String detail = ex instanceof BusinessException ? ex.getMessage() : "处理音频或启动文字模型失败，请重试";
+            String code = ex instanceof BusinessException business ? business.code().name() : "CHAT_PREPARATION_FAILED";
+            tasks.updateStatus(task.id(), "FAILED", code, detail, clock.instant());
+            projectMapper.updateMessage(messageId, "未能开始：" + detail, "FAILED", null);
+        });
+    }
+
+    @EventListener(ApplicationReadyEvent.class)
+    public void recoverInterruptedPreparation() {
+        for (TaskRow task : tasks.unstartedChats()) {
+            if (task.messageId() == null) continue;
+            failed(task, task.messageId(), new BusinessException(ErrorCode.CONFLICT,
+                    "服务重启中断了准备过程；未开始文字调用，已释放文字预算。已发出的转写可在用量中查看。"));
         }
     }
 

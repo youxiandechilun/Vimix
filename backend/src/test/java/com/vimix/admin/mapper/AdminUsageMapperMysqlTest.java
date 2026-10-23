@@ -42,6 +42,7 @@ class AdminUsageMapperMysqlTest {
         execute("SET time_zone = '+00:00'");
         execute("CREATE TEMPORARY TABLE user_account (id BIGINT, nickname VARCHAR(64), account_name VARCHAR(64))");
         execute("CREATE TEMPORARY TABLE model_config (id BIGINT, kind VARCHAR(8), code VARCHAR(64), display_name VARCHAR(64))");
+        execute("CREATE TEMPORARY TABLE model_billing_identity (model_config_id BIGINT, kind VARCHAR(8), code VARCHAR(64), display_name VARCHAR(64))");
         execute("CREATE TEMPORARY TABLE billing_authorization (id BIGINT, user_id BIGINT, model_config_id BIGINT,"
                 + " purpose VARCHAR(16), status VARCHAR(20), media_units INT, settled_text_micro BIGINT,"
                 + " settled_media_micro BIGINT, max_micro BIGINT, is_dev BOOLEAN, created_at DATETIME(3))");

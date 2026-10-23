@@ -34,6 +34,7 @@ const wb = useWorkbench(projectId);
 
 const text = ref("");
 const sending = ref(false);
+const maxTextPoints = 20;
 const draftMode = ref<ProjectMode>("SAME_STYLE");
 const draftReplaceMode = ref<ReplaceMode>("NONE");
 const draftCreatorId = ref<number | null>(null);
@@ -119,7 +120,7 @@ async function send(): Promise<void> {
   try {
     const id = await ensureProject(content);
     await workbenchApi.send(id, { text: content, clientMessageId: newKey(), textModelId: modelId.value,
-      reasoningEffort: effort.value, maxPoints: 20 });
+      reasoningEffort: effort.value, maxPoints: maxTextPoints });
     text.value = "";
     if (isNew) {
       await library.refresh();
@@ -299,6 +300,7 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
       </MessageList>
       <div class="bottom">
         <ChatComposer v-model="text" :placeholder="placeholder" :sending="sending" :assets="wb.selectedAssets.value"
+                      :max-text-points="maxTextPoints"
                       :models="wb.textPref.value?.options ?? []" :default-model="wb.textPref.value?.effective ?? null" :model-id="modelId" :effort="effort"
                       :estimate="wb.estimate.value" @send="send" @remove-asset="(a) => toggleSelection('ASSET', a.id, false)"
                       @pick-assets="!ui.sidePanelOpen && ui.toggleSidePanel()" @upload="uploadAsset"

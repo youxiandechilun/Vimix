@@ -64,7 +64,9 @@ public class AnalysisService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "分析需包含摘要与覆盖说明");
         }
         boolean partial = report.uncertainties() != null && !report.uncertainties().isEmpty()
-                || report.transcript() == null || report.transcript().isEmpty();
+                || (report.transcription() == null
+                    ? report.transcript() == null || report.transcript().isEmpty()
+                    : !report.transcription().available());
         GeneratedId key = new GeneratedId();
         mapper.insert(key, new AnalysisRow(0, referenceId, userId, mapper.maxVersion(referenceId) + 1,
                 partial ? "PARTIAL" : "COMPLETE", clip(contentType, 32), clip(summary, 1000), json.writeValueAsString(report),

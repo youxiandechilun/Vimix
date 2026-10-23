@@ -33,6 +33,24 @@ public interface TaskMapper {
     @Select("SELECT " + COLUMNS + " FROM business_task WHERE id = #{id}")
     Optional<TaskRow> find(@Param("id") long id);
 
+    /** 单元登记与准备阶段取消在同一任务行上串行。调用方先锁计费授权。 */
+    @Select("SELECT " + COLUMNS + " FROM business_task WHERE id = #{id} FOR UPDATE")
+    Optional<TaskRow> lockTask(@Param("id") long id);
+
+    @Update("UPDATE business_task SET status = 'CANCELLED', error_code = 'PREPARATION_CANCELLED',"
+            + " error_message = '已取消准备过程，文字模型未启动', updated_at = #{now}"
+            + " WHERE id = #{id} AND user_id = #{userId} AND task_type = 'CHAT' AND status = 'RUNNING' AND sdk_unit_id IS NULL")
+    int cancelChatPreparation(@Param("id") long id, @Param("userId") long userId, @Param("now") Instant now);
+
+    @Update("UPDATE project_message SET status = 'CANCELLED', content = '已取消准备过程，文字模型未启动。已发出的音频转写仍可在用量中查看。'"
+            + " WHERE id = #{messageId} AND role = 'AGENT' AND status = 'RUNNING'")
+    int cancelPreparationMessage(@Param("messageId") long messageId);
+
+    /** 重启后不自动重发准备阶段的音频；文字单元尚未创建时可安全释放文字预算。 */
+    @Select("SELECT " + COLUMNS + " FROM business_task WHERE task_type = 'CHAT' AND status = 'RUNNING'"
+            + " AND sdk_unit_id IS NULL")
+    List<TaskRow> unstartedChats();
+
     @Select("SELECT " + COLUMNS + " FROM business_task WHERE user_id = #{userId} AND idempotency_key = #{key}")
     Optional<TaskRow> findByKey(@Param("userId") long userId, @Param("key") String key);
 

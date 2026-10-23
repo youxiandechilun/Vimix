@@ -82,6 +82,7 @@ export async function harness(context: TestContext, modelHandler: ModelHandler) 
   const results: { body: JsonObject; remainingFiles: string[] }[] = [];
   const faults: BackendFaults = { denyAuthorization: false, failRecords: false, failResults: false };
   let beforeResultReply: (() => Promise<void>) | undefined;
+  let beforeToolReply: (() => Promise<void>) | undefined;
   let runner: UnitRunner | undefined;
   const backendPort = await listen(server(async (request, response) => {
     assert.equal(request.method, "POST");
@@ -108,6 +109,7 @@ export async function harness(context: TestContext, modelHandler: ModelHandler) 
       }
     } else if (pathname.endsWith("/tools/vimix_project_get")) {
       assert.deepEqual(body, {});
+      await beforeToolReply?.();
       data = { content: [{ type: "text", text: "本机夹具项目：青瓷杯" }], isError: false };
     } else if (pathname.endsWith("/result")) {
       results.push({ body, remainingFiles: await filesUnder(unitsRoot) });
@@ -146,6 +148,9 @@ export async function harness(context: TestContext, modelHandler: ModelHandler) 
     runner, callbacks, traces, results, faults, unitsRoot, baseUrl: `http://127.0.0.1:${upstreamPort}/v1`,
     beforeResultReply(handler: () => Promise<void>) {
       beforeResultReply = handler;
+    },
+    beforeToolReply(handler: () => Promise<void>) {
+      beforeToolReply = handler;
     },
     async recover() {
       runner = newRunner();

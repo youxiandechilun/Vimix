@@ -9,7 +9,7 @@ import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 只物理删除未被业务记录引用的目录条目，不改写历史订单、权益或计费数据。 */
+/** 目录执行物理删除；模型历史身份与价格独立保留，不删除历史账务与任务。 */
 @Service
 public class AdminCatalogDeletionService {
     private final AdminCatalogDeletionMapper mapper;
@@ -67,21 +67,14 @@ public class AdminCatalogDeletionService {
         String checkedReason = reason(reason);
         try {
             var target = mapper.lockModel(id).orElseThrow(BusinessException::notFound);
-            if (target.isDefault()) conflict("该模型是当前默认模型，请先将同类型的其他可用模型设为默认，再删除");
-            var refs = mapper.modelReferences(id, target.code());
-            if (refs.authorizations() || refs.usages() || refs.media()) {
-                conflict("该模型已有计费或使用记录，不能删除；可停用以停止新的使用");
+            if (mapper.modelHasActiveWork(id)) {
+                conflict("该模型仍有正在执行或结果待确认的任务，请待任务结束或完成对账后删除；已完成的历史记录不会阻止删除");
             }
-            if (refs.tasks() || refs.steps() || refs.analyses()) {
-                conflict("该模型已有任务或分析记录，不能删除；可停用以停止新的使用");
-            }
-            if (refs.projects()) conflict("有创作项目仍在使用该模型，请先在项目中更换模型，再删除");
-            if (refs.repeats()) conflict("有重复任务配置仍在使用该模型，请先更换配置中的模型，再删除");
-            int preferences = mapper.deleteModelPreferences(id);
-            int prices = mapper.deleteModelPrices(id);
+            changed(mapper.preserveModelIdentity(id));
+            int repeats = mapper.disableRepeatModels(id);
             changed(mapper.deleteModel(id));
             audit.audit(admin.adminId(), "MODEL_DELETE", "model", Long.toString(id), checkedReason,
-                    target.name() + "；清理未使用价格 " + prices + " 条、用户偏好 " + preferences + " 条");
+                    target.name() + "；保留历史账单和价格，原选择标记为不可用，停用重复配置 " + repeats + " 条");
         } catch (DataIntegrityViolationException ex) {
             throw new BusinessException(ErrorCode.CONFLICT, "该模型仍有关联记录，不能删除，请刷新后查看");
         } catch (PessimisticLockingFailureException ex) {

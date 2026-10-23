@@ -10,6 +10,7 @@ import com.vimix.common.auth.AdminPrincipal;
 import com.vimix.common.config.SecretResolver;
 import com.vimix.common.web.BusinessException;
 import com.vimix.credit.mapper.OrderMapper;
+import com.vimix.credit.mapper.BillingMapper;
 import com.vimix.membership.mapper.MembershipMapper;
 import com.vimix.modelcfg.mapper.ModelMapper;
 import com.vimix.modelcfg.mapper.ModelConnectionMapper;
@@ -76,7 +77,8 @@ class AdminCatalogDeletionMysqlTest {
             runner.setStopOnError(true);
             Path root = Files.isDirectory(Path.of("database")) ? Path.of("database") : Path.of("..", "database");
             for (String script : new String[] { "schema/001_account_billing.sql", "schema/002_content_workbench.sql",
-                    "seed/001_required_seed.sql", "upgrade/011_model_connections.sql" }) {
+                    "seed/001_required_seed.sql", "upgrade/011_model_connections.sql", "upgrade/012_sdk_billing.sql",
+                    "upgrade/013_model_catalog_deletion.sql" }) {
                 try (Reader reader = Files.newBufferedReader(root.resolve(script))) { runner.runScript(reader); }
             }
         }
@@ -89,6 +91,9 @@ class AdminCatalogDeletionMysqlTest {
         config.addMapper(ModelConnectionMapper.class);
         config.addMapper(OrderMapper.class);
         config.addMapper(MembershipMapper.class);
+        config.addMapper(AdminUsageMapper.class);
+        config.addMapper(AdminQueryMapper.class);
+        config.addMapper(BillingMapper.class);
         factory = new SqlSessionFactoryBuilder().build(config);
         mapper = new SqlSessionTemplate(factory).getMapper(AdminCatalogDeletionMapper.class);
         transactions = new TransactionTemplate(new DataSourceTransactionManager(source));
@@ -109,6 +114,14 @@ class AdminCatalogDeletionMysqlTest {
             sql.execute(statement);
             // 测试夹具直接使用 JDBC 写入，不会触发 Mapper 写方法自动清理一级缓存。
             if (factory != null) new SqlSessionTemplate(factory).clearCache();
+        } catch (Exception ex) { throw new IllegalStateException(ex); }
+        finally { org.springframework.jdbc.datasource.DataSourceUtils.releaseConnection(connection, source); }
+    }
+
+    private long scalar(String statement) {
+        Connection connection = org.springframework.jdbc.datasource.DataSourceUtils.getConnection(source);
+        try (Statement sql = connection.createStatement(); var rows = sql.executeQuery(statement)) {
+            assertTrue(rows.next()); return rows.getLong(1);
         } catch (Exception ex) { throw new IllegalStateException(ex); }
         finally { org.springframework.jdbc.datasource.DataSourceUtils.releaseConnection(connection, source); }
     }
@@ -196,7 +209,7 @@ class AdminCatalogDeletionMysqlTest {
     }
 
     @Test
-    void unusedModelAndItsPreferencesAndPricesArePhysicallyRemoved() {
+    void modelConfigurationIsPhysicallyRemovedWhilePriceAndExplicitPreferenceRemain() {
         rollback(() -> {
             model(31);
             sql("INSERT INTO user_account (id,nickname,created_at,updated_at) VALUES (31,'测试',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
@@ -204,30 +217,33 @@ class AdminCatalogDeletionMysqlTest {
             new AdminCatalogDeletionService(mapper, mock(AdminAuthService.class)).deleteModel(admin, 31, "误建模型");
             assertTrue(mapper.lockModel(31).isEmpty());
             var models = new SqlSessionTemplate(factory).getMapper(ModelMapper.class);
-            assertTrue(models.price(31).isEmpty());
-            assertTrue(models.preferences(31).isEmpty());
+            assertTrue(models.price(31).isPresent());
+            assertEquals(31L, models.preferences(31).getFirst().modelConfigId());
+            assertTrue(models.list(null, false).stream().noneMatch(m -> m.id() == 31));
+            assertEquals("model-31", new SqlSessionTemplate(factory).getMapper(BillingMapper.class).modelCode(31).orElseThrow());
         });
     }
 
     @Test
-    void priceAndTaskProviderReferencesAreDetectedEvenWhenModelIdIsAbsent() {
+    void completedTaskAndPriceReferencesDoNotBlockPhysicalDeletion() {
         rollback(() -> {
             model(41);
             sql("INSERT INTO user_account (id,nickname,created_at,updated_at) VALUES (41,'测试',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
             sql("INSERT INTO business_task (id,user_id,task_type,status,idempotency_key,price_version_id,created_at,updated_at)"
                     + " VALUES (41,41,'GENERATE','FAILED','task-test',41,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
             sql("INSERT INTO task_step (task_id,step_no,step_type,status,provider_code) VALUES (41,1,'IMAGE','FAILED','model:41')");
-            var refs = mapper.modelReferences(41, "model-41");
-            assertTrue(refs.tasks());
-            assertTrue(refs.steps());
-            assertThrows(BusinessException.class, () -> new AdminCatalogDeletionService(mapper, mock(AdminAuthService.class))
-                    .deleteModel(admin, 41, "不能删除历史模型"));
-            assertTrue(mapper.lockModel(41).isPresent());
+            sql("UPDATE business_task SET status = 'RUNNING' WHERE id = 41");
+            assertTrue(mapper.modelHasActiveWork(41));
+            sql("UPDATE business_task SET status = 'UNKNOWN' WHERE id = 41");
+            assertFalse(mapper.modelHasActiveWork(41));
+            new AdminCatalogDeletionService(mapper, mock(AdminAuthService.class)).deleteModel(admin, 41, "删除历史模型配置");
+            assertTrue(mapper.lockModel(41).isEmpty());
+            assertTrue(new SqlSessionTemplate(factory).getMapper(ModelMapper.class).price(41).isPresent());
         });
     }
 
     @Test
-    void modelCodesProjectsRepeatConfigsAndMembershipRetentionAreDetected() {
+    void projectSelectionStaysExplicitlyUnavailableAndAutomaticGenerationIsDisabled() {
         rollback(() -> {
             model(42);
             sql("INSERT INTO user_account (id,nickname,created_at,updated_at) VALUES (42,'测试',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
@@ -236,17 +252,19 @@ class AdminCatalogDeletionMysqlTest {
             sql("INSERT INTO plan_version (id,project_id,version_no,status,title,script_text,author,created_at)"
                     + " VALUES (42,42,1,'DRAFT','测试方案','测试','USER',UTC_TIMESTAMP(3))");
             sql("INSERT INTO repeat_config (project_id,enabled,plan_version_id,image_model_id,max_micro,updated_at)"
-                    + " VALUES (42,0,42,42,1000000,UTC_TIMESTAMP(3))");
+                    + " VALUES (42,1,42,42,1000000,UTC_TIMESTAMP(3))");
             sql("INSERT INTO reference_video (id,user_id,platform,source_video_id,title,share_url,media_status,analysis_status,created_at)"
                     + " VALUES (42,42,'DOUYIN','delete-test-video','测试视频','https://example.test','NONE','NONE',UTC_TIMESTAMP(3))");
             sql("INSERT INTO video_analysis (reference_video_id,user_id,version_no,status,model_code,created_at)"
                     + " VALUES (42,42,1,'SUCCEEDED','model-42',UTC_TIMESTAMP(3))");
             sql("INSERT INTO final_work (user_id,work_type,title,source_group_key,source_group_name,saved_at,permanent,grace_days,"
                     + "retention_plan_version_id,status) VALUES (42,'TEXT','测试作品','test','测试',UTC_TIMESTAMP(3),0,30,1,'ACTIVE')");
-            var refs = mapper.modelReferences(42, "model-42");
-            assertTrue(refs.projects());
-            assertTrue(refs.repeats());
-            assertTrue(refs.analyses());
+            new AdminCatalogDeletionService(mapper, mock(AdminAuthService.class)).deleteModel(admin, 42, "删除配置");
+            assertTrue(mapper.lockModel(42).isEmpty());
+            assertEquals(42L, scalar("SELECT text_model_id FROM project WHERE id = 42"));
+            assertEquals(0L, scalar("SELECT enabled FROM repeat_config WHERE project_id = 42"));
+            assertEquals(42L, scalar("SELECT image_model_id FROM repeat_config WHERE project_id = 42"));
+            assertEquals(1L, scalar("SELECT COUNT(*) FROM video_analysis WHERE model_code = 'model-42'"));
             assertTrue(mapper.planReferences(1).works());
         });
     }
@@ -261,6 +279,60 @@ class AdminCatalogDeletionMysqlTest {
         rollback(() -> {
             assertTrue(mapper.lockModel(51).isPresent());
             assertTrue(new SqlSessionTemplate(factory).getMapper(ModelMapper.class).price(51).isPresent());
+            assertEquals(0L, scalar("SELECT COUNT(*) FROM model_billing_identity WHERE model_config_id = 51"));
+        });
+    }
+
+    @Test
+    void historicalBillsRemainReadableByOriginalIdWhenTheSameCodeIsCreatedAgain() {
+        rollback(() -> {
+            model(52);
+            sql("UPDATE model_config SET is_default = 1 WHERE id = 52");
+            sql("INSERT INTO user_account (id,nickname,created_at,updated_at) VALUES (52,'账单测试',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
+            sql("INSERT INTO billing_authorization (id,user_id,idempotency_key,purpose,model_config_id,price_version_id,max_micro,status,created_at,updated_at)"
+                    + " VALUES (52,52,'history','GENERATION',52,52,1000000,'RECONCILING',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
+            sql("INSERT INTO usage_call (authorization_id,business_request_id,model_code,protocol,mapping_version,price_version_id,integrity,created_at)"
+                    + " VALUES (52,'historical-usage','model-52','test','test',52,'MISSING',UTC_TIMESTAMP(3))");
+            sql("INSERT INTO business_task (user_id,task_type,status,idempotency_key,authorization_id,model_config_id,created_at,updated_at)"
+                    + " VALUES (52,'ANALYSIS','UNKNOWN','unknown-text',52,52,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
+            new AdminCatalogDeletionService(mapper, mock(AdminAuthService.class)).deleteModel(admin, 52, "保留待核账务");
+            model(53);
+            sql("UPDATE model_config SET code = 'model-52', display_name = '全新配置' WHERE id = 53");
+            var session = new SqlSessionTemplate(factory);
+            var usage = session.getMapper(AdminUsageMapper.class);
+            assertEquals("测试模型", usage.find(52).modelName());
+            assertEquals("IMAGE", usage.find(52).contentType());
+            assertEquals("model-52", usage.find(52).modelCode());
+            assertEquals(1, usage.calls(52).size());
+            assertEquals(1L, usage.count("IMAGE", null, "RECONCILING"));
+            assertEquals("model-52", session.getMapper(AdminQueryMapper.class).costs(100, 0).stream()
+                    .filter(row -> row.authorizationId() == 52).findFirst().orElseThrow().modelCode());
+            assertEquals("model-52", session.getMapper(BillingMapper.class).modelCode(52).orElseThrow());
+            assertEquals(1L, scalar("SELECT COUNT(*) FROM model_price_version WHERE id = 52"));
+            assertEquals(0L, scalar("SELECT COUNT(*) FROM model_config WHERE id = 52"));
+            assertFalse(mapper.modelHasActiveWork(53));
+        });
+    }
+
+    @Test
+    void unknownMediaResultBlocksOnlyUntilItsOutcomeHasBeenConfirmed() {
+        rollback(() -> {
+            model(54);
+            sql("INSERT INTO user_account (id,nickname,created_at,updated_at) VALUES (54,'待核测试',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
+            sql("INSERT INTO billing_authorization (id,user_id,idempotency_key,purpose,model_config_id,price_version_id,max_micro,status,created_at,updated_at)"
+                    + " VALUES (54,54,'unknown','GENERATION',54,54,1000000,'RECONCILING',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
+            sql("INSERT INTO media_delivery_unit (authorization_id,unit_key,model_code,unit_price_micro,status,created_at,updated_at)"
+                    + " VALUES (54,'unknown-media','model-54',1000000,'UNKNOWN',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
+            sql("INSERT INTO business_task (id,user_id,task_type,status,idempotency_key,created_at,updated_at)"
+                    + " VALUES (54,54,'GENERATE','UNKNOWN','waived-task',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
+            sql("INSERT INTO task_authorization (task_id,media_kind,authorization_id) VALUES (54,'IMAGE',54)");
+            sql("INSERT INTO task_step (task_id,step_no,step_type,status,provider_code) VALUES (54,1,'IMAGE','UNKNOWN','model:54')");
+            var deletion = new AdminCatalogDeletionService(mapper, mock(AdminAuthService.class));
+            assertThrows(BusinessException.class, () -> deletion.deleteModel(admin, 54, "待核不能失去配置"));
+            sql("UPDATE media_delivery_unit SET status = 'WAIVED' WHERE authorization_id = 54");
+            sql("UPDATE billing_authorization SET status = 'RELEASED' WHERE id = 54");
+            deletion.deleteModel(admin, 54, "已确认结果");
+            assertTrue(mapper.lockModel(54).isEmpty());
         });
     }
 
@@ -295,7 +367,7 @@ class AdminCatalogDeletionMysqlTest {
         } finally { release.countDown(); }
         rollback(() -> {
             assertTrue(mapper.lockModel(61).isEmpty());
-            assertTrue(new SqlSessionTemplate(factory).getMapper(ModelMapper.class).preferences(61).isEmpty());
+            assertEquals(61L, new SqlSessionTemplate(factory).getMapper(ModelMapper.class).preferences(61).getFirst().modelConfigId());
         });
     }
 
@@ -325,7 +397,7 @@ class AdminCatalogDeletionMysqlTest {
             writer.get(5, TimeUnit.SECONDS);
             var failure = assertThrows(java.util.concurrent.ExecutionException.class, () -> deletion.get(5, TimeUnit.SECONDS));
             assertInstanceOf(BusinessException.class, failure.getCause());
-            assertTrue(failure.getCause().getMessage().contains("计费"));
+            assertTrue(failure.getCause().getMessage().contains("正在执行"));
         } finally { release.countDown(); }
         rollback(() -> assertTrue(mapper.lockModel(71).isPresent()));
     }

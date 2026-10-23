@@ -39,11 +39,11 @@ class AdminCatalogDeletionControllerTest {
 
     @Test
     void conflictAndForbiddenAreExposedAsStableBusinessResponses() throws Exception {
-        doThrow(new BusinessException(ErrorCode.CONFLICT, "该模型已有计费记录，不能删除"))
+        doThrow(new BusinessException(ErrorCode.CONFLICT, "该模型仍有正在执行的任务，请待任务结束后删除"))
                 .when(service).deleteModel(admin, 7, "清理");
         mvc.perform(delete("/api/admin/models/7").requestAttr(AuthInterceptor.ADMIN_ATTR, admin)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"清理\"}"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CONFLICT"))
-                .andExpect(jsonPath("$.message").value("该模型已有计费记录，不能删除"));
+                .andExpect(jsonPath("$.message").value("该模型仍有正在执行的任务，请待任务结束后删除"));
     }
 }

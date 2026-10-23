@@ -12,6 +12,9 @@ public final class AnalysisModels {
     public record TranscriptSegment(Double startSec, Double endSec, String text, String source) {
     }
 
+    /** 实际转写工具返回的覆盖状态；空分句可以是无音轨或无人声，不等于转写失败。 */
+    public record TranscriptionCoverage(boolean available, String note) { }
+
     public record ShotObservation(Double startSec, Double endSec, String framing, String subject, String action,
             String scene, String subtitle, String transition, String evidenceFrame) {
     }
@@ -35,7 +38,7 @@ public final class AnalysisModels {
     /** elements 为后加字段：旧报告读取时为 null。 */
     public record VideoAnalysisReport(String coverage, List<TranscriptSegment> transcript, List<ShotObservation> shots,
             Structure structure, String template, List<Finding> findings, List<String> uncertainties,
-            List<VideoElement> elements) {
+            List<VideoElement> elements, TranscriptionCoverage transcription) {
     }
 
     public record AnalysisRow(long id, long referenceVideoId, long userId, int versionNo, String status,

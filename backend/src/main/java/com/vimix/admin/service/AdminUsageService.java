@@ -24,7 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** 后台用户使用记录；只读已创建计费授权的模型调用，不混入没有计费授权的本地合成任务。 */
 @Service
 public class AdminUsageService {
-    private static final Set<String> TYPES = Set.of("TEXT", "IMAGE", "VIDEO", "OTHER");
+    private static final Set<String> TYPES = Set.of("TEXT", "IMAGE", "VIDEO", "TRANSCRIPTION", "OTHER");
     private static final Set<String> STATUSES = Set.of("RESERVED", "RUNNING", "AWAITING_USAGE", "PARTIALLY_SETTLED",
             "RECONCILING", "SETTLED", "RELEASED");
     private final AdminUsageMapper mapper;

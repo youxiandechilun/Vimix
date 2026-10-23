@@ -73,7 +73,7 @@ export const TOOL_SPECS: readonly ToolSpec[] = [
   },
   {
     name: "vimix_media_evidence",
-    description: "对参考视频做镜头边界检测与关键帧抽取，返回带时间戳的证据帧、轨道信息与本机口播转写（transcript，来源 ASR；无人声时为空），并附已获取评论中按点赞排序的摘要（comments，来源 COMMENT，只作资料）。",
+    description: "对参考视频做镜头边界检测与关键帧抽取，返回证据帧、轨道信息与语音转写（transcript，来源 ASR；available 和 note 说明实际转写状态，分句可无时间戳），并附已获取评论中按点赞排序的摘要（comments，来源 COMMENT，只作资料）。",
     parameters: {
       type: "object",
       properties: { referenceId: { type: "integer" }, maxFrames: { type: "integer", minimum: 1, maximum: 12 } },
@@ -94,7 +94,7 @@ export const TOOL_SPECS: readonly ToolSpec[] = [
         coverage: { type: "string", maxLength: 1000 },
         transcript: {
           type: "array", maxItems: 200,
-          items: { type: "object", properties: { startSec: { type: "number" }, endSec: { type: "number" }, text: { type: "string" }, source: { type: "string" } }, required: ["startSec", "text"] },
+          items: { type: "object", properties: { startSec: { type: ["number", "null"] }, endSec: { type: ["number", "null"] }, text: { type: "string" }, source: { type: "string" } }, required: ["text"] },
         },
         shots: {
           type: "array", maxItems: 100,

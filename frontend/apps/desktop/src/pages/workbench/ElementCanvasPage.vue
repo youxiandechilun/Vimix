@@ -191,7 +191,7 @@ const matchingAssets = computed(() => (meta.value?.assets.includes("IMAGE") ? im
 const voiceLines = computed(() => {
   const e = selected.value?.element;
   if (!e || !["VOICE", "PLOT"].includes(e.type)) return [];
-  return (report.value?.transcript ?? []).filter((t) => e.startSec == null || ((t.startSec ?? 0) >= e.startSec - 0.5 && (t.startSec ?? 0) <= (e.endSec ?? 1e9)));
+  return (report.value?.transcript ?? []).filter((t) => e.startSec == null || t.startSec == null || (t.startSec >= e.startSec - 0.5 && t.startSec <= (e.endSec ?? 1e9)));
 });
 
 async function uploadFor(kind: "IMAGE" | "AUDIO", event: Event): Promise<void> {
@@ -280,7 +280,7 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
           <p class="desc">{{ selected.element.description }}</p>
           <p class="muted small">出现在镜头 {{ (selected.element.shots ?? []).join("、") || "—" }}<template v-if="selected.element.evidence"> · 依据 {{ selected.element.evidence }}</template></p>
           <div v-if="voiceLines.length" class="lines">
-            <p v-for="(l, i) in voiceLines" :key="i"><span class="muted">{{ (l.startSec ?? 0).toFixed(1) }}s</span>{{ l.text }}</p>
+            <p v-for="(l, i) in voiceLines" :key="i"><span class="muted">{{ l.startSec == null ? '未提供时间戳，未定位到片段' : `${l.startSec.toFixed(1)}s` }}</span>{{ l.text }}</p>
           </div>
 
           <div v-if="selected.replacement && selected.action === 'REPLACE'" class="current">

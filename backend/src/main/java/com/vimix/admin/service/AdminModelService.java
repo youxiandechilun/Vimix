@@ -153,15 +153,20 @@ public class AdminModelService {
         if (m.code() == null || !m.code().matches("^[a-z0-9][a-z0-9._-]{1,63}$")) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "模型代码需为小写字母、数字、点、下划线或连字符");
         }
-        if (!Set.of("TEXT", "IMAGE", "VIDEO").contains(m.kind())) {
+        if (!Set.of("TEXT", "IMAGE", "VIDEO", "TRANSCRIPTION").contains(m.kind())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "模型类型无效");
         }
         if ("TEXT".equals(m.kind()) && !TEXT_PROTOCOLS.contains(m.protocol())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "文本模型协议需为三种 SDK 原生协议之一");
         }
         if ("IMAGE".equals(m.kind()) && !Set.of("openai-image", "ark-image", "dev-image").contains(m.protocol())
-                || "VIDEO".equals(m.kind()) && !Set.of("openai-video", "ark-video", "dev-video").contains(m.protocol())) {
+                || "VIDEO".equals(m.kind()) && !Set.of("openai-video", "ark-video", "dev-video").contains(m.protocol())
+                || "TRANSCRIPTION".equals(m.kind()) && !"openai-transcription".equals(m.protocol())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "模型类型与接口协议不匹配");
+        }
+        if ("TRANSCRIPTION".equals(m.kind()) && (m.isDev() || m.maxDurationSeconds() != null
+                && (m.maxDurationSeconds() < 1 || m.maxDurationSeconds() > 900))) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "转写模型最长时长需为 1—900 秒，不支持开发模拟");
         }
         if ("TEXT".equals(m.kind()) && (m.contextWindow() == null || m.contextWindow() < 512 || m.contextWindow() > 10_000_000
                 || m.maxOutputTokens() == null || m.maxOutputTokens() < 64 || m.maxOutputTokens() > 1_000_000

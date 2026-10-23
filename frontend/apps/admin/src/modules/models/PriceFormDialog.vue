@@ -6,6 +6,7 @@ import AdminDialog from "@/components/AdminDialog.vue";
 import type { AdminDialogHandle } from "@/components/admin-dialog";
 import { addModelPrice } from "./api";
 import type { ModelView, PriceDraft, PriceInput } from "./types";
+import { modelPriceUnits, unitPriceLabels } from "./types";
 
 const props = defineProps<{ model: ModelView }>();
 const emit = defineEmits<{ close: []; saved: [model: ModelView] }>();
@@ -52,7 +53,8 @@ async function save(): Promise<void> {
           <el-form-item label="缓存读取价格" prop="rateCacheRead"><el-input-number v-model="form.rateCacheRead" :min="0" :precision="12" /></el-form-item>
           <el-form-item label="缓存写入价格" prop="rateCacheWrite"><el-input-number v-model="form.rateCacheWrite" :min="0" :precision="12" /></el-form-item>
         </div>
-        <el-form-item v-else :label="`每成功${model.model.kind === 'IMAGE' ? '张图片' : '条视频'}的积分`" prop="unitPrice"><el-input-number v-model="form.unitPrice" :min="0.000001" :precision="6" /></el-form-item>
+        <el-form-item v-else :label="unitPriceLabels[model.model.kind]" prop="unitPrice"><el-input-number v-model="form.unitPrice" :min="0.000001" :precision="6" /></el-form-item>
+        <p v-if="model.model.kind === 'TRANSCRIPTION'">转写按每次成功处理固定计价，音频时长受模型配置限制；转写后的文本分析另按文本模型用量计费。</p>
       </section>
       <section class="form-section"><h3>发布依据</h3>
         <el-form-item label="成本说明" prop="costEvidence"><el-input v-model="form.costEvidence" type="textarea" :rows="3" placeholder="填写服务商价目、测试用量或其他成本记录" /></el-form-item>
@@ -62,7 +64,7 @@ async function save(): Promise<void> {
     <el-table :data="model.prices" border row-key="id" max-height="240" empty-text="暂无历史价格，请发布首个版本">
       <el-table-column type="selection" fixed="left" width="48" />
       <el-table-column prop="versionNo" label="版本" width="75" />
-      <el-table-column label="价格（积分）" min-width="250"><template #default="{ row }"><span v-if="row.unitPriceMicro !== null">{{ points(row.unitPriceMicro) }} / {{ model.model.kind === 'IMAGE' ? '张' : '条' }}</span><span v-else>输入 {{ row.rateUncachedInput }} · 输出 {{ row.rateOutput }}<br />缓存读取 {{ row.rateCacheRead }} · 写入 {{ row.rateCacheWrite }}</span></template></el-table-column>
+      <el-table-column label="价格（积分）" min-width="250"><template #default="{ row }"><span v-if="row.unitPriceMicro !== null">{{ points(row.unitPriceMicro) }} / {{ modelPriceUnits[model.model.kind] }}</span><span v-else>输入 {{ row.rateUncachedInput }} · 输出 {{ row.rateOutput }}<br />缓存读取 {{ row.rateCacheRead }} · 写入 {{ row.rateCacheWrite }}</span></template></el-table-column>
       <el-table-column label="生效时间" width="180"><template #default="{ row }">{{ time(row.effectiveAt) }}</template></el-table-column>
     </el-table>
     <template #footer><el-button :disabled="saving" @click="close">取消</el-button><el-button type="primary" :loading="saving" @click="save">发布价格</el-button></template>

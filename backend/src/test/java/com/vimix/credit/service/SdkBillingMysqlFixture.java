@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 
 import com.vimix.agent.service.AgentHostClient;
 import com.vimix.agent.service.AgentUnitService;
+import com.vimix.agent.mapper.AgentTranscriptMapper;
 import com.vimix.common.config.SecretResolver;
 import com.vimix.credit.mapper.BillingMapper;
 import com.vimix.credit.mapper.CreditMapper;
@@ -52,6 +53,7 @@ abstract class SdkBillingMysqlFixture {
     protected SdkBillingMapper calls;
     protected TaskMapper tasks;
     protected ProjectMapper projects;
+    protected AgentTranscriptMapper transcripts;
     protected BillingService billing;
     protected SdkBillingService service;
     protected ModelCatalogService catalog;
@@ -74,20 +76,23 @@ abstract class SdkBillingMysqlFixture {
             ScriptRunner runner = new ScriptRunner(c); runner.setLogWriter(null); runner.setStopOnError(true);
             Path root = Files.isDirectory(Path.of("database")) ? Path.of("database") : Path.of("..", "database");
             for (String script : List.of("schema/001_account_billing.sql", "schema/002_content_workbench.sql",
-                    "upgrade/011_model_connections.sql", "upgrade/012_sdk_billing.sql")) {
+                    "upgrade/011_model_connections.sql", "upgrade/012_sdk_billing.sql", "upgrade/013_model_catalog_deletion.sql",
+                    "upgrade/015_agent_transcription_evidence.sql")) {
                 try (Reader reader = Files.newBufferedReader(root.resolve(script))) { runner.runScript(reader); }
             }
         }
         Configuration config = new Configuration(new Environment("sdk-billing-private-test",
                 new SpringManagedTransactionFactory(), source));
         config.setMapUnderscoreToCamelCase(true); config.setArgNameBasedConstructorAutoMapping(true);
-        for (Class<?> mapper : List.of(BillingMapper.class, CreditMapper.class, SdkBillingMapper.class, TaskMapper.class, ProjectMapper.class)) {
+        for (Class<?> mapper : List.of(BillingMapper.class, CreditMapper.class, SdkBillingMapper.class, TaskMapper.class,
+                ProjectMapper.class, AgentTranscriptMapper.class)) {
             config.addMapper(mapper);
         }
         var session = new SqlSessionTemplate(new SqlSessionFactoryBuilder().build(config));
         authorizations = session.getMapper(BillingMapper.class); credits = session.getMapper(CreditMapper.class);
         calls = session.getMapper(SdkBillingMapper.class); tasks = session.getMapper(TaskMapper.class);
         projects = session.getMapper(ProjectMapper.class);
+        transcripts = session.getMapper(AgentTranscriptMapper.class);
         manager = new DataSourceTransactionManager(source);
         catalog = mock(ModelCatalogService.class);
         when(catalog.model(99)).thenReturn(SdkBillingPolicyTest.model());
@@ -115,6 +120,10 @@ abstract class SdkBillingMysqlFixture {
     protected AgentUnitService units(AgentUnitService.CompletionHandler handler) {
         return new AgentUnitService(mock(AgentHostClient.class), tasks, billing, List.of(handler), Clock.systemUTC(),
                 mock(SecretResolver.class), manager);
+    }
+
+    protected AgentUnitService units(AgentHostClient host) {
+        return new AgentUnitService(host, tasks, billing, List.of(), Clock.systemUTC(), mock(SecretResolver.class), manager);
     }
 
     protected AgentUnitRow unit(long max) {

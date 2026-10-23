@@ -8,7 +8,7 @@ import type { KindPreference, ModelKind, ModelOption } from "@/types/api";
 import { points } from "@/utils/format";
 
 /**
- * UI-23：图片、视频默认模型各自单选，留空跟随管理员默认；单价来自后台价格版本，提交时以确认弹窗为准。
+ * UI-23：图片、视频、语音转写默认模型各自单选，留空跟随管理员默认；单价来自后台价格版本。
  * 文本模型在工作台底部控件中选择，不在此处配置。
  */
 const toast = useToast();
@@ -20,6 +20,7 @@ const saved = ref(false);
 const KINDS: { kind: ModelKind; label: string; icon: string; unit: string; note: string }[] = [
   { kind: "IMAGE", label: "图片生成模型", icon: "image", unit: "张", note: "图片按成功张数扣积分，单价由后台配置。" },
   { kind: "VIDEO", label: "视频生成模型", icon: "play", unit: "条", note: "视频按成功条数扣积分。" },
+  { kind: "TRANSCRIPTION", label: "语音转写模型", icon: "audio", unit: "次成功转写", note: "将音频或视频中的语音转成文字，再交给文本模型。云端转写按每次成功处理扣积分，文本分析另计；未配置云端转写时尝试本机 Whisper，不收转写积分。" },
 ];
 
 async function load(): Promise<void> {
@@ -44,7 +45,7 @@ function price(o: ModelOption | undefined, unit: string): string {
 function label(kind: ModelKind): string {
   const id = draft.value[kind];
   if (id === null || id === undefined) return "使用管理员默认";
-  return pref(kind)?.options.find((o) => o.id === id)?.displayName ?? "模型已下线，将跟随管理员默认";
+  return pref(kind)?.options.find((o) => o.id === id)?.displayName ?? "原模型已不可用，请重新选择";
 }
 function choose(kind: ModelKind, id: number | null): void {
   draft.value = { ...draft.value, [kind]: id };
@@ -73,7 +74,7 @@ async function save(): Promise<void> {
 
 <template>
   <div>
-    <h2 class="t">生成模型</h2><p class="sub">选择用于生成图片和视频的默认模型。留空时跟随管理员默认。</p>
+    <h2 class="t">媒体模型</h2><p class="sub">选择图片生成、视频生成和语音转写的默认模型。留空时跟随管理员默认。</p>
     <div class="box card">
       <div v-for="k in KINDS" :key="k.kind" class="row">
         <span class="ic"><VIcon :name="k.icon" :size="22" /></span><strong class="lb">{{ k.label }}</strong>
@@ -91,7 +92,7 @@ async function save(): Promise<void> {
                 <small>{{ price(o, k.unit) }}</small></li>
             </ul>
           </div>
-          <p class="muted">当前生效：{{ pref(k.kind)?.effective?.displayName ?? "暂无可用模型" }}<template v-if="pref(k.kind)?.status === 'UNAVAILABLE'">（原选择已不可用，已回到管理员默认）</template></p>
+          <p class="muted">当前生效：{{ pref(k.kind)?.effective?.displayName ?? "暂无可用模型" }}<template v-if="pref(k.kind)?.status === 'UNAVAILABLE'">（原选择已不可用，请重新选择并保存）</template></p>
           <p class="muted">{{ k.note }}</p>
         </div>
       </div>

@@ -5,7 +5,7 @@ function parseModel(value: unknown): ModelRow {
   const row = record(value);
   return {
     connectionId: row.connectionId == null ? null : integer(row.connectionId, 1),
-    id: integer(row.id, 1), code: text(row.code), displayName: text(row.displayName), kind: member(row.kind, ["TEXT", "IMAGE", "VIDEO"]),
+    id: integer(row.id, 1), code: text(row.code), displayName: text(row.displayName), kind: member(row.kind, ["TEXT", "IMAGE", "VIDEO", "TRANSCRIPTION"]),
     protocol: text(row.protocol), provider: text(row.provider), baseUrl: nullable(row.baseUrl, text), apiKeyEnv: nullable(row.apiKeyEnv, text), modelId: text(row.modelId),
     acceptsImages: boolean(row.acceptsImages), reasoningEfforts: nullable(row.reasoningEfforts, text), contextWindow: nullable(row.contextWindow, integer),
     maxOutputTokens: nullable(row.maxOutputTokens, integer), inputTypes: nullable(row.inputTypes, text), maxDurationSeconds: nullable(row.maxDurationSeconds, integer),

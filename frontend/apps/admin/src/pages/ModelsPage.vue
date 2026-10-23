@@ -10,7 +10,7 @@ import { deleteConnection, deleteModel, getConnections, getModels, setModelDefau
 import ModelFormDialog from "@/modules/models/ModelFormDialog.vue";
 import ConnectionFormDialog from "@/modules/models/ConnectionFormDialog.vue";
 import PriceFormDialog from "@/modules/models/PriceFormDialog.vue";
-import { blankConnection, blankModel, kindLabels } from "@/modules/models/types";
+import { blankConnection, blankModel, kindLabels, modelPriceUnits } from "@/modules/models/types";
 import { providerLabel } from "@/modules/models/model-form";
 import type { ModelConnection, ModelKind, ModelRow, ModelView } from "@/modules/models/types";
 
@@ -88,7 +88,7 @@ async function removeModel(row: ModelView): Promise<void> {
   if (pending.value !== null) return;
   pending.value = `delete:${row.model.id}`;
   try {
-    const removed = await run(async () => { await deleteModel(row.model.id, '管理后台删除模型'); return true; }, '模型已删除');
+    const removed = await run(async () => { await deleteModel(row.model.id, '管理后台删除模型'); return true; }, '模型配置已删除，历史账单保留');
     if (removed) { clearSelection(); await reloadAll(); }
   } finally { pending.value = null; }
 }
@@ -113,7 +113,7 @@ const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableS
         <el-table-column label="模型" min-width="230"><template #default="{ row }"><b>{{ row.model.displayName }}</b><el-tag v-if="row.model.isDev" type="warning" size="small" class="dev-tag">开发模拟</el-tag><el-tag v-if="row.model.isDefault" size="small" class="dev-tag">默认</el-tag></template></el-table-column>
         <el-table-column label="类型" width="90"><template #default="{ row }">{{ kindLabels[row.model.kind as ModelKind] }}</template></el-table-column>
         <el-table-column label="接口" min-width="160"><template #default="{ row }">{{ providerLabel(row.model, connections ?? []) }}</template></el-table-column>
-        <el-table-column label="当前价格（积分）" min-width="260"><template #default="{ row }"><template v-if="row.prices[0]"><span v-if="row.model.kind === 'TEXT'">输入 {{ row.prices[0].rateUncachedInput }} · 输出 {{ row.prices[0].rateOutput }}<br />缓存读 {{ row.prices[0].rateCacheRead }} · 缓存写 {{ row.prices[0].rateCacheWrite }}／百万 Token</span><span v-else>{{ points(row.prices[0].unitPriceMicro) }}／{{ row.model.kind === 'IMAGE' ? '张' : '条' }}</span></template><el-tag v-else type="warning">未配置价格</el-tag></template></el-table-column>
+        <el-table-column label="当前价格（积分）" min-width="260"><template #default="{ row }"><template v-if="row.prices[0]"><span v-if="row.model.kind === 'TEXT'">输入 {{ row.prices[0].rateUncachedInput }} · 输出 {{ row.prices[0].rateOutput }}<br />缓存读 {{ row.prices[0].rateCacheRead }} · 缓存写 {{ row.prices[0].rateCacheWrite }}／百万 Token</span><span v-else>{{ points(row.prices[0].unitPriceMicro) }}／{{ modelPriceUnits[row.model.kind as ModelKind] }}</span></template><el-tag v-else type="warning">未配置价格</el-tag></template></el-table-column>
         <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag :type="row.model.enabled ? 'success' : 'info'">{{ row.model.enabled ? "启用" : "停用" }}</el-tag></template></el-table-column>
         <el-table-column label="操作" width="330" fixed="right"><template #default="{ row }"><el-button link type="primary" :loading="pending === `edit:${row.model.id}`" :disabled="pending !== null" @click="edit(row)">编辑</el-button><el-button link type="primary" :loading="pending === `price:${row.model.id}`" :disabled="pending !== null" @click="edit(row, true)">价格</el-button><el-button link :type="row.model.enabled ? 'danger' : 'success'" :loading="pending === `status:${row.model.id}`" :disabled="pending !== null" @click="change(row)">{{ row.model.enabled ? "停用" : "启用" }}</el-button><el-button v-if="!row.model.isDefault" link :loading="pending === `default:${row.model.id}`" :disabled="!row.model.enabled || pending !== null" @click="change(row, true)">设为默认</el-button><el-button link type="danger" :loading="pending === `delete:${row.model.id}`" :aria-label="`删除模型${row.model.displayName}`" :disabled="pending !== null || loading" @click="removeModel(row)">删除</el-button></template></el-table-column>
       </el-table>

@@ -1,4 +1,4 @@
-export type ModelKind = "TEXT" | "IMAGE" | "VIDEO";
+export type ModelKind = "TEXT" | "IMAGE" | "VIDEO" | "TRANSCRIPTION";
 export interface ModelRow {
   connectionId: number | null;
   id: number; code: string; displayName: string; kind: ModelKind; protocol: string; provider: string;
@@ -22,15 +22,21 @@ export interface PriceDraft {
 export type PriceInput = {
   rateUncachedInput: number; rateOutput: number; rateCacheRead: number; rateCacheWrite: number; costEvidence: string; reason: string;
 } | { unitPricePointsDecimal: number; costEvidence: string; reason: string };
-export const kindLabels: Record<ModelKind, string> = { TEXT: "文字", IMAGE: "图片", VIDEO: "视频" };
+export const kindLabels: Record<ModelKind, string> = { TEXT: "文字", IMAGE: "图片", VIDEO: "视频", TRANSCRIPTION: "语音转写" };
+export const modelPriceUnits: Record<ModelKind, string> = { TEXT: "百万 Token", IMAGE: "张", VIDEO: "条", TRANSCRIPTION: "次成功转写" };
+export const unitPriceLabels: Record<Exclude<ModelKind, "TEXT">, string> = {
+  IMAGE: "每成功生成一张图片的积分", VIDEO: "每成功生成一条视频的积分", TRANSCRIPTION: "每成功转写一次的积分",
+};
 export const protocols: Record<ModelKind, string[]> = {
   TEXT: ["openai-completions", "openai-responses", "anthropic-messages"], IMAGE: ["openai-image", "ark-image", "dev-image"], VIDEO: ["openai-video", "ark-video", "dev-video"],
+  TRANSCRIPTION: ["openai-transcription"],
 };
 export function blankModel(kind: ModelKind): ModelRow {
   return {
     id: 0, connectionId: null, code: "", displayName: "", kind, protocol: protocols[kind][0] ?? "", provider: "", baseUrl: "", apiKeyEnv: "", modelId: "",
     acceptsImages: false, reasoningEfforts: null, contextWindow: null,
-    maxOutputTokens: null, inputTypes: kind === "TEXT" ? "text" : "text,image", maxDurationSeconds: kind === "VIDEO" ? 10 : null,
+    maxOutputTokens: null, inputTypes: kind === "TEXT" ? "text" : kind === "TRANSCRIPTION" ? "audio" : "text,image",
+    maxDurationSeconds: kind === "VIDEO" ? 10 : kind === "TRANSCRIPTION" ? 600 : null,
     supportsCancel: false, usageMappingVersion: null, enabled: false, isDefault: false, isDev: false, updatedAt: null,
   };
 }
