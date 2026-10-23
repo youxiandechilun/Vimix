@@ -137,7 +137,7 @@ h3 { font-size: 16px; margin: 20px 0 10px; }
 .note.info { background: var(--info-soft); color: var(--info); }
 .note.warn { background: var(--warning-soft); color: var(--warning); }
 .note.ok { background: var(--primary-soft); color: var(--primary-text); }
-.note.dev { background: #f3f4ff; color: #4b55b5; }
+.note.dev { background: var(--violet-soft); color: var(--violet); }
 .foot { display: flex; align-items: center; gap: 12px; width: 100%; }
 .sep { color: var(--faint); }
 .tip { text-align: center; color: var(--muted); font-size: 13px; margin: 10px 0 0; width: 100%; }

@@ -45,11 +45,12 @@ public class CloudTranscriptionService {
         this.audio = audio; this.client = client; this.json = json;
     }
 
-    /** 未选择转写偏好且未配置默认模型才返回 null；失效配置和未定价不会静默改用本机。 */
+    /** 仅明确选择本机 Whisper 才返回 null；未选择、失效配置和未定价都明确失败。 */
     public Quote quote(long userId) {
         var preference = catalog.preferences(userId).get(Kind.TRANSCRIPTION.name());
-        if ((preference == null || preference.modelConfigId() == null)
-                && catalog.defaultOption(Kind.TRANSCRIPTION).isEmpty()) return null;
+        if (preference == null) throw new BusinessException(ErrorCode.MODEL_UNAVAILABLE,
+                "请先在设置中选择语音转写模型或本机 Whisper");
+        if (preference.modelConfigId() == null) return null;
         return quote(catalog.resolve(userId, Kind.TRANSCRIPTION, null));
     }
 

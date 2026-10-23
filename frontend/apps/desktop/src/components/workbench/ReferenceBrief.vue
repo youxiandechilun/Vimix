@@ -40,7 +40,7 @@ const ANALYSIS: Record<string, string> = { DONE: "已分析", PARTIAL: "部分�
 .ref { display: flex; align-items: center; gap: 16px; padding: 12px 18px 12px 12px; box-shadow: none; }
 .empty-ref { gap: 10px; color: var(--text-2); }
 .empty-ref .link-btn { margin-left: auto; }
-.cover { position: relative; width: 120px; height: 66px; border-radius: 8px; overflow: hidden; background: #eef2ef; flex: none; }
+.cover { position: relative; width: 120px; height: 66px; border-radius: 8px; overflow: hidden; background: var(--surface-muted); flex: none; }
 .cover img { width: 100%; height: 100%; object-fit: cover; }
 .cover small { position: absolute; right: 4px; bottom: 4px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 11.5px; padding: 0 5px; border-radius: 4px; }
 .meta { display: flex; flex-direction: column; gap: 8px; min-width: 0; }

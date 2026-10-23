@@ -130,7 +130,7 @@ public class ChatService implements CompletionHandler {
                     resolved.model().id(), resolved.price().id(), null, null, null, null, null, null,
                     resolved.model().isDev(), now, now), now);
             projectMapper.updateDraft(userId, projectId, null);
-            projectMapper.updateTextModel(userId, projectId, req.textModelId(), effort);
+            projectMapper.updateTextModel(userId, projectId, resolved.model().id(), effort);
             projects.touch(projectId);
             return new Created(agentMessage.value(), tasks.find(taskKey.value()).orElseThrow());
         });

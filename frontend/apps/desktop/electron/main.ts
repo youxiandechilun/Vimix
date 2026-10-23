@@ -21,7 +21,7 @@ function createWindow(): BrowserWindow {
     minWidth: 1200,
     minHeight: 760,
     frame: false,
-    backgroundColor: "#f6faf7",
+    backgroundColor: "#ffffff",
     show: false,
     webPreferences: {
       preload: path.join(here, "preload.mjs"),

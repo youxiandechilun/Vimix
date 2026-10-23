@@ -234,6 +234,7 @@ class TranscriptionLedgerMysqlTest {
         sql("INSERT INTO credit_account(user_id,balance_micro,reserved_micro,updated_at) VALUES (" + id + "," + balance + ",0,UTC_TIMESTAMP(3))");
         sql("INSERT INTO credit_batch(id,user_id,source_type,source_ref,total_micro,credited_at) VALUES (" + id + "," + id
                 + ",'GRANT','test-" + id + "'," + balance + ",UTC_TIMESTAMP(3))");
+        models.upsertPreference(id, "TRANSCRIPTION", 99L, null, clock.instant());
         return id;
     }
     private <T> T proxy(T target, Class<T> type) {

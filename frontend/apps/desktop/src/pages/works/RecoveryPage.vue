@@ -133,11 +133,11 @@ async function act(w: Work, kind: "recover" | "move"): Promise<void> {
 .recovery-pagination { margin-top: 16px; }
 .head { display: flex; justify-content: space-between; align-items: center; margin: 0 0 14px; }
 .tools { display: flex; gap: 14px; }
-.search { display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 14px; width: 306px; border: 1px solid var(--border); border-radius: 10px; background: #fff; color: var(--muted); }
+.search { display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 14px; width: 306px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--muted); }
 .search input { flex: 1; border: 0; outline: none; font-size: 15px; }
-.sel { height: 50px; width: 262px; border: 1px solid var(--border); border-radius: 10px; padding: 0 14px; background: #fff; font-size: 15px; }
+.sel { height: 50px; width: 262px; border: 1px solid var(--border); border-radius: 10px; padding: 0 14px; background: var(--surface); font-size: 15px; }
 .info { display: flex; gap: 14px; padding: 18px 22px; border-radius: 12px; background: var(--bg-mint); color: var(--text-2); line-height: 1.9; }
-.info :deep(svg) { color: var(--primary); margin-top: 4px; }
+.info :deep(svg) { color: var(--primary-text); margin-top: 4px; }
 .tabs { display: flex; gap: 40px; margin: 22px 0 12px; }
 .tabs button { border: 0; background: none; font-size: 18px; padding: 4px 4px 8px; color: var(--text-2); border-bottom: 3px solid transparent; }
 .tabs button.on { color: var(--primary-text); font-weight: 700; border-color: var(--primary); }
@@ -145,7 +145,7 @@ async function act(w: Work, kind: "recover" | "move"): Promise<void> {
 .table :deep(.route-motion-enter-active), .table :deep(.route-motion-leave-active) { transition-property: opacity; will-change: opacity; }
 .table :deep(.route-motion-enter-from), .table :deep(.route-motion-leave-to) { transform: none; }
 .th, .tr { display: grid; grid-template-columns: 470px 202px 206px 1fr; align-items: center; padding: 0 22px; }
-.th { height: 58px; background: #f6f9f7; border-bottom: 1px solid var(--border); color: var(--text-2); }
+.th { height: 58px; background: var(--surface-soft); border-bottom: 1px solid var(--border); color: var(--text-2); }
 .th button { border: 0; background: none; text-align: left; color: var(--text-2); display: inline-flex; align-items: center; gap: 4px; font-size: 15px; }
 .th button.on { color: var(--primary-text); font-weight: 600; }
 .tr { min-height: 142px; border-bottom: 1px solid var(--border); align-items: start; padding-top: 20px; padding-bottom: 18px; }
@@ -153,7 +153,7 @@ async function act(w: Work, kind: "recover" | "move"): Promise<void> {
 .wk { display: flex; gap: 22px; }
 .wk strong { display: block; font-size: 17px; margin-bottom: 6px; }
 .wk .muted { line-height: 1.7; }
-.thumb { position: relative; width: 196px; height: 102px; border-radius: 8px; overflow: hidden; background: #eef2ef; flex: none; }
+.thumb { position: relative; width: 196px; height: 102px; border-radius: 8px; overflow: hidden; background: var(--surface-muted); flex: none; }
 .thumb video, .thumb img { width: 100%; height: 100%; object-fit: cover; }
 .tx { display: block; padding: 8px; font-size: 12px; color: var(--text-2); }
 .dur { position: absolute; right: 6px; bottom: 6px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 12.5px; padding: 1px 7px; border-radius: 5px; }

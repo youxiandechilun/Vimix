@@ -178,11 +178,6 @@ public class AdminController {
         return ApiResponse.ok(models.setEnabled(admin, id, Boolean.TRUE.equals(r.enabled()), r.reason()));
     }
 
-    @PostMapping("/models/{id}/default")
-    public ApiResponse<ModelView> modelDefault(AdminPrincipal admin, @PathVariable long id, @RequestBody ReasonRequest r) {
-        return ApiResponse.ok(models.setDefault(admin, id, r.reason()));
-    }
-
     @PostMapping("/models/{id}/prices")
     public ApiResponse<ModelView> addPrice(AdminPrincipal admin, @PathVariable long id, @RequestBody PriceInput input) {
         return ApiResponse.ok(models.addPrice(admin, id, input));

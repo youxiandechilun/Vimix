@@ -81,18 +81,18 @@ const stepStatus: Record<string, string> = { QUEUED: "等待", RUNNING: "处理�
 .task { display: flex; flex-direction: column; gap: 10px; max-width: 760px; }
 .bar { display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-radius: 12px; box-shadow: none; }
 .ring { width: 40px; height: 40px; transform: rotate(-90deg); flex: none; }
-.bg { fill: none; stroke: #e2e8e4; stroke-width: 4; }
-.fg { fill: none; stroke: var(--primary); stroke-width: 4; stroke-linecap: round; transition: stroke-dasharray .4s; }
+.bg { fill: none; stroke: var(--border); stroke-width: 4; }
+.fg { fill: none; stroke: var(--primary-text); stroke-width: 4; stroke-linecap: round; transition: stroke-dasharray .4s; }
 .fg.spin { animation: spin 1.2s linear infinite; transform-origin: 18px 18px; }
 .headline { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; }
 .small { font-size: 13px; margin-top: 3px; display: inline-flex; align-items: center; gap: 4px; }
 .muted-btn { color: var(--muted); font-weight: 500; margin-left: 10px; }
 .steps { list-style: none; margin: 0; padding: 8px 14px; border: 1px dashed var(--border); border-radius: 10px; background: var(--surface-soft); }
 .steps li { display: flex; align-items: center; gap: 10px; padding: 6px 0; font-size: 14px; flex-wrap: wrap; }
-.no { width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 1px solid var(--border); display: grid; place-items: center; font-size: 12px; }
+.no { width: 22px; height: 22px; border-radius: 50%; background: var(--surface); border: 1px solid var(--border); display: grid; place-items: center; font-size: 12px; }
 .err { flex-basis: 100%; margin-left: 32px; }
 .tiles { display: flex; flex-wrap: wrap; gap: 12px; }
 .actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .done { display: flex; align-items: center; gap: 12px; padding: 16px 20px; border-radius: 12px; background: var(--primary-soft); color: var(--text); font-weight: 600; }
-.done :deep(svg) { color: var(--primary); }
+.done :deep(svg) { color: var(--primary-text); }
 </style>

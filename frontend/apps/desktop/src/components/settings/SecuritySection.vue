@@ -183,7 +183,7 @@ async function logout(): Promise<void> {
 .it:last-child { border: 0; }
 .it p { margin: 4px 0 0; }
 .it strong { font-size: 17px; }
-.ic, .oi { width: 50px; height: 50px; border-radius: 50%; background: #f1f4f2; display: grid; place-items: center; flex: none; }
+.ic, .oi { width: 50px; height: 50px; border-radius: 50%; background: var(--surface-muted); display: grid; place-items: center; flex: none; }
 .oi { background: var(--danger-soft); color: var(--danger); }
 .st { display: inline-flex; gap: 8px; align-items: center; width: 110px; color: var(--muted); }
 .st.ok { color: var(--primary-text); }
@@ -199,16 +199,16 @@ h3 { display: flex; gap: 12px; align-items: center; margin: 0; font-size: 17px; 
 .pw button { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); border: 0; background: none; color: var(--muted); }
 .pwd .btn { align-self: flex-start; min-width: 150px; }
 .bindbox { padding: 16px 18px; box-shadow: none; display: flex; flex-direction: column; gap: 10px; }
-.tabs { display: grid; grid-template-columns: 1fr 1fr; background: #f1f4f2; border-radius: 8px; }
+.tabs { display: grid; grid-template-columns: 1fr 1fr; background: var(--surface-muted); border-radius: 8px; }
 .tabs button { border: 0; background: none; height: 40px; color: var(--text-2); border-bottom: 3px solid transparent; }
 .tabs button.on { color: var(--primary-text); font-weight: 700; border-color: var(--primary); background: var(--primary-soft); border-radius: 8px 8px 0 0; }
-.cur { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 14px; background: #f1f4f2; border-radius: 8px; }
+.cur { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 14px; background: var(--surface-muted); border-radius: 8px; }
 .cur .link-btn { margin-left: auto; }
 .code { display: grid; grid-template-columns: 64px 1fr auto; gap: 10px; align-items: center; }
 .code label { font-weight: 600; }
 .acts { display: flex; justify-content: flex-end; gap: 12px; }
 .acts .btn { min-width: 110px; }
-.dev { margin: 0; font-size: 13px; color: #4b55b5; display: flex; gap: 8px; align-items: center; }
+.dev { margin: 0; font-size: 13px; color: var(--violet); display: flex; gap: 8px; align-items: center; }
 .dev .tag { flex: none; white-space: nowrap; }
 .err { margin: 0; color: var(--danger); font-size: 14px; }
 .out { display: flex; align-items: center; gap: 20px; padding: 12px 0 0; margin-top: 12px; border-top: 1px solid var(--border); }

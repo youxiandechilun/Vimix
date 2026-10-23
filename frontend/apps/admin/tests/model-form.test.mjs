@@ -19,7 +19,6 @@ test("多个模型共用连接时，只更换连接引用，保留各自模型 I
   assert.equal(target.code, code);
   assert.equal(target.displayName, "新模型");
   assert.equal(target.enabled, false);
-  assert.equal(target.isDefault, false);
   assert.equal(target.connectionId, 21);
   assert.equal(target.provider, source.displayName);
   assert.equal(target.baseUrl, source.baseUrl);

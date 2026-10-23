@@ -20,20 +20,20 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 模型目录、价格版本与“用户偏好／管理员默认”解析。提交时固定实际模型与价格快照；
- * 偏好失效时明确返回 MODEL_UNAVAILABLE 并附可用默认，不静默替换。
+ * 模型目录、价格版本与用户选择解析。提交时固定实际模型与价格快照；
+ * 未选择或选择失效时明确返回 MODEL_UNAVAILABLE，不替换用户选择。
  */
 @Service
 public class ModelCatalogService {
 
     public record ModelOption(long id, String code, String displayName, String kind, boolean acceptsImages,
             List<String> reasoningEfforts, Integer contextWindow, Integer maxOutputTokens, List<String> inputTypes,
-            Integer maxDurationSeconds, boolean supportsCancel, boolean isDefault, boolean isDev, Long priceVersionId,
+            Integer maxDurationSeconds, boolean supportsCancel, boolean isDev, Long priceVersionId,
             BigDecimal rateUncachedInput, BigDecimal rateOutput, BigDecimal rateCacheRead, BigDecimal rateCacheWrite,
             Long unitPriceMicro, boolean priceReady) {
     }
 
-    /** source: PREFERENCE / DEFAULT / EXPLICIT */
+    /** source: PREFERENCE / EXPLICIT */
     public record Resolved(ModelRow model, PriceRow price, String source) {
     }
 
@@ -79,28 +79,27 @@ public class ModelCatalogService {
         return mapper.preferences(userId).stream().collect(Collectors.toMap(PreferenceRow::kind, Function.identity()));
     }
 
-    public Optional<ModelOption> defaultOption(Kind kind) {
-        return mapper.findDefault(kind.name()).filter(this::visible).map(this::toOption);
+    /** 只解析本次明确选择或用户已保存的选择。 */
+    public Resolved resolve(long userId, Kind kind, Long explicitModelId) {
+        PreferenceRow pref = explicitModelId == null ? preferences(userId).get(kind.name()) : null;
+        Long selectedId = explicitModelId != null ? explicitModelId : pref == null ? null : pref.modelConfigId();
+        if (selectedId == null) {
+            throw new BusinessException(ErrorCode.MODEL_UNAVAILABLE, kind == Kind.TEXT
+                    ? "请先选择文本模型" : "请先在设置中选择" + kindName(kind) + "默认模型");
+        }
+        ModelRow model = mapper.find(selectedId).filter(m -> m.kind().equals(kind.name()))
+                .orElseThrow(() -> unavailable("所选模型已删除，请重新选择"));
+        return new Resolved(requireUsable(model), requirePrice(model, kind),
+                explicitModelId == null ? "PREFERENCE" : "EXPLICIT");
     }
 
-    /** 解析一次提交使用的模型；explicitModelId 为空时按偏好、再按管理员默认。 */
-    public Resolved resolve(long userId, Kind kind, Long explicitModelId) {
-        if (explicitModelId != null) {
-            ModelRow model = mapper.find(explicitModelId).filter(m -> m.kind().equals(kind.name()))
-                    .orElseThrow(() -> unavailable(kind, "所选模型不存在"));
-            return new Resolved(requireUsable(model, kind), requirePrice(model, kind), "EXPLICIT");
-        }
-        PreferenceRow pref = preferences(userId).get(kind.name());
-        if (pref != null && pref.modelConfigId() != null) {
-            ModelRow model = mapper.find(pref.modelConfigId()).orElse(null);
-            if (model == null || !model.enabled() || !visible(model)) {
-                throw unavailable(kind, "当前模型不可用，可使用管理员默认");
-            }
-            return new Resolved(model, requirePrice(model, kind), "PREFERENCE");
-        }
-        ModelRow model = mapper.findDefault(kind.name()).filter(this::visible)
-                .orElseThrow(() -> new BusinessException(ErrorCode.MODEL_UNAVAILABLE, "管理员尚未配置可用的默认模型"));
-        return new Resolved(model, requirePrice(model, kind), "DEFAULT");
+    private static String kindName(Kind kind) {
+        return switch (kind) {
+            case TEXT -> "文本";
+            case IMAGE -> "图片生成";
+            case VIDEO -> "视频生成";
+            case TRANSCRIPTION -> "语音转写";
+        };
     }
 
     public ModelOption toOption(ModelRow model) {
@@ -108,7 +107,7 @@ public class ModelCatalogService {
         boolean ready = price.map(p -> "TEXT".equals(model.kind()) ? p.textReady() : p.mediaReady()).orElse(false);
         return new ModelOption(model.id(), model.code(), model.displayName(), model.kind(), model.acceptsImages(),
                 model.efforts(), model.contextWindow(), model.maxOutputTokens(), model.inputs(),
-                model.maxDurationSeconds(), model.supportsCancel(), model.isDefault(), model.isDev(),
+                model.maxDurationSeconds(), model.supportsCancel(), model.isDev(),
                 price.map(PriceRow::id).orElse(null),
                 price.map(PriceRow::rateUncachedInput).orElse(null), price.map(PriceRow::rateOutput).orElse(null),
                 price.map(PriceRow::rateCacheRead).orElse(null), price.map(PriceRow::rateCacheWrite).orElse(null),
@@ -120,9 +119,9 @@ public class ModelCatalogService {
         return !model.isDev() || properties.isLocal();
     }
 
-    private ModelRow requireUsable(ModelRow model, Kind kind) {
+    private ModelRow requireUsable(ModelRow model) {
         if (!model.enabled() || !visible(model)) {
-            throw unavailable(kind, "当前模型不可用，可使用管理员默认");
+            throw unavailable("所选模型已停用或不可用，请重新选择");
         }
         return model;
     }
@@ -137,7 +136,7 @@ public class ModelCatalogService {
         return price;
     }
 
-    private BusinessException unavailable(Kind kind, String message) {
-        return new BusinessException(ErrorCode.MODEL_UNAVAILABLE, message, defaultOption(kind).orElse(null));
+    private BusinessException unavailable(String message) {
+        return new BusinessException(ErrorCode.MODEL_UNAVAILABLE, message);
     }
 }

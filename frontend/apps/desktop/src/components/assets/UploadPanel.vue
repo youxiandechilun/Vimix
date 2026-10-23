@@ -60,16 +60,16 @@ function onDrop(e: DragEvent): void {
 
 <style scoped>
 .up { display: flex; flex-direction: column; gap: 16px; padding: 8px 0 4px; }
-.drop { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 40px 20px; border: 1.5px dashed var(--border-strong); border-radius: 12px; background: var(--surface-soft); color: var(--primary); text-align: center; }
+.drop { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 40px 20px; border: 1.5px dashed var(--border-strong); border-radius: 12px; background: var(--surface-soft); color: var(--primary-text); text-align: center; }
 .drop.over { border-color: var(--accent); background: var(--primary-soft); }
 .drop strong { color: var(--text); font-size: 16px; }
 h3 { margin: 8px 0 0; font-size: 14px; } h3 span { font-weight: 400; margin-left: 6px; }
 .queue { display: flex; flex-direction: column; }
 .item { display: flex; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
-.icon { width: 44px; height: 44px; border-radius: 10px; background: #eef2ef; display: grid; place-items: center; color: var(--muted); flex: none; }
+.icon { width: 44px; height: 44px; border-radius: 10px; background: var(--surface-muted); display: grid; place-items: center; color: var(--muted); flex: none; }
 .name { font-weight: 600; }
 .small { font-size: 12.5px; }
-.prog { position: relative; height: 6px; background: #e5ebe7; border-radius: 4px; margin-top: 10px; }
+.prog { position: relative; height: 6px; background: var(--surface-muted); border-radius: 4px; margin-top: 10px; }
 .prog span { display: block; height: 100%; background: var(--primary); border-radius: 4px; }
 .prog em { position: absolute; right: 0; top: -20px; font-style: normal; font-size: 12px; color: var(--muted); }
 .ok { color: var(--primary-text); display: flex; gap: 4px; align-items: center; margin-top: 6px; font-size: 13px; }

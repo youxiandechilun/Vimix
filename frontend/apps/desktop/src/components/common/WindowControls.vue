@@ -31,6 +31,6 @@ function close(): void {
 <style scoped>
 .controls { position: fixed; top: 0; right: 0; display: flex; z-index: 50; }
 button { width: 52px; height: 38px; border: 0; background: transparent; color: var(--text-2); display: grid; place-items: center; }
-button:hover { background: rgba(23, 35, 29, 0.06); }
+button:hover { background: var(--surface-muted); }
 .close:hover { background: #e5484d; color: #fff; }
 </style>

@@ -10,7 +10,7 @@ function parseModel(value: unknown): ModelRow {
     acceptsImages: boolean(row.acceptsImages), reasoningEfforts: nullable(row.reasoningEfforts, text), contextWindow: nullable(row.contextWindow, integer),
     maxOutputTokens: nullable(row.maxOutputTokens, integer), inputTypes: nullable(row.inputTypes, text), maxDurationSeconds: nullable(row.maxDurationSeconds, integer),
     supportsCancel: boolean(row.supportsCancel), usageMappingVersion: nullable(row.usageMappingVersion, text), enabled: boolean(row.enabled),
-    isDefault: boolean(row.isDefault), isDev: boolean(row.isDev), updatedAt: nullable(row.updatedAt, instant),
+    isDev: boolean(row.isDev), updatedAt: nullable(row.updatedAt, instant),
   };
 }
 function parsePrice(value: unknown): PriceRow {

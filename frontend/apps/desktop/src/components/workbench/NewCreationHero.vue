@@ -105,7 +105,7 @@ p { font-size: 16px; line-height: 1.9; margin: 0; text-wrap: pretty; }
 .pick small { display: block; color: var(--muted); font-size: 13px; }
 .pick strong { display: block; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ph { width: 48px; height: 48px; border-radius: 50%; background: var(--surface-soft); border: 1px solid var(--border); display: grid; place-items: center; }
-.drop { position: absolute; top: 86px; left: 0; right: 0; z-index: 20; background: #fff; border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lg); padding: 6px; max-height: 260px; overflow: auto; }
+.drop { position: absolute; top: 86px; left: 0; right: 0; z-index: 20; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lg); padding: 6px; max-height: 260px; overflow: auto; }
 .drop button { width: 100%; text-align: left; padding: 10px 12px; border: 0; background: none; border-radius: 8px; font-size: 14px; }
 .drop button:hover { background: var(--bg-mint); }
 .links { display: flex; align-items: center; gap: 28px; margin-top: 28px; font-size: 16px; }

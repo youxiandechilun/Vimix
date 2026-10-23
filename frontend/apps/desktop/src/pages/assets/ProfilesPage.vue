@@ -213,9 +213,9 @@ async function useInCreation(): Promise<void> {
 .picker-pagination { margin-top: 16px; }
 .profile-card { padding: 0; display: flex; flex-direction: column; min-width: 0; overflow: hidden; text-align: left; box-shadow: none; transition: border-color .15s; }
 .profile-card:hover { border-color: var(--primary); }
-.profile-cover { position: relative; width: 100%; aspect-ratio: 16 / 10; display: flex; align-items: center; justify-content: center; color: #91af9b; background: #eaf2ed; overflow: hidden; }
+.profile-cover { position: relative; width: 100%; aspect-ratio: 16 / 10; display: flex; align-items: center; justify-content: center; color: var(--muted); background: var(--surface-muted); overflow: hidden; }
 .profile-cover img { width: 100%; height: 100%; object-fit: cover; }
-.profile-kind { position: absolute; left: 12px; top: 12px; background: #fffffff0; color: var(--primary-text); }
+.profile-kind { position: absolute; left: 12px; top: 12px; background: var(--surface-overlay); color: var(--primary-text); }
 .profile-info { display: flex; flex-direction: column; width: 100%; min-width: 0; padding: 16px; gap: 10px; }
 .profile-name { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .profile-desc { font-size: 12px; line-height: 1.7; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 40px; }
@@ -234,7 +234,7 @@ async function useInCreation(): Promise<void> {
 .profile-form { display: grid; gap: 18px; padding: 6px 0; }
 .profile-form .field { font-size: 13px; color: var(--text-2); gap: 8px; }
 .type-choices { display: flex; gap: 10px; }
-.type-choices button { display: flex; align-items: center; justify-content: center; gap: 8px; width: 112px; height: 40px; border: 1px solid var(--border); border-radius: 9px; background: white; }
+.type-choices button { display: flex; align-items: center; justify-content: center; gap: 8px; width: 112px; height: 40px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); }
 .type-choices button.active { background: var(--primary-soft); border-color: var(--primary); color: var(--primary-text); }
 .media-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; font-size: 13px; }
 .media-heading strong span { font-weight: 400; margin-left: 6px; }
@@ -248,11 +248,11 @@ async function useInCreation(): Promise<void> {
 .use-button { margin-right: auto; }
 .picker-toolbar { display: flex; align-items: center; margin-bottom: 16px; font-size: 13px; }
 .picker-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.pick-asset { display: flex; flex-direction: column; position: relative; gap: 8px; padding: 5px; border: 1px solid var(--border); border-radius: 10px; background: white; min-width: 0; text-align: left; }
+.pick-asset { display: flex; flex-direction: column; position: relative; gap: 8px; padding: 5px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); min-width: 0; text-align: left; }
 .pick-asset img, .pick-asset video { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; }
 .pick-asset>span { width: 100%; padding: 0 4px 3px; font-size: 12px; }
 .pick-asset.chosen { border-color: var(--primary); background: var(--primary-soft); }
-.picked { position: absolute; right: 10px; top: 10px; color: var(--primary); background: white; border-radius: 50%; }
+.picked { position: absolute; right: 10px; top: 10px; color: var(--primary-text); background: var(--surface); border-radius: 50%; }
 .picker-empty { grid-column: 1 / -1; text-align: center; padding: 40px 12px; }
 @media (max-width: 1000px) { .compact .profile-desc { display: none; } }
 </style>

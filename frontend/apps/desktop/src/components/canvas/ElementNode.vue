@@ -82,8 +82,8 @@ function drop(e: DragEvent): void {
 .head { display: flex; align-items: center; gap: 6px; padding: 7px 10px 0; }
 .type { display: inline-flex; align-items: center; gap: 3px; color: var(--c); font-weight: 700; }
 .eid { color: var(--faint); font-size: 11px; }
-.state { margin-left: auto; padding: 0 7px; border-radius: 999px; background: #f0f3f1; color: var(--muted); font-size: 11px; line-height: 18px; }
-.replace .state { background: color-mix(in srgb, var(--c) 16%, white); color: var(--c); font-weight: 700; }
+.state { margin-left: auto; padding: 0 7px; border-radius: 999px; background: var(--surface-muted); color: var(--muted); font-size: 11px; line-height: 18px; }
+.replace .state { background: color-mix(in srgb, var(--c) 16%, var(--surface)); color: var(--c); font-weight: 700; }
 .body { padding: 6px 10px 10px; }
 .thumbs { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
 .thumbs img { width: 54px; height: 72px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-soft); }

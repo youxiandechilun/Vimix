@@ -190,12 +190,12 @@ function recoveryLink(): void {
 <style scoped>
 .work-pagination { margin-top: 16px; }
 .tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 18px; }
-.search { display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 14px; width: 288px; border: 1px solid var(--border); border-radius: 10px; background: #fff; color: var(--muted); }
+.search { display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 14px; width: 288px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--muted); }
 .search input { flex: 1; border: 0; outline: none; font-size: 15px; min-width: 0; }
-.filter { display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 8px 0 14px; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
-.filter select { height: 38px; border: 1px solid var(--border); border-radius: 8px; padding: 0 8px; background: #fff; min-width: 100px; }
+.filter { display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 8px 0 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.filter select { height: 38px; border: 1px solid var(--border); border-radius: 8px; padding: 0 8px; background: var(--surface); min-width: 100px; }
 .rec { display: inline-flex; gap: 6px; align-items: center; color: var(--text); font-weight: 600; }
-.vbtn { width: 56px; height: 56px; border-radius: 10px; border: 0; background: var(--primary-soft); color: var(--primary); display: grid; place-items: center; }
+.vbtn { width: 56px; height: 56px; border-radius: 10px; border: 0; background: var(--primary-soft); color: var(--primary-text); display: grid; place-items: center; }
 .tabs { display: flex; gap: 34px; margin-bottom: 14px; }
 .tabs button { border: 0; background: none; font-size: 18px; padding: 4px 8px 8px; color: var(--text-2); border-bottom: 3px solid transparent; }
 .tabs button.on { color: var(--primary-text); font-weight: 700; border-color: var(--primary); }
@@ -205,11 +205,11 @@ function recoveryLink(): void {
 .list .thumb { width: 240px; height: 150px; flex: none; }
 .list .info { flex: 1; }
 .work { padding: 14px; box-shadow: none; }
-.thumb { position: relative; height: 172px; border-radius: 10px; overflow: hidden; background: #eef2ef; cursor: pointer; }
+.thumb { position: relative; height: 172px; border-radius: 10px; overflow: hidden; background: var(--surface-muted); cursor: pointer; }
 .thumb video, .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .txt { margin: 0; padding: 14px; font-size: 13px; line-height: 1.6; color: var(--text-2); white-space: pre-wrap; }
 .dur { position: absolute; right: 8px; bottom: 8px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 12.5px; padding: 1px 7px; border-radius: 5px; }
-.dev { position: absolute; left: 8px; top: 8px; background: rgba(255, 255, 255, .9); font-size: 12px; padding: 1px 7px; border-radius: 5px; color: var(--warning); }
+.dev { position: absolute; left: 8px; top: 8px; background: var(--surface-overlay); font-size: 12px; padding: 1px 7px; border-radius: 5px; color: var(--warning); }
 .info { padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
 .tr { display: flex; align-items: center; gap: 8px; font-size: 17px; }
 .tr strong { flex: 1; }

@@ -246,18 +246,18 @@ async function doConfirm(quote: Quote): Promise<void> {
 .shot:hover { background: var(--surface-soft); }
 .shot.on { border-color: var(--accent); background: var(--primary-soft); }
 .shot small { display: block; margin-top: 4px; }
-.th { width: 92px; height: 70px; border-radius: 8px; overflow: hidden; background: #eef2ef; display: grid; place-items: center; color: var(--muted); flex: none; }
+.th { width: 92px; height: 70px; border-radius: 8px; overflow: hidden; background: var(--surface-muted); display: grid; place-items: center; color: var(--muted); flex: none; }
 .th img { width: 100%; height: 100%; object-fit: cover; }
 .ask { position: sticky; bottom: 0; display: flex; align-items: center; gap: 12px; margin-top: 14px; padding: 12px 12px 12px 20px; }
 .ask .text { flex: 1; border: 0; outline: none; resize: none; font: inherit; font-size: 15px; background: transparent; }
 .ask .send { width: 48px; height: 48px; border-radius: 50%; border: 0; background: var(--primary); color: #fff; display: grid; place-items: center; }
 .ask .send:disabled { opacity: .5; }
-.no { width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--border-strong); display: grid; place-items: center; font-size: 13px; flex: none; background: #fff; }
+.no { width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--border-strong); display: grid; place-items: center; font-size: 13px; flex: none; background: var(--surface); }
 .no.big { width: 34px; height: 34px; font-size: 15px; }
 .add { margin-top: 6px; }
 .detail { padding: 18px 20px; display: flex; flex-direction: column; gap: 8px; }
 .detail-head { display: flex; align-items: center; gap: 12px; font-size: 19px; padding-bottom: 10px; border-bottom: 1px solid var(--border); margin-bottom: 6px; }
-.icon { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--border); background: #fff; display: grid; place-items: center; }
+.icon { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); display: grid; place-items: center; }
 .lbl { display: flex; align-items: center; gap: 8px; font-weight: 600; margin-top: 10px; }
 .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 8px; }
 .shot-actions { display: flex; gap: 10px; margin-top: 12px; }

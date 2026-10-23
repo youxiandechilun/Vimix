@@ -39,9 +39,9 @@ const dash = computed(() => `${Math.round((ratio.value ?? 0) * 75.4)} 75.4`);
 .ring-wrap { position: relative; display: flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 44px; border-radius: 6px; cursor: default; }
 .ring-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ring { width: 24px; height: 24px; transform: rotate(-90deg); }
-.bg { fill: none; stroke: #e2e8e4; stroke-width: 4; }
-.fg { fill: none; stroke: var(--primary); stroke-width: 4; stroke-linecap: round; }
-.tip { position: absolute; bottom: 46px; right: -40px; width: 330px; background: #fff; border: 1px solid var(--border); border-radius: 12px;
+.bg { fill: none; stroke: var(--border); stroke-width: 4; }
+.fg { fill: none; stroke: var(--primary-text); stroke-width: 4; stroke-linecap: round; }
+.tip { position: absolute; bottom: 46px; right: -40px; width: 330px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
   box-shadow: var(--shadow-lg); padding: 14px 16px; z-index: 30; font-size: 13px; }
 .title { font-weight: 700; margin-bottom: 8px; }
 dl { display: grid; grid-template-columns: 70px 1fr; gap: 6px 10px; margin: 0; }

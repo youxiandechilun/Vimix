@@ -21,7 +21,7 @@ import hero3 from "@/assets/hero-3.jpg";
 <style scoped>
 .hero { width: 700px; align-self: start; }
 h1 { margin: 0; font-size: 56px; line-height: 1.25; font-weight: 800; letter-spacing: 1px; }
-h1 em { font-style: normal; color: var(--primary); }
+h1 em { font-style: normal; color: var(--primary-text); }
 p { margin: 22px 0 0; font-size: 21px; line-height: 1.6; color: var(--text-2); }
 .cards { position: relative; margin-top: 40px; height: 392px; perspective: 1400px; }
 .cards img { position: absolute; object-fit: cover; border-radius: 14px; box-shadow: 0 18px 40px rgba(23, 35, 29, 0.14); }

@@ -250,7 +250,6 @@ export interface ModelOption {
   inputTypes: string[];
   maxDurationSeconds: number | null;
   supportsCancel: boolean;
-  isDefault: boolean;
   isDev: boolean;
   priceVersionId: number | null;
   rateUncachedInput: number | null;
@@ -265,7 +264,7 @@ export interface KindPreference {
   kind: ModelKind;
   selectedModelId: number | null;
   reasoningEffort: string | null;
-  status: "OK" | "UNAVAILABLE" | "DEFAULT";
+  status: "OK" | "UNAVAILABLE" | "UNSELECTED" | "LOCAL";
   effective: ModelOption | null;
   options: ModelOption[];
 }

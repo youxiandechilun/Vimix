@@ -14,7 +14,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
- * 供应商密钥解析：新模型连接从密文读取；旧配置继续读取环境变量或本机 backend.env。
+ * 供应商密钥解析：新模型连接从密文读取；旧模型连接按环境变量、backend.env、host.env 顺序读取。
  */
 @Component
 public class SecretResolver {
@@ -56,13 +56,13 @@ public class SecretResolver {
     /** URL 和 Key 从同一条连接读取，避免更新连接后混用旧地址与新凭据。 */
     public ModelCredentials forModel(ModelRow model) {
         if (model.connectionId() == null) {
-            return new ModelCredentials(model.baseUrl(), resolve(model.apiKeyEnv()).orElseThrow(() ->
+            return new ModelCredentials(model.baseUrl(), resolveLegacyModelKey(model.apiKeyEnv()).orElseThrow(() ->
                     new IllegalStateException("未配置模型密钥（环境变量 " + model.apiKeyEnv() + "）")));
         }
         var connection = connection(model);
         String key = connection.secretCiphertext() != null && !connection.secretCiphertext().isBlank()
                 ? vault.decrypt(String.valueOf(connection.id()), connection.secretCiphertext())
-                : resolve(connection.apiKeyEnv()).orElseThrow(() ->
+                : resolveLegacyModelKey(connection.apiKeyEnv()).orElseThrow(() ->
                         new BusinessException(ErrorCode.MODEL_UNAVAILABLE, "未配置服务连接的 API Key"));
         return new ModelCredentials(connection.baseUrl(), key);
     }
@@ -75,7 +75,12 @@ public class SecretResolver {
 
     /** 管理页只展示配置状态，兼容原先分别由后端、宿主读取的密钥文件。 */
     public boolean isLegacyKeyConfigured(String envName) {
-        return resolve(envName).isPresent() || readFile(file.resolveSibling("host.env"), envName).isPresent();
+        return resolveLegacyModelKey(envName).isPresent();
+    }
+
+    /** 模型目录和模型连接共用同一解析规则；旧文字运行仍由 forTextModel 把变量名交给宿主。 */
+    public Optional<String> resolveLegacyModelKey(String envName) {
+        return resolve(envName).or(() -> readFile(file.resolveSibling("host.env"), envName));
     }
 
     public Optional<String> resolve(String envName) {

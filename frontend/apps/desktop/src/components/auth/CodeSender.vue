@@ -41,5 +41,5 @@ onBeforeUnmount(() => {
 <style scoped>
 .send { height: 56px; min-width: 122px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--accent); background: var(--primary-soft);
   color: var(--primary-text); font-weight: 600; font-size: 15px; white-space: nowrap; }
-.send:disabled { border-color: var(--border); background: #f3f6f4; color: var(--faint); cursor: not-allowed; }
+.send:disabled { border-color: var(--border); background: var(--surface-soft); color: var(--faint); cursor: not-allowed; }
 </style>

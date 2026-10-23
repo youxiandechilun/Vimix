@@ -18,7 +18,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 模型路由、启停、分类默认与价格版本。三文本协议走 SDK 原生 provider；图片／视频按适配器代码逐个接入。
+ * 模型路由、启停与价格版本。三文本协议走 SDK 原生 provider；图片／视频按适配器代码逐个接入。
  * 价格须附成本依据；新价格只影响此后的提交。新模型通过服务连接共享 URL 与凭据。
  */
 @Service
@@ -93,20 +93,6 @@ public class AdminModelService {
         mapper.lockForUpdate(id).orElseThrow(BusinessException::notFound);
         mapper.setEnabled(id, enabled, clock.instant());
         audit.audit(admin.adminId(), "MODEL_ENABLE", "model", String.valueOf(id), reason, String.valueOf(enabled));
-        return new ModelView(mapper.find(id).orElseThrow(), mapper.prices(id));
-    }
-
-    @Transactional
-    public ModelView setDefault(AdminPrincipal admin, long id, String reason) {
-        admin.require("models");
-        ModelRow selected = mapper.find(id).orElseThrow(BusinessException::notFound);
-        mapper.lockKind(selected.kind());
-        ModelRow model = mapper.lockForUpdate(id).orElseThrow(BusinessException::notFound);
-        if (!model.enabled()) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "请先启用该模型再设为默认");
-        }
-        mapper.setDefault(model.kind(), id, clock.instant());
-        audit.audit(admin.adminId(), "MODEL_DEFAULT", "model", String.valueOf(id), reason, model.kind());
         return new ModelView(mapper.find(id).orElseThrow(), mapper.prices(id));
     }
 

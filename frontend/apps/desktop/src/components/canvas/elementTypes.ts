@@ -14,13 +14,13 @@ export interface TypeMeta {
 }
 
 export const TYPE_META: Record<ElementType, TypeMeta> = {
-  PLOT: { label: "剧情", color: "#3b6ea8", icon: "text", assets: [], profile: null, text: "改写后的这一段剧情", removable: false },
-  CHARACTER: { label: "人物", color: "#12623a", icon: "user", assets: ["IMAGE"], profile: "PERSON", text: null, removable: true },
-  PRODUCT: { label: "商品", color: "#c8963e", icon: "bag", assets: ["IMAGE"], profile: "PRODUCT", text: null, removable: true },
-  SCENE: { label: "场景", color: "#29a36a", icon: "image", assets: ["IMAGE"], profile: null, text: "用文字描述新场景", removable: true },
-  VOICE: { label: "口播", color: "#7a4fb5", icon: "volume", assets: ["AUDIO"], profile: null, text: "新的口播文案", removable: true },
-  MUSIC: { label: "音乐", color: "#b7791f", icon: "music", assets: ["AUDIO"], profile: null, text: null, removable: true },
-  SFX: { label: "音效", color: "#74847b", icon: "sparkle", assets: ["AUDIO"], profile: null, text: null, removable: true },
+  PLOT: { label: "剧情", color: "var(--info)", icon: "text", assets: [], profile: null, text: "改写后的这一段剧情", removable: false },
+  CHARACTER: { label: "人物", color: "var(--primary-text)", icon: "user", assets: ["IMAGE"], profile: "PERSON", text: null, removable: true },
+  PRODUCT: { label: "商品", color: "var(--gold)", icon: "bag", assets: ["IMAGE"], profile: "PRODUCT", text: null, removable: true },
+  SCENE: { label: "场景", color: "var(--primary-text)", icon: "image", assets: ["IMAGE"], profile: null, text: "用文字描述新场景", removable: true },
+  VOICE: { label: "口播", color: "var(--violet)", icon: "volume", assets: ["AUDIO"], profile: null, text: "新的口播文案", removable: true },
+  MUSIC: { label: "音乐", color: "var(--warning)", icon: "music", assets: ["AUDIO"], profile: null, text: null, removable: true },
+  SFX: { label: "音效", color: "var(--muted)", icon: "sparkle", assets: ["AUDIO"], profile: null, text: null, removable: true },
 };
 
 /** 泳道：声音类合为一条。 */

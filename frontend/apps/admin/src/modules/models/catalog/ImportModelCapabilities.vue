@@ -1,0 +1,25 @@
+<script setup lang="ts">
+import { computed } from "vue";
+import { kindLabels, protocols } from "../types";
+import type { ModelRow } from "../types";
+const model = defineModel<ModelRow>({ required: true });
+const allowedProtocols = computed(() => protocols[model.value.kind].filter(value => !value.startsWith('dev-')));
+const inputTypes = computed({ get: () => model.value.inputTypes?.split(',') ?? [], set: (value: string[]) => { model.value.inputTypes = value.join(','); } });
+const protocolNames: Record<string, string> = { 'openai-completions': 'OpenAI · Chat Completions', 'openai-responses': 'OpenAI · Responses', 'anthropic-messages': 'Anthropic · Messages', 'openai-image': 'OpenAI 兼容图片', 'ark-image': '火山方舟图片', 'openai-video': 'OpenAI 兼容视频', 'ark-video': '火山方舟视频', 'openai-transcription': 'OpenAI 兼容语音转写' };
+</script>
+<template>
+  <div class="form-grid">
+    <el-form-item label="导入用途"><el-select v-model="model.kind"><el-option v-for="(label, kind) in kindLabels" :key="kind" :value="kind" :label="label" /></el-select></el-form-item>
+    <el-form-item label="调用协议"><el-select v-model="model.protocol"><el-option v-for="protocol in allowedProtocols" :key="protocol" :value="protocol" :label="protocolNames[protocol] ?? protocol" /></el-select></el-form-item>
+    <template v-if="model.kind === 'TEXT'">
+      <el-form-item label="上下文窗口（Token）" prop="configuration.contextWindow"><el-input-number v-model="model.contextWindow" :min="512" :max="10000000" :precision="0" placeholder="按服务商实际能力填写" /></el-form-item>
+      <el-form-item label="最大输出（Token）" prop="configuration.maxOutputTokens"><el-input-number v-model="model.maxOutputTokens" :min="64" :max="1000000" :precision="0" placeholder="按服务商实际能力填写" /></el-form-item>
+      <el-form-item label="允许识别图片"><el-switch v-model="model.acceptsImages" /></el-form-item>
+    </template>
+    <el-form-item v-else-if="model.kind === 'TRANSCRIPTION'" label="最长音频时长（秒）" prop="configuration.maxDurationSeconds"><el-input-number v-model="model.maxDurationSeconds" :min="1" :max="900" :precision="0" /></el-form-item>
+    <template v-else>
+      <el-form-item label="可接收的内容"><el-select v-model="inputTypes" multiple><el-option value="text" label="文字" /><el-option value="image" label="图片" /><el-option value="video" label="视频" /><el-option value="audio" label="音频" /></el-select></el-form-item>
+      <el-form-item v-if="model.kind === 'VIDEO'" label="最长视频时长（秒）"><el-input-number v-model="model.maxDurationSeconds" :min="1" :precision="0" /></el-form-item>
+    </template>
+  </div>
+</template>

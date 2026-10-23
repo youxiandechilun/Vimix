@@ -204,15 +204,15 @@ async function createText(): Promise<void> {
 .asset-card { position: relative; min-width: 0; box-shadow: none; transition: border-color .15s; overflow: hidden; }
 .asset-card:hover { border-color: var(--border-strong); }
 .asset-card.selected { border-color: var(--primary); }
-.asset-preview { position: relative; display: flex; align-items: center; justify-content: center; aspect-ratio: 16 / 10; overflow: hidden; background: #edf3ef; color: var(--primary-text); }
+.asset-preview { position: relative; display: flex; align-items: center; justify-content: center; aspect-ratio: 16 / 10; overflow: hidden; background: var(--surface-muted); color: var(--primary-text); }
 .asset-preview img, .asset-preview video { width: 100%; height: 100%; object-fit: cover; }
-.asset-preview.audio { background: #edf3f7; color: #547a92; }
-.asset-preview.text { background: #f8f7ef; }
+.asset-preview.audio { background: var(--info-soft); color: var(--info); }
+.asset-preview.text { background: var(--gold-soft); }
 .media-symbol { display: flex; flex-direction: column; align-items: center; gap: 12px; opacity: .75; }
 .media-symbol small { font-size: 12px; }
-.text-preview { padding: 28px 22px 18px; height: 100%; overflow: hidden; font-size: 13px; line-height: 1.85; white-space: pre-wrap; color: #7f7c65; width: 100%; mask-image: linear-gradient(#000 70%, transparent); }
+.text-preview { padding: 28px 22px 18px; height: 100%; overflow: hidden; font-size: 13px; line-height: 1.85; white-space: pre-wrap; color: var(--text-2); width: 100%; mask-image: linear-gradient(#000 70%, transparent); }
 .duration { position: absolute; bottom: 8px; right: 8px; background: #0009; color: white; padding: 2px 5px; border-radius: 4px; font-size: 11px; }
-.asset-check { position: absolute; top: 12px; left: 12px; display: grid; place-items: center; width: 22px; height: 22px; border: 1.5px solid var(--border-strong); border-radius: 6px; background: #fffffff0; padding: 0; color: white; }
+.asset-check { position: absolute; top: 12px; left: 12px; display: grid; place-items: center; width: 22px; height: 22px; border: 1.5px solid var(--border-strong); border-radius: 6px; background: var(--surface-overlay); padding: 0; color: white; }
 .asset-check.checked { border-color: var(--primary); background: var(--primary); }
 .asset-info { padding: 13px 14px 12px; min-width: 0; }
 .asset-title-row { display: flex; align-items: center; gap: 8px; }

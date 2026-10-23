@@ -50,7 +50,7 @@ public class ContextEstimateService {
         ProjectRow project = projects.get(userId, projectId);
         ModelCatalogService.Resolved resolved;
         try {
-            resolved = catalog.resolve(userId, Kind.TEXT, project.textModelId());
+            resolved = catalog.resolve(userId, Kind.TEXT, null);
         } catch (BusinessException ex) {
             return new ContextEstimate(null, null, null, null, null, "当前没有可用的文本模型，无法估算", null, clock.instant());
         }

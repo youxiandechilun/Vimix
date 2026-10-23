@@ -92,12 +92,12 @@ function workId(m: MessageView): number | null {
 .col-start { display: flex; flex-direction: column; gap: 10px; flex: 1; min-width: 0; }
 .line { display: flex; align-items: flex-end; gap: 12px; }
 .bubble { padding: 14px 18px; border-radius: 12px; font-size: 16px; line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
-.user-bubble { background: #e3f3e8; }
-.agent-bubble { background: #f0f3f1; max-width: 680px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.user-bubble { background: var(--primary-soft); }
+.agent-bubble { background: var(--surface-muted); max-width: 680px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .agent-bubble.failed { background: var(--danger-soft); color: var(--danger); }
-.notice { background: #f0f3f1; }
+.notice { background: var(--surface-muted); }
 .time { font-size: 13px; color: var(--faint); white-space: nowrap; }
-.agent-avatar { width: 48px; height: 48px; border-radius: 50%; border: 1px solid var(--border); background: #fff; display: grid; place-items: center; flex: none; overflow: hidden; }
+.agent-avatar { width: 48px; height: 48px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); display: grid; place-items: center; flex: none; overflow: hidden; }
 .mark-only :deep(.words) { display: none; }
 .mark-only :deep(.mark) { width: 28px; height: 28px; }
 .focused .agent-bubble { box-shadow: 0 0 0 2px var(--accent); }

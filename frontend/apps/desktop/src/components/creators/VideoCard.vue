@@ -41,9 +41,9 @@ const STATUS: Record<string, string> = { DONE: "已分析", RUNNING: "分析中"
 
 <style scoped>
 .vc { position: relative; min-width: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); cursor: pointer; transition: border-color .15s, background .15s; }
-.vc:hover { border-color: #a8ccb7; }
-.vc.selected { border-color: #94bea5; background: var(--surface-soft); }
-.cover { position: relative; aspect-ratio: 16 / 9; overflow: hidden; background: #e8eeea; display: grid; place-items: center; border-radius: 10px; }
+.vc:hover { border-color: var(--accent); }
+.vc.selected { border-color: var(--accent); background: var(--surface-soft); }
+.cover { position: relative; aspect-ratio: 16 / 9; overflow: hidden; background: var(--surface-muted); display: grid; place-items: center; border-radius: 10px; }
 .cover img { width: 100%; height: 100%; object-fit: cover; position: absolute; inset: 0; }
 .cover-placeholder { color: var(--muted); }
 .dur { position: absolute; right: 6px; bottom: 6px; background: #101612b3; color: #fff; font-size: 11px; line-height: 1.5; padding: 1px 5px; border-radius: 4px; font-variant-numeric: tabular-nums; }
@@ -57,7 +57,7 @@ const STATUS: Record<string, string> = { DONE: "已分析", RUNNING: "分析中"
 .byline { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .author { flex: 1; min-width: 0; font-size: 12px; color: var(--text-2); }
 .dy { width: 15px; height: 15px; border-radius: 4px; background: #111; color: #fff; font-size: 9px; display: grid; place-items: center; flex: none; }
-.st { display: inline-flex; align-items: center; gap: 3px; padding: 3px 6px; border-radius: 6px; background: #f0f3f1; font-size: 11px; line-height: 1.4; color: var(--muted); white-space: nowrap; flex: none; }
+.st { display: inline-flex; align-items: center; gap: 3px; padding: 3px 6px; border-radius: 6px; background: var(--surface-muted); font-size: 11px; line-height: 1.4; color: var(--muted); white-space: nowrap; flex: none; }
 .st.DONE { background: var(--primary-soft); color: var(--primary-text); font-weight: 600; }
 .st.RUNNING { background: var(--info-soft); color: var(--info); }
 .st.FAILED { background: var(--danger-soft); color: var(--danger); }
