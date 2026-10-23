@@ -12,7 +12,7 @@ const { useTranscriptionPrice } = await server.ssrLoadModule("/src/composables/u
 const settle = async () => { await nextTick(); await new Promise(resolve => setImmediate(resolve)); };
 const response = preferences => new Response(JSON.stringify({ code: "OK", data: preferences }));
 const model = { displayName: "测试转写", priceReady: true, unitPriceMicro: "1234567" };
-const preference = { kind: "TRANSCRIPTION", status: "DEFAULT", effective: model };
+const preference = { kind: "TRANSCRIPTION", status: "OK", effective: model };
 
 test("只有涉及音频时获取价格，展示当前模型精确到微积分的单次费用", async context => {
   let calls = 0;
@@ -28,7 +28,7 @@ test("只有涉及音频时获取价格，展示当前模型精确到微积分�
   assert.match(state.notice.value, /测试转写.*1\.234567.*缓存复用不重复计费/);
 });
 
-test("未配置使用本机提示，失效选择和读取错误不会被说成免费转写", async context => {
+test("只有明确选择本机才免费，未选择、失效与读取错误均阻止转写", async context => {
   const scope = effectScope();
   context.after(() => scope.stop());
   let result = [];
@@ -36,7 +36,15 @@ test("未配置使用本机提示，失效选择和读取错误不会被说成�
   const enabled = ref(true);
   const state = scope.run(() => useTranscriptionPrice(enabled));
   await settle();
-  assert.match(state.notice.value, /本机 Whisper.*不扣积分/);
+  assert.match(state.notice.value, /请先在设置中选择/);
+  assert.equal(state.unitPriceMicro.value, null);
+  enabled.value = false;
+  await nextTick();
+  result = [{ ...preference, status: "LOCAL", effective: null }];
+  enabled.value = true;
+  await settle();
+  assert.match(state.notice.value, /已选择本机 Whisper.*不扣积分/);
+  assert.equal(state.unitPriceMicro.value, 0n);
   enabled.value = false;
   await nextTick();
   result = [{ ...preference, status: "UNAVAILABLE", effective: null }];

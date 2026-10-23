@@ -56,10 +56,10 @@ function play(): void {
 </template>
 
 <style scoped>
-.tile { margin: 0; width: 224px; border: 1px solid var(--border); border-radius: 10px; background: #fff; overflow: visible; position: relative; }
-.tile.selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(41, 163, 106, .18); }
+.tile { margin: 0; width: 224px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: visible; position: relative; }
+.tile.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--focus-ring); }
 .tile.gone { opacity: .55; }
-.media { position: relative; height: 112px; border-radius: 10px 10px 0 0; overflow: hidden; background: #eef2ef; }
+.media { position: relative; height: 112px; border-radius: 10px 10px 0 0; overflow: hidden; background: var(--surface-muted); }
 .media img, .media video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 40px; height: 40px; border-radius: 50%; border: 0;
   background: rgba(0, 0, 0, .45); color: #fff; display: grid; place-items: center; }
@@ -67,13 +67,13 @@ function play(): void {
 .placeholder { height: 100%; display: grid; place-items: center; color: var(--muted); font-size: 13px; }
 .badge { position: absolute; top: 8px; display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
 .saved { right: 8px; background: var(--primary); color: #fff; }
-.temp { right: 8px; background: rgba(255, 255, 255, .85); color: var(--text-2); }
+.temp { right: 8px; background: var(--surface-overlay); color: var(--text-2); }
 .dev { left: 8px; background: rgba(75, 85, 181, .9); color: #fff; }
 .pick { left: 8px; top: 36px; background: rgba(18, 98, 58, .9); color: #fff; }
 figcaption { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 7px 10px; font-size: 14px; color: var(--text-2); position: relative; }
 .more { border: 0; background: none; color: var(--text-2); display: grid; place-items: center; padding: 2px; border-radius: 6px; }
 .more:hover { background: var(--bg-mint); }
-.menu { position: absolute; right: 4px; top: 36px; z-index: 20; background: #fff; border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-lg); padding: 6px; width: 160px; }
+.menu { position: absolute; right: 4px; top: 36px; z-index: 20; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-lg); padding: 6px; width: 160px; }
 .menu button { width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 0; background: none; border-radius: 8px; font-size: 14px; }
 .menu button:hover { background: var(--bg-mint); }
 .menu .danger { color: var(--danger); }

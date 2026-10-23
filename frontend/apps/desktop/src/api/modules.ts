@@ -81,8 +81,8 @@ export const creatorApi = {
   revokeConnection: () => http.del<ConnectionStatus>("/api/v1/source-connection"),
   rules: (id: number) => http.get<RuleView[]>(`/api/v1/creators/${id}/rules`),
   analyses: (id: number) => http.get<AnalysisRow[]>(`/api/v1/creators/${id}/analyses`),
-  distill: (id: number, seriesName: string, analysisIds: number[], idempotencyKey: string, maxPoints?: number) =>
-    http.post<TaskRow>(`/api/v1/creators/${id}/rules/distill`, { seriesName, analysisIds, idempotencyKey, maxPoints }),
+  distill: (id: number, seriesName: string, analysisIds: number[], idempotencyKey: string, maxPoints?: number, modelId?: number) =>
+    http.post<TaskRow>(`/api/v1/creators/${id}/rules/distill`, { seriesName, analysisIds, idempotencyKey, maxPoints, modelId }),
 };
 
 export const sourceAccountApi = {
@@ -112,8 +112,8 @@ export const referenceApi = {
   fetchComments: (id: number, parentId: string | null, refresh = false) =>
     http.post<CommentList>(`/api/v1/references/${id}/comments/fetch?refresh=${refresh}${parentId ? `&parentId=${parentId}` : ""}`),
   analyses: (id: number) => http.get<{ versions: AnalysisRow[]; latestTask: TaskRow | null }>(`/api/v1/references/${id}/analyses`),
-  startAnalysis: (id: number, idempotencyKey: string, maxPoints?: number) =>
-    http.post<TaskRow>(`/api/v1/references/${id}/analysis`, { idempotencyKey, maxPoints }),
+  startAnalysis: (id: number, idempotencyKey: string, maxPoints?: number, modelId?: number) =>
+    http.post<TaskRow>(`/api/v1/references/${id}/analysis`, { idempotencyKey, maxPoints, modelId }),
   analysis: (id: number) => http.get<{ row: AnalysisRow; report: AnalysisReport }>(`/api/v1/analyses/${id}`),
   editAnalysis: (id: number, contentType: string | null, summary: string, report: AnalysisReport) =>
     http.put<{ row: AnalysisRow; report: AnalysisReport }>(`/api/v1/analyses/${id}`, { contentType, summary, report }),

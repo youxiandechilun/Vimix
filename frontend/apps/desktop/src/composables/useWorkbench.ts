@@ -25,6 +25,11 @@ export function useWorkbench(projectId: Ref<number | null>) {
     textPref.value = prefs.find((p) => p.kind === "TEXT") ?? null;
   }
 
+  async function selectTextModel(modelId: number | null, reasoningEffort: string | null): Promise<void> {
+    textPref.value = await modelApi.update("TEXT", modelId, reasoningEffort);
+    await refreshEstimate();
+  }
+
   async function refreshSelectedAssets(): Promise<void> {
     const ids = (detail.value?.selections ?? []).filter((s) => s.itemType === "ASSET").map((s) => s.itemId);
     if (!ids.length) {
@@ -92,5 +97,5 @@ export function useWorkbench(projectId: Ref<number | null>) {
   });
 
   return { detail, messages, estimate, textPref, selectedAssets, loading, running, load, refreshDetail, refreshMessages,
-    refreshEstimate, refreshSelectedAssets };
+    refreshEstimate, refreshSelectedAssets, selectTextModel };
 }

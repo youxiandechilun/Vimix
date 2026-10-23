@@ -1,5 +1,6 @@
 package com.vimix.modelcfg.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Arrays;
@@ -15,8 +16,13 @@ public final class ModelRows {
     public record ModelRow(long id, String code, String displayName, String kind, String protocol, String provider,
             String baseUrl, String apiKeyEnv, String modelId, boolean acceptsImages, String reasoningEfforts,
             Integer contextWindow, Integer maxOutputTokens, String inputTypes, Integer maxDurationSeconds,
-            boolean supportsCancel, String usageMappingVersion, boolean enabled, boolean isDefault, boolean isDev,
+            boolean supportsCancel, String usageMappingVersion, boolean enabled, @JsonIgnore Boolean isDefault, boolean isDev,
             Instant updatedAt, Long connectionId) {
+
+        public ModelRow {
+            // 仅保留旧数据库列映射；公开 JSON 不接受该字段，缺省值统一为 false。
+            isDefault = Boolean.TRUE.equals(isDefault);
+        }
 
         public List<String> efforts() {
             return reasoningEfforts == null || reasoningEfforts.isBlank() ? List.of()

@@ -125,7 +125,7 @@ async function download(): Promise<void> {
 .layout { display: flex; height: 100%; }
 .page { flex: 1; min-width: 0; }
 .cols { display: grid; grid-template-columns: 372px 1fr; gap: 28px; }
-.preview { height: 536px; overflow: hidden; display: grid; place-items: center; box-shadow: none; background: #eef2ef; }
+.preview { height: 536px; overflow: hidden; display: grid; place-items: center; box-shadow: none; background: var(--surface-muted); }
 .preview img, .preview video { width: 100%; height: 100%; object-fit: cover; }
 .txt { width: 100%; height: 100%; border: 0; border-radius: 0; }
 .form { display: flex; flex-direction: column; gap: 12px; }

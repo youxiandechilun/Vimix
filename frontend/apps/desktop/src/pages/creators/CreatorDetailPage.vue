@@ -6,6 +6,7 @@ import VIcon from "@/components/common/VIcon.vue";
 import VideoCollection from "@/components/creators/VideoCollection.vue";
 import CollectionLayoutSwitch from "@/components/common/CollectionLayoutSwitch.vue";
 import CollectionPagination from "@/components/common/CollectionPagination.vue";
+import TextModelSelect from "@/components/common/TextModelSelect.vue";
 import AnalyzeConfirmDialog from "@/components/creators/AnalyzeConfirmDialog.vue";
 import { creatorApi, referenceApi } from "@/api/modules";
 import { errorMessage, newKey } from "@/api/http";
@@ -73,6 +74,8 @@ const analyzeOpen = ref(false);
 const editingTags = ref(false);
 const tagText = ref("");
 const distillSeries = ref("默认系列");
+const distillModelId = ref<number | null>(null);
+const distilling = ref(false);
 const distillPick = ref<Set<number>>(new Set());
 
 async function load(): Promise<void> {
@@ -175,13 +178,15 @@ async function remove(): Promise<void> {
 }
 
 async function distill(): Promise<void> {
+  if (distillModelId.value === null || distilling.value) return;
+  distilling.value = true;
   try {
-    await creatorApi.distill(id.value, distillSeries.value, [...distillPick.value], newKey());
+    await creatorApi.distill(id.value, distillSeries.value, [...distillPick.value], newKey(), undefined, distillModelId.value);
     toast.success("已开始提炼规则草案，完成后需你确认采用");
     tab.value = "rules";
   } catch (e) {
     if (!handleShortfall(e, route.fullPath)) toast.error(errorMessage(e));
-  }
+  } finally { distilling.value = false; }
 }
 </script>
 
@@ -281,8 +286,9 @@ async function distill(): Promise<void> {
           </div>
         </div>
         <h3>提炼新规则</h3>
+        <TextModelSelect v-model="distillModelId" :active="tab === 'rules'" :disabled="distilling" />
         <div class="row"><input v-model="distillSeries" class="input sm2" placeholder="系列名称，如：护肤测评" aria-label="系列名称" />
-          <button type="button" class="btn primary" :disabled="!distillPick.size" @click="distill"><VIcon name="wand" />提炼规则草案（{{ distillPick.size }} 条样本）</button></div>
+          <button type="button" class="btn primary" :disabled="!distillPick.size || distillModelId === null || distilling" @click="distill"><VIcon name="wand" />提炼规则草案（{{ distillPick.size }} 条样本）</button></div>
         <p class="muted small">从已分析作品中选择样本；样本少时规则标为“初步”。按实际 token 计积分。</p>
         <label v-for="a in analyses" :key="a.id" class="pick"><input type="checkbox" :checked="distillPick.has(a.id)" @change="distillPick = toggle(distillPick, a.id)" />{{ a.summary }}</label>
       </section>

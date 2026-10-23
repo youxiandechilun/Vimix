@@ -180,13 +180,13 @@ const coverage = (status: string) => ({ NEVER: "待更新", SYNCING: "更新中"
 .layout { display: flex; height: 100%; }
 .page { flex: 1; }
 .filters { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
-.search { display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 14px; width: 320px; border: 1px solid var(--border); border-radius: 10px; background: #fff; color: var(--muted); }
+.search { display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 14px; width: 320px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--muted); }
 .search input { border: 0; outline: none; flex: 1; font-size: 15px; background: transparent; }
 .search.big { width: 100%; height: 50px; }
 .listbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 14px 0; }
 .creator-list { display: grid; gap: 14px; padding-bottom: 16px; }
 .creator { display: grid; grid-template-columns: 72px minmax(150px, 1fr) minmax(200px, 1.2fr) 168px; align-items: center; gap: 20px; padding: 22px 24px; box-shadow: none; cursor: pointer; transition: border-color .18s, box-shadow .18s; }
-.creator:hover { border-color: #a8ccb7; box-shadow: var(--shadow); }
+.creator:hover { border-color: var(--accent); box-shadow: var(--shadow); }
 .who { min-width: 0; }
 .who h2 { overflow-wrap: anywhere; }
 .cards { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
@@ -217,6 +217,6 @@ h3 { display: flex; align-items: center; gap: 10px; font-size: 16px; margin: 4px
 .pvname { font-size: 18px; }
 .small { font-size: 13px; margin: 4px 0; }
 .cap { border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
-.bar { height: 10px; border-radius: 6px; background: #edf2ef; margin: 10px 0 6px; overflow: hidden; }
+.bar { height: 10px; border-radius: 6px; background: var(--surface-muted); margin: 10px 0 6px; overflow: hidden; }
 .bar span { display: block; height: 100%; background: var(--accent); }
 </style>

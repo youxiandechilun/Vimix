@@ -17,7 +17,7 @@ import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** 音频先转写再交给文字模型。已选云模型使用独立授权；无云配置时使用本机 Whisper，不收积分。 */
+/** 音频先转写再交给文字模型。已选云模型使用独立授权；用户明确选择后才使用本机 Whisper，不收积分。 */
 @Service
 public class TranscriptService {
     public record Transcript(boolean available, String language, List<TranscriptSegment> segments, String note) { }

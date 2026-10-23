@@ -256,7 +256,7 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
       <div class="flow">
         <VueFlow id="element-canvas" :nodes="nodes" :edges="edges" :min-zoom="0.2" :max-zoom="1.6" :nodes-connectable="false"
                  :elements-selectable="false" @node-click="onNodeClick" @node-drag-stop="onDragStop">
-          <Background :gap="22" pattern-color="#d7e3dc" />
+          <Background :gap="22" pattern-color="var(--border-strong)" />
           <Controls :show-interactive="false" />
           <template #node-element="p"><ElementNode :data="p.data" /></template>
           <template #node-shot="p"><ShotNode :data="p.data" /></template>
@@ -365,8 +365,14 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
 .small { font-size: 12px; }
 .main { flex: 1; min-height: 0; display: flex; gap: 12px; }
 .flow { flex: 1; min-width: 0; position: relative; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-soft); overflow: hidden; }
-.hint { position: absolute; left: 12px; top: 10px; margin: 0; display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; background: rgba(255,255,255,.9); color: var(--muted); font-size: 12px; box-shadow: var(--shadow); }
-.lane { width: 150px; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-left: 4px solid var(--primary); background: rgba(255,255,255,.85); border-radius: 6px; color: var(--text); }
+.flow :deep(.vue-flow) { --vf-node-bg: var(--surface); --vf-node-text: var(--text); --vf-connection-path: var(--border-strong); --vf-handle: var(--primary-text); }
+.flow :deep(.vue-flow__controls) { box-shadow: var(--shadow); border: 1px solid var(--border); }
+.flow :deep(.vue-flow__controls-button) { background: var(--surface); color: var(--text); fill: currentColor; border-bottom-color: var(--border); }
+.flow :deep(.vue-flow__controls-button:hover) { background: var(--surface-muted); }
+.flow :deep(.vue-flow__edge-textbg) { fill: var(--surface); }
+.flow :deep(.vue-flow__edge-text) { fill: var(--text); }
+.hint { position: absolute; left: 12px; top: 10px; margin: 0; display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; background: var(--surface-overlay); color: var(--muted); font-size: 12px; box-shadow: var(--shadow); }
+.lane { width: 150px; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-left: 4px solid var(--primary); background: var(--surface-overlay); border-radius: 6px; color: var(--text); }
 .lane span { color: var(--muted); font-size: 12px; }
 .side { width: 360px; flex: none; display: flex; flex-direction: column; min-height: 0; padding: 0; overflow: hidden; }
 .tabs { display: flex; border-bottom: 1px solid var(--border); flex: none; }

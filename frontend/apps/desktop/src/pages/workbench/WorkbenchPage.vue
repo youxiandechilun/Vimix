@@ -13,6 +13,7 @@ import ReferenceBrief from "@/components/workbench/ReferenceBrief.vue";
 import ReplaceModeBar from "@/components/workbench/ReplaceModeBar.vue";
 import { assetApi, workbenchApi } from "@/api/modules";
 import { errorMessage, newKey } from "@/api/http";
+import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useWorkbench } from "@/composables/useWorkbench";
 import { useShortfall } from "@/composables/useShortfall";
 import { useLibrary } from "@/stores/library";
@@ -31,9 +32,11 @@ const ui = useUi();
 const handleShortfall = useShortfall();
 const projectId = computed(() => (route.params.projectId ? Number(route.params.projectId) : null));
 const wb = useWorkbench(projectId);
+useReturnRefresh(wb.load);
 
 const text = ref("");
 const sending = ref(false);
+const modelSaving = ref(false);
 const maxTextPoints = 20;
 const draftMode = ref<ProjectMode>("SAME_STYLE");
 const draftReplaceMode = ref<ReplaceMode>("NONE");
@@ -85,10 +88,21 @@ watch([() => route.query.creator, () => route.query.reference], ([creatorValue, 
 
 watch(() => wb.detail.value?.project, (p) => {
   if (!p) return;
-  modelId.value = p.textModelId;
-  effort.value = p.reasoningEffort;
   if (p.draftText && !text.value) text.value = p.draftText;
 }, { immediate: true });
+
+watch(() => wb.textPref.value, pref => {
+  modelId.value = pref?.selectedModelId ?? null;
+  effort.value = pref?.reasoningEffort ?? null;
+}, { immediate: true });
+
+async function selectModel(id: number | null, reasoningEffort: string | null): Promise<void> {
+  if (modelSaving.value) return;
+  modelSaving.value = true;
+  try { await wb.selectTextModel(id, reasoningEffort); }
+  catch (cause) { toast.error(errorMessage(cause)); }
+  finally { modelSaving.value = false; }
+}
 
 let draftTimer: ReturnType<typeof setTimeout> | null = null;
 watch(text, (value) => {
@@ -114,7 +128,11 @@ async function ensureProject(title?: string): Promise<number> {
 
 async function send(): Promise<void> {
   const content = text.value.trim();
-  if (!content || sending.value) return;
+  if (!content || sending.value || modelSaving.value) return;
+  if (!wb.textPref.value?.options.some(model => model.id === modelId.value && model.priceReady)) {
+    toast.error("请选择一个可用的文本模型");
+    return;
+  }
   sending.value = true;
   const isNew = !projectId.value;
   try {
@@ -299,12 +317,12 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
         </template>
       </MessageList>
       <div class="bottom">
-        <ChatComposer v-model="text" :placeholder="placeholder" :sending="sending" :assets="wb.selectedAssets.value"
+        <ChatComposer v-model="text" :placeholder="placeholder" :sending="sending || modelSaving" :assets="wb.selectedAssets.value"
                       :max-text-points="maxTextPoints"
-                      :models="wb.textPref.value?.options ?? []" :default-model="wb.textPref.value?.effective ?? null" :model-id="modelId" :effort="effort"
+                      :models="wb.textPref.value?.options ?? []" :model-id="modelId" :effort="effort"
                       :estimate="wb.estimate.value" @send="send" @remove-asset="(a) => toggleSelection('ASSET', a.id, false)"
                       @pick-assets="!ui.sidePanelOpen && ui.toggleSidePanel()" @upload="uploadAsset"
-                      @model-change="(m, e) => { modelId = m; effort = e; }" />
+                      @model-change="selectModel" />
       </div>
     </section>
     <SidePanel v-if="ui.sidePanelOpen" :creator="creator" :mode="mode" :selections="selections" :reference-video-id="referenceVideoId"

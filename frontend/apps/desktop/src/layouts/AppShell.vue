@@ -77,7 +77,7 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.shell { display: flex; height: 100%; background: linear-gradient(180deg, #f7fbf8 0%, #f2f8f4 100%); }
+.shell { display: flex; height: 100%; background: var(--bg); }
 /* 路由动画只作用于主内容，导航与窗口控制保持固定。 */
 .main { flex: 1; min-width: 0; height: 100%; position: relative; isolation: isolate; }
 </style>

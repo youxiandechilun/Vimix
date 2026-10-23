@@ -233,17 +233,17 @@ function toggleAll(): void {
 .video-viewport { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding-right: 4px; }
 .collection-state { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 180px; padding: 24px 16px; color: var(--muted); text-align: center; box-shadow: none; }
 .collection-state p { margin: 0 0 14px; }
-.field-l { flex: 1; display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 16px; border: 1px solid var(--border); border-radius: 10px; background: #fff; color: var(--muted); }
+.field-l { flex: 1; display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--muted); }
 .field-l input { flex: 1; border: 0; outline: none; font-size: 15px; background: transparent; }
 .filters { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 0 12px; }
 .search { flex: none; width: 330px; }
-.filter { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 10px 0 16px; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
+.filter { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 10px 0 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
 .filter:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--primary-soft-2); }
 .filter select { height: 100%; border: 0; border-radius: 0; padding: 0 4px; background: transparent; min-width: 120px; outline: none; cursor: pointer; }
 .selbar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-radius: 12px; background: var(--primary-soft); }
 .selbar strong { white-space: nowrap; font-size: 13px; }
 .selection-note { font-size: 12px; white-space: nowrap; }
-.check { width: 22px; height: 22px; border-radius: 5px; border: 1.6px solid var(--border-strong); background: #fff; color: #fff; display: grid; place-items: center; padding: 0; }
+.check { width: 22px; height: 22px; border-radius: 5px; border: 1.6px solid var(--border-strong); background: var(--surface); color: #fff; display: grid; place-items: center; padding: 0; }
 .check.on { background: var(--primary); border-color: var(--primary); }
 .check:disabled { cursor: default; opacity: .5; }
 .video-pagination { margin-top: 12px; }

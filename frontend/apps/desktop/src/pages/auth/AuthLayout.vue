@@ -52,7 +52,7 @@ onBeforeUnmount(() => observer?.disconnect());
 
 <style scoped>
 .auth { position: relative; height: 100%; display: grid; place-items: center; overflow: hidden;
-  background: radial-gradient(1200px 700px at 80% 0%, #e3f5ea 0%, transparent 60%), linear-gradient(160deg, #f7fcf9 0%, #eef8f2 100%); }
+  background: var(--bg); }
 .auth-frame { position: relative; visibility: hidden; }
 .auth-frame.ready { visibility: visible; }
 .auth-stage { --auth-title-top: 194px; --auth-card-padding-top: 64px;

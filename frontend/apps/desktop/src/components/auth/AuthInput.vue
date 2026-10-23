@@ -31,8 +31,8 @@ const id = `f-${Math.random().toString(36).slice(2, 9)}`;
 <style scoped>
 .wrap { display: flex; flex-direction: column; gap: 6px; }
 .box { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 16px 0 20px; border: 1px solid var(--border);
-  border-radius: 10px; background: #fff; color: var(--text-2); transition: border-color .15s, box-shadow .15s; }
-.box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(41, 163, 106, 0.12); }
+  border-radius: 10px; background: var(--surface); color: var(--text-2); transition: border-color .15s, box-shadow .15s; }
+.box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus-ring); }
 .box.invalid { border-color: var(--danger); }
 input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font-size: 16px; color: var(--text); }
 input::placeholder { color: var(--faint); }

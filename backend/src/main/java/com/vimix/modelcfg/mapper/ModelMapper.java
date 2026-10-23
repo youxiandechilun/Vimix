@@ -7,6 +7,7 @@ import com.vimix.modelcfg.model.ModelRows.PriceRow;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
@@ -33,19 +34,12 @@ public interface ModelMapper {
     @Select("SELECT " + COLUMNS + " FROM model_config WHERE id = #{id} FOR UPDATE")
     Optional<ModelRow> lockForUpdate(@Param("id") long id);
 
-    /** 默认模型会更新同类所有行，先统一按主键顺序锁定，避免交叉升级共享锁。 */
-    @Select("SELECT id FROM model_config WHERE kind = #{kind} ORDER BY id FOR UPDATE")
-    List<Long> lockKind(@Param("kind") String kind);
-
     @Select("SELECT " + COLUMNS + " FROM model_config WHERE code = #{code}")
     Optional<ModelRow> findByCode(@Param("code") String code);
 
     @Select("<script>SELECT " + COLUMNS + " FROM model_config<where><if test='kind != null'>kind = #{kind}</if>"
-            + "<if test='enabledOnly'> AND enabled = 1</if></where> ORDER BY kind, is_default DESC, id</script>")
+            + "<if test='enabledOnly'> AND enabled = 1</if></where> ORDER BY kind, id</script>")
     List<ModelRow> list(@Param("kind") String kind, @Param("enabledOnly") boolean enabledOnly);
-
-    @Select("SELECT " + COLUMNS + " FROM model_config WHERE kind = #{kind} AND is_default = 1 AND enabled = 1 LIMIT 1")
-    Optional<ModelRow> findDefault(@Param("kind") String kind);
 
     @Insert("INSERT INTO model_config (code, display_name, kind, protocol, provider, base_url, api_key_env, model_id,"
             + " accepts_images, reasoning_efforts, context_window, max_output_tokens, input_types, max_duration_seconds,"
@@ -66,12 +60,9 @@ public interface ModelMapper {
             + " connection_id = #{m.connectionId}, updated_at = #{now} WHERE id = #{m.id}")
     int update(@Param("m") ModelRow model, @Param("now") Instant now);
 
-    @Update("UPDATE model_config SET enabled = #{enabled}, is_default = IF(#{enabled}, is_default, 0), updated_at = #{now}"
+    @Update("UPDATE model_config SET enabled = #{enabled}, updated_at = #{now}"
             + " WHERE id = #{id}")
     int setEnabled(@Param("id") long id, @Param("enabled") boolean enabled, @Param("now") Instant now);
-
-    @Update("UPDATE model_config SET is_default = (id = #{id}), updated_at = #{now} WHERE kind = #{kind}")
-    int setDefault(@Param("kind") String kind, @Param("id") long id, @Param("now") Instant now);
 
     @Select("SELECT " + PRICE_COLUMNS + " FROM model_price_version WHERE id = #{id}")
     Optional<PriceRow> price(@Param("id") long id);
@@ -97,6 +88,9 @@ public interface ModelMapper {
 
     @Select("SELECT user_id, kind, model_config_id, reasoning_effort FROM user_model_preference WHERE user_id = #{userId}")
     List<PreferenceRow> preferences(@Param("userId") long userId);
+
+    @Delete("DELETE FROM user_model_preference WHERE user_id = #{userId} AND kind = #{kind}")
+    int deletePreference(@Param("userId") long userId, @Param("kind") String kind);
 
     @Insert("INSERT INTO user_model_preference (user_id, kind, model_config_id, reasoning_effort, updated_at)"
             + " VALUES (#{userId}, #{kind}, #{modelId}, #{effort}, #{now}) ON DUPLICATE KEY UPDATE"

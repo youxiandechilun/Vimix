@@ -4,7 +4,7 @@ export interface ModelRow {
   id: number; code: string; displayName: string; kind: ModelKind; protocol: string; provider: string;
   baseUrl: string | null; apiKeyEnv: string | null; modelId: string; acceptsImages: boolean; reasoningEfforts: string | null;
   contextWindow: number | null; maxOutputTokens: number | null; inputTypes: string | null; maxDurationSeconds: number | null;
-  supportsCancel: boolean; usageMappingVersion: string | null; enabled: boolean; isDefault: boolean; isDev: boolean; updatedAt: string | null;
+  supportsCancel: boolean; usageMappingVersion: string | null; enabled: boolean; isDev: boolean; updatedAt: string | null;
 }
 export interface ModelConnection {
   id: number; displayName: string; baseUrl: string; hasApiKey: boolean; modelCount: number; updatedAt: string | null;
@@ -37,6 +37,6 @@ export function blankModel(kind: ModelKind): ModelRow {
     acceptsImages: false, reasoningEfforts: null, contextWindow: null,
     maxOutputTokens: null, inputTypes: kind === "TEXT" ? "text" : kind === "TRANSCRIPTION" ? "audio" : "text,image",
     maxDurationSeconds: kind === "VIDEO" ? 10 : kind === "TRANSCRIPTION" ? 600 : null,
-    supportsCancel: false, usageMappingVersion: null, enabled: false, isDefault: false, isDev: false, updatedAt: null,
+    supportsCancel: false, usageMappingVersion: null, enabled: false, isDev: false, updatedAt: null,
   };
 }

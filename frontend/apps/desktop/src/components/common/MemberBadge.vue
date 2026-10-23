@@ -15,6 +15,6 @@ defineProps<{ badge: MembershipBadge | null | undefined }>();
 
 <style scoped>
 .badge { display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 7px; border-radius: 999px; font-size: 11px;
-  background: #f0f3f1; color: var(--muted); font-weight: 600; white-space: nowrap; }
-.badge.member { background: var(--gold-soft); color: #9a6b1f; }
+  background: var(--surface-muted); color: var(--muted); font-weight: 600; white-space: nowrap; }
+.badge.member { background: var(--gold-soft); color: var(--gold); }
 </style>

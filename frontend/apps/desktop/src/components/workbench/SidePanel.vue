@@ -178,21 +178,21 @@ function onKeyResize(event: KeyboardEvent): void {
 .tabs button.on { color: var(--primary-text); border-bottom-color: var(--primary); font-weight: 700; }
 .scroll { flex: 1; overflow: auto; scrollbar-gutter: stable; margin: 6px -6px 0; padding: 0 6px; min-height: 0; }
 .item { display: flex; align-items: center; gap: 12px; padding: 7px 0; }
-.cover { position: relative; width: 104px; height: 66px; border-radius: 8px; overflow: hidden; background: #e8eeea; flex: none; }
+.cover { position: relative; width: 104px; height: 66px; border-radius: 8px; overflow: hidden; background: var(--surface-muted); flex: none; }
 .cover img { width: 100%; height: 100%; object-fit: cover; }
 .dur { position: absolute; right: 5px; bottom: 4px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 12px; padding: 0 5px; border-radius: 4px; }
 .meta { display: flex; flex-direction: column; gap: 2px; }
 .t { font-size: 14.5px; font-weight: 500; }
 .ellipsis2 { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
 .ok { color: var(--primary-text); display: inline-flex; align-items: center; gap: 3px; }
-.add { display: inline-flex; align-items: center; gap: 4px; height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: #fff; font-size: 13.5px; white-space: nowrap; }
+.add { display: inline-flex; align-items: center; gap: 4px; height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); font-size: 13.5px; white-space: nowrap; }
 .add.on { background: var(--primary-soft); border-color: var(--primary-soft); color: var(--primary-text); font-weight: 600; }
 .copy { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-bottom: 1px dashed var(--border); }
 .copy p { margin: 0; flex: 1; font-size: 13.5px; line-height: 1.6; color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.rule :deep(svg) { color: var(--primary); }
+.rule :deep(svg) { color: var(--primary-text); }
 .picked { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 10px 14px; border-radius: 10px; background: var(--primary-soft); color: var(--text-2); font-size: 14px; }
 .handle { height: 14px; display: grid; place-items: center; cursor: row-resize; }
-.handle span { width: 30px; height: 3px; border-radius: 3px; background: #cfd9d3; }
+.handle span { width: 30px; height: 3px; border-radius: 3px; background: var(--border-strong); }
 .small-empty { padding: 24px 8px; font-size: 13.5px; }
 @media (prefers-reduced-motion: reduce) {
 }

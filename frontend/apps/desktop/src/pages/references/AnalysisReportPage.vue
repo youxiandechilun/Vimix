@@ -199,7 +199,7 @@ function toggleMark(i: number): void {
 .card { box-shadow: none; }
 .meta { display: grid; grid-template-columns: 360px 340px 1fr; padding: 14px 18px; gap: 18px; margin-bottom: 14px; }
 .sep { border-left: 1px solid var(--border); padding-left: 18px; }
-.mini { width: 94px; height: 64px; border-radius: 8px; overflow: hidden; background: #e8eeea; }
+.mini { width: 94px; height: 64px; border-radius: 8px; overflow: hidden; background: var(--surface-muted); }
 .mini img { width: 100%; height: 100%; object-fit: cover; }
 .cov div { margin-top: 6px; color: var(--text-2); font-size: 14px; }
 .cols { display: grid; grid-template-columns: 490px 1fr; gap: 14px; align-items: start; }
@@ -213,7 +213,7 @@ h3 { font-size: 17px; margin: 16px 0 8px; }
 .fr small { position: absolute; right: 4px; bottom: 4px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 11px; padding: 0 5px; border-radius: 4px; }
 .no { width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--border-strong); display: grid; place-items: center; font-size: 13px; flex: none; }
 .t { font-weight: 600; }
-.ck { width: 22px; height: 22px; border-radius: 5px; border: 1.6px solid var(--border-strong); background: #fff; color: #fff; display: grid; place-items: center; padding: 0; }
+.ck { width: 22px; height: 22px; border-radius: 5px; border: 1.6px solid var(--border-strong); background: var(--surface); color: #fff; display: grid; place-items: center; padding: 0; }
 .ck.on { background: var(--primary); border-color: var(--primary); }
 .tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--border); margin-bottom: 14px; }
 .tabs button { height: 44px; padding: 0 26px; border: 0; background: none; font-size: 16px; border-bottom: 3px solid transparent; }
@@ -237,7 +237,7 @@ h3 { font-size: 17px; margin: 16px 0 8px; }
 .badge { display: inline-block; padding: 2px 10px; border-radius: 6px; font-size: 12.5px; font-weight: 600; }
 .badge.ok { background: var(--primary-soft); color: var(--primary-text); }
 .badge.info { background: var(--info-soft); color: var(--info); }
-.badge.infer { background: #eef0ff; color: #4b55b5; }
+.badge.infer { background: var(--violet-soft); color: var(--violet); }
 .lbl { font-weight: 600; display: block; margin: 8px 0 6px; }
 .versions { display: flex; gap: 6px; align-items: center; margin-top: 14px; font-size: 13px; }
 </style>

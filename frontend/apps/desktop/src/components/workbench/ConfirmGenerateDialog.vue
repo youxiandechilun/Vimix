@@ -35,7 +35,7 @@ watch(() => [props.open, props.planId, props.shotId], async () => {
         <tbody>
           <tr v-for="l in quote.lines" :key="l.kind">
             <td>{{ l.kind === "IMAGE" ? "图片" : "视频" }}</td>
-            <td>{{ l.modelName }} <span v-if="l.source === 'DEFAULT'" class="tag gray">管理员默认</span></td>
+            <td>{{ l.modelName }}</td>
             <td>{{ points(l.unitPriceMicro) }}</td>
             <td>{{ l.units }} {{ l.kind === "IMAGE" ? "张" : "条" }}</td>
             <td>{{ points(l.subtotalMicro) }}</td>
@@ -70,5 +70,5 @@ watch(() => [props.open, props.planId, props.shotId], async () => {
 .facts { margin: 6px 0; padding-left: 18px; color: var(--text-2); font-size: 13.5px; line-height: 1.8; }
 .note { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 10px; margin-top: 10px; font-size: 14px; }
 .note.warn { background: var(--warning-soft); color: var(--warning); }
-.note.dev { background: #f3f4ff; color: #4b55b5; }
+.note.dev { background: var(--violet-soft); color: var(--violet); }
 </style>

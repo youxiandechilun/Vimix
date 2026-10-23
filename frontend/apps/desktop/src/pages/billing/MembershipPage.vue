@@ -150,10 +150,10 @@ async function subscribe(p: PlanVersion): Promise<void> {
 .card { box-shadow: none; }
 .load-error { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; padding: 16px 20px; border-radius: var(--radius); background: var(--danger-soft); color: var(--danger); }
 .cur { display: flex; gap: 20px; padding: 16px 18px; background: var(--bg-mint); }
-.crown, .coin, .pc { width: 62px; height: 62px; border-radius: 50%; display: grid; place-items: center; flex: none; background: #fdebc8; color: #c98a12; }
-.coin { background: var(--primary-soft); color: var(--primary); }
+.crown, .coin, .pc { width: 62px; height: 62px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--gold-soft); color: var(--gold); }
+.coin { background: var(--primary-soft); color: var(--primary-text); }
 .pc { width: 52px; height: 52px; background: none; color: var(--text); }
-.pc.gold { background: #fdebc8; color: #c98a12; }
+.pc.gold { background: var(--gold-soft); color: var(--gold); }
 .name { display: flex; gap: 10px; align-items: center; }
 .name strong { font-size: 20px; }
 .cur p { margin: 6px 0 0; color: var(--text-2); }
@@ -178,7 +178,7 @@ async function subscribe(p: PlanVersion): Promise<void> {
 .pf .btn { width: 146px; height: 46px; }
 .ord { display: flex; gap: 8px; align-items: center; margin-top: 12px; padding: 10px 14px; border-radius: 10px; background: var(--info-soft); color: var(--info); }
 .ord.ok { background: var(--primary-soft); color: var(--primary-text); }
-.notes { display: flex; gap: 14px; align-items: flex-start; margin-top: 12px; padding: 12px 18px; border-radius: 12px; background: #f3f6fb; color: var(--text-2); }
+.notes { display: flex; gap: 14px; align-items: flex-start; margin-top: 12px; padding: 12px 18px; border-radius: 12px; background: var(--info-soft); color: var(--text-2); }
 .notes ol { margin: 0; padding-left: 18px; line-height: 1.8; }
 .pay { margin-left: auto; align-self: center; }
 .ptypes { display: flex; align-items: center; gap: 10px; margin-top: 12px; }

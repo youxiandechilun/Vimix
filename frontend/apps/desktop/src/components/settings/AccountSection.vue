@@ -99,7 +99,7 @@ function goBind(channel: "EMAIL" | "SMS"): void {
 .avatar-row { display: flex; gap: 44px; padding: 0 44px 22px; border-bottom: 1px solid var(--border); }
 .avatar-row p { margin: 8px 0 14px; }
 .av { position: relative; }
-.cam { position: absolute; right: 0; bottom: 4px; width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--border); background: #fff; display: grid; place-items: center; }
+.cam { position: absolute; right: 0; bottom: 4px; width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); display: grid; place-items: center; }
 .outline { border-color: var(--accent); color: var(--primary-text); }
 .rows { display: flex; flex-direction: column; gap: 20px; padding: 22px 44px; border-bottom: 1px solid var(--border); }
 .bind { gap: 8px; border: 0; }
@@ -108,7 +108,7 @@ function goBind(channel: "EMAIL" | "SMS"): void {
 .r p { margin: 8px 0 0; }
 .w { width: 564px; }
 .b { width: 414px; }
-.ro { background: #f1f4f2; border-color: transparent; }
+.ro { background: var(--surface-muted); border-color: transparent; }
 .line { display: flex; align-items: center; gap: 40px; }
 .st { display: inline-flex; gap: 8px; align-items: center; color: var(--muted); width: 96px; }
 .st.ok, .ok { color: var(--primary-text); }

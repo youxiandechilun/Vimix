@@ -73,14 +73,14 @@ const TYPES: [AssetType | null, string][] = [[null, "全部"], ["IMAGE", "图片
 .head { display: flex; justify-content: space-between; align-items: center; }
 .small { font-size: 13px; }
 .types { display: flex; gap: 8px; margin: 12px 0; }
-.types .chip { border: 0; background: #f2f5f3; }
+.types .chip { border: 0; background: var(--surface-muted); }
 .types .chip.active { background: var(--primary-soft); }
 .grid { flex: 1; overflow: auto; scrollbar-gutter: stable; display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; align-content: start; min-height: 0; }
-.thumb { position: relative; width: 100%; height: 90px; border-radius: 10px; overflow: hidden; border: 2px solid transparent; padding: 0; background: #edf2ef; display: block; }
+.thumb { position: relative; width: 100%; height: 90px; border-radius: 10px; overflow: hidden; border: 2px solid transparent; padding: 0; background: var(--surface-muted); display: block; }
 .thumb.on { border-color: var(--accent); }
 .thumb img, .thumb video { width: 100%; height: 100%; object-fit: cover; display: block; }
-.wave { display: flex; align-items: center; justify-content: center; gap: 3px; height: 100%; background: #f4f8f5; }
-.wave i { width: 3px; background: #4aa978; border-radius: 2px; }
+.wave { display: flex; align-items: center; justify-content: center; gap: 3px; height: 100%; background: var(--surface-soft); }
+.wave i { width: 3px; background: var(--accent); border-radius: 2px; }
 .txt { display: block; padding: 8px; font-size: 12px; text-align: left; color: var(--text-2); height: 100%; overflow: hidden; }
 .check { position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid #fff; background: rgba(0, 0, 0, .15); display: grid; place-items: center; color: #fff; }
 .thumb.on .check { left: 6px; right: auto; background: var(--primary); border-color: var(--primary); }

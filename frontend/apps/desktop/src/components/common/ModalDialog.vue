@@ -55,7 +55,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
 </template>
 
 <style scoped>
-.mask { position: fixed; inset: 0; background: rgba(18, 30, 24, 0.32); display: grid; place-items: center; z-index: 100; }
+.mask { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 100; }
 .panel { max-width: calc(100vw - 48px); max-height: calc(100vh - 64px); display: flex; flex-direction: column;
   background: var(--surface); border-radius: 16px; box-shadow: var(--shadow-lg); outline: none; }
 .drawer { place-items: stretch end; }

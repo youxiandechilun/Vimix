@@ -12,11 +12,11 @@ import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 用户模型偏好：图片／视频每类单选或“使用管理员默认”；文本模型与思考强度由工作台底部选择。 */
+/** 用户独立选择每类模型；文本模型与思考强度由工作台输入框选择。 */
 @Service
 public class ModelPreferenceService {
 
-    /** status: OK / UNAVAILABLE（已选模型停用或失去权限）/ DEFAULT */
+    /** status: OK / UNAVAILABLE / UNSELECTED / LOCAL（明确选择本机 Whisper） */
     public record KindPreference(String kind, Long selectedModelId, String reasoningEffort, String status,
             ModelOption effective, List<ModelOption> options) {
     }
@@ -37,12 +37,13 @@ public class ModelPreferenceService {
         Long selected = pref == null ? null : pref.modelConfigId();
         String effort = pref == null ? null : pref.reasoningEffort();
         if (selected == null) {
-            return new KindPreference(kind.name(), null, effort, "DEFAULT", catalog.defaultOption(kind).orElse(null), options);
+            return new KindPreference(kind.name(), null, effort,
+                    pref != null && kind == Kind.TRANSCRIPTION ? "LOCAL" : "UNSELECTED", null, options);
         }
         ModelOption chosen = options.stream().filter(o -> o.id() == selected).findFirst().orElse(null);
         if (chosen == null) {
             return new KindPreference(kind.name(), selected, effort, "UNAVAILABLE",
-                    catalog.defaultOption(kind).orElse(null), options);
+                    null, options);
         }
         return new KindPreference(kind.name(), selected, effort, "OK", chosen, options);
     }
@@ -56,7 +57,11 @@ public class ModelPreferenceService {
                 throw new BusinessException(ErrorCode.CAPABILITY_UNSUPPORTED, "该模型不支持所选思考强度");
             }
         }
-        mapper.upsertPreference(userId, kind.name(), modelId, reasoningEffort, clock.instant());
+        if (modelId == null && kind != Kind.TRANSCRIPTION) {
+            mapper.deletePreference(userId, kind.name());
+        } else {
+            mapper.upsertPreference(userId, kind.name(), modelId, modelId == null ? null : reasoningEffort, clock.instant());
+        }
         return preference(userId, kind);
     }
 }

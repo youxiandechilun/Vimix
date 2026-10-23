@@ -54,7 +54,7 @@ async function save(): Promise<void> {
       <div class="value row"><UserAvatar v-if="creator" :src="creator.avatarUrl" :name="creator.nickname" :size="34" />{{ creator?.nickname ?? "未选择博主" }}</div>
       <label>创作规则</label><div class="value row"><VIcon name="text" />{{ ruleName ?? "未选用规则" }}</div>
       <label>使用素材</label><div class="value">{{ assetNames.length ? assetNames.join("、") : "未选择素材" }}</div>
-      <label>生成模型</label><div class="value muted">使用设置中的图片／视频模型偏好（或管理员默认）</div>
+      <label>生成模型</label><div class="value muted">使用你在设置中选择的图片／视频默认模型</div>
       <label for="direct">按此配置直接出片</label>
       <div class="value row">
         <button id="direct" type="button" role="switch" class="switch" :aria-checked="enabled" @click="enabled = !enabled"><span /></button>
@@ -81,8 +81,8 @@ async function save(): Promise<void> {
 .form { display: grid; grid-template-columns: 130px 1fr; gap: 12px 14px; align-items: center; }
 .form label { font-weight: 600; color: var(--text-2); }
 .value { min-height: 48px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; display: flex; align-items: center; gap: 10px; }
-.switch { width: 46px; height: 26px; border-radius: 999px; border: 0; background: #d6dfd9; position: relative; padding: 0; flex: none; }
-.switch span { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: left .15s; }
+.switch { width: 46px; height: 26px; border-radius: 999px; border: 0; background: var(--switch-track); position: relative; padding: 0; flex: none; }
+.switch span { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--switch-thumb); transition: left .15s; }
 .switch[aria-checked="true"] { background: var(--primary); }
 .switch[aria-checked="true"] span { left: 23px; }
 .budget { margin-top: 16px; padding: 14px 16px; background: var(--primary-soft); border-radius: 12px; }

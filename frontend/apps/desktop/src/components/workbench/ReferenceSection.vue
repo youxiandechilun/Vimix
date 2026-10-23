@@ -115,7 +115,7 @@ async function play(): Promise<void> {
 .ref { display: flex; flex-direction: column; min-height: 0; height: 100%; }
 .head { display: flex; justify-content: space-between; align-items: center; }
 .main { display: flex; gap: 14px; margin-top: 14px; }
-.cover { position: relative; width: 168px; height: 118px; border-radius: 10px; overflow: hidden; background: #e8eeea; flex: none; }
+.cover { position: relative; width: 168px; height: 118px; border-radius: 10px; overflow: hidden; background: var(--surface-muted); flex: none; }
 .cover img, .cover video { width: 100%; height: 100%; object-fit: cover; }
 .dur { position: absolute; right: 6px; bottom: 6px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 12px; padding: 0 6px; border-radius: 4px; }
 .info { display: flex; flex-direction: column; gap: 4px; }
@@ -133,6 +133,6 @@ h3 { font-size: 16px; margin: 16px 0 6px; }
 .paste { display: flex; gap: 8px; margin-top: 14px; }
 .pick { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px; border: 0; background: none; border-radius: 8px; text-align: left; }
 .pick:hover { background: var(--bg-mint); }
-.mini { width: 54px; height: 36px; border-radius: 6px; overflow: hidden; background: #e8eeea; flex: none; }
+.mini { width: 54px; height: 36px; border-radius: 6px; overflow: hidden; background: var(--surface-muted); flex: none; }
 .mini img { width: 100%; height: 100%; object-fit: cover; }
 </style>

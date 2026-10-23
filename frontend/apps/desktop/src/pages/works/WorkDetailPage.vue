@@ -139,12 +139,12 @@ async function remove(): Promise<void> {
 .work-heading h2 { margin: 0; font-size: 20px; line-height: 1.6; overflow-wrap: anywhere; }
 .state { display: inline-flex; gap: 6px; align-items: center; padding: 4px 14px; border-radius: 99px; background: var(--primary-soft); color: var(--primary-text); font-weight: 600; }
 .state.warn { background: var(--warning-soft); color: var(--warning); }
-.state.gray { background: #eef1ef; color: var(--text-2); }
+.state.gray { background: var(--surface-muted); color: var(--text-2); }
 .cols { display: grid; grid-template-columns: 472px 1fr; gap: 64px; padding-left: 28px; }
 .media { height: 738px; border-radius: 14px; overflow: hidden; background: #111; display: grid; place-items: center; }
 .media video, .media img { width: 100%; height: 100%; object-fit: cover; }
-.txt { margin: 0; width: 100%; height: 100%; overflow: auto; background: #fff; padding: 20px; white-space: pre-wrap; font-family: inherit; line-height: 1.7; }
-.gone { background: #f1f4f2; width: 100%; height: 100%; display: grid; place-items: center; }
+.txt { margin: 0; width: 100%; height: 100%; overflow: auto; background: var(--surface); padding: 20px; white-space: pre-wrap; font-family: inherit; line-height: 1.7; }
+.gone { background: var(--surface-muted); width: 100%; height: 100%; display: grid; place-items: center; }
 .side { display: flex; flex-direction: column; gap: 14px; }
 .box { padding: 18px 20px; box-shadow: none; }
 h2 { display: flex; gap: 10px; align-items: center; margin: 0 0 12px; font-size: 20px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
@@ -157,7 +157,7 @@ dd { margin: 0; color: var(--text-2); }
 .tip { display: flex; gap: 10px; align-items: center; margin-top: 14px; padding: 12px 16px; border-radius: 10px; background: var(--bg-mint); color: var(--text-2); }
 .sh { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); margin-bottom: 12px; }
 .sh h2 { border: 0; margin: 0; }
-.lines { margin: 0; padding: 14px 14px 14px 34px; background: #f5f8f6; border-radius: 10px; line-height: 2; color: var(--text-2); }
+.lines { margin: 0; padding: 14px 14px 14px 34px; background: var(--surface-soft); border-radius: 10px; line-height: 2; color: var(--text-2); }
 .ev { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .ev li { display: flex; justify-content: space-between; }
 .full { white-space: pre-wrap; font-family: inherit; line-height: 1.7; margin: 0; }

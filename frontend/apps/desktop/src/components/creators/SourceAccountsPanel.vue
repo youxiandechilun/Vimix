@@ -169,20 +169,20 @@ async function copyVerification(account: SourceAccount): Promise<void> {
 <style scoped>
 h2 { margin: 0; font-size: 17px; } h3 { margin: 0; font-size: 17px; } .card { box-shadow: none; }
 .overview { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 20px; }
-.overview > div { display: flex; align-items: center; gap: 16px; padding: 18px 22px; border: 1px solid var(--border); background: #fff; border-radius: 12px; }
-.overview span { font-size: 13px; } .overview strong { margin-left: auto; font-size: 28px; } .green { color: var(--primary); }
+.overview > div { display: flex; align-items: center; gap: 16px; padding: 18px 22px; border: 1px solid var(--border); background: var(--surface); border-radius: 12px; }
+.overview span { font-size: 13px; } .overview strong { margin-left: auto; font-size: 28px; } .green { color: var(--primary-text); }
 .policy { padding: 22px; margin-bottom: 24px; background: var(--surface-soft); }
-.policy-title { display: flex; gap: 12px; align-items: flex-start; } .policy-title > svg { margin-top: 2px; color: var(--primary); }
+.policy-title { display: flex; gap: 12px; align-items: flex-start; } .policy-title > svg { margin-top: 2px; color: var(--primary-text); }
 .policy-title p { margin: 6px 0 0; font-size: 13px; } .policy-form { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
 .policy-form label, .add-form > label { display: flex; flex-direction: column; gap: 8px; font-size: 13px; } .policy-form select { min-width: 250px; height: 40px; }
 .policy-note { margin: 14px 0 0; font-size: 12px; line-height: 1.7; } .notice { margin: 12px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--warning-soft); color: var(--warning); font-size: 13px; line-height: 1.65; }
 .list-head { display: flex; justify-content: space-between; margin-bottom: 14px; } .empty { min-height: 260px; padding: 30px; gap: 10px; } .empty p { margin: 0 0 8px; font-size: 14px; }
-.empty-icon, .account-icon { background: var(--primary-soft); color: var(--primary); border-radius: 14px; display: grid; place-items: center; flex: none; }
+.empty-icon, .account-icon { background: var(--primary-soft); color: var(--primary-text); border-radius: 14px; display: grid; place-items: center; flex: none; }
 .empty-icon { width: 60px; height: 60px; margin-bottom: 4px; } .account-icon { width: 50px; height: 50px; }
 .accounts { display: grid; gap: 12px; } .account { padding: 20px; } .account.disabled { background: var(--surface-soft); } .account-main { display: flex; align-items: center; gap: 14px; }
 .identity { flex: 1; min-width: 0; } .name-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; } .identity h3 { overflow-wrap: anywhere; } .identity p { margin: 6px 0 0; font-size: 12px; line-height: 1.6; }
-.state { padding: 3px 9px; border-radius: 5px; font-size: 12px; background: #f0f3f1; color: var(--muted); white-space: nowrap; }
-.state.connected { background: var(--primary-soft); color: var(--primary); } .state.needs_verify, .state.cooldown, .state.needs_relogin { color: var(--warning); background: var(--warning-soft); }
+.state { padding: 3px 9px; border-radius: 5px; font-size: 12px; background: var(--surface-muted); color: var(--muted); white-space: nowrap; }
+.state.connected { background: var(--primary-soft); color: var(--primary-text); } .state.needs_verify, .state.cooldown, .state.needs_relogin { color: var(--warning); background: var(--warning-soft); }
 .account-message { display: flex; align-items: flex-start; gap: 7px; margin: 14px 0 0; font-size: 13px; color: var(--warning); line-height: 1.65; } .account-message svg { flex: none; margin-top: 3px; }
 .account-actions { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
 .account-actions .link-btn, .account-main .link-btn { font-size: 13px; } .login-help { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; line-height: 1.7; margin: 18px 0 0; }

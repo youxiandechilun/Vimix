@@ -205,24 +205,24 @@ function lines(text: string | null): string[] {
 .creator-strip small { color: var(--muted); font-size: 11px; }
 .rules-loading { height: 320px; flex: none; }
 .rules-intro { min-height: 0; overflow: auto; }
-.intro-card { display: flex; align-items: center; justify-content: space-between; gap: 28px; padding: 40px 44px; background: linear-gradient(115deg, #fff 42%, #edf6f0); box-shadow: none; }
+.intro-card { display: flex; align-items: center; justify-content: space-between; gap: 28px; padding: 40px 44px; background: var(--surface); box-shadow: none; }
 .intro-copy { max-width: 580px; min-width: 0; }
 .intro-label { display: inline-flex; align-items: center; gap: 7px; color: var(--primary-text); font-size: 12px; }
 .intro-copy h2 { margin: 18px 0 12px; font-size: 25px; font-weight: 600; line-height: 1.55; text-wrap: balance; overflow-wrap: anywhere; }
 .intro-copy p { color: var(--muted); font-size: 14px; line-height: 1.9; max-width: 490px; margin: 0; }
 .intro-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 26px; }
 .rule-art { width: 228px; min-width: 180px; height: 240px; position: relative; display: grid; place-items: center; flex: none; }
-.art-sheet { width: 174px; height: 220px; padding: 20px; background: white; border: 1px solid #d7e7dc; border-radius: 16px; transform: rotate(5deg); box-shadow: 0 12px 30px #2b684217; }
-.art-stamp { display: grid; place-items: center; width: 43px; height: 43px; border-radius: 11px; background: var(--primary-soft); color: var(--primary); margin-bottom: 18px; }
-.art-sheet>i { display: block; height: 5px; width: 100%; border-radius: 3px; background: #e8f0eb; margin-bottom: 8px; }
+.art-sheet { width: 174px; height: 220px; padding: 20px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; transform: rotate(5deg); box-shadow: 0 12px 30px #2b684217; }
+.art-stamp { display: grid; place-items: center; width: 43px; height: 43px; border-radius: 11px; background: var(--primary-soft); color: var(--primary-text); margin-bottom: 18px; }
+.art-sheet>i { display: block; height: 5px; width: 100%; border-radius: 3px; background: var(--surface-muted); margin-bottom: 8px; }
 .art-sheet>i:nth-of-type(2) { width: 78%; }
 .art-sheet>i:nth-of-type(3) { width: 58%; margin-bottom: 18px; }
-.art-check { display: flex; align-items: center; gap: 7px; font-size: 11px; line-height: 1.9; color: #5d816a; }
-.art-spark { position: absolute; top: 6px; right: 0; color: #74a684; }
+.art-check { display: flex; align-items: center; gap: 7px; font-size: 11px; line-height: 1.9; color: var(--primary-text); }
+.art-spark { position: absolute; top: 6px; right: 0; color: var(--primary-text); }
 .guide-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; padding: 28px 4px; }
 .guide-steps article { display: flex; align-items: flex-start; gap: 14px; }
-.step-icon { width: 42px; height: 42px; border-radius: 12px; background: #e7f0ea; color: #557961; display: grid; place-items: center; flex: none; }
-.guide-steps small { font-size: 10px; color: #97ab9d; }
+.step-icon { width: 42px; height: 42px; border-radius: 12px; background: var(--primary-soft); color: var(--primary-text); display: grid; place-items: center; flex: none; }
+.guide-steps small { font-size: 10px; color: var(--muted); }
 .guide-steps h3 { font-size: 14px; font-weight: 600; margin: 2px 0 8px; }
 .guide-steps p { color: var(--muted); font-size: 12px; line-height: 1.8; margin: 0; }
 .rules-workspace { flex: 1; min-height: 0; min-width: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 16px; }
@@ -243,7 +243,7 @@ function lines(text: string | null): string[] {
 .document-content { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 24px 24px; }
 .rule-section { padding: 21px 0; border-bottom: 1px solid var(--border); }
 .section-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-.section-number { color: #94ab9b; font-size: 12px; font-variant-numeric: tabular-nums; }
+.section-number { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .section-heading h3 { flex: 1; margin: 0; font-size: 15px; font-weight: 600; }
 .section-heading button { font-size: 12px; }
 .rule-section ul { margin: 0; padding-left: 22px; color: var(--text-2); font-size: 13px; line-height: 1.95; }

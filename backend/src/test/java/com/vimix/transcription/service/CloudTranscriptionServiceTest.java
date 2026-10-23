@@ -15,7 +15,6 @@ import com.vimix.transcription.mapper.TranscriptionMapper;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Map;
-import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -29,9 +28,15 @@ class CloudTranscriptionServiceTest {
     private final CloudTranscriptionService cloud = new CloudTranscriptionService(catalog, mapper, ledger, secrets,
             audio, client, JsonMapper.builder().build());
 
-    @Test void noPreferenceAndNoDefaultSelectsLocalWithoutResolvingOrSending() {
+    @Test void unselectedTranscriptionDoesNotChooseLocalOrSend() {
         when(catalog.preferences(1)).thenReturn(Map.of());
-        when(catalog.defaultOption(Kind.TRANSCRIPTION)).thenReturn(Optional.empty());
+        assertThrows(BusinessException.class, () -> cloud.quote(1));
+        verify(catalog, never()).resolve(anyLong(), any(), any());
+        verifyNoInteractions(ledger, client, audio, secrets);
+    }
+
+    @Test void explicitlySelectedLocalDoesNotResolveCloudOrSend() {
+        when(catalog.preferences(1)).thenReturn(Map.of("TRANSCRIPTION", new PreferenceRow(1, "TRANSCRIPTION", null, null)));
         assertNull(cloud.quote(1));
         verify(catalog, never()).resolve(anyLong(), any(), any());
         verifyNoInteractions(ledger, client, audio, secrets);

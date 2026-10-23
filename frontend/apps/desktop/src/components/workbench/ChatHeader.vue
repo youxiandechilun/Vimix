@@ -48,15 +48,15 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onDoc));
 .crumbs strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .crumbs > svg, .slash { flex: none; }
 .slash { color: var(--faint); }
-.status { display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: #fff; font-size: 13px; color: var(--text-2); margin-left: 8px; }
+.status { display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); font-size: 13px; color: var(--text-2); margin-left: 8px; }
 .actions { display: flex; flex: none; align-items: center; gap: 10px; position: relative; }
-.mode { display: inline-flex; align-items: center; gap: 8px; height: 46px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--border); background: #fff; font-size: 15px; color: var(--text-2); font-weight: 600; white-space: nowrap; transition: background-color var(--mode-motion-duration) var(--mode-motion-easing), border-color var(--mode-motion-duration) var(--mode-motion-easing), color var(--mode-motion-duration) var(--mode-motion-easing); }
-.mode:hover { border-color: #8fcaa8; }
-.mode.on { background: var(--primary-soft); border-color: #8fcaa8; color: var(--text); }
-.icon { width: 38px; height: 38px; border-radius: 9px; border: 1px solid var(--border); background: #fff; display: grid; place-items: center; }
+.mode { display: inline-flex; align-items: center; gap: 8px; height: 46px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); font-size: 15px; color: var(--text-2); font-weight: 600; white-space: nowrap; transition: background-color var(--mode-motion-duration) var(--mode-motion-easing), border-color var(--mode-motion-duration) var(--mode-motion-easing), color var(--mode-motion-duration) var(--mode-motion-easing); }
+.mode:hover { border-color: var(--accent); }
+.mode.on { background: var(--primary-soft); border-color: var(--accent); color: var(--text); }
+.icon { width: 38px; height: 38px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface); display: grid; place-items: center; }
 .icon.plain { border: 0; background: none; }
 .icon[aria-pressed="true"] { color: var(--primary-text); }
-.menu { position: absolute; right: 0; top: 52px; z-index: 30; width: 210px; background: #fff; border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lg); padding: 6px; }
+.menu { position: absolute; right: 0; top: 52px; z-index: 30; width: 210px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lg); padding: 6px; }
 .menu button { width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px; border: 0; background: none; border-radius: 8px; font-size: 14px; text-align: left; }
 .menu button:hover:not(:disabled) { background: var(--bg-mint); }
 .menu button:disabled { color: var(--faint); }
