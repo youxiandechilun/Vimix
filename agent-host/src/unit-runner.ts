@@ -1,18 +1,20 @@
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, readdir, rm } from "node:fs/promises";
 import path from "node:path";
-import { Kernel, parseConfig, type ReasoningEffort } from "@local/agent-foundation";
+import { Kernel, parseConfig, type BillingProvider, type ReasoningEffort } from "@local/agent-foundation";
 import type { BackendClient } from "./backend-client.js";
 import type { HostConfig } from "./config.js";
-import type { StepUsage, UnitRequest, UnitResult, UnitStatus } from "./contracts.js";
+import type { UnitRequest, UnitStatus } from "./contracts.js";
 import type { StreamGuard } from "./stream-guard.js";
 import { businessIntegration } from "./tools.js";
+import { createReceipt, readReceipt, removeUnitContent, saveReceipt, unitDirectory, type UnitReceipt } from "./unit-receipt.js";
 
 /**
- * 一次有界 Agent 交互对应一个独立 SDK 实例与临时 dataDir。
- * 终态顺序：读取公开事件得到 usage 与最终回复 → close → 整体回收目录 → 回传结果（后端此后才发布）。
+ * 一次有界交互对应独立 SDK；原生费用确认后清理正文，结果回执确认后回收目录。
  */
 export class UnitRunner {
-  private readonly active = new Map<string, { kernel: Kernel; runId: string | null }>();
+  private readonly active = new Map<string, { kernel: Kernel | null; runId: string | null }>();
+  private recovering = false;
 
   constructor(
     private readonly config: HostConfig,
@@ -22,7 +24,7 @@ export class UnitRunner {
   ) {}
 
   isActive(unitId: string): boolean {
-    return this.active.has(unitId);
+    return this.active.has(unitId) || existsSync(unitDirectory(this.config.unitsRoot, unitId));
   }
 
   activeCount(): number {
@@ -31,26 +33,39 @@ export class UnitRunner {
 
   cancel(unitId: string): boolean {
     const entry = this.active.get(unitId);
-    if (!entry?.runId) return false;
+    if (!entry?.runId || !entry.kernel) return false;
     entry.kernel.cancel(entry.runId);
     return true;
   }
 
   async run(req: UnitRequest): Promise<void> {
-    if (!/^[A-Za-z0-9_-]{8,64}$/.test(req.unitId)) throw new Error("非法单元标识");
-    const dir = path.join(this.config.unitsRoot, req.unitId);
+    const dir = unitDirectory(this.config.unitsRoot, req.unitId);
+    if (this.isActive(req.unitId)) throw new Error("单元正在运行或等待回执");
+    this.active.set(req.unitId, { kernel: null, runId: null });
+    try {
+      await this.execute(req, dir);
+    } finally {
+      this.active.delete(req.unitId);
+    }
+  }
+
+  private async execute(req: UnitRequest, dir: string): Promise<void> {
     let status: UnitStatus = "failed";
     let finalText = "";
-    let usages: StepUsage[] = [];
     let error: string | null = null;
     let sdkRunId: string | null = null;
     let kernel: Kernel | null = null;
+    const receipt = createReceipt(req);
+    await mkdir(dir, { recursive: true });
+    await saveReceipt(dir, receipt);
     // 真实模型经本机转发收齐整段流；开发模拟模型本就在宿主内，不需要
     const guarded = req.route.isDev ? null : this.guard.register(req.route.baseUrl, req.route.apiKey, req.route.adapter);
     try {
       await mkdir(path.join(dir, "workspace"), { recursive: true });
       kernel = new Kernel(this.kernelConfig(req, dir, guarded?.baseUrl ?? req.route.baseUrl), {
         integrations: [businessIntegration(this.backend, req.unitId, req.unitToken, req.tools)],
+        billing: this.billing(receipt, () => kernel),
+        billingDelivery: { timeoutMs: 10_000, shutdownTimeoutMs: 10_000 },
       });
       this.active.set(req.unitId, { kernel, runId: null });
       await kernel.init();
@@ -79,7 +94,7 @@ export class UnitRunner {
         memoryNamespace: "vimix-unit",
         ...(isEffort(req.route.reasoningEffort) ? { reasoningEffort: req.route.reasoningEffort } : {}),
       });
-      const project = await kernel.createProject("Vimix 有界工作单元");
+      const project = await kernel.createProject("Vimix 有界工作单元", undefined, { billingAccount: req.billingAccount });
       const assetIds: string[] = [];
       for (const image of req.images) {
         const asset = await kernel.assets.create(project.id, image.name, Buffer.from(image.base64, "base64"), "upload", image.mimeType);
@@ -94,21 +109,105 @@ export class UnitRunner {
       status = normalizeStatus(run.status);
       error = run.error ?? null;
       let trace: string;
-      ({ finalText, usages, trace } = collect(kernel, req.unitId, sdkRunId));
+      ({ finalText, trace } = collect(kernel, sdkRunId));
       this.onTrace(req.unitId, `skills:${skillIds.join(",")} | ${trace}`);
     } catch (caught) {
       error = caught instanceof Error ? caught.message : "工作单元执行失败";
       if (kernel && sdkRunId) {
-        ({ finalText, usages } = collect(kernel, req.unitId, sdkRunId));
+        ({ finalText } = collect(kernel, sdkRunId));
       }
     } finally {
       guarded?.release();
-      this.active.delete(req.unitId);
-      if (kernel) await kernel.close().catch(() => undefined);
+      this.active.set(req.unitId, { kernel, runId: null });
     }
-    const cleaned = await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }).then(() => true, () => false);
-    const result: UnitResult = { unitId: req.unitId, status, finalText, usages, error: sanitize(error, req.route.apiKey), sdkRunId, cleaned };
-    await this.backend.result(result, req.unitToken);
+    try {
+      receipt.result = { unitId: req.unitId, status, finalText, error: sanitize(error, req.route.apiKey), sdkRunId, cleaned: false };
+      await saveReceipt(dir, receipt);
+      await this.confirmBilling(kernel, dir, receipt);
+    } finally {
+      if (kernel) await kernel.close();
+    }
+    await this.finishReceipt(dir, receipt);
+  }
+
+  private billing(receipt: UnitReceipt, current: () => Kernel | null): BillingProvider {
+    return {
+      authorize: async (charge, signal) => {
+        if (charge.account !== receipt.billingAccount) throw new Error("SDK 计费账户不符");
+        // 前次请求的账单先送达，后端才能释放它的保守预占。当前授权本身会计入pending。
+        const delivery = await current()?.costs.drain();
+        if (delivery && (delivery.failed || delivery.active)) throw new Error("前次计费尚未确认");
+        await this.backend.authorizeBilling(receipt.unitId, receipt.unitToken, charge, signal);
+      },
+      record: async (charge, outcome, signal) => {
+        if (charge.account !== receipt.billingAccount) throw new Error("SDK 计费账户不符");
+        await this.backend.recordBilling(receipt.unitId, receipt.unitToken, charge, outcome, signal);
+      },
+    };
+  }
+
+  private async confirmBilling(kernel: Kernel | null, dir: string, receipt: UnitReceipt): Promise<void> {
+    if (kernel) {
+      const delivery = await kernel.costs.drain();
+      if (delivery.pending || delivery.failed || delivery.active) throw new Error("计费回执待恢复");
+    } else if (existsSync(path.join(dir, "sdk"))) {
+      throw new Error("SDK 初始化未完成，保留数据等待恢复");
+    }
+    receipt.billingConfirmed = true;
+    await saveReceipt(dir, receipt);
+  }
+
+  private async finishReceipt(dir: string, receipt: UnitReceipt): Promise<void> {
+    if (!receipt.billingConfirmed || !receipt.result) throw new Error("单元尚未确认计费或结果");
+    await removeUnitContent(dir);
+    receipt.result = { ...receipt.result, cleaned: true };
+    await saveReceipt(dir, receipt);
+    await this.backend.result(receipt.result, receipt.unitToken);
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+  }
+
+  /** 仅恢复账单和终态投递；不初始化集成，不提交模型或业务工具。 */
+  async recoverPending(): Promise<void> {
+    if (this.recovering) return;
+    this.recovering = true;
+    try {
+      await mkdir(this.config.unitsRoot, { recursive: true });
+      const failures: string[] = [];
+      for (const entry of await readdir(this.config.unitsRoot, { withFileTypes: true })) {
+        if (!entry.isDirectory() || !/^[A-Za-z0-9_-]{8,64}$/.test(entry.name) || this.active.has(entry.name)) continue;
+        const dir = unitDirectory(this.config.unitsRoot, entry.name);
+        this.active.set(entry.name, { kernel: null, runId: null });
+        try {
+          const receipt = await readReceipt(dir);
+          if (!receipt.result) {
+            receipt.result = { unitId: receipt.unitId, status: "interrupted", finalText: "", cleaned: false,
+              error: "宿主中断；未重新执行模型或业务工具，费用按实际记录核对", sdkRunId: null };
+            await saveReceipt(dir, receipt);
+          }
+          if (!receipt.billingConfirmed) {
+            const kernel = new Kernel(parseConfig({
+              dataDir: path.join(dir, "sdk"), workspaceRoots: [path.join(dir, "workspace")],
+              routes: { main: { ...receipt.route, kind: "text", baseUrl: "http://127.0.0.1:1" } },
+              defaultRoutes: { chat: "main", code: "main", office: "main" },
+              memory: { enabled: false, autoExtract: false },
+            }), { billing: this.billing(receipt, () => null), billingDelivery: { timeoutMs: 10_000, shutdownTimeoutMs: 10_000 } });
+            try {
+              await this.confirmBilling(kernel, dir, receipt);
+            } finally {
+              await kernel.close();
+            }
+          }
+          await this.finishReceipt(dir, receipt);
+        } catch {
+          failures.push(entry.name);
+        } finally {
+          this.active.delete(entry.name);
+        }
+      }
+      if (failures.length) throw new Error(`待恢复单元: ${failures.join(", ")}`);
+    } finally {
+      this.recovering = false;
+    }
   }
 
   private kernelConfig(req: UnitRequest, dir: string, baseUrl: string) {
@@ -157,9 +256,8 @@ function normalizeStatus(status: string): UnitStatus {
   return status === "completed" || status === "cancelled" || status === "interrupted" ? status : "failed";
 }
 
-/** 只读取公开事件：每次模型请求的 usage 与最后一条已提交回复。 */
-function collect(kernel: Kernel, unitId: string, runId: string): { finalText: string; usages: StepUsage[]; trace: string } {
-  const usages: StepUsage[] = [];
+/** 事件只用于展示与诊断；计费唯一来源是 BillingProvider。 */
+function collect(kernel: Kernel, runId: string): { finalText: string; trace: string } {
   let finalText = "";
   const trace: string[] = [];
   for (const event of kernel.store.replay(runId)) {
@@ -179,28 +277,13 @@ function collect(kernel: Kernel, unitId: string, runId: string): { finalText: st
       }
       trace.push(`${event.type}:${name}:${status}${detail ? ":" + detail : ""}`.slice(0, 300));
     }
-    if (event.type === "model-step.completed") {
-      const usage = data.usage as Record<string, unknown> | undefined;
-      usages.push({
-        requestId: `${unitId}:${runId}:step${String(data.step)}`,
-        reported: usage?.reported === true,
-        input: numberOrNull(usage?.input),
-        output: numberOrNull(usage?.output),
-        cacheRead: numberOrNull(usage?.cacheRead),
-        cacheWrite: numberOrNull(usage?.cacheWrite),
-      });
-    }
     if (event.type === "assistant.message.committed") {
       const message = data.message as { content?: { type: string; text?: string }[] } | undefined;
       const text = (message?.content ?? []).filter((p) => p.type === "text").map((p) => p.text ?? "").join("");
       if (text.trim()) finalText = text;
     }
   }
-  return { finalText, usages, trace: trace.join(" | ") };
-}
-
-function numberOrNull(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
+  return { finalText, trace: trace.join(" | ") };
 }
 
 /** 错误说明不回传密钥或完整上游响应。 */

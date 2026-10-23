@@ -36,12 +36,14 @@ python scripts\manage.py status
 
 管理后台专项检查：`python scripts\manage.py check admin`（回归测试、类型检查与生产构建）。本轮结果与截图见 [后台优化验收](docs/03_验收/后台优化/验收记录.md)，完整路径：`E:\Vimix\docs\03_验收\后台优化\验收记录.md`。
 
+Agent 宿主专项检查：`python scripts\manage.py check host`（类型检查、构建、SDK 接入回归测试）；仅构建宿主使用 `python scripts\manage.py build host`。SDK 的固定提交、制品校验和验证边界见 [Agent内核SDK集成方案](docs/02_开发/Agent内核SDK集成方案.md)，完整路径：`E:\Vimix\docs\02_开发\Agent内核SDK集成方案.md`。
+
 客户端与后台联合检查：`python scripts\manage.py check frontend`（两端回归测试、类型检查、渲染进程及 Electron 构建）。分页条数与滚动条调整的实际验证见 [分页与滚动条验收](docs/03_验收/分页与滚动条/验收记录.md)，完整路径：`E:\Vimix\docs\03_验收\分页与滚动条\验收记录.md`。
 
 后端专项检查：`python scripts\manage.py check backend`。编译检查前先停止本机后端，完成后再启动，避免运行中的服务读取到正在替换的类文件。后台删除能力与关联保护的实际验证见 [管理删除验收](docs/03_验收/管理删除/验收记录.md)，完整路径：`E:\Vimix\docs\03_验收\管理删除\验收记录.md`。
 
 管理后台默认首页：`http://127.0.0.1:18174/#/dashboard`，展示真实聚合指标、六类图表和客户端共享品牌 Logo，支持周期与开发数据筛选。增量记录见 [首页与品牌验收](docs/03_验收/2026-10-19_首页与品牌验收.md)，完整路径：`E:\Vimix\docs\03_验收\2026-10-19_首页与品牌验收.md`。
 
-业务规则由 PRD 维护，技术栈和实施顺序由开发规划维护。Agent 内核使用固定版本的 agent-foundation SDK，不 fork、不二开。
+业务规则由 PRD 维护，技术栈和实施顺序由开发规划维护。Agent 内核使用固定制品的 agent-foundation SDK，直接接入 `BillingProvider`；内核缺陷在独立上游源码仓库修复并提交，Vimix 不保留私有内核分支或旧事件计费通道。SDK 的 `unknown` 结果由后端持久接管待核，投递确认不代表费用已经结清。
 
 本文件完整路径：`E:\Vimix\README.md`。

@@ -21,15 +21,12 @@ public final class AgentModels {
     public record InlineSkill(String name, String source) {
     }
 
-    public record UnitRequest(String unitId, String unitToken, String purpose, UnitRoute route, String instructions,
+    public record UnitRequest(String unitId, String unitToken, String billingAccount, String purpose, UnitRoute route, String instructions,
             String text, List<UnitImage> images, List<String> skillNames, List<InlineSkill> inlineSkills,
             List<String> tools, int maxSteps) {
     }
 
-    public record StepUsage(String requestId, boolean reported, Long input, Long output, Long cacheRead, Long cacheWrite) {
-    }
-
-    public record UnitResult(String unitId, String status, String finalText, List<StepUsage> usages, String error,
+    public record UnitResult(String unitId, String status, String finalText, String error,
             String sdkRunId, boolean cleaned) {
     }
 

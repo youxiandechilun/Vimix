@@ -72,12 +72,20 @@ public class GenerationService {
     }
 
     public TaskRow confirm(long userId, long planId, ConfirmRequest req) {
+        TaskRow existing = submission(userId, planId, req.idempotencyKey());
+        if (existing != null) return existing;
         PlanDetail detail = plans.detail(userId, planId);
         if ("CONFIRMED".equals(detail.plan().status())) {
             throw new BusinessException(ErrorCode.TASK_ALREADY_SUBMITTED);
         }
         Quote quote = planner.quote(userId, detail, detail.shots(), req.imageModelId(), req.videoModelId());
         return submit(userId, detail.plan(), quote, req, "GENERATE", true);
+    }
+
+    /** 结果回传重试时复用已提交的同一自动出片任务，查询先于方案终态校验。 */
+    public TaskRow submission(long userId, long planId, String idempotencyKey) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()) return null;
+        return tasks.findByKey(userId, "generate:" + planId + ":" + idempotencyKey).orElse(null);
     }
 
     public TaskRow redoShot(long userId, long shotId, ConfirmRequest req) {

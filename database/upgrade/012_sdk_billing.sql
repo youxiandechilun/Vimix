@@ -1,0 +1,45 @@
+-- SDK 请求按 charge.id 全局去重；积分占额属于既有授权，不再次扣用户账户。
+CREATE TABLE sdk_billing_call (
+  charge_id VARCHAR(120) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  unit_id VARCHAR(64) NOT NULL,
+  authorization_id BIGINT NOT NULL,
+  user_id BIGINT NOT NULL,
+  account VARCHAR(100) NOT NULL,
+  purpose VARCHAR(40) NOT NULL,
+  project_id VARCHAR(120) NOT NULL,
+  session_id VARCHAR(120) NOT NULL,
+  run_id VARCHAR(120) NOT NULL,
+  route_id VARCHAR(120) NOT NULL,
+  kind VARCHAR(20) NOT NULL,
+  model VARCHAR(200) NOT NULL,
+  adapter VARCHAR(80) NOT NULL,
+  reserved_micros BIGINT NOT NULL,
+  reserved_point_micro BIGINT NOT NULL,
+  context_window INT NOT NULL,
+  max_output_tokens INT NOT NULL,
+  status VARCHAR(20) NOT NULL,
+  revision BIGINT NOT NULL DEFAULT 0,
+  charged_micros BIGINT NULL,
+  reference VARCHAR(500) NULL,
+  reason VARCHAR(1000) NULL,
+  response_id VARCHAR(200) NULL,
+  charge_json JSON NOT NULL,
+  outcome_json JSON NULL,
+  created_at DATETIME(3) NOT NULL,
+  updated_at DATETIME(3) NOT NULL,
+  PRIMARY KEY (charge_id),
+  KEY idx_sdk_billing_authorization (authorization_id, status),
+  KEY idx_sdk_billing_unit (unit_id),
+  CONSTRAINT fk_sdk_billing_authorization FOREIGN KEY (authorization_id) REFERENCES billing_authorization (id),
+  CONSTRAINT fk_sdk_billing_user FOREIGN KEY (user_id) REFERENCES user_account (id),
+  CONSTRAINT chk_sdk_billing_nonnegative CHECK (reserved_micros >= 0 AND reserved_point_micro >= 0 AND revision >= 0),
+  CONSTRAINT chk_sdk_billing_status CHECK (status IN ('RESERVED','UNKNOWN','SETTLED','VOID','RECONCILED','WAIVED'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 单元发送给宿主的可信路由快照；管理员修改模型配置不影响已经启动的单元额度。
+ALTER TABLE agent_unit
+  ADD COLUMN billing_model_code VARCHAR(64) NULL,
+  ADD COLUMN billing_model VARCHAR(200) NULL,
+  ADD COLUMN billing_adapter VARCHAR(80) NULL,
+  ADD COLUMN billing_context_window INT NULL,
+  ADD COLUMN billing_max_output_tokens INT NULL;

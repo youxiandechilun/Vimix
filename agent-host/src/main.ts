@@ -9,8 +9,8 @@ import { handleDevSimulator } from "./dev-simulator.js";
 import { StreamGuard } from "./stream-guard.js";
 import { UnitRunner } from "./unit-runner.js";
 
-const SDK_SHA256 = "1afed89e2b4c07ab1a7c10a2e85e43ed7c1868580b77f2a4c765e764c21db186";
-const SDK_COMMIT = "e096487441c93ca5b9d1bc69aafee01fe825ecf9";
+const SDK_SHA256 = "5fa95553e4c6f69f6ac954319e4fa543ca4d580c65214e5daf95e675f55509dd";
+const SDK_COMMIT = "46275976e9899e9785f8f89d3f0c4f7858d8a0bd";
 
 const config = loadConfig();
 const backend = new BackendClient(config);
@@ -96,4 +96,13 @@ const server = createServer((req, res) => {
   });
 });
 
-server.listen(config.port, "127.0.0.1", () => log(`agent-host listening 127.0.0.1:${config.port} sdk=${VERSION}`));
+function recoverPending(): void {
+  runner.recoverPending().catch((error: unknown) => log(error instanceof Error ? error.message : "回执恢复失败"));
+}
+
+// 持久目录也参与重复单元检查；恢复与新运行在runner中互斥。
+server.listen(config.port, "127.0.0.1", () => {
+  log(`agent-host listening 127.0.0.1:${config.port} sdk=${VERSION}`);
+  recoverPending();
+});
+setInterval(recoverPending, 30_000).unref();

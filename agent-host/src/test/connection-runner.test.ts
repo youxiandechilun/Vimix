@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import type { BackendClient } from "../backend-client.js";
+import { BackendClient } from "../backend-client.js";
 import type { HostConfig } from "../config.js";
 import { parseUnitRequest, type UnitResult } from "../contracts.js";
 import { StreamGuard } from "../stream-guard.js";
@@ -38,12 +38,17 @@ test("后台连接的 Key 可供 SDK 真实调用，共享连接下两个模型�
     await rm(root, { recursive: true, force: true });
   });
   const results: UnitResult[] = [];
-  const backend = { result: async (result: UnitResult) => { results.push(result); } } as unknown as BackendClient;
   const config: HostConfig = { port, internalToken: "test", backendUrl: "http://127.0.0.1:1", unitsRoot: root, environment: "local", skillsDir: root };
+  class ConnectionBackend extends BackendClient {
+    override async authorizeBilling(): Promise<void> {}
+    override async recordBilling(): Promise<void> {}
+    override async result(result: UnitResult): Promise<void> { results.push(result); }
+  }
+  const backend = new ConnectionBackend(config);
   const runner = new UnitRunner(config, backend, guard);
   for (const model of ["model-a", "model-b"]) {
     const request = parseUnitRequest({
-      unitId: "u_connection_" + model.replaceAll("-", "_"), unitToken: "test-token", purpose: "CHAT", instructions: "直接回复", text: "hi", maxSteps: 2,
+      unitId: "u_connection_" + model.replaceAll("-", "_"), unitToken: "test-token", billingAccount: "user:42", purpose: "CHAT", instructions: "直接回复", text: "hi", maxSteps: 2,
       route: { adapter: "openai-completions", model, baseUrl: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/v1`,
         apiKey: "shared-connection-key", contextWindow: 32000, maxOutputTokens: 4096, acceptsImages: false,
         reasoningEffort: model === 'model-b' ? 'high' : null, supportedReasoningEfforts: model === 'model-b' ? ['high'] : [] },

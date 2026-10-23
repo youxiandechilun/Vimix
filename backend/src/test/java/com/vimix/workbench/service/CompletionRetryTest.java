@@ -1,0 +1,49 @@
+package com.vimix.workbench.service;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+import com.vimix.modelcfg.service.ModelCatalogService;
+import com.vimix.workbench.mapper.ProjectMapper;
+import com.vimix.workbench.mapper.TaskMapper;
+import com.vimix.workbench.model.WorkbenchRows.MessageRow;
+import com.vimix.workbench.model.WorkbenchRows.TaskRow;
+import com.vimix.workbench.service.GenerationService.ConfirmRequest;
+import java.time.Clock;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+
+class CompletionRetryTest {
+    @Test
+    void successfulAutoGenerationRetryReturnsExistingTaskBeforeConfirmedPlanValidation() {
+        var tasks = mock(TaskMapper.class); var plans = mock(PlanService.class); var task = mock(TaskRow.class);
+        when(tasks.findByKey(1, "generate:2:auto-2")).thenReturn(Optional.of(task));
+        var generation = new GenerationService(plans, null, null, tasks, null, null, null, null, Clock.systemUTC());
+        assertSame(task, generation.confirm(1, 2, new ConfirmRequest("auto-2", null, null, 1L)));
+        verifyNoInteractions(plans);
+        verify(tasks).findByKey(1, "generate:2:auto-2");
+    }
+
+    @Test
+    void successfulAfterCompleteRetryDoesNotCreatePauseNotice() {
+        var mapper = mock(ProjectMapper.class); var generation = mock(GenerationService.class);
+        when(generation.submission(1, 2, "auto-2")).thenReturn(mock(TaskRow.class));
+        repeat(mapper, generation).maybeAutoGenerate(1, 3, 2);
+        verifyNoInteractions(mapper);
+        verify(generation, never()).quote(anyLong(), anyLong(), any(), any());
+    }
+
+    @Test
+    void alreadyPublishedPauseNoticeCompletesRetryWithoutNewSideEffects() {
+        var mapper = mock(ProjectMapper.class); var generation = mock(GenerationService.class);
+        when(mapper.messageByClientId(3, "auto-plan-paused:2")).thenReturn(Optional.of(mock(MessageRow.class)));
+        repeat(mapper, generation).maybeAutoGenerate(1, 3, 2);
+        verify(mapper, never()).repeatConfig(anyLong());
+        verify(generation, never()).quote(anyLong(), anyLong(), any(), any());
+    }
+
+    private RepeatConfigService repeat(ProjectMapper mapper, GenerationService generation) {
+        return new RepeatConfigService(mapper, mock(ProjectService.class), mock(PlanService.class), generation,
+                Clock.systemUTC(), mock(ModelCatalogService.class));
+    }
+}

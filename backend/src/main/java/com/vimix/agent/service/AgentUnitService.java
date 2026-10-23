@@ -1,7 +1,6 @@
 package com.vimix.agent.service;
 
 import com.vimix.agent.model.AgentModels.InlineSkill;
-import com.vimix.agent.model.AgentModels.StepUsage;
 import com.vimix.agent.model.AgentModels.UnitImage;
 import com.vimix.agent.model.AgentModels.UnitRequest;
 import com.vimix.agent.model.AgentModels.UnitResult;
@@ -11,7 +10,7 @@ import com.vimix.common.config.SecretResolver;
 import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
 import com.vimix.credit.service.BillingService;
-import com.vimix.credit.service.UsageNormalizer.RawUsage;
+import com.vimix.credit.model.SdkBillingModels.UnitRouteRow;
 import com.vimix.modelcfg.model.ModelRows.ModelRow;
 import com.vimix.workbench.mapper.TaskMapper;
 import com.vimix.workbench.model.WorkbenchRows.AgentUnitRow;
@@ -27,10 +26,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 业务任务与 SDK 有界单元的映射：启动、进度、终态结果（usage 入账、结算、发布）。
- * 宿主在 SDK 目录回收后才回传结果；后端据此发布，不复制原始 history。
+ * 业务任务与 SDK 有界单元的映射：启动、进度、终态结果（结算、发布）。
+ * SDK 逐请求计量由 BillingProvider 提交；结果确认成功后宿主才能回收目录。
  */
 @Service
 public class AgentUnitService {
@@ -57,6 +59,9 @@ public class AgentUnitService {
         boolean supports(String purpose);
 
         void complete(AgentUnitRow unit, TaskRow task, UnitResult result);
+
+        /** 事务已提交后启动后续工作；实现必须按业务任务键保持幂等。 */
+        default void afterComplete(AgentUnitRow unit, UnitResult result) { }
     }
 
     private final AgentHostClient host;
@@ -65,33 +70,41 @@ public class AgentUnitService {
     private final List<CompletionHandler> handlers;
     private final Clock clock;
     private final SecretResolver secrets;
+    private final TransactionTemplate transactions;
 
     public AgentUnitService(AgentHostClient host, TaskMapper tasks, BillingService billing,
-            @Lazy List<CompletionHandler> handlers, Clock clock, SecretResolver secrets) {
+            @Lazy List<CompletionHandler> handlers, Clock clock, SecretResolver secrets,
+            PlatformTransactionManager transactionManager) {
         this.host = host;
         this.tasks = tasks;
         this.billing = billing;
         this.handlers = handlers;
         this.clock = clock;
         this.secrets = secrets;
+        this.transactions = new TransactionTemplate(transactionManager);
+        this.transactions.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 
     public String start(StartRequest req) {
         String unitId = "u" + HexFormat.of().formatHex(randomBytes(12));
         String token = Tokens.newToken();
         ModelRow m = req.model();
+        if (!"TEXT".equals(m.kind()) || m.contextWindow() == null || m.contextWindow() <= 0
+                || m.maxOutputTokens() == null || m.maxOutputTokens() <= 0) {
+            throw new BusinessException(ErrorCode.MODEL_UNAVAILABLE, "文本模型必须配置有效的上下文与输出上限");
+        }
         var credentials = m.isDev() ? null : secrets.forTextModel(m);
-        tasks.insertUnit(new AgentUnitRow(unitId, req.userId(), req.task().id(), req.projectId(), req.purpose(),
-                Tokens.sha256(token), "STARTING", req.referenceVideoId(), req.creatorId(), null, null, null,
-                req.agentMessageId(), null, false, null, null, null), clock.instant());
-        tasks.link(req.task().id(), req.agentMessageId(), unitId, null, null, clock.instant());
         String baseUrl = m.isDev() ? host.devSimulatorBaseUrl() : credentials.baseUrl();
         UnitRoute route = new UnitRoute(m.protocol(), m.modelId(), baseUrl, credentials == null ? null : credentials.apiKeyEnv(),
                 m.acceptsImages(), req.reasoningEffort(), m.efforts(),
-                m.contextWindow() == null ? 32_000 : m.contextWindow(),
-                m.maxOutputTokens() == null ? 4096 : m.maxOutputTokens(), m.isDev(), credentials == null ? null : credentials.apiKey());
+                m.contextWindow(), m.maxOutputTokens(), m.isDev(), credentials == null ? null : credentials.apiKey());
+        tasks.insertUnit(new AgentUnitRow(unitId, req.userId(), req.task().id(), req.projectId(), req.purpose(),
+                Tokens.sha256(token), "STARTING", req.referenceVideoId(), req.creatorId(), null, null, null,
+                req.agentMessageId(), null, false, null, null, null),
+                new UnitRouteRow(m.code(), m.modelId(), m.protocol(), m.contextWindow(), m.maxOutputTokens()), clock.instant());
+        tasks.link(req.task().id(), req.agentMessageId(), unitId, null, null, clock.instant());
         String instructions = "单元用途：" + req.purpose() + "\n" + req.instructions();
-        host.start(new UnitRequest(unitId, token, req.purpose(), route, instructions, req.text(),
+        host.start(new UnitRequest(unitId, token, "user:" + req.userId(), req.purpose(), route, instructions, req.text(),
                 req.images() == null ? List.of() : req.images(), req.skills(),
                 req.inlineSkills() == null ? List.of() : req.inlineSkills(), req.tools(), req.maxSteps()));
         tasks.markUnitRunning(unitId);
@@ -111,34 +124,44 @@ public class AgentUnitService {
         tasks.unitProgress(unit.unitId(), text == null ? null : text.substring(0, Math.min(text.length(), 200)));
     }
 
-    /** 终态：逐请求 usage 记账（同一请求只记一次）、结算授权，再交业务处理发布。重复回调幂等。 */
+    /** 单元终态、结算与业务发布在同一事务；发布失败回滚，宿主可以重试同一结果。 */
     public void complete(AgentUnitRow unit, UnitResult result) {
+        if (result == null || result.status() == null || !unit.unitId().equals(result.unitId())
+                || !List.of("completed", "cancelled", "failed", "interrupted").contains(result.status())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "Agent 结果与单元身份或状态不符");
+        }
+        transactions.executeWithoutResult(ignored -> finishAndPublish(unit, result));
+        AgentUnitRow refreshed = tasks.unit(unit.unitId()).orElseThrow();
+        for (CompletionHandler handler : handlers) {
+            if (handler.supports(unit.purpose())) handler.afterComplete(refreshed, result);
+        }
+    }
+
+    private void finishAndPublish(AgentUnitRow unit, UnitResult result) {
+        TaskRow task = tasks.find(unit.taskId()).orElseThrow();
+        if (task.authorizationId() != null) billing.lockAuthorization(task.authorizationId());
+        AgentUnitRow current = tasks.lockUnit(unit.unitId()).orElseThrow();
         String status = switch (result.status()) {
             case "completed" -> "COMPLETED";
             case "cancelled" -> "CANCELLED";
             default -> "FAILED";
         };
+        boolean stale = "UNKNOWN".equals(task.status()) && "UNIT_STALE".equals(task.errorCode());
+        if (!stale && !List.of("STARTING", "RUNNING").contains(current.status())
+                && (!status.equals(current.status()) || !java.util.Objects.equals(current.sdkRunId(), result.sdkRunId()))) {
+            throw new BusinessException(ErrorCode.CONFLICT, "Agent 单元已接收不同的终态结果");
+        }
         if (tasks.finishUnit(unit.unitId(), status, result.sdkRunId(), result.cleaned(), clock.instant()) != 1) {
             return;
         }
-        TaskRow task = tasks.find(unit.taskId()).orElseThrow();
         tasks.link(task.id(), task.messageId(), null, result.sdkRunId(), null, clock.instant());
         if (task.authorizationId() != null) {
-            for (StepUsage usage : result.usages() == null ? List.<StepUsage>of() : result.usages()) {
-                billing.recordUsage(task.authorizationId(), usage.requestId(), null,
-                        new RawUsage(usage.reported(), usage.input(), usage.output(), usage.cacheRead(), usage.cacheWrite()));
-            }
             billing.finalizeAuthorization(task.authorizationId());
         }
         AgentUnitRow refreshed = tasks.unit(unit.unitId()).orElseThrow();
         for (CompletionHandler handler : handlers) {
             if (handler.supports(unit.purpose())) {
-                try {
-                    handler.complete(refreshed, tasks.find(task.id()).orElseThrow(), result);
-                } catch (RuntimeException ex) {
-                    log.error("单元结果处理失败 unit={}", unit.unitId(), ex);
-                    tasks.updateStatus(task.id(), "FAILED", "PUBLISH_FAILED", "结果发布失败", clock.instant());
-                }
+                handler.complete(refreshed, tasks.find(task.id()).orElseThrow(), result);
             }
         }
     }
@@ -158,10 +181,17 @@ public class AgentUnitService {
     public void markStaleUnits() {
         Instant before = clock.instant().minus(Duration.ofMinutes(20));
         for (AgentUnitRow unit : tasks.staleUnits(before)) {
-            if (tasks.finishUnit(unit.unitId(), "FAILED", null, false, clock.instant()) == 1) {
-                tasks.updateStatus(unit.taskId(), "UNKNOWN", "UNIT_STALE", "Agent 单元长时间无结果，已保留待核", clock.instant());
-                log.warn("单元超时未回传 unit={}", unit.unitId());
-            }
+            transactions.executeWithoutResult(ignored -> {
+                TaskRow task = tasks.find(unit.taskId()).orElseThrow();
+                if (task.authorizationId() != null) billing.lockAuthorization(task.authorizationId());
+                AgentUnitRow current = tasks.lockUnit(unit.unitId()).orElseThrow();
+                if (List.of("STARTING", "RUNNING").contains(current.status())
+                        && tasks.finishUnit(unit.unitId(), "FAILED", null, false, clock.instant()) == 1) {
+                    tasks.updateStatus(unit.taskId(), "UNKNOWN", "UNIT_STALE", "Agent 单元长时间无结果，已保留待核", clock.instant());
+                    if (task.authorizationId() != null) billing.finalizeAuthorization(task.authorizationId());
+                    log.warn("单元超时未回传 unit={}", unit.unitId());
+                }
+            });
         }
     }
 

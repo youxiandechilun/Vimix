@@ -1,6 +1,7 @@
 package com.vimix.workbench.mapper;
 
 import com.vimix.common.web.GeneratedId;
+import com.vimix.credit.model.SdkBillingModels.UnitRouteRow;
 import com.vimix.workbench.model.WorkbenchRows.AgentUnitRow;
 import com.vimix.workbench.model.WorkbenchRows.CandidateRow;
 import com.vimix.workbench.model.WorkbenchRows.StepRow;
@@ -122,16 +123,23 @@ public interface TaskMapper {
     @Select("SELECT " + UNIT_COLUMNS + " FROM agent_unit WHERE unit_id = #{unitId}")
     Optional<AgentUnitRow> unit(@Param("unitId") String unitId);
 
+    @Select("SELECT " + UNIT_COLUMNS + " FROM agent_unit WHERE unit_id = #{unitId} FOR UPDATE")
+    Optional<AgentUnitRow> lockUnit(@Param("unitId") String unitId);
+
     @Select("SELECT " + UNIT_COLUMNS + " FROM agent_unit WHERE task_id = #{taskId} ORDER BY created_at DESC LIMIT 1")
     Optional<AgentUnitRow> unitByTask(@Param("taskId") long taskId);
 
     @Insert("INSERT INTO agent_unit (unit_id, user_id, task_id, project_id, purpose, token_hash, status, reference_video_id,"
-            + " creator_id, agent_message_id, created_at) VALUES (#{u.unitId}, #{u.userId}, #{u.taskId}, #{u.projectId},"
-            + " #{u.purpose}, #{u.tokenHash}, 'STARTING', #{u.referenceVideoId}, #{u.creatorId}, #{u.agentMessageId}, #{now})")
-    int insertUnit(@Param("u") AgentUnitRow unit, @Param("now") Instant now);
+            + " creator_id, agent_message_id, billing_model_code, billing_model, billing_adapter, billing_context_window,"
+            + " billing_max_output_tokens, created_at) VALUES (#{u.unitId}, #{u.userId}, #{u.taskId}, #{u.projectId},"
+            + " #{u.purpose}, #{u.tokenHash}, 'STARTING', #{u.referenceVideoId}, #{u.creatorId}, #{u.agentMessageId},"
+            + " #{route.modelCode}, #{route.model}, #{route.adapter}, #{route.contextWindow}, #{route.maxOutputTokens}, #{now})")
+    int insertUnit(@Param("u") AgentUnitRow unit, @Param("route") UnitRouteRow route, @Param("now") Instant now);
 
     @Update("UPDATE agent_unit SET status = #{status}, sdk_run_id = COALESCE(#{runId}, sdk_run_id), cleaned = #{cleaned},"
-            + " finished_at = #{now} WHERE unit_id = #{unitId} AND status IN ('STARTING','RUNNING')")
+            + " finished_at = #{now} WHERE unit_id = #{unitId} AND (status IN ('STARTING','RUNNING')"
+            + " OR (status = 'FAILED' AND EXISTS (SELECT 1 FROM business_task t WHERE t.id = agent_unit.task_id"
+            + " AND t.status = 'UNKNOWN' AND t.error_code = 'UNIT_STALE')))")
     int finishUnit(@Param("unitId") String unitId, @Param("status") String status, @Param("runId") String runId,
             @Param("cleaned") boolean cleaned, @Param("now") Instant now);
 

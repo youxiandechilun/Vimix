@@ -1,4 +1,5 @@
 import type { HostConfig } from "./config.js";
+import type { BillingCharge, BillingOutcome } from "@local/agent-foundation";
 import type { UnitResult } from "./contracts.js";
 
 /** 宿主回调 Spring Boot 内部接口；业务身份由单元令牌在后端解析，模型参数不能自报身份。 */
@@ -38,17 +39,21 @@ export class BackendClient {
   }
 
   async result(result: UnitResult, unitToken: string): Promise<void> {
-    let lastError: unknown;
-    for (let attempt = 0; attempt < 5; attempt++) {
-      try {
-        await this.post(`/internal/agent/units/${encodeURIComponent(result.unitId)}/result`, unitToken, result);
-        return;
-      } catch (error) {
-        lastError = error;
-        await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
-      }
-    }
-    throw lastError instanceof Error ? lastError : new Error("结果回传失败");
+    await this.post(`/internal/agent/units/${encodeURIComponent(result.unitId)}/result`, unitToken, result,
+      AbortSignal.timeout(10_000));
+  }
+
+  async authorizeBilling(unitId: string, unitToken: string, charge: BillingCharge, signal?: AbortSignal): Promise<void> {
+    const response = await this.post(`/internal/agent/units/${encodeURIComponent(unitId)}/billing/authorize`,
+      unitToken, charge, billingSignal(signal));
+    const data = isRecord(response) ? response.data : undefined;
+    if (!isRecord(data) || typeof data.allowed !== "boolean") throw new Error("计费授权响应格式错误");
+    if (!data.allowed) throw new Error(typeof data.reason === "string" ? data.reason : "额度不足");
+  }
+
+  async recordBilling(unitId: string, unitToken: string, charge: BillingCharge, outcome: BillingOutcome, signal?: AbortSignal): Promise<void> {
+    await this.post(`/internal/agent/units/${encodeURIComponent(unitId)}/billing/record`,
+      unitToken, { charge, outcome }, billingSignal(signal));
   }
 
   private async post(pathname: string, unitToken: string, body: unknown, signal?: AbortSignal): Promise<unknown> {
@@ -70,4 +75,9 @@ export class BackendClient {
     }
     return parsed;
   }
+}
+
+function billingSignal(signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(10_000);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }

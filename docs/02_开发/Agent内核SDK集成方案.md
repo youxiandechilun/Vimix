@@ -2,13 +2,14 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v0.9 |
+| 文档版本 | v0.11 |
 | 业务基线 | PRD v0.9；本文维护SDK来源、公开契约、宿主接入与已知限制，业务及积分算法引用需求文档 |
-| 更新日期 | 2026-10-18 |
-| 文档状态 | 固定源码调查与集成规划；未安装、运行或修改被调查仓库 |
-| 本次整理 | 压缩重复业务规则，保留固定提交／旧包证据、公开API与隔离／持久化限制；无新增运行验证 |
+| 更新日期 | 2026-10-24 |
+| 文档状态 | SDK 已集成；当前制品和验证见 2.2，其他历史调查链接保留原提交 |
+| 本次整理 | 原生账户、逐请求额度、计费投递与恢复；修复上游 SDK 并升至 0.13.0 |
 | 指定内核 | [youxiandechilun/agent-foundation](https://github.com/youxiandechilun/agent-foundation) |
 | 调查基线 | `main` 在调查时指向 `e096487441c93ca5b9d1bc69aafee01fe825ecf9`；包版本 `0.12.1` |
+| 当前接入 | `46275976e9899e9785f8f89d3f0c4f7858d8a0bd`；包版本 `0.13.0`；[SDK 修复 PR](https://github.com/youxiandechilun/agent-foundation/pull/1) |
 | 本文位置 | `E:\Vimix\docs\02_开发\Agent内核SDK集成方案.md` |
 
 ## 1. 已确定的集成边界
@@ -17,11 +18,11 @@
 
 客户端聊天、会员及资产行为以 [PRD](../01_需求/PRD.md) 为准，完整路径：`E:\Vimix\docs\01_需求\PRD.md`；精确计量与账本见 [会员积分与到期保护](../01_需求/会员积分与到期保护.md)，完整路径：`E:\Vimix\docs\01_需求\会员积分与到期保护.md`。持续可见的业务会话与一次有界SDK实例分别管理；会员、积分与恢复区均是Vimix业务职责，不是调查所得的SDK现成产品API。
 
-Vimix 必须通过指定项目的 SDK 使用 Agent 内核。模型执行循环、工具调度与执行、MCP 客户端、上下文、会话、恢复和记忆直接复用 SDK；不复制源码、不维护内核分支，也不在 Spring Boot 或 Node 宿主中另写一套 Agent 循环。[S1][S2][S3]
+Vimix 必须通过指定项目的 SDK 使用 Agent 内核。模型执行循环、工具调度与执行、MCP 客户端、上下文、会话、恢复和记忆直接复用 SDK；不复制源码，也不在 Spring Boot 或 Node 宿主中另写一套 Agent 循环。2026-10-24 用户明确授权将发现的内核计费问题在独立 `E:\agent-foundation` 源码仓库修复并提交 GitHub；这替代早期“不修改内核”的约束，Vimix 仍只消费固定 SDK 制品。[S1][S2][S3]
 
 Electron＋Vue 3＋strict TypeScript＋Vite提供客户端，Spring Boot承担业务后端，Vue 3＋Element Plus中文提供管理后台。SDK是Node.js ESM包，服务端Node宿主使用ESM及strict TypeScript，通过公开包入口实例化内核。Spring Boot经受控内部HTTP／SSE通信，不在Java中伪称直接运行TypeScript包，不把供应商密钥或内核宿主令牌下发Electron。工程细则及精确版本核定以开发规划和个人工程规范为准。
 
-本轮只调查指定仓库并规划接入。仓库为当前账号可读取的私有仓库；`package.json` 声明 `private: true`、`license: UNLICENSED`，SDK 文档也说明授权条款尚未确定、未发布到 npm。能读取源码与“已取得通用商用、公开传播或再分发许可”不是同一状态；后续交付沿用仓库所有者批准的私有 SDK 渠道。本次不要求公开仓库，也不向该仓库写入内容。[S1][S2]
+最初调查时仓库为私有；2026-10-23 GitHub 元数据为公开仓库，但 `package.json` 仍声明 `private: true`、`license: UNLICENSED`，未发布到 npm。源码修复提交至上游独立分支和 PR；公开源码不改变 SDK 现有授权声明。[S1][S2]
 
 ## 2. 实际 SDK、安装方式与版本固定
 
@@ -29,7 +30,7 @@ Electron＋Vue 3＋strict TypeScript＋Vite提供客户端，Spring Boot承担�
 
 | 项目 | 源码或文档事实 | Vimix 接入安排 |
 |---|---|---|
-| 包名 | `@local/agent-foundation`，当前 `0.12.1` | 私有制品安装；不假设存在公开 npm 版本 |
+| 包名 | `@local/agent-foundation`，当前 `0.13.0` | 固定制品安装；不假设存在公开 npm 版本 |
 | 包结构 | 根 `package.json` 为单个 npm 包，未声明 `workspaces` | 不将其规划为需要复制源码的 monorepo 子工程 |
 | 模块形式 | `type: module`，编译后的 ESM JavaScript 与 `.d.ts` | Node 服务使用 ESM，TypeScript 开发使用 NodeNext |
 | 核心公开入口 | `@local/agent-foundation` | `Kernel`、配置、Agent、Skill、MCP、集成与服务入口 |
@@ -44,12 +45,24 @@ Electron＋Vue 3＋strict TypeScript＋Vite提供客户端，Spring Boot承担�
 维护者文档中的安装形式为：
 
 ~~~powershell
-npm install --omit=optional C:\delivery\local-agent-foundation-0.12.1.tgz
+npm install --omit=optional --ignore-scripts C:\delivery\local-agent-foundation-0.13.0.tgz
 ~~~
 
-上面是官方支持的安装形式示例；`C:\delivery\local-agent-foundation-0.12.1.tgz` 是示例交付路径，本机尚未取得或执行该包。正式集成时采用包含已验收制品的实际绝对路径，不直接 `npm install @local/agent-foundation` 假设公开发布。SDK 包不会附带 Node 运行时或全部离线依赖，离线部署还需要受控镜像／缓存。[S2]
+上面是安装形式示例；`C:\delivery\local-agent-foundation-0.13.0.tgz` 是示例交付路径。当前宿主使用 `agent-host/vendor/` 中经验证的固定制品。SDK 包不会附带 Node 运行时或全部离线依赖，离线部署还需要受控镜像／缓存。[S2]
 
 ### 2.2 固定提交与制品不能只看版本号
+
+2026-10-24 当前制品来自已提交的修复源码 `46275976e9899e9785f8f89d3f0c4f7858d8a0bd`，基于上游 `47f7306d64bce2c630de32189df5b8c977fe90b2`。版本升为 `0.13.0`，新增必填结果修订号，并固定源码与制品哈希：
+
+- 制品：`E:\Vimix\agent-host\vendor\local-agent-foundation-0.13.0-4627597.tgz`。
+- SHA256：`5fa95553e4c6f69f6ac954319e4fa543ca4d580c65214e5daf95e675f55509dd`；409 个文件。
+- 来源及完整清单：`E:\Vimix\agent-host\vendor\manifest.json`；独立消费者报告：`E:\Vimix\agent-host\vendor\sdk-consumer-verification.json`。
+- 使用上游 `pack:sdk`、`verify:sdk`，在 Node v22.22.0 验证三入口、严格类型、本机 HTTP/SSE 与打包运行能力；上游完整构建需要可选宿主依赖，Vimix 安装继续使用 `--omit=optional --ignore-scripts`。
+- SDK `check:quality`、完整测试 743/743、`pack:sdk`、`verify:sdk` 通过。宿主类型、构建和 25/25 项测试通过。后端完整测试 229 项中 199 通过、30 项按既有环境条件跳过；本轮原生计费的 19 项真实 MySQL、6 项策略及 3 项完成重试测试均通过且未跳过。最后补充的历史协议对账定向测试也通过。均使用本机协议夹具，没有调用真实供应商。
+- 验证日志：`E:\Vimix\logs\sdk-native-quality.log`、`E:\Vimix\logs\sdk-native-tests.log`、`E:\Vimix\logs\sdk-native-consumer.log`；后端测试日志为 `E:\Vimix\logs\native-backend-tests.log` 和 `E:\Vimix\logs\native-backend-final-tests.log`。
+- 本机 `012_sdk_billing.sql` 已执行，全部迁移为 `APPLIED`；完整构建成功，source／host／backend／admin／renderer／desktop 均运行。五个 HTTP 健康检查均为 200，Electron 主窗口为 Vimix；宿主健康接口返回上述版本、提交和 SHA256，活动单元为 0。构建、启动及制品逐字节核对证据：`E:\Vimix\logs\native-build.log`、`E:\Vimix\logs\native-start.log`、`E:\Vimix\logs\sdk-native-installed.json`。
+
+以下为历史调查与旧制品记录，不代表当前安装版本：
 
 本方案源码证据固定为提交 `e096487441c93ca5b9d1bc69aafee01fe825ecf9`。所有本文证据链接均包含该 SHA，后续升级以新的源码调查、私有制品和消费者验证记录为依据，不跟随浮动 `main` 自动更新。
 
@@ -57,7 +70,50 @@ npm install --omit=optional C:\delivery\local-agent-foundation-0.12.1.tgz
 
 2026-10-18 P02 已在系统临时目录检出该固定提交（未修改源码），用仓库自带 `npm run pack:sdk` 打出 `local-agent-foundation-0.12.1.tgz`，SHA256 为 `1afed89e2b4c07ab1a7c10a2e85e43ed7c1868580b77f2a4c765e764c21db186`（318 个文件）；随后 `npm run verify:sdk` 在 Node v22.22.0 的独立消费者目录通过。制品与清单放在 `E:\Vimix\agent-host\vendor\`，宿主以 lockfile 和该 SHA256 固定。此结果只证明制品与公开入口可用，不代表真实供应商或 Vimix 隔离清理已验收。
 
-交付规划是由内核维护者针对确定提交重新提供 `.tgz`、manifest、SHA256 和独立消费者报告，Vimix 记录“源码 SHA + 包版本 + 包 SHA256 + Node 精确版本”四项；同版本包内容变化也必须通过哈希识别。Vimix 不自行修改内核后打包。现存测试报告只作为供应方资料，不替代三协议真实供应商、Vimix 业务工具与隔离清理的接入验收。
+交付记录“源码 SHA + 包版本 + 包 SHA256 + Node 精确版本”四项；同版本包内容变化也通过哈希识别。修复在上游源码提交后构建，Vimix 不携带未提交的内核补丁。测试报告不替代三协议真实供应商接入验收。
+
+### 2.3 原生账户、额度与计费接入边界（2026-10-24）
+
+本节描述已实现的 `0.13.0` 接入。`BillingProvider` 是唯一的文本计量来源；`model-step.completed` 不再入账，`UnitResult.usages` 已删除。
+
+| 职责 | 新版 SDK 已有能力 | Vimix 的原生接入方向 |
+|---|---|---|
+| 账户归属 | `Project.billingAccount` 随每笔费用保存账户快照 | 后端从已认证任务取得用户标识，下发可信账户；回调时重新校验单元、账户和授权单归属 |
+| 请求准入 | `BillingProvider.authorize(charge, signal)` 在每次供应商调用前执行 | 后端以 `charge.id` 幂等登记和预占单次额度，拒绝后由 SDK 停止调用 |
+| 实际用量 | `BillingProvider.record(charge, outcome, signal)`，包含 `settled/void/unknown` | 使用 SDK 已归一化四档 token 按固定积分价格计费，停止通过 `model-step.completed` 重复入账 |
+| 成本预算 | `budgets` 支持 run、session、project、UTC day、total 的 USD 限额 | 有真实美元成本价格时用于供应商成本控制；客户积分、套餐和跨单元额度仍由后端账户事务负责 |
+| 送达恢复 | SQLite 持久化成本和未确认投递，构造 Kernel 时恢复 | `drain()` 三项统计归零后持久确认、关闭 SDK、清理正文；结果确认后删除最后回执；启动和每 30 秒仅重投，不重跑模型／工具 |
+| 用户权限与数据隔离 | 单用户可信宿主内核，账户标签不提供身份认证 | 继续由 Vimix 维护登录、业务权限、文件归属和用户数据隔离 |
+
+重要语义：`BillingOutcome.tokens.input` 已排除缓存输入，不能再经过现有 OpenAI 原始用量的减缓存逻辑；`reservedMicros/chargedMicros` 为美元微单位，不能直接充当 Vimix 的 microPoint。原生回调覆盖每次重试、回退及压缩请求，现有“每引擎步”计量不能覆盖全部请求。Vimix 的逐单元独立 Store 也不能凭 SDK 的 `maxDayUsd` 实现跨单元的用户日限额。
+
+源码依据：[计费契约](https://github.com/youxiandechilun/agent-foundation/blob/46275976e9899e9785f8f89d3f0c4f7858d8a0bd/src/runtime/billing.ts)、[成本账本](https://github.com/youxiandechilun/agent-foundation/blob/46275976e9899e9785f8f89d3f0c4f7858d8a0bd/src/runtime/cost.ts)、[原生调用边界](https://github.com/youxiandechilun/agent-foundation/blob/46275976e9899e9785f8f89d3f0c4f7858d8a0bd/docs/CORE-EXECUTION.md)。
+
+`AgentUnitService.complete()` 将单元状态、积分结算和业务发布置于同一事务，自动出片在提交后执行且按稳定业务键去重。宿主使用最小恢复回执，不保存 API Key、提示词和图片；计费失败保留 SQLite，结果失败仅保留回执。迁移 `E:\Vimix\database\upgrade\012_sdk_billing.sql` 保存每笔请求、四档计量、价格版本、修订与证据，后端按授权锁串行处理，`void` 终态防止迟到授权重新占额。
+
+已送达的 `unknown` 仍是待核费用。后端保存 charge/outcome、占位计量和预占，进入管理员核实／豁免流程；收到 ACK 后可以清理 SDK 正文。SDK 的美元对账与 Vimix 的积分账本不重复维护。后端的原生 tokens 已去除缓存，不再经过原始 OpenAI usage 的减缓存逻辑；原有管理员补录仍按其明确的原始协议语义处理。
+
+单元注册时保存发给宿主的模型、协议和 token 上限快照，授权沿用该快照及原价格版本。迁移前没有快照的历史单元拒绝新的模型请求，仍可接受 `void` 补偿及已登记请求的结果；升级前已检查宿主活动单元为 0。单次预占使用上下文和最大输出的保守上界，因此即使实际短请求可能便宜，剩余额度不足该上界时仍会拒绝。
+
+### 2.4 SDK 计费问题的复现与修复
+
+2026-10-23 使用旧 `47f7306` 制品、Node v22.22.0、真实 Kernel／公开 CostLedger API 和独立 SQLite 完成复现，命令退出码为 0。没有供应商请求，`fetchAttempts=0`；模拟外部预占仅使用内存对象，隔离目录已在验证路径后清理。
+
+| 问题 | 实际结果 | 原生接入前的修正要求 |
+|---|---|---|
+| 普通文本对账后漏发回调 | 首次 `unknown` 已送达；`reconcile()` 后账本变为 `settled`，宿主仍只收到旧 `unknown`，重启后也没有新投递 | 对已接入宿主计费的对账更正统一生成新投递，并提供可比较的修订信息 |
+| OpenAI 缓存用量矛盾被接受 | 原始 `input=100/output=10/cacheRead=150` 被记为 `settled`，回调为 `input=0/output=10/cacheRead=150` | 在归一化前验证计量完整性；矛盾保留待核，不以截断值形成可结算账单 |
+| 授权响应不确定缺少恢复语义 | 模拟后端预占成功后传输异常，SDK 返回 `billing_refused`、记为 `void` 并移除计费状态；重启无回调，外部预占仍保留 | 区分明确拒绝与结果不确定，按稳定 charge ID 恢复确认／补偿 |
+
+三项均已在 `0.13.0` 修复：普通对账与新投递同事务保存；无效计量保留 `unknown` 且不输出可结算 tokens；未发送供应商请求的授权异常保留持久 `void` 补偿。新增结果 `revision` 在状态更正时递增、重投时不变；Vimix 拒绝旧版本覆盖新结果，人工核实／豁免后也不被迟到 SDK 回调改写。
+
+复现脚本：`E:\Vimix\data\temporary\sdk-upgrade-47f7306\billing-repro.mjs`；实际结果：`E:\Vimix\data\temporary\sdk-upgrade-47f7306\billing-repro.json`。运行命令：
+
+~~~powershell
+node E:\Vimix\data\temporary\sdk-upgrade-47f7306\billing-repro.mjs
+~~~
+
+对应上游源码：[对账投递条件](https://github.com/youxiandechilun/agent-foundation/blob/47f7306d64bce2c630de32189df5b8c977fe90b2/src/runtime/cost.ts#L734)、[缓存归一化](https://github.com/youxiandechilun/agent-foundation/blob/47f7306d64bce2c630de32189df5b8c977fe90b2/src/runtime/cost.ts#L65)、[授权失败语义](https://github.com/youxiandechilun/agent-foundation/blob/47f7306d64bce2c630de32189df5b8c977fe90b2/src/runtime/cost.ts#L524)。
 
 ## 3. 现成能力覆盖与业务开发范围
 
@@ -164,7 +220,7 @@ SDK 单元轮换后，屏幕可见旧对话不等于本次全部重新提交；�
 
 本节只规定SDK到业务计量的边界；四类token归一化、精确计算、授权／预占／结算算法和失败矩阵统一见会员详细方案第3—6节。P10须核对固定制品通过公开事件、结果或受支持回调实际给出的请求ID及OpenAI Chat／Responses、Anthropic明细，并用真实响应验证输入总量、cache-read、cache-write与reasoning的包含关系；请求与SSE解析仍由SDK原生provider承担。
 
-宿主将每次真实请求的计量元数据、映射版本和完整性状态交给Spring Boot；同一请求的增量、累计／终值、回调重放不得重复入账。当前上下文估算、预算和SDK累计美元成本都不能代替用户积分账单。缺失明细保留未知／待核实，不伪造0；若公开能力不足，记录缺口并要求受支持能力或暂停该模型相应计费上线，不二开SDK、自写替代provider或猜测收费。
+宿主将每次真实请求的计量元数据、映射版本和完整性状态交给Spring Boot；同一请求的增量、累计／终值、回调重放不得重复入账。当前上下文估算、预算和SDK累计美元成本都不能代替用户积分账单。缺失明细保留未知／待核实，不伪造0；若公开能力不足，在获授权的上游源码修复公开契约，或暂停该模型相应计费上线，不自写替代provider或猜测收费。
 
 Spring Boot负责会员／积分包订单和账本；SDK授权钩子只校验本次受控授权，不自行充值或改余额。余额不足后到账只更新业务余额，用户主动继续时先核原任务，不自动调用SDK resume／重试。结算元数据保留与候选正文清理分别管理，补积分不延长SDK实例或候选期限。
 

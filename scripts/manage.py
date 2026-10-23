@@ -5,9 +5,11 @@
   start [服务...] / stop [服务...] / status    服务：source host backend admin renderer desktop
   check                                       后端编译测试、前端类型检查与构建、宿主类型检查
   check backend                               后端编译与回归测试
+  check host                                  宿主类型检查、编译与 SDK 接入回归测试
   check admin                                 后台回归测试、类型检查与构建
   check frontend                              客户端与后台回归测试、类型检查与构建
   build                                       构建后端 jar、前端产物与宿主
+  build host                                  仅构建 Agent 宿主
   package                                     在 build 基础上生成 Windows 客户端安装包（frontend/apps/desktop/release）
 """
 
@@ -180,6 +182,12 @@ def main(argv: list[str]) -> int:
             print(f"{name:8} {'运行中 pid=' + str(pid) if pid else '未运行'}")
         return 0
     if command == "check":
+        if rest == ["host"]:
+            return run_steps([
+                ("宿主类型检查", [tool("npm"), "run", "check"], ROOT / "agent-host"),
+                ("宿主构建", [tool("npm"), "run", "build"], ROOT / "agent-host"),
+                ("宿主 SDK 接入回归测试", [tool("npm"), "test"], ROOT / "agent-host"),
+            ])
         if rest == ["backend"]:
             return run_steps([
                 ("后端编译与测试", [tool("mvn"), "-q", "test"], ROOT / "backend"),
@@ -204,6 +212,10 @@ def main(argv: list[str]) -> int:
             ("前端构建", [tool("pnpm"), "-r", "build"], ROOT / "frontend"),
         ])
     if command == "build":
+        if rest == ["host"]:
+            return run_steps([
+                ("宿主构建", [tool("npm"), "run", "build"], ROOT / "agent-host"),
+            ])
         return run_steps([
             ("后端打包", [tool("mvn"), "-q", "-DskipTests", "package"], ROOT / "backend"),
             ("宿主构建", [tool("npm"), "run", "build"], ROOT / "agent-host"),

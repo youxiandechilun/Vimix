@@ -36,6 +36,7 @@ const INLINE_SKILL_MAX_COUNT = 2;
 export interface UnitRequest {
   readonly unitId: string;
   readonly unitToken: string;
+  readonly billingAccount: string;
   readonly purpose: UnitPurpose;
   readonly route: UnitRoute;
   readonly instructions: string;
@@ -47,23 +48,12 @@ export interface UnitRequest {
   readonly maxSteps: number;
 }
 
-/** 单次真实模型请求的公开 usage（来自 SDK model-step.completed）。 */
-export interface StepUsage {
-  readonly requestId: string;
-  readonly reported: boolean;
-  readonly input: number | null;
-  readonly output: number | null;
-  readonly cacheRead: number | null;
-  readonly cacheWrite: number | null;
-}
-
 export type UnitStatus = "completed" | "failed" | "cancelled" | "interrupted";
 
 export interface UnitResult {
   readonly unitId: string;
   readonly status: UnitStatus;
   readonly finalText: string;
-  readonly usages: readonly StepUsage[];
   readonly error: string | null;
   readonly sdkRunId: string | null;
   readonly cleaned: boolean;
@@ -134,6 +124,8 @@ export function parseUnitRequest(raw: unknown): UnitRequest {
   const adapter = str(routeRaw, "adapter");
   if (!ADAPTERS.includes(adapter as TextAdapter)) throw new ContractError("不支持的文本协议");
   const purpose = str(raw, "purpose");
+  const billingAccount = str(raw, "billingAccount", 100);
+  if (!/^user:[A-Za-z0-9_-]{1,80}$/.test(billingAccount) || billingAccount.trim() !== billingAccount) throw new ContractError("计费账户无效");
   if (!PURPOSES.includes(purpose as UnitPurpose)) throw new ContractError("不支持的单元用途");
   const imagesRaw = raw.images;
   const images: UnitImage[] = [];
@@ -146,6 +138,7 @@ export function parseUnitRequest(raw: unknown): UnitRequest {
   return {
     unitId: str(raw, "unitId", 64),
     unitToken: str(raw, "unitToken", 128),
+    billingAccount,
     purpose: purpose as UnitPurpose,
     route: {
       adapter: adapter as TextAdapter,

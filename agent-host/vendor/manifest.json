@@ -1,21 +1,21 @@
 {
-  "id": "@local/agent-foundation@0.12.1",
+  "id": "@local/agent-foundation@0.13.0",
   "name": "@local/agent-foundation",
-  "version": "0.12.1",
-  "size": 490359,
-  "unpackedSize": 1966566,
-  "shasum": "759918c404ce85dc2051bca4a144db1880bf75ee",
-  "integrity": "sha512-gMz2GneiAemma6MHuwPIDmpGX2I8LwiQ+QX0Tt9XxiGX0u11OkSA6ca1ca9fbPZhnOKUvaZzDO31ZydYjFnX2g==",
-  "filename": "local-agent-foundation-0.12.1.tgz",
+  "version": "0.13.0",
+  "size": 623957,
+  "unpackedSize": 2432958,
+  "shasum": "7fc6d946118f85c8ccbf492a387fae50cfd2bc3d",
+  "integrity": "sha512-v9u+/CrkMNIIpQruRcZarfUQvHpHvWx0n1tjpyJriZ4bGD+ST+xTLGfj4hJgZLUMMjbAg9HOblj5MchQj2iNqg==",
+  "filename": "local-agent-foundation-0.13.0-4627597.tgz",
   "files": [
     {
       "path": "README.md",
-      "size": 24843,
+      "size": 22934,
       "mode": 420
     },
     {
       "path": "config.example.json",
-      "size": 4810,
+      "size": 5926,
       "mode": 420
     },
     {
@@ -30,12 +30,22 @@
     },
     {
       "path": "dist/api/events.d.ts",
-      "size": 306,
+      "size": 552,
       "mode": 420
     },
     {
       "path": "dist/api/events.js",
-      "size": 4518,
+      "size": 7692,
+      "mode": 420
+    },
+    {
+      "path": "dist/api/json-export.d.ts",
+      "size": 626,
+      "mode": 420
+    },
+    {
+      "path": "dist/api/json-export.js",
+      "size": 3661,
       "mode": 420
     },
     {
@@ -45,7 +55,17 @@
     },
     {
       "path": "dist/api/management.js",
-      "size": 1431,
+      "size": 1576,
+      "mode": 420
+    },
+    {
+      "path": "dist/api/memory-export.d.ts",
+      "size": 239,
+      "mode": 420
+    },
+    {
+      "path": "dist/api/memory-export.js",
+      "size": 1144,
       "mode": 420
     },
     {
@@ -65,7 +85,7 @@
     },
     {
       "path": "dist/api/routes/configuration.js",
-      "size": 7512,
+      "size": 7833,
       "mode": 420
     },
     {
@@ -95,7 +115,7 @@
     },
     {
       "path": "dist/api/routes/memory.js",
-      "size": 3083,
+      "size": 4042,
       "mode": 420
     },
     {
@@ -105,7 +125,7 @@
     },
     {
       "path": "dist/api/routes/resources.js",
-      "size": 3637,
+      "size": 4550,
       "mode": 420
     },
     {
@@ -115,7 +135,7 @@
     },
     {
       "path": "dist/api/routes/session-management.js",
-      "size": 2912,
+      "size": 2952,
       "mode": 420
     },
     {
@@ -125,7 +145,7 @@
     },
     {
       "path": "dist/api/routes/sessions.js",
-      "size": 3885,
+      "size": 4611,
       "mode": 420
     },
     {
@@ -135,17 +155,27 @@
     },
     {
       "path": "dist/api/server.js",
-      "size": 6838,
+      "size": 9464,
+      "mode": 420
+    },
+    {
+      "path": "dist/api/session-export.d.ts",
+      "size": 261,
+      "mode": 420
+    },
+    {
+      "path": "dist/api/session-export.js",
+      "size": 1002,
       "mode": 420
     },
     {
       "path": "dist/api/shared.d.ts",
-      "size": 918,
+      "size": 2466,
       "mode": 420
     },
     {
       "path": "dist/api/shared.js",
-      "size": 1164,
+      "size": 6278,
       "mode": 420
     },
     {
@@ -160,12 +190,12 @@
     },
     {
       "path": "dist/client.d.ts",
-      "size": 5640,
+      "size": 7159,
       "mode": 420
     },
     {
       "path": "dist/client.js",
-      "size": 13407,
+      "size": 16284,
       "mode": 420
     },
     {
@@ -185,7 +215,7 @@
     },
     {
       "path": "dist/collaboration/internal/catalog.js",
-      "size": 4373,
+      "size": 4399,
       "mode": 420
     },
     {
@@ -205,7 +235,7 @@
     },
     {
       "path": "dist/collaboration/internal/dispatch.js",
-      "size": 8539,
+      "size": 8560,
       "mode": 420
     },
     {
@@ -225,7 +255,7 @@
     },
     {
       "path": "dist/collaboration/internal/tasks.js",
-      "size": 6520,
+      "size": 6673,
       "mode": 420
     },
     {
@@ -235,7 +265,7 @@
     },
     {
       "path": "dist/collaboration/internal/tool-definitions.js",
-      "size": 5075,
+      "size": 5232,
       "mode": 420
     },
     {
@@ -255,7 +285,7 @@
     },
     {
       "path": "dist/collaboration/prompts.js",
-      "size": 7450,
+      "size": 8089,
       "mode": 420
     },
     {
@@ -265,7 +295,7 @@
     },
     {
       "path": "dist/collaboration/scopes.js",
-      "size": 1274,
+      "size": 1273,
       "mode": 420
     },
     {
@@ -280,62 +310,72 @@
     },
     {
       "path": "dist/contracts.d.ts",
-      "size": 6173,
+      "size": 6546,
       "mode": 420
     },
     {
       "path": "dist/contracts.js",
-      "size": 150,
+      "size": 325,
       "mode": 420
     },
     {
       "path": "dist/core/agents.d.ts",
-      "size": 1453,
+      "size": 1542,
       "mode": 420
     },
     {
       "path": "dist/core/agents.js",
-      "size": 1414,
+      "size": 1559,
       "mode": 420
     },
     {
       "path": "dist/core/config.d.ts",
-      "size": 31755,
+      "size": 36759,
       "mode": 420
     },
     {
       "path": "dist/core/config.js",
-      "size": 20206,
+      "size": 25530,
       "mode": 420
     },
     {
       "path": "dist/core/context.d.ts",
-      "size": 919,
+      "size": 1069,
       "mode": 420
     },
     {
       "path": "dist/core/context.js",
-      "size": 11139,
+      "size": 12761,
       "mode": 420
     },
     {
       "path": "dist/core/kernel.d.ts",
-      "size": 9387,
+      "size": 11567,
       "mode": 420
     },
     {
       "path": "dist/core/kernel.js",
-      "size": 46885,
+      "size": 40266,
       "mode": 420
     },
     {
       "path": "dist/core/kernel/authorization.d.ts",
-      "size": 1188,
+      "size": 1236,
       "mode": 420
     },
     {
       "path": "dist/core/kernel/authorization.js",
-      "size": 4295,
+      "size": 3675,
+      "mode": 420
+    },
+    {
+      "path": "dist/core/kernel/engine.d.ts",
+      "size": 1100,
+      "mode": 420
+    },
+    {
+      "path": "dist/core/kernel/engine.js",
+      "size": 6209,
       "mode": 420
     },
     {
@@ -360,22 +400,62 @@
     },
     {
       "path": "dist/core/kernel/lifecycle.d.ts",
-      "size": 1258,
+      "size": 1343,
       "mode": 420
     },
     {
       "path": "dist/core/kernel/lifecycle.js",
-      "size": 3153,
+      "size": 2905,
       "mode": 420
     },
     {
       "path": "dist/core/kernel/mcp-host.d.ts",
-      "size": 926,
+      "size": 1579,
       "mode": 420
     },
     {
       "path": "dist/core/kernel/mcp-host.js",
-      "size": 4663,
+      "size": 4788,
+      "mode": 420
+    },
+    {
+      "path": "dist/core/kernel/native-web-search.d.ts",
+      "size": 660,
+      "mode": 420
+    },
+    {
+      "path": "dist/core/kernel/native-web-search.js",
+      "size": 1616,
+      "mode": 420
+    },
+    {
+      "path": "dist/core/kernel/process-action.d.ts",
+      "size": 656,
+      "mode": 420
+    },
+    {
+      "path": "dist/core/kernel/process-action.js",
+      "size": 4142,
+      "mode": 420
+    },
+    {
+      "path": "dist/core/kernel/routes.d.ts",
+      "size": 1085,
+      "mode": 420
+    },
+    {
+      "path": "dist/core/kernel/routes.js",
+      "size": 2565,
+      "mode": 420
+    },
+    {
+      "path": "dist/core/kernel/run-setup.d.ts",
+      "size": 1594,
+      "mode": 420
+    },
+    {
+      "path": "dist/core/kernel/run-setup.js",
+      "size": 4338,
       "mode": 420
     },
     {
@@ -385,17 +465,37 @@
     },
     {
       "path": "dist/core/permissions.js",
-      "size": 13382,
+      "size": 13420,
+      "mode": 420
+    },
+    {
+      "path": "dist/core/redaction.d.ts",
+      "size": 1139,
+      "mode": 420
+    },
+    {
+      "path": "dist/core/redaction.js",
+      "size": 11681,
       "mode": 420
     },
     {
       "path": "dist/core/util.d.ts",
-      "size": 1772,
+      "size": 1749,
       "mode": 420
     },
     {
       "path": "dist/core/util.js",
-      "size": 6581,
+      "size": 5120,
+      "mode": 420
+    },
+    {
+      "path": "dist/core/wire.d.ts",
+      "size": 618,
+      "mode": 420
+    },
+    {
+      "path": "dist/core/wire.js",
+      "size": 814,
       "mode": 420
     },
     {
@@ -415,12 +515,12 @@
     },
     {
       "path": "dist/execution/lifecycle.js",
-      "size": 1226,
+      "size": 1583,
       "mode": 420
     },
     {
       "path": "dist/execution/native/AppContainerHost.cs",
-      "size": 20351,
+      "size": 20608,
       "mode": 420
     },
     {
@@ -440,7 +540,7 @@
     },
     {
       "path": "dist/execution/process-broker.mjs",
-      "size": 15502,
+      "size": 15580,
       "mode": 420
     },
     {
@@ -450,17 +550,17 @@
     },
     {
       "path": "dist/execution/process.js",
-      "size": 13136,
+      "size": 13450,
       "mode": 420
     },
     {
       "path": "dist/execution/sessions.d.ts",
-      "size": 1937,
+      "size": 2802,
       "mode": 420
     },
     {
       "path": "dist/execution/sessions.js",
-      "size": 18653,
+      "size": 21131,
       "mode": 420
     },
     {
@@ -485,7 +585,7 @@
     },
     {
       "path": "dist/extensions/mcp/auth/client-metadata.d.ts",
-      "size": 1891,
+      "size": 1935,
       "mode": 420
     },
     {
@@ -495,42 +595,42 @@
     },
     {
       "path": "dist/extensions/mcp/auth/device.d.ts",
-      "size": 3506,
+      "size": 3573,
       "mode": 420
     },
     {
       "path": "dist/extensions/mcp/auth/device.js",
-      "size": 7435,
+      "size": 7642,
       "mode": 420
     },
     {
       "path": "dist/extensions/mcp/auth/keyring.d.ts",
-      "size": 1715,
+      "size": 1735,
       "mode": 420
     },
     {
       "path": "dist/extensions/mcp/auth/keyring.js",
-      "size": 9072,
+      "size": 8814,
       "mode": 420
     },
     {
       "path": "dist/extensions/mcp/auth/oauth.d.ts",
-      "size": 10992,
+      "size": 12011,
       "mode": 420
     },
     {
       "path": "dist/extensions/mcp/auth/oauth.js",
-      "size": 38442,
+      "size": 39654,
       "mode": 420
     },
     {
       "path": "dist/extensions/mcp/auth/registration.d.ts",
-      "size": 3059,
+      "size": 3568,
       "mode": 420
     },
     {
       "path": "dist/extensions/mcp/auth/registration.js",
-      "size": 21803,
+      "size": 22257,
       "mode": 420
     },
     {
@@ -544,83 +644,183 @@
       "mode": 420
     },
     {
+      "path": "dist/extensions/mcp/catalog.d.ts",
+      "size": 235,
+      "mode": 420
+    },
+    {
+      "path": "dist/extensions/mcp/catalog.js",
+      "size": 900,
+      "mode": 420
+    },
+    {
       "path": "dist/extensions/mcp/client.d.ts",
-      "size": 6636,
+      "size": 6650,
       "mode": 420
     },
     {
       "path": "dist/extensions/mcp/client.js",
-      "size": 59992,
+      "size": 27962,
+      "mode": 420
+    },
+    {
+      "path": "dist/extensions/mcp/client/http.d.ts",
+      "size": 1174,
+      "mode": 420
+    },
+    {
+      "path": "dist/extensions/mcp/client/http.js",
+      "size": 10325,
+      "mode": 420
+    },
+    {
+      "path": "dist/extensions/mcp/client/input.d.ts",
+      "size": 1143,
+      "mode": 420
+    },
+    {
+      "path": "dist/extensions/mcp/client/input.js",
+      "size": 7219,
+      "mode": 420
+    },
+    {
+      "path": "dist/extensions/mcp/client/modern-task-runner.d.ts",
+      "size": 1008,
+      "mode": 420
+    },
+    {
+      "path": "dist/extensions/mcp/client/modern-task-runner.js",
+      "size": 5551,
+      "mode": 420
+    },
+    {
+      "path": "dist/extensions/mcp/client/requests.d.ts",
+      "size": 2443,
+      "mode": 420
+    },
+    {
+      "path": "dist/extensions/mcp/client/requests.js",
+      "size": 9336,
+      "mode": 420
+    },
+    {
+      "path": "dist/extensions/mcp/client/stdio.d.ts",
+      "size": 684,
+      "mode": 420
+    },
+    {
+      "path": "dist/extensions/mcp/client/stdio.js",
+      "size": 2982,
+      "mode": 420
+    },
+    {
+      "path": "dist/extensions/mcp/client/subscriptions.d.ts",
+      "size": 888,
+      "mode": 420
+    },
+    {
+      "path": "dist/extensions/mcp/client/subscriptions.js",
+      "size": 5069,
+      "mode": 420
+    },
+    {
+      "path": "dist/extensions/mcp/client/tool-catalog.d.ts",
+      "size": 1447,
+      "mode": 420
+    },
+    {
+      "path": "dist/extensions/mcp/client/tool-catalog.js",
+      "size": 4026,
+      "mode": 420
+    },
+    {
+      "path": "dist/extensions/mcp/declaration.d.ts",
+      "size": 5449,
+      "mode": 420
+    },
+    {
+      "path": "dist/extensions/mcp/declaration.js",
+      "size": 2542,
       "mode": 420
     },
     {
       "path": "dist/extensions/mcp/headers.d.ts",
-      "size": 371,
+      "size": 449,
       "mode": 420
     },
     {
       "path": "dist/extensions/mcp/headers.js",
-      "size": 3314,
+      "size": 3499,
       "mode": 420
     },
     {
       "path": "dist/extensions/mcp/interactions.d.ts",
-      "size": 1029,
+      "size": 1343,
       "mode": 420
     },
     {
       "path": "dist/extensions/mcp/interactions.js",
-      "size": 6233,
+      "size": 6448,
       "mode": 420
     },
     {
       "path": "dist/extensions/mcp/manager.d.ts",
-      "size": 29659,
+      "size": 25475,
       "mode": 420
     },
     {
       "path": "dist/extensions/mcp/manager.js",
-      "size": 48320,
+      "size": 46063,
+      "mode": 420
+    },
+    {
+      "path": "dist/extensions/mcp/protocol.d.ts",
+      "size": 3473,
+      "mode": 420
+    },
+    {
+      "path": "dist/extensions/mcp/protocol.js",
+      "size": 2358,
       "mode": 420
     },
     {
       "path": "dist/extensions/mcp/sampling.d.ts",
-      "size": 3615,
+      "size": 3949,
       "mode": 420
     },
     {
       "path": "dist/extensions/mcp/sampling.js",
-      "size": 9577,
+      "size": 9568,
       "mode": 420
     },
     {
       "path": "dist/extensions/mcp/tasks/context.d.ts",
-      "size": 872,
+      "size": 1271,
       "mode": 420
     },
     {
       "path": "dist/extensions/mcp/tasks/context.js",
-      "size": 3374,
+      "size": 3612,
       "mode": 420
     },
     {
       "path": "dist/extensions/mcp/tasks/modern.d.ts",
-      "size": 2968,
+      "size": 3726,
       "mode": 420
     },
     {
       "path": "dist/extensions/mcp/tasks/modern.js",
-      "size": 5800,
+      "size": 12741,
       "mode": 420
     },
     {
       "path": "dist/extensions/mcp/tasks/receiver.d.ts",
-      "size": 2357,
+      "size": 3174,
       "mode": 420
     },
     {
       "path": "dist/extensions/mcp/tasks/receiver.js",
-      "size": 10698,
+      "size": 11163,
       "mode": 420
     },
     {
@@ -635,12 +835,12 @@
     },
     {
       "path": "dist/extensions/plugins/manager.d.ts",
-      "size": 5485,
+      "size": 5535,
       "mode": 420
     },
     {
       "path": "dist/extensions/plugins/manager.js",
-      "size": 17174,
+      "size": 18140,
       "mode": 420
     },
     {
@@ -660,7 +860,7 @@
     },
     {
       "path": "dist/extensions/skills.d.ts",
-      "size": 1979,
+      "size": 1989,
       "mode": 420
     },
     {
@@ -670,22 +870,22 @@
     },
     {
       "path": "dist/host/access.d.ts",
-      "size": 664,
+      "size": 1075,
       "mode": 420
     },
     {
       "path": "dist/host/access.js",
-      "size": 2010,
+      "size": 3298,
       "mode": 420
     },
     {
       "path": "dist/host/applications.d.ts",
-      "size": 937,
+      "size": 615,
       "mode": 420
     },
     {
       "path": "dist/host/applications.js",
-      "size": 9442,
+      "size": 719,
       "mode": 420
     },
     {
@@ -695,17 +895,27 @@
     },
     {
       "path": "dist/host/browser/bridge.js",
-      "size": 3713,
+      "size": 4034,
+      "mode": 420
+    },
+    {
+      "path": "dist/host/browser/input.d.ts",
+      "size": 387,
+      "mode": 420
+    },
+    {
+      "path": "dist/host/browser/input.js",
+      "size": 493,
       "mode": 420
     },
     {
       "path": "dist/host/browser/manager.d.ts",
-      "size": 3206,
+      "size": 3929,
       "mode": 420
     },
     {
       "path": "dist/host/browser/manager.js",
-      "size": 23274,
+      "size": 24534,
       "mode": 420
     },
     {
@@ -720,12 +930,12 @@
     },
     {
       "path": "dist/host/computer/manager.d.ts",
-      "size": 3089,
+      "size": 3400,
       "mode": 420
     },
     {
       "path": "dist/host/computer/manager.js",
-      "size": 13177,
+      "size": 13668,
       "mode": 420
     },
     {
@@ -739,13 +949,23 @@
       "mode": 420
     },
     {
+      "path": "dist/host/computer/results.d.ts",
+      "size": 2155,
+      "mode": 420
+    },
+    {
+      "path": "dist/host/computer/results.js",
+      "size": 1238,
+      "mode": 420
+    },
+    {
       "path": "dist/host/desktop-api.d.ts",
-      "size": 889,
+      "size": 897,
       "mode": 420
     },
     {
       "path": "dist/host/desktop-api.js",
-      "size": 4440,
+      "size": 4810,
       "mode": 420
     },
     {
@@ -755,17 +975,17 @@
     },
     {
       "path": "dist/host/desktop-tools.js",
-      "size": 8711,
+      "size": 8966,
       "mode": 420
     },
     {
       "path": "dist/host/desktop.d.ts",
-      "size": 732,
+      "size": 752,
       "mode": 420
     },
     {
       "path": "dist/host/desktop.js",
-      "size": 5492,
+      "size": 207,
       "mode": 420
     },
     {
@@ -779,23 +999,33 @@
       "mode": 420
     },
     {
+      "path": "dist/host/integration.d.ts",
+      "size": 374,
+      "mode": 420
+    },
+    {
+      "path": "dist/host/integration.js",
+      "size": 13058,
+      "mode": 420
+    },
+    {
       "path": "dist/host/nodes.d.ts",
-      "size": 2473,
+      "size": 3027,
       "mode": 420
     },
     {
       "path": "dist/host/nodes.js",
-      "size": 11198,
+      "size": 15615,
       "mode": 420
     },
     {
       "path": "dist/host/office/api.d.ts",
-      "size": 416,
+      "size": 3373,
       "mode": 420
     },
     {
       "path": "dist/host/office/api.js",
-      "size": 3612,
+      "size": 3965,
       "mode": 420
     },
     {
@@ -815,27 +1045,37 @@
     },
     {
       "path": "dist/host/office/jobs.d.ts",
-      "size": 315,
+      "size": 453,
       "mode": 420
     },
     {
       "path": "dist/host/office/jobs.js",
-      "size": 2922,
+      "size": 3373,
       "mode": 420
     },
     {
       "path": "dist/host/office/manager.d.ts",
-      "size": 5686,
+      "size": 7326,
       "mode": 420
     },
     {
       "path": "dist/host/office/manager.js",
-      "size": 20307,
+      "size": 20420,
       "mode": 420
     },
     {
       "path": "dist/host/office/office-archive.cjs",
-      "size": 4471,
+      "size": 4479,
+      "mode": 420
+    },
+    {
+      "path": "dist/host/office/worker-results.d.ts",
+      "size": 4456,
+      "mode": 420
+    },
+    {
+      "path": "dist/host/office/worker-results.js",
+      "size": 2727,
       "mode": 420
     },
     {
@@ -850,32 +1090,32 @@
     },
     {
       "path": "dist/index.d.ts",
-      "size": 4344,
+      "size": 5443,
       "mode": 420
     },
     {
       "path": "dist/index.js",
-      "size": 2386,
+      "size": 2704,
       "mode": 420
     },
     {
       "path": "dist/media/adapters.d.ts",
-      "size": 2195,
+      "size": 2367,
       "mode": 420
     },
     {
       "path": "dist/media/adapters.js",
-      "size": 6407,
+      "size": 8826,
       "mode": 420
     },
     {
       "path": "dist/media/manager.d.ts",
-      "size": 1441,
+      "size": 1801,
       "mode": 420
     },
     {
       "path": "dist/media/manager.js",
-      "size": 18294,
+      "size": 26195,
       "mode": 420
     },
     {
@@ -885,12 +1125,12 @@
     },
     {
       "path": "dist/modes/index.js",
-      "size": 2797,
+      "size": 2922,
       "mode": 420
     },
     {
       "path": "dist/modes/registry.d.ts",
-      "size": 1955,
+      "size": 1999,
       "mode": 420
     },
     {
@@ -899,63 +1139,183 @@
       "mode": 420
     },
     {
+      "path": "dist/prompts/agent.d.ts",
+      "size": 980,
+      "mode": 420
+    },
+    {
+      "path": "dist/prompts/agent.js",
+      "size": 3281,
+      "mode": 420
+    },
+    {
+      "path": "dist/prompts/sentences.d.ts",
+      "size": 253,
+      "mode": 420
+    },
+    {
+      "path": "dist/prompts/sentences.js",
+      "size": 282,
+      "mode": 420
+    },
+    {
+      "path": "dist/providers/protocol.d.ts",
+      "size": 4625,
+      "mode": 420
+    },
+    {
+      "path": "dist/providers/protocol.js",
+      "size": 7614,
+      "mode": 420
+    },
+    {
+      "path": "dist/providers/protocols/anthropic-messages.d.ts",
+      "size": 679,
+      "mode": 420
+    },
+    {
+      "path": "dist/providers/protocols/anthropic-messages.js",
+      "size": 9055,
+      "mode": 420
+    },
+    {
+      "path": "dist/providers/protocols/openai-completions.d.ts",
+      "size": 106,
+      "mode": 420
+    },
+    {
+      "path": "dist/providers/protocols/openai-completions.js",
+      "size": 2952,
+      "mode": 420
+    },
+    {
+      "path": "dist/providers/protocols/openai-responses.d.ts",
+      "size": 104,
+      "mode": 420
+    },
+    {
+      "path": "dist/providers/protocols/openai-responses.js",
+      "size": 7689,
+      "mode": 420
+    },
+    {
+      "path": "dist/providers/protocols/wire.d.ts",
+      "size": 6927,
+      "mode": 420
+    },
+    {
+      "path": "dist/providers/protocols/wire.js",
+      "size": 4511,
+      "mode": 420
+    },
+    {
       "path": "dist/providers/reasoning.d.ts",
-      "size": 419,
+      "size": 474,
       "mode": 420
     },
     {
       "path": "dist/providers/reasoning.js",
-      "size": 3621,
+      "size": 1153,
+      "mode": 420
+    },
+    {
+      "path": "dist/providers/registry.d.ts",
+      "size": 1712,
+      "mode": 420
+    },
+    {
+      "path": "dist/providers/registry.js",
+      "size": 5148,
+      "mode": 420
+    },
+    {
+      "path": "dist/providers/replay-state.d.ts",
+      "size": 424,
+      "mode": 420
+    },
+    {
+      "path": "dist/providers/replay-state.js",
+      "size": 3211,
+      "mode": 420
+    },
+    {
+      "path": "dist/providers/responses-search.d.ts",
+      "size": 607,
+      "mode": 420
+    },
+    {
+      "path": "dist/providers/responses-search.js",
+      "size": 7874,
       "mode": 420
     },
     {
       "path": "dist/providers/serialize.d.ts",
-      "size": 1364,
+      "size": 1351,
       "mode": 420
     },
     {
       "path": "dist/providers/serialize.js",
-      "size": 6429,
+      "size": 7113,
       "mode": 420
     },
     {
       "path": "dist/providers/sse.d.ts",
-      "size": 1211,
+      "size": 1335,
       "mode": 420
     },
     {
       "path": "dist/providers/sse.js",
-      "size": 2527,
+      "size": 2557,
       "mode": 420
     },
     {
       "path": "dist/providers/text.d.ts",
-      "size": 3050,
+      "size": 3722,
       "mode": 420
     },
     {
       "path": "dist/providers/text.js",
-      "size": 29591,
+      "size": 12059,
+      "mode": 420
+    },
+    {
+      "path": "dist/runtime/billing.d.ts",
+      "size": 3787,
+      "mode": 420
+    },
+    {
+      "path": "dist/runtime/billing.js",
+      "size": 1480,
+      "mode": 420
+    },
+    {
+      "path": "dist/runtime/capacity.d.ts",
+      "size": 313,
+      "mode": 420
+    },
+    {
+      "path": "dist/runtime/capacity.js",
+      "size": 891,
       "mode": 420
     },
     {
       "path": "dist/runtime/cost.d.ts",
-      "size": 3227,
+      "size": 5911,
       "mode": 420
     },
     {
       "path": "dist/runtime/cost.js",
-      "size": 10262,
+      "size": 27287,
       "mode": 420
     },
     {
       "path": "dist/runtime/engine.d.ts",
-      "size": 2994,
+      "size": 3691,
       "mode": 420
     },
     {
       "path": "dist/runtime/engine.js",
-      "size": 19197,
+      "size": 23943,
       "mode": 420
     },
     {
@@ -970,12 +1330,12 @@
     },
     {
       "path": "dist/runtime/hooks.d.ts",
-      "size": 3906,
+      "size": 4006,
       "mode": 420
     },
     {
       "path": "dist/runtime/hooks.js",
-      "size": 12524,
+      "size": 13375,
       "mode": 420
     },
     {
@@ -989,23 +1349,53 @@
       "mode": 420
     },
     {
+      "path": "dist/runtime/keyed-queue.d.ts",
+      "size": 424,
+      "mode": 420
+    },
+    {
+      "path": "dist/runtime/keyed-queue.js",
+      "size": 1455,
+      "mode": 420
+    },
+    {
       "path": "dist/runtime/project-walk.d.ts",
-      "size": 1471,
+      "size": 1769,
       "mode": 420
     },
     {
       "path": "dist/runtime/project-walk.js",
-      "size": 5776,
+      "size": 8579,
+      "mode": 420
+    },
+    {
+      "path": "dist/runtime/regex-search.d.ts",
+      "size": 680,
+      "mode": 420
+    },
+    {
+      "path": "dist/runtime/regex-search.js",
+      "size": 3063,
+      "mode": 420
+    },
+    {
+      "path": "dist/runtime/regex-worker.d.ts",
+      "size": 11,
+      "mode": 420
+    },
+    {
+      "path": "dist/runtime/regex-worker.js",
+      "size": 478,
       "mode": 420
     },
     {
       "path": "dist/runtime/registry.d.ts",
-      "size": 1710,
+      "size": 2778,
       "mode": 420
     },
     {
       "path": "dist/runtime/registry.js",
-      "size": 2492,
+      "size": 3785,
       "mode": 420
     },
     {
@@ -1020,32 +1410,32 @@
     },
     {
       "path": "dist/runtime/structured-output.d.ts",
-      "size": 1147,
+      "size": 1163,
       "mode": 420
     },
     {
       "path": "dist/runtime/structured-output.js",
-      "size": 2194,
+      "size": 2221,
       "mode": 420
     },
     {
       "path": "dist/runtime/token-counter.d.ts",
-      "size": 907,
+      "size": 1159,
       "mode": 420
     },
     {
       "path": "dist/runtime/token-counter.js",
-      "size": 1264,
+      "size": 3380,
       "mode": 420
     },
     {
       "path": "dist/runtime/tool-execution.d.ts",
-      "size": 835,
+      "size": 883,
       "mode": 420
     },
     {
       "path": "dist/runtime/tool-execution.js",
-      "size": 7199,
+      "size": 7460,
       "mode": 420
     },
     {
@@ -1060,22 +1450,22 @@
     },
     {
       "path": "dist/runtime/types.d.ts",
-      "size": 4022,
+      "size": 5413,
       "mode": 420
     },
     {
       "path": "dist/runtime/types.js",
-      "size": 647,
+      "size": 888,
       "mode": 420
     },
     {
       "path": "dist/security/audit.d.ts",
-      "size": 842,
+      "size": 890,
       "mode": 420
     },
     {
       "path": "dist/security/audit.js",
-      "size": 7304,
+      "size": 7340,
       "mode": 420
     },
     {
@@ -1125,17 +1515,17 @@
     },
     {
       "path": "dist/servers/access.js",
-      "size": 1969,
+      "size": 1992,
       "mode": 420
     },
     {
       "path": "dist/servers/index.d.ts",
-      "size": 639,
+      "size": 641,
       "mode": 420
     },
     {
       "path": "dist/servers/index.js",
-      "size": 3531,
+      "size": 4254,
       "mode": 420
     },
     {
@@ -1145,7 +1535,7 @@
     },
     {
       "path": "dist/servers/manager.js",
-      "size": 8388,
+      "size": 9415,
       "mode": 420
     },
     {
@@ -1155,7 +1545,7 @@
     },
     {
       "path": "dist/servers/ssh.js",
-      "size": 9545,
+      "size": 10588,
       "mode": 420
     },
     {
@@ -1175,7 +1565,7 @@
     },
     {
       "path": "dist/servers/transfers.js",
-      "size": 4682,
+      "size": 4956,
       "mode": 420
     },
     {
@@ -1185,27 +1575,27 @@
     },
     {
       "path": "dist/servers/types.js",
-      "size": 3305,
+      "size": 3540,
       "mode": 420
     },
     {
       "path": "dist/servers/vault.d.ts",
-      "size": 516,
+      "size": 497,
       "mode": 420
     },
     {
       "path": "dist/servers/vault.js",
-      "size": 4712,
+      "size": 5164,
       "mode": 420
     },
     {
       "path": "dist/sessions/checkpoints.d.ts",
-      "size": 2089,
+      "size": 2498,
       "mode": 420
     },
     {
       "path": "dist/sessions/checkpoints.js",
-      "size": 5136,
+      "size": 8913,
       "mode": 420
     },
     {
@@ -1215,17 +1605,27 @@
     },
     {
       "path": "dist/sessions/codec.js",
-      "size": 4793,
+      "size": 6346,
+      "mode": 420
+    },
+    {
+      "path": "dist/sessions/json-stream.d.ts",
+      "size": 349,
+      "mode": 420
+    },
+    {
+      "path": "dist/sessions/json-stream.js",
+      "size": 2640,
       "mode": 420
     },
     {
       "path": "dist/sessions/migration.d.ts",
-      "size": 2258,
+      "size": 2590,
       "mode": 420
     },
     {
       "path": "dist/sessions/migration.js",
-      "size": 12524,
+      "size": 13747,
       "mode": 420
     },
     {
@@ -1235,17 +1635,27 @@
     },
     {
       "path": "dist/sessions/tools.js",
-      "size": 4421,
+      "size": 4509,
+      "mode": 420
+    },
+    {
+      "path": "dist/storage/asset-stream.d.ts",
+      "size": 309,
+      "mode": 420
+    },
+    {
+      "path": "dist/storage/asset-stream.js",
+      "size": 2199,
       "mode": 420
     },
     {
       "path": "dist/storage/assets.d.ts",
-      "size": 912,
+      "size": 1837,
       "mode": 420
     },
     {
       "path": "dist/storage/assets.js",
-      "size": 5458,
+      "size": 13814,
       "mode": 420
     },
     {
@@ -1260,32 +1670,42 @@
     },
     {
       "path": "dist/storage/entity-query.d.ts",
-      "size": 626,
+      "size": 2136,
       "mode": 420
     },
     {
       "path": "dist/storage/entity-query.js",
-      "size": 2060,
+      "size": 11921,
       "mode": 420
     },
     {
       "path": "dist/storage/memory.d.ts",
-      "size": 2978,
+      "size": 4976,
       "mode": 420
     },
     {
       "path": "dist/storage/memory.js",
-      "size": 16687,
+      "size": 26908,
+      "mode": 420
+    },
+    {
+      "path": "dist/storage/metrics.d.ts",
+      "size": 1052,
+      "mode": 420
+    },
+    {
+      "path": "dist/storage/metrics.js",
+      "size": 6335,
       "mode": 420
     },
     {
       "path": "dist/storage/store.d.ts",
-      "size": 3646,
+      "size": 7831,
       "mode": 420
     },
     {
       "path": "dist/storage/store.js",
-      "size": 15622,
+      "size": 44113,
       "mode": 420
     },
     {
@@ -1295,12 +1715,12 @@
     },
     {
       "path": "dist/tools/assets.js",
-      "size": 4066,
+      "size": 4900,
       "mode": 420
     },
     {
       "path": "dist/tools/builtin.d.ts",
-      "size": 949,
+      "size": 953,
       "mode": 420
     },
     {
@@ -1315,17 +1735,17 @@
     },
     {
       "path": "dist/tools/delegation.js",
-      "size": 6747,
+      "size": 6844,
       "mode": 420
     },
     {
       "path": "dist/tools/index.d.ts",
-      "size": 257,
+      "size": 331,
       "mode": 420
     },
     {
       "path": "dist/tools/index.js",
-      "size": 1315,
+      "size": 2024,
       "mode": 420
     },
     {
@@ -1335,7 +1755,7 @@
     },
     {
       "path": "dist/tools/project.js",
-      "size": 10025,
+      "size": 10959,
       "mode": 420
     },
     {
@@ -1345,7 +1765,7 @@
     },
     {
       "path": "dist/tools/state.js",
-      "size": 2937,
+      "size": 2992,
       "mode": 420
     },
     {
@@ -1355,7 +1775,7 @@
     },
     {
       "path": "dist/tools/web.js",
-      "size": 3054,
+      "size": 3127,
       "mode": 420
     },
     {
@@ -1395,7 +1815,7 @@
     },
     {
       "path": "dist/web/client.js",
-      "size": 21134,
+      "size": 21847,
       "mode": 420
     },
     {
@@ -1410,7 +1830,7 @@
     },
     {
       "path": "docs/API.md",
-      "size": 33238,
+      "size": 38847,
       "mode": 420
     },
     {
@@ -1425,12 +1845,17 @@
     },
     {
       "path": "docs/ARCHITECTURE.md",
-      "size": 6391,
+      "size": 14545,
       "mode": 420
     },
     {
       "path": "docs/AUDIT-REFERENCES.json",
       "size": 14368,
+      "mode": 420
+    },
+    {
+      "path": "docs/CAPACITY-OPTIMIZATION.md",
+      "size": 13309,
       "mode": 420
     },
     {
@@ -1504,13 +1929,33 @@
       "mode": 420
     },
     {
+      "path": "docs/NATIVE-WEB-SEARCH.md",
+      "size": 6716,
+      "mode": 420
+    },
+    {
       "path": "docs/OAUTH-LIFECYCLE-REFERENCES.json",
       "size": 2768,
       "mode": 420
     },
     {
+      "path": "docs/OPTIMIZATION-20261023.md",
+      "size": 15764,
+      "mode": 420
+    },
+    {
+      "path": "docs/OPTIMIZATION-COMPLETION-20261023.md",
+      "size": 13029,
+      "mode": 420
+    },
+    {
+      "path": "docs/OPTIMIZATION-FOLLOWUP-20261023.md",
+      "size": 9674,
+      "mode": 420
+    },
+    {
       "path": "docs/OPTIMIZATION.md",
-      "size": 6252,
+      "size": 9647,
       "mode": 420
     },
     {
@@ -1535,12 +1980,12 @@
     },
     {
       "path": "docs/RELEASE.md",
-      "size": 7717,
+      "size": 8658,
       "mode": 420
     },
     {
       "path": "docs/SDK.md",
-      "size": 12159,
+      "size": 20713,
       "mode": 420
     },
     {
@@ -1556,6 +2001,16 @@
     {
       "path": "docs/SOURCE-BOUNDARY.md",
       "size": 8810,
+      "mode": 420
+    },
+    {
+      "path": "docs/SOURCE-COMPARISON.md",
+      "size": 22402,
+      "mode": 420
+    },
+    {
+      "path": "docs/STORAGE-PERFORMANCE.md",
+      "size": 5754,
       "mode": 420
     },
     {
@@ -1595,11 +2050,17 @@
     },
     {
       "path": "package.json",
-      "size": 2783,
+      "size": 3775,
       "mode": 420
     }
   ],
-  "entryCount": 318,
+  "entryCount": 409,
   "bundled": [],
-  "sha256": "1afed89e2b4c07ab1a7c10a2e85e43ed7c1868580b77f2a4c765e764c21db186"
+  "sha256": "5fa95553e4c6f69f6ac954319e4fa543ca4d580c65214e5daf95e675f55509dd",
+  "source": {
+    "modified": false,
+    "repository": "https://github.com/youxiandechilun/agent-foundation",
+    "commit": "46275976e9899e9785f8f89d3f0c4f7858d8a0bd"
+  },
+  "upstreamFilename": "local-agent-foundation-0.13.0.tgz"
 }

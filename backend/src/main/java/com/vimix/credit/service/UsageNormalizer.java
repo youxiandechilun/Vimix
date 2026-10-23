@@ -4,8 +4,9 @@ import java.math.BigDecimal;
 import java.math.MathContext;
 
 /**
- * 把 SDK 公开的逐请求 usage 归入互斥的 U／O／R／W 四档并按价格版本精确计算积分。
- * SDK 的 usage.input 直接取供应商 input_tokens／prompt_tokens：OpenAI 两协议包含 cached，Anthropic 不含。
+ * 管理员原始证据对账：把供应商 usage 归入互斥的 U／O／R／W 四档并按价格版本精确计算积分。
+ * 原始 input_tokens／prompt_tokens：OpenAI 两协议包含 cached，Anthropic 不含。
+ * SDK BillingProvider 已归一化的 tokens 使用 SdkBillingPolicy，不能经过本映射再次减缓存。
  * reasoning 已包含在 output 内，不再叠加。映射版本随实测结果维护。
  */
 public final class UsageNormalizer {
