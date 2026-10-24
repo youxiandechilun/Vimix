@@ -336,5 +336,5 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
 <style scoped>
 .wb { display: flex; height: 100%; }
 .center { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.bottom { padding: 0 14px 14px 14px; display: flex; flex-direction: column; gap: 10px; }
+.bottom { width: 100%; max-width: 1016px; margin-inline: auto; padding: 0 28px 24px; display: flex; flex-direction: column; gap: 10px; }
 </style>
