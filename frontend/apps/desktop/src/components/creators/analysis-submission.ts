@@ -36,6 +36,17 @@ export function analysisSelectionKey(userId: number, videos: Pick<ReferenceVideo
 
 export function pendingAnalysisSubmission(key: string): AnalysisSubmission | null { return pending.get(key) ?? null; }
 
+/** 改变选择组合不能绕开同一视频尚未确认的请求。 */
+export function conflictingAnalysisSubmission(userId: number, videos: Pick<ReferenceVideo, "id">[]): AnalysisSubmission | null {
+  const key = analysisSelectionKey(userId, videos);
+  const ids = new Set(videos.map(video => video.id));
+  for (const [pendingKey, submission] of pending) {
+    if (pendingKey !== key && pendingKey.startsWith(`${userId}:`) && !canReconfigureAnalysisSubmission(submission)
+      && submission.items.some(item => ids.has(item.videoId))) return submission;
+  }
+  return null;
+}
+
 export function createAnalysisSubmission(key: string, videos: Pick<ReferenceVideo, "id" | "title">[], modelId: number,
   maxPoints: number): AnalysisSubmission {
   const submission = { modelId, maxPoints, items: videos.map(video => ({ videoId: video.id, title: video.title,
@@ -47,8 +58,10 @@ export function createAnalysisSubmission(key: string, videos: Pick<ReferenceVide
 export function completeAnalysisSubmission(key: string): void { pending.delete(key); }
 
 export async function submitAnalysis(submission: AnalysisSubmission,
-  submit: (videoId: number, key: string, maxPoints: number, modelId: number) => Promise<TaskRow>): Promise<void> {
+  submit: (videoId: number, key: string, maxPoints: number, modelId: number) => Promise<TaskRow>,
+  isCurrent: () => boolean = () => true): Promise<void> {
   for (const item of submission.items) {
+    if (!isCurrent()) return;
     if (item.task) continue;
     item.error = null;
     try { item.task = await submit(item.videoId, item.key, submission.maxPoints, submission.modelId); }

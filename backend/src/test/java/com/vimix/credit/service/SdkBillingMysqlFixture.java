@@ -21,6 +21,7 @@ import com.vimix.workbench.mapper.TaskMapper;
 import com.vimix.workbench.mapper.ProjectMapper;
 import com.vimix.workbench.mapper.UserTaskMapper;
 import com.vimix.workbench.model.WorkbenchRows.AgentUnitRow;
+import com.vimix.workbench.service.TaskCreationService;
 import java.io.Reader;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -43,6 +44,7 @@ import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** 随机本机私有库，永不对日常数据库迁移或删除。使用真实 Spring 事务代理验证。 */
 abstract class SdkBillingMysqlFixture {
@@ -83,7 +85,7 @@ abstract class SdkBillingMysqlFixture {
             Path root = Files.isDirectory(Path.of("database")) ? Path.of("database") : Path.of("..", "database");
             for (String script : List.of("schema/001_account_billing.sql", "schema/002_content_workbench.sql",
                     "upgrade/011_model_connections.sql", "upgrade/012_sdk_billing.sql", "upgrade/013_model_catalog_deletion.sql",
-                    "upgrade/015_agent_transcription_evidence.sql")) {
+                    "upgrade/015_agent_transcription_evidence.sql", "upgrade/019_user_task_entries.sql")) {
                 try (Reader reader = Files.newBufferedReader(root.resolve(script))) { runner.runScript(reader); }
             }
         }
@@ -147,6 +149,7 @@ abstract class SdkBillingMysqlFixture {
         sql("INSERT INTO reservation_allocation(authorization_id,batch_id,reserved_micro) VALUES (" + id + "," + id + "," + max + ")");
         sql("INSERT INTO business_task(id,user_id,task_type,status,idempotency_key,authorization_id,model_config_id,price_version_id,created_at,updated_at)"
                 + " VALUES (" + id + "," + id + ",'CHAT','RUNNING','sdk-test'," + id + ",99,99,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
+        userTasks.insertEntry(id, id);
         sql("INSERT INTO agent_unit(unit_id,user_id,task_id,purpose,token_hash,status,billing_model_code,billing_model,billing_adapter,"
                 + "billing_context_window,billing_max_output_tokens,created_at) VALUES ('u" + id + "'," + id + "," + id + ",'CHAT','"
                 + "0".repeat(64) + "','RUNNING','sdk-test','test-model','openai-completions',100,10,UTC_TIMESTAMP(3))");
@@ -165,5 +168,23 @@ abstract class SdkBillingMysqlFixture {
     protected void sql(String statement) {
         try (Connection c = source.getConnection(); Statement s = c.createStatement()) { s.execute(statement); }
         catch (Exception ex) { throw new IllegalStateException(ex); }
+    }
+
+    protected long scalar(String statement) {
+        try (Connection c = source.getConnection(); Statement s = c.createStatement(); var rows = s.executeQuery(statement)) {
+            assertTrue(rows.next()); return rows.getLong(1);
+        } catch (Exception ex) { throw new IllegalStateException(ex); }
+    }
+
+    protected void script(String script) throws Exception {
+        Path root = Files.isDirectory(Path.of("database")) ? Path.of("database") : Path.of("..", "database");
+        try (Connection c = source.getConnection(); Reader reader = Files.newBufferedReader(root.resolve(script))) {
+            ScriptRunner runner = new ScriptRunner(c); runner.setLogWriter(null); runner.setStopOnError(true);
+            runner.runScript(reader);
+        }
+    }
+
+    protected TaskCreationService taskCreation() {
+        return new TaskCreationService(tasks, userTasks, new TransactionTemplate(manager));
     }
 }

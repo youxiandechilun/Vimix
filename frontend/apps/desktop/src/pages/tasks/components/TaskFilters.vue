@@ -48,15 +48,15 @@ function reset(): void { Object.assign(draft, emptyTaskFilters()); emit("apply",
 </template>
 
 <style scoped>
-.task-filters { border: 1px solid var(--border); border-radius: 12px; padding: 18px; background: var(--surface); }
-.fields { display: flex; align-items: center; flex-wrap: wrap; gap: 14px 16px; }
+.task-filters { border: 1px solid var(--border); border-radius: 10px; padding: 16px; background: var(--surface); }
+.fields { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 18px; }
 label, .dates { display: flex; align-items: center; gap: 10px; color: var(--text-2); font-size: 13px; white-space: nowrap; }
 .input { width: 118px; height: 36px; padding: 0 10px; border-radius: 7px; font-size: 13px; }
 .keyword .input { width: 166px; }
 .dates { flex-wrap: wrap; gap: 8px; }
 .dates .input { width: 122px; }
 .date-to { color: var(--muted); }
-.filter-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
+.filter-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
 .filter-actions .btn { height: 34px; font-size: 13px; }
 .date-error { color: var(--danger); font-size: 13px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

@@ -12,6 +12,7 @@ import com.vimix.creator.mapper.ReferenceMapper;
 import com.vimix.modelcfg.service.ModelCatalogService.Resolved;
 import com.vimix.workbench.mapper.TaskMapper;
 import com.vimix.workbench.model.WorkbenchRows.TaskRow;
+import com.vimix.workbench.service.TaskCreationService;
 import java.time.Clock;
 import java.util.List;
 import java.util.Optional;
@@ -28,15 +29,18 @@ public class AnalysisSubmissionService {
     private final AnalysisSubmissionMapper submissions;
     private final ReferenceMapper references;
     private final TaskMapper tasks;
+    private final TaskCreationService taskCreation;
     private final BillingService billing;
     private final Clock clock;
     private final TransactionTemplate transactions;
 
     public AnalysisSubmissionService(AnalysisSubmissionMapper submissions, ReferenceMapper references,
-            TaskMapper tasks, BillingService billing, Clock clock, PlatformTransactionManager manager) {
+            TaskMapper tasks, BillingService billing, Clock clock, PlatformTransactionManager manager,
+            TaskCreationService taskCreation) {
         this.submissions = submissions;
         this.references = references;
         this.tasks = tasks;
+        this.taskCreation = taskCreation;
         this.billing = billing;
         this.clock = clock;
         this.transactions = new TransactionTemplate(manager);
@@ -94,7 +98,7 @@ public class AnalysisSubmissionService {
             var now = clock.instant();
             GeneratedId id = new GeneratedId();
             Long referenceId = "ANALYSIS".equals(type) ? resourceId : null;
-            tasks.insert(id, new TaskRow(0, userId, null, null, type, "QUEUED", key, null, referenceId,
+            taskCreation.create(id, new TaskRow(0, userId, null, null, type, "QUEUED", key, null, referenceId,
                     authorization.id(), resolved.model().id(), resolved.price().id(), 0, referenceId == null ? 2 : 3,
                     null, null, null, null, resolved.model().isDev(), now, now), now);
             List<String> steps = referenceId == null ? List.of("MODEL_START", "DISTILL")

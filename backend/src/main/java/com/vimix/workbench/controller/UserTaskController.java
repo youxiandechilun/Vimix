@@ -8,6 +8,7 @@ import com.vimix.workbench.model.UserTaskModels.TaskListQuery;
 import com.vimix.workbench.model.UserTaskModels.UserTaskActivity;
 import com.vimix.workbench.service.UserTaskService;
 import java.time.Instant;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -34,5 +35,11 @@ public class UserTaskController {
     @GetMapping("/{id}/activity")
     public ApiResponse<UserTaskActivity> activity(CurrentUser user, @PathVariable long id) {
         return ApiResponse.ok(service.activity(user.userId(), id));
+    }
+
+    @DeleteMapping("/{id}")
+    public ApiResponse<Void> delete(CurrentUser user, @PathVariable long id) {
+        service.delete(user.userId(), id);
+        return ApiResponse.ok(null);
     }
 }

@@ -292,6 +292,7 @@ class UserTaskManagementMysqlTest extends SdkBillingMysqlFixture {
     private void task(long user, long id, long reference, String createdAt) {
         sql("INSERT INTO business_task(id,user_id,reference_video_id,task_type,status,idempotency_key,created_at,updated_at) VALUES ("
                 + id + "," + user + "," + reference + ",'ANALYSIS','FAILED','task-" + id + "','" + createdAt + "','" + createdAt + "')");
+        userTasks.insertEntry(user, id);
     }
 
     private void analysis(long user, long id, long reference, long task, int version, boolean edited) {

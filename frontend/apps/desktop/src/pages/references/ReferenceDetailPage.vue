@@ -5,7 +5,8 @@ import { useRoute, useRouter } from "vue-router";
 import UserAvatar from "@/components/common/UserAvatar.vue";
 import VIcon from "@/components/common/VIcon.vue";
 import VideoPlayer from "@/components/common/VideoPlayer.vue";
-import AnalyzeConfirmDialog from "@/components/creators/AnalyzeConfirmDialog.vue";
+import TextModelSelect from "@/components/common/TextModelSelect.vue";
+import { useDirectAnalysis } from "@/components/creators/use-direct-analysis";
 import CommentThread from "@/components/creators/CommentThread.vue";
 import { referenceApi } from "@/api/modules";
 import { errorMessage } from "@/api/http";
@@ -51,11 +52,22 @@ onBeforeUnmount(() => {
   if (avatarTimer) clearTimeout(avatarTimer);
 });
 const expanded = ref(false);
-const analyzeOpen = ref(false);
+const analysisModelId = ref<number | null>(null);
+const { busy: analysisBusy, message: analysisMessage, lockedModelId: analysisLockedModelId, start: submitAnalysis } =
+  useDirectAnalysis(computed(() => video.value ? [video.value] : []), analysisModelId, computed(() => session.profile?.id ?? null));
 const backTarget = computed(() => video.value?.creatorId
   ? { path: `/creators/${video.value.creatorId}`, query: { tab: "videos" } }
   : { path: "/references", query: { creator: "0" } });
 const backLabel = computed(() => video.value?.creatorId ? "返回博主作品" : "返回参考视频");
+
+async function analyze(): Promise<void> {
+  if (analyses.value.length) { await router.push(`/references/${id.value}/analysis`); return; }
+  const submittedFrom = route.fullPath;
+  const result = await submitAnalysis();
+  if (!result?.complete || !result.isCurrent()) return;
+  toast.success("已提交视频分析");
+  if (!disposed && route.fullPath === submittedFrom) await router.push("/tasks");
+}
 
 async function loadComments(): Promise<void> {
   const request = ++commentRequest;
@@ -225,8 +237,12 @@ const coverageSummary = computed(() => comments.value?.coverage.fetchedAt
             </div>
           </div>
         </div>
+        <div v-if="!analyses.length" class="analysis-settings">
+          <TextModelSelect v-model="analysisModelId" :active="true" requires-images :disabled="analysisBusy" :locked-value="analysisLockedModelId" />
+          <p v-if="analysisMessage" class="analysis-message" role="status">{{ analysisMessage }} <RouterLink to="/tasks">查看任务列表</RouterLink></p>
+        </div>
         <footer class="acts">
-          <button type="button" class="btn soft" @click="analyses.length ? router.push(`/references/${id}/analysis`) : (analyzeOpen = true)"><VIcon name="wand" :size="17" />{{ analyses.length ? "查看分析报告" : "分析视频" }}</button>
+          <button type="button" class="btn soft" :disabled="!analyses.length && (analysisBusy || (analysisModelId === null && analysisLockedModelId === undefined))" @click="analyze"><VIcon name="wand" :size="17" />{{ analyses.length ? "查看分析报告" : analysisBusy ? "提交中…" : "分析视频" }}</button>
           <button type="button" class="btn primary" @click="router.push({ path: '/workbench/new', query: { reference: String(id), ...(video.creatorId ? { creator: String(video.creatorId) } : {}) } })"><VIcon name="layers" :size="17" />复刻这条视频</button>
         </footer>
       </section>
@@ -255,7 +271,6 @@ const coverageSummary = computed(() => comments.value?.coverage.fetchedAt
         </footer>
       </section>
     </div>
-    <AnalyzeConfirmDialog :open="analyzeOpen" :videos="video ? [video] : []" @close="analyzeOpen = false" />
   </div>
 </template>
 
@@ -272,6 +287,12 @@ const coverageSummary = computed(() => comments.value?.coverage.fetchedAt
 .cols { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 28vw, 400px); gap: 18px; }
 .card { min-width: 0; min-height: 0; box-shadow: none; overflow: hidden; }
 .video-panel, .comments-panel { display: flex; flex-direction: column; }
+.analysis-settings { flex: none; padding: 0 18px; }
+.analysis-settings :deep(.text-model-select) { margin: 10px 0 0; }
+.analysis-settings :deep(label) { font-size: 13px; }
+.analysis-settings :deep(select) { height: 36px; }
+.analysis-message { margin: 8px 0; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; color: var(--danger); }
+.analysis-message a { margin-left: 8px; color: var(--info); }
 .video-scroll { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; }
 .player-stage { flex: 1; min-height: 240px; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--surface-muted); }
 .video-info { flex: none; padding: 16px 18px 12px; }

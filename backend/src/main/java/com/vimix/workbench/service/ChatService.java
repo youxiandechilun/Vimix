@@ -61,6 +61,7 @@ public class ChatService implements CompletionHandler {
     private final ProjectBriefService briefs;
     private final ProjectMapper projectMapper;
     private final TaskMapper tasks;
+    private final TaskCreationService taskCreation;
     private final ModelCatalogService catalog;
     private final BillingService billing;
     private final AgentUnitService units;
@@ -76,11 +77,12 @@ public class ChatService implements CompletionHandler {
     public ChatService(ProjectService projects, ProjectBriefService briefs, ProjectMapper projectMapper, TaskMapper tasks, ModelCatalogService catalog,
             BillingService billing, AgentUnitService units, AssetService assets, StorageService storage,
             TransactionTemplate transactions, @Lazy RepeatConfigService repeatConfigs, JsonMapper json, Clock clock,
-            ChatAudioService audio, @Qualifier("jobExecutor") Executor executor) {
+            ChatAudioService audio, @Qualifier("jobExecutor") Executor executor, TaskCreationService taskCreation) {
         this.projects = projects;
         this.briefs = briefs;
         this.projectMapper = projectMapper;
         this.tasks = tasks;
+        this.taskCreation = taskCreation;
         this.catalog = catalog;
         this.billing = billing;
         this.units = units;
@@ -125,7 +127,7 @@ public class ChatService implements CompletionHandler {
             GeneratedId agentMessage = new GeneratedId();
             projectMapper.insertMessage(agentMessage, projectId, "AGENT", "TEXT", "", null, null, "RUNNING", now);
             GeneratedId taskKey = new GeneratedId();
-            tasks.insert(taskKey, new TaskRow(0, userId, projectId, agentMessage.value(), "CHAT", "RUNNING",
+            taskCreation.create(taskKey, new TaskRow(0, userId, projectId, agentMessage.value(), "CHAT", "RUNNING",
                     "chat:" + projectId + ":" + req.clientMessageId(), null, project.referenceVideoId(), auth.id(),
                     resolved.model().id(), resolved.price().id(), null, null, null, null, null, null,
                     resolved.model().isDev(), now, now), now);

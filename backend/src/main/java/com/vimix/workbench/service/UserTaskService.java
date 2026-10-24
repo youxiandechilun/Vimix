@@ -58,6 +58,13 @@ public class UserTaskService {
         return new UserTaskActivity(view(row), steps, safeErrorCode(row.errorCode()));
     }
 
+    /** 仅删除用户任务列表记录；执行、报告及计费历史保持独立生命周期。 */
+    public void delete(long userId, long taskId) {
+        if (mapper.deleteFinishedEntry(userId, taskId) == 1) return;
+        mapper.findOwned(userId, taskId).orElseThrow(BusinessException::notFound);
+        throw new BusinessException(ErrorCode.CONFLICT, "任务尚未结束，暂时不能删除，请等待任务结束后再试");
+    }
+
     private static TaskListQuery validate(TaskListQuery query) {
         String keyword = query.keyword() == null || query.keyword().isBlank() ? null : query.keyword().trim();
         if (query.keyword() != null && query.keyword().length() > 200) {

@@ -85,7 +85,7 @@ class AnalysisBackgroundMysqlTest extends SdkBillingMysqlFixture {
     }
 
     private AnalysisSubmissionService submissions() {
-        return new AnalysisSubmissionService(analysisSubmissions, references, tasks, billing, clock, manager);
+        return new AnalysisSubmissionService(analysisSubmissions, references, tasks, billing, clock, manager, taskCreation());
     }
 
     private TaskRow accept(long id, String suffix) {
@@ -165,7 +165,8 @@ class AnalysisBackgroundMysqlTest extends SdkBillingMysqlFixture {
         long id = reference();
         var failingReferences = mock(ReferenceMapper.class);
         doThrow(new IllegalStateException("isolated failure")).when(failingReferences).updateAnalysisStatus(id, "RUNNING");
-        var service = new AnalysisSubmissionService(analysisSubmissions, failingReferences, tasks, billing, clock, manager);
+        var service = new AnalysisSubmissionService(analysisSubmissions, failingReferences, tasks, billing, clock, manager,
+                taskCreation());
         assertThrows(IllegalStateException.class,
                 () -> service.accept(id, "analysis:" + id + ":rollback", "ANALYSIS", id, model(), 1));
         assertEquals(0, userTasks.count(id, null, "ANALYSIS"));
