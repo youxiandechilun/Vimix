@@ -92,9 +92,9 @@ watch(() => props.mode, () => { open.value = null; });
 
 <style scoped>
 .hero { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; width: 100%; max-width: 760px; flex: none; padding: 40px 20px; margin: auto; }
-.art { width: 210px; height: 130px; fill: var(--text); }
-.bubble { fill: var(--surface); stroke: var(--text); stroke-width: 1.5; stroke-linejoin: round; }
-.dots { fill: var(--text); }
+.art { width: 210px; height: 130px; fill: var(--brand); }
+.bubble { fill: var(--brand); }
+.dots { fill: var(--on-brand); }
 h1 { font-size: 30px; margin: 22px 0 12px; }
 .intro { width: 100%; }
 p { font-size: 16px; line-height: 1.9; margin: 0; text-wrap: pretty; }

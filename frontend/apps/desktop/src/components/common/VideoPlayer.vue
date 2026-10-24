@@ -273,7 +273,6 @@ onBeforeUnmount(() => {
 .video, .poster { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: contain; }
 .video { cursor: pointer; }
 .poster-probe { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-.poster { opacity: .5; }
 .unavailable, .buffering { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 12px; }
 .unavailable { padding: 24px; background: #10101070; text-align: center; font-size: 14px; line-height: 1.6; }
 .unavailable p { margin: 0; }
