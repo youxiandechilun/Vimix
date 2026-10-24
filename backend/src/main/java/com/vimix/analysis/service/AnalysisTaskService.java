@@ -1,16 +1,10 @@
 package com.vimix.analysis.service;
 
 import com.vimix.agent.model.AgentModels.UnitResult;
-import com.vimix.agent.service.AgentUnitService;
 import com.vimix.agent.service.AgentUnitService.CompletionHandler;
 import com.vimix.agent.service.AgentUnitService.StartRequest;
 import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
-import com.vimix.common.web.GeneratedId;
-import com.vimix.credit.model.CreditModels;
-import com.vimix.credit.model.CreditModels.AuthorizationRow;
-import com.vimix.credit.service.BillingService;
-import com.vimix.credit.service.BillingService.AuthorizationRequest;
 import com.vimix.creator.mapper.ReferenceMapper;
 import com.vimix.creator.model.CreatorRows.ReferenceRow;
 import com.vimix.creator.service.CreatorService;
@@ -22,7 +16,6 @@ import com.vimix.workbench.mapper.TaskMapper;
 import com.vimix.workbench.model.WorkbenchRows.AgentUnitRow;
 import com.vimix.workbench.model.WorkbenchRows.TaskRow;
 import java.time.Clock;
-import java.time.Instant;
 import java.util.List;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
@@ -42,21 +35,21 @@ public class AnalysisTaskService implements CompletionHandler {
     private final CreatorService creators;
     private final AnalysisService analyses;
     private final ModelCatalogService catalog;
-    private final BillingService billing;
-    private final AgentUnitService units;
+    private final AnalysisSubmissionService submissions;
+    private final AnalysisTaskRunner runner;
     private final TaskMapper tasks;
     private final Clock clock;
 
     public AnalysisTaskService(ReferenceService references, ReferenceMapper referenceMapper, CreatorService creators,
-            AnalysisService analyses, ModelCatalogService catalog, BillingService billing, AgentUnitService units,
+            AnalysisService analyses, ModelCatalogService catalog, AnalysisSubmissionService submissions, AnalysisTaskRunner runner,
             TaskMapper tasks, Clock clock) {
         this.references = references;
         this.referenceMapper = referenceMapper;
         this.creators = creators;
         this.analyses = analyses;
         this.catalog = catalog;
-        this.billing = billing;
-        this.units = units;
+        this.submissions = submissions;
+        this.runner = runner;
         this.tasks = tasks;
         this.clock = clock;
     }
@@ -64,27 +57,23 @@ public class AnalysisTaskService implements CompletionHandler {
     public TaskRow startAnalysis(long userId, long referenceId, Long modelId, Long maxPoints, String idempotencyKey) {
         ReferenceRow ref = references.get(userId, referenceId);
         String key = "analysis:" + referenceId + ":" + idempotencyKey;
-        var existing = tasks.findByKey(userId, key);
-        if (existing.isPresent()) {
-            return existing.get();
-        }
-        if (ref.mediaObjectId() == null) {
-            ref = references.fetchMedia(userId, referenceId);
-        }
+        long points = maxPoints == null ? DEFAULT_ANALYSIS_POINTS : Math.max(1, Math.min(maxPoints, 500));
+        var replay = submissions.replay(userId, key, modelId, points);
+        if (replay.isPresent()) return replay.get();
         Resolved resolved = catalog.resolve(userId, Kind.TEXT, modelId);
         if (!resolved.model().acceptsImages()) {
             throw new BusinessException(ErrorCode.CAPABILITY_UNSUPPORTED, "视频分析需要支持看图的文本模型");
         }
-        long points = maxPoints == null ? DEFAULT_ANALYSIS_POINTS : Math.max(1, Math.min(maxPoints, 500));
-        TaskRow task = createTask(userId, key, "ANALYSIS", referenceId, resolved, points);
-        referenceMapper.updateAnalysisStatus(referenceId, "RUNNING");
-        start(task, resolved, new StartRequest(userId, task, null, "ANALYSIS", referenceId, ref.creatorId(), null,
+        var submission = submissions.accept(userId, key, "ANALYSIS", referenceId, resolved, points);
+        TaskRow task = submission.task();
+        if (!submission.created()) return task;
+        runner.dispatch(task, new StartRequest(userId, task, null, "ANALYSIS", referenceId, ref.creatorId(), null,
                 resolved.model(), null, "参考视频ID：" + referenceId + "\n你负责拆解这条参考视频，按 Skill 要求输出带时间依据的分析并保存。",
                 "请分析这条参考视频：「" + ref.title() + "」，作者：" + (ref.sourceAuthorName() == null ? "未知" : ref.sourceAuthorName())
                         + "。原发布文案：" + (ref.description() == null ? "（无）" : ref.description()),
                 List.of(), List.of("vimix-video-analysis"),
-                List.of("vimix_analysis_get", "vimix_media_evidence", "vimix_analysis_save"), 10), referenceId);
-        return tasks.find(task.id()).orElseThrow();
+                List.of("vimix_analysis_get", "vimix_media_evidence", "vimix_analysis_save"), 10));
+        return task;
     }
 
     public TaskRow startDistill(long userId, long creatorId, String seriesName, List<Long> analysisIds, Long modelId,
@@ -94,22 +83,19 @@ public class AnalysisTaskService implements CompletionHandler {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "请至少选择一条已分析的作品");
         }
         analysisIds.forEach(id -> analyses.get(userId, id));
-        String key = "distill:" + creatorId + ":" + idempotencyKey;
-        var existing = tasks.findByKey(userId, key);
-        if (existing.isPresent()) {
-            return existing.get();
-        }
         Resolved resolved = catalog.resolve(userId, Kind.TEXT, modelId);
         long points = maxPoints == null ? DEFAULT_DISTILL_POINTS : Math.max(1, Math.min(maxPoints, 500));
-        TaskRow task = createTask(userId, key, "DISTILL", null, resolved, points);
         String series = seriesName == null || seriesName.isBlank() ? "默认系列" : seriesName.trim();
+        var submission = submissions.acceptDistill(userId, creatorId, idempotencyKey, series, analysisIds, resolved, points);
+        TaskRow task = submission.task();
+        if (!submission.created()) return task;
         String ids = analysisIds.stream().map(String::valueOf).collect(Collectors.joining(","));
-        start(task, resolved, new StartRequest(userId, task, null, "DISTILL", null, creatorId, null, resolved.model(), null,
+        runner.dispatch(task, new StartRequest(userId, task, null, "DISTILL", null, creatorId, null, resolved.model(), null,
                 "博主ID：" + creatorId + "\n系列：" + series + "\n分析ID：" + ids
                         + "\n你负责基于所选样本分析整理该系列的创作规则草案并保存，样本少时标为初步。",
                 "请为博主「" + creator.nickname() + "」的「" + series + "」系列整理创作规则，样本 " + analysisIds.size() + " 条。",
-                List.of(), List.of("vimix-blogger-distillation"), List.of("vimix_analysis_get", "vimix_profile_save"), 8), null);
-        return tasks.find(task.id()).orElseThrow();
+                List.of(), List.of("vimix-blogger-distillation"), List.of("vimix_analysis_get", "vimix_profile_save"), 8));
+        return task;
     }
 
     @Override
@@ -125,32 +111,18 @@ public class AnalysisTaskService implements CompletionHandler {
             referenceMapper.updateAnalysisStatus(unit.referenceVideoId(), saved ? "DONE"
                     : analyses.latest(unit.userId(), unit.referenceVideoId()) != null ? "DONE" : "FAILED");
         }
-        tasks.updateStatus(task.id(), ok ? "SUCCEEDED" : "FAILED", ok ? null : "NOT_SAVED",
-                ok ? null : (result.error() == null ? "模型未保存结果" : result.error()), clock.instant());
-    }
-
-    private TaskRow createTask(long userId, String key, String type, Long referenceId, Resolved resolved, long points) {
-        AuthorizationRow auth = billing.authorize(new AuthorizationRequest(userId, key, type, null, null, null,
-                resolved.model().id(), resolved.price().id(), points * CreditModels.MICRO, 0, 0, resolved.model().isDev()));
-        Instant now = clock.instant();
-        GeneratedId id = new GeneratedId();
-        tasks.insert(id, new TaskRow(0, userId, null, null, type, "RUNNING", key, null, referenceId, auth.id(),
-                resolved.model().id(), resolved.price().id(), null, null, null, null, null, null, resolved.model().isDev(),
-                now, now), now);
-        return tasks.find(id.value()).orElseThrow();
-    }
-
-    private void start(TaskRow task, Resolved resolved, StartRequest request, Long referenceId) {
-        try {
-            units.start(request);
-        } catch (BusinessException ex) {
-            billing.releaseUnused(task.authorizationId());
-            tasks.updateStatus(task.id(), "FAILED", ex.code().name(), ex.getMessage(), clock.instant());
-            if (referenceId != null) {
-                referenceMapper.updateAnalysisStatus(referenceId, analyses.latest(task.userId(), referenceId) != null ? "DONE" : "NONE");
-            }
-            throw ex;
+        boolean cancelled = "cancelled".equals(result.status());
+        String state = ok ? "SUCCEEDED" : cancelled ? "CANCELLED" : "FAILED";
+        String message = ok ? null : cancelled ? "任务已取消" : saved ? "模型执行未完成" : "模型未保存分析结果，请重试";
+        String errorCode = ok ? null : cancelled ? "UNIT_CANCELLED" : saved ? "UNIT_FAILED" : "NOT_SAVED";
+        tasks.updateStatus(task.id(), state, errorCode, message, clock.instant());
+        var steps = tasks.steps(task.id());
+        for (int i = 0; i < steps.size(); i++) {
+            boolean last = i == steps.size() - 1;
+            tasks.updateStep(steps.get(i).id(), last ? state : "SUCCEEDED", null,
+                    last ? errorCode : null, last ? message : null, clock.instant());
         }
+        if (!steps.isEmpty()) tasks.updateProgress(task.id(), ok ? steps.size() : steps.size() - 1, steps.size(), clock.instant());
     }
 
     public TaskRow task(long userId, long taskId) {

@@ -179,11 +179,13 @@ async function remove(): Promise<void> {
 
 async function distill(): Promise<void> {
   if (distillModelId.value === null || distilling.value) return;
+  const submittedFrom = route.fullPath;
   distilling.value = true;
   try {
     await creatorApi.distill(id.value, distillSeries.value, [...distillPick.value], newKey(), undefined, distillModelId.value);
-    toast.success("已开始提炼规则草案，完成后需你确认采用");
-    tab.value = "rules";
+    distillPick.value = new Set();
+    toast.success("规则提炼任务已提交，可在任务列表查看进度");
+    if (route.fullPath === submittedFrom) await router.push("/tasks");
   } catch (e) {
     if (!handleShortfall(e, route.fullPath)) toast.error(errorMessage(e));
   } finally { distilling.value = false; }

@@ -22,6 +22,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import("@/layouts/AppShell.vue"),
     children: [
       { path: "", redirect: "/workbench/new" },
+      { path: "tasks", component: () => import("@/pages/tasks/TasksPage.vue"), meta: { nav: "tasks" } },
       { path: "workbench/new", component: () => import("@/pages/workbench/WorkbenchPage.vue"), meta: { nav: "workbench" } },
       { path: "workbench/:projectId(\\d+)", component: () => import("@/pages/workbench/WorkbenchPage.vue"), meta: { nav: "workbench" } },
       { path: "workbench/:projectId(\\d+)/plan", component: () => import("@/pages/workbench/PlanEditorPage.vue"), meta: { nav: "workbench" } },

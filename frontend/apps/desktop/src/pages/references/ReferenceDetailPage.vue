@@ -255,7 +255,7 @@ const coverageSummary = computed(() => comments.value?.coverage.fetchedAt
         </footer>
       </section>
     </div>
-    <AnalyzeConfirmDialog :open="analyzeOpen" :videos="video ? [video] : []" @close="analyzeOpen = false" @started="router.push(`/references/${id}/analysis`)" />
+    <AnalyzeConfirmDialog :open="analyzeOpen" :videos="video ? [video] : []" @close="analyzeOpen = false" />
   </div>
 </template>
 

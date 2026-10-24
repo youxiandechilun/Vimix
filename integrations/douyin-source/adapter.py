@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import json
+import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -19,8 +20,11 @@ from f2.apps.douyin.filter import (
     UserProfileFilter,
 )
 from f2.apps.douyin.model import PostComment, PostCommentReply, PostDetail, UserPost, UserProfile, UserCollects
-from f2.apps.douyin.utils import AwemeIdFetcher, ClientConfManager, SecUserIdFetcher, TokenManager
-from f2.exceptions.api_exceptions import APIRateLimitError, APIUnauthorizedError
+from f2.apps.douyin.utils import AwemeIdFetcher, ClientConfManager, SecUserIdFetcher
+from f2.exceptions.api_exceptions import (
+    APIConnectionError, APINotFoundError, APIRateLimitError, APITimeoutError, APIUnauthorizedError,
+)
+from guest_session import GuestSession
 
 URL_PATTERN = re.compile(r"https?://[^\s，。]+")
 MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024
@@ -75,6 +79,9 @@ def _first_url(value: Any) -> str | None:
 class F2Adapter:
     """每次调用用调用方给出的 Cookie 建立 F2 crawler；未提供时使用 F2 生成的访客令牌（覆盖受限）。"""
 
+    def __init__(self):
+        self._guest_session = GuestSession()
+
     def _kwargs(self, body: dict) -> dict:
         conf = ClientConfManager.client()
         headers = dict(conf.get("headers") or {})
@@ -83,7 +90,7 @@ class F2Adapter:
         cookie = body.get("cookie")
         guest = not cookie
         if guest:
-            cookie = f"ttwid={TokenManager.gen_ttwid()}; msToken={TokenManager.gen_false_msToken()};"
+            cookie = self._guest_session.cookie()
         return {"headers": headers, "cookie": cookie, "proxies": {"http://": None, "https://": None},
                 "timeout": 10, "max_retries": 1, "_guest": guest}
 
@@ -95,6 +102,12 @@ class F2Adapter:
             if getattr(exc, "status_code", None) == 403:
                 return SourceError("VERIFICATION_REQUIRED", "抖音要求安全验证，请到账号管理打开官方页面处理")
             return SourceError("LOGIN_REQUIRED", "抖音登录会话已失效，请重新登录")
+        if isinstance(exc, APITimeoutError):
+            return SourceError("UPSTREAM_TIMEOUT", "连接抖音数据源超时，请检查网络或代理后重试", True)
+        if isinstance(exc, APIConnectionError):
+            return SourceError("UPSTREAM_CONNECTION_FAILED", "连接抖音数据源失败，请检查网络或代理后重试", True)
+        if isinstance(exc, APINotFoundError):
+            return SourceError("NOT_FOUND", "未找到该抖音作品或资料，可能已删除或不可见")
         return SourceError("UPSTREAM_ERROR", "数据源暂未返回有效结果，请稍后重试", True)
 
     @staticmethod
@@ -211,8 +224,15 @@ class F2Adapter:
 
     async def video_detail(self, body: dict) -> dict:
         kwargs = self._kwargs(body)
-        async with DouyinCrawler(kwargs) as crawler:
-            response = await crawler.fetch_post_detail(PostDetail(aweme_id=str(body["awemeId"])))
+        for attempt in range(2):
+            try:
+                async with DouyinCrawler(kwargs) as crawler:
+                    response = await crawler.fetch_post_detail(PostDetail(aweme_id=str(body["awemeId"])))
+                break
+            except (APIConnectionError, APITimeoutError):
+                if attempt == 1:
+                    raise
+                await asyncio.sleep(0.25)
         self._check_response(response, kwargs["_guest"])
         d = PostDetailFilter(response)
         if _text(d.aweme_id) is None:
