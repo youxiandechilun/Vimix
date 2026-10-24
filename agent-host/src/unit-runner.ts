@@ -58,7 +58,7 @@ export class UnitRunner {
     const receipt = createReceipt(req);
     await mkdir(dir, { recursive: true });
     await saveReceipt(dir, receipt);
-    // 真实模型经本机转发收齐整段流；开发模拟模型本就在宿主内，不需要
+    // 真实模型经本机转发隔离连接凭据；流式协议及重试均交由 SDK 原生处理。
     const guarded = req.route.isDev ? null : this.guard.register(req.route.baseUrl, req.route.apiKey, req.route.adapter);
     try {
       await mkdir(path.join(dir, "workspace"), { recursive: true });
@@ -67,6 +67,8 @@ export class UnitRunner {
         billing: this.billing(receipt, () => kernel),
         billingDelivery: { timeoutMs: 10_000, shutdownTimeoutMs: 10_000 },
       });
+      // 连接 Key 由代理注入，不在 SDK 路由环境变量中；显式登记到本 Kernel 的原生脱敏域。
+      if (req.route.apiKey) kernel.redaction.register(req.route.apiKey);
       this.active.set(req.unitId, { kernel, runId: null });
       await kernel.init();
       const skillIds: string[] = [];
@@ -117,6 +119,7 @@ export class UnitRunner {
         ({ finalText } = collect(kernel, sdkRunId));
       }
     } finally {
+      if (status === "failed" && guarded?.failureCode) error = guarded.failureCode;
       guarded?.release();
       this.active.set(req.unitId, { kernel, runId: null });
     }
@@ -232,7 +235,7 @@ export class UnitRunner {
             ? { supportedReasoningEfforts: route.supportedReasoningEfforts.filter(isEffort) } : {}),
           contextWindow: route.contextWindow,
           maxOutputTokens: route.maxOutputTokens,
-          // 整段缓冲后才返回，长输出需要更宽的单次时限；被拦截的断流／过载按 SDK 同路由重试
+          // 长输出与分析使用较宽的单次时限；SDK 仅在尚无输出的瞬时错误时有界重试。
           timeoutMs: 300_000,
           retry: { maxRetries: 3, initialDelayMs: 2_000, maxDelayMs: 20_000 },
         },

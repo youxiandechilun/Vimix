@@ -4,7 +4,7 @@ import { taskApi, type TaskListQuery, type UserTaskView } from "./task-api";
 import { isActiveTask, needsTaskRefresh } from "./task-display";
 
 /** 刷新保留当前内容；请求完成后再排下轮，隐藏或离开时取消。 */
-export function useTaskList(query: Ref<TaskListQuery>, visible: Ref<boolean>) {
+export function useTaskList(query: Ref<TaskListQuery>, visible: Ref<boolean>, autoRefresh: Ref<boolean> = ref(true)) {
   const tasks = ref<UserTaskView[]>([]);
   const total = ref(0);
   const loading = ref(false);
@@ -45,7 +45,7 @@ export function useTaskList(query: Ref<TaskListQuery>, visible: Ref<boolean>) {
     } finally {
       if (version === requestVersion && !current.signal.aborted) {
         loading.value = false;
-        if (consecutiveFailures < 3 && tasks.value.some(needsTaskRefresh) && visible.value) {
+        if (autoRefresh.value && consecutiveFailures < 3 && tasks.value.some(needsTaskRefresh) && visible.value) {
           const interval = tasks.value.some(isActiveTask) ? 3_000 : 15_000;
           timer = setTimeout(() => { void load(); }, consecutiveFailures ? Math.max(interval, 10_000) : interval);
         }
@@ -54,6 +54,11 @@ export function useTaskList(query: Ref<TaskListQuery>, visible: Ref<boolean>) {
   }
 
   watch([query, visible], () => { stop(); if (visible.value) void load(true); }, { immediate: true });
+  watch(autoRefresh, (enabled) => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    if (enabled && visible.value) void load(true);
+  });
   onScopeDispose(() => { disposed = true; stop(); });
   return { tasks, total, loading, error, refresh: () => load(true) };
 }

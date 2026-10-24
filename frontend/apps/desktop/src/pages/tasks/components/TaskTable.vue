@@ -1,0 +1,89 @@
+<script setup lang="ts">
+import VIcon from "@/components/common/VIcon.vue";
+import { dateTime } from "@/utils/format";
+import type { UserTaskView } from "../task-api";
+import { TASK_STATUSES, TASK_TYPES, canRetryTask, isActiveTask, taskProgressCount, taskProgressPercent, taskResultLink, tokenCount } from "../task-display";
+
+defineProps<{ tasks: UserTaskView[]; selected: Set<number>; loading: boolean; busy: boolean; emptyText: string }>();
+const emit = defineEmits<{ toggle: [id: number]; toggleAll: []; retry: [task: UserTaskView]; cancel: [task: UserTaskView]; activity: [id: number] }>();
+</script>
+
+<template>
+  <div class="table-wrap">
+    <table aria-label="我的任务">
+      <thead><tr>
+        <th class="select-cell"><input type="checkbox" aria-label="选择当前页全部任务" :checked="tasks.length > 0 && tasks.every(task => selected.has(task.id))"
+          :indeterminate="selected.size > 0 && !tasks.every(task => selected.has(task.id))" :disabled="!tasks.length || busy" @change="emit('toggleAll')" /></th>
+        <th class="name-cell">任务</th><th>类型</th><th>博主</th><th>状态</th><th class="progress-cell">进度</th>
+        <th class="token-cell">Token<span class="th-sub">输入 / 输出</span></th><th class="time-cell">提交时间</th><th class="action-cell">操作</th>
+      </tr></thead>
+      <tbody>
+        <tr v-for="task in tasks" :key="task.id" :class="{ selected: selected.has(task.id) }">
+          <td class="select-cell"><input type="checkbox" :aria-label="`选择任务：${task.title || task.id}`" :checked="selected.has(task.id)" :disabled="busy" @change="emit('toggle', task.id)" /></td>
+          <td class="name-cell"><strong class="task-title" :title="task.title">{{ task.title || TASK_TYPES[task.taskType] || "其他任务" }}</strong><span class="task-id">#{{ task.id }}</span></td>
+          <td><span class="type-tag">{{ TASK_TYPES[task.taskType] || `其他任务（${task.taskType}）` }}</span></td>
+          <td class="creator-cell"><RouterLink v-if="task.creatorId !== null" :to="`/creators/${task.creatorId}`" :title="task.creatorName || undefined">{{ task.creatorName || `博主 #${task.creatorId}` }}</RouterLink><span v-else>{{ task.creatorName || "—" }}</span></td>
+          <td><span class="tag" :class="{ info: isActiveTask(task) || task.status === 'SUCCEEDED', danger: task.status === 'FAILED', warn: ['PARTIAL', 'UNKNOWN'].includes(task.status) }">{{ TASK_STATUSES[task.status] || `其他状态（${task.status}）` }}</span></td>
+          <td class="progress-cell">
+            <div v-if="taskProgressPercent(task) !== null" class="progress-track" :class="{ failed: task.status === 'FAILED' }" role="progressbar"
+              :aria-label="`${task.title}步骤进度`" :aria-valuenow="task.progressDone ?? undefined" :aria-valuemin="0" :aria-valuemax="task.progressTotal ?? undefined">
+              <span :style="{ width: taskProgressPercent(task) + '%' }" />
+            </div>
+            <span class="stage">{{ task.progressText || TASK_STATUSES[task.status] || task.status }}</span>
+            <span v-if="taskProgressCount(task)" class="count">{{ taskProgressCount(task) }}</span>
+            <span v-if="task.errorMessage" class="task-error" :title="task.errorMessage">{{ task.errorMessage }}</span>
+          </td>
+          <td class="token-cell">{{ tokenCount(task.inputTokens) }} / {{ tokenCount(task.outputTokens) }}</td>
+          <td class="time-cell"><time :datetime="task.createdAt">{{ dateTime(task.createdAt) }}</time><span v-if="task.updatedAt !== task.createdAt" class="updated">更新 {{ dateTime(task.updatedAt) }}</span></td>
+          <td class="action-cell"><div class="actions">
+            <RouterLink v-if="taskResultLink(task)" :to="taskResultLink(task)?.to ?? ''" class="link-btn">{{ taskResultLink(task)?.label }}</RouterLink>
+            <button v-if="canRetryTask(task)" type="button" class="link-btn" :disabled="busy" @click="emit('retry', task)"><VIcon name="refresh" :size="14" />重试</button>
+            <button v-if="task.canCancel" type="button" class="link-btn" :disabled="busy" @click="emit('cancel', task)">取消</button>
+            <button type="button" class="link-btn" @click="emit('activity', task.id)"><VIcon name="file" :size="14" />日志</button>
+            <RouterLink v-if="task.referenceVideoId !== null" :to="`/references/${task.referenceVideoId}`" class="link-btn source-link">来源视频</RouterLink>
+          </div></td>
+        </tr>
+        <tr v-if="!tasks.length"><td colspan="9" class="empty" role="status">{{ emptyText }}</td></tr>
+      </tbody>
+    </table>
+  </div>
+</template>
+
+<style scoped>
+.table-wrap { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-radius: 8px; }
+table { width: 100%; min-width: 1280px; table-layout: fixed; border-spacing: 0; text-align: left; font-size: 13px; }
+th { position: sticky; top: 0; z-index: 2; color: var(--muted); font-weight: 500; }
+th, td { padding: 14px 12px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); vertical-align: middle; background: var(--surface); }
+th { padding-top: 12px; padding-bottom: 12px; }
+tr:last-child td { border-bottom: 0; }
+td:last-child, th:last-child { border-right: 0; }
+.select-cell { width: 42px; text-align: center; padding: 12px; }
+input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--info); vertical-align: middle; cursor: pointer; }
+.name-cell { width: 280px; }
+.task-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-weight: 500; line-height: 1.65; overflow-wrap: anywhere; }
+.task-id { display: block; color: var(--muted); margin-top: 4px; font-size: 11px; }
+.type-tag { display: inline-block; padding: 3px 6px; background: var(--info-soft); color: var(--info); border-radius: 4px; white-space: nowrap; font-size: 12px; }
+.creator-cell { overflow-wrap: anywhere; }
+.creator-cell a { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tag { padding: 3px 7px; white-space: nowrap; font-size: 12px; }
+.progress-cell { width: 230px; }
+.progress-track { height: 6px; background: var(--border); border-radius: 4px; overflow: hidden; margin-bottom: 8px; }
+.progress-track > span { display: block; height: 100%; background: var(--info); border-radius: inherit; }
+.progress-track.failed > span { background: var(--danger); }
+.stage, .count, .task-error { display: block; line-height: 1.6; overflow-wrap: anywhere; }
+.stage { color: var(--text-2); }
+.count { color: var(--muted); font-size: 12px; }
+.task-error { color: var(--danger); margin-top: 5px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.token-cell { width: 130px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.th-sub { display: block; font-size: 11px; margin-top: 2px; font-weight: 400; }
+.time-cell { width: 160px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.updated { display: block; margin-top: 5px; font-size: 11px; color: var(--muted); }
+.action-cell { width: 168px; position: sticky; right: 0; z-index: 1; box-shadow: -5px 0 8px -7px var(--text-2); }
+th.action-cell { z-index: 3; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.actions .link-btn { display: inline-flex; align-items: center; gap: 4px; color: var(--info); font-size: 12px; white-space: nowrap; }
+.actions .source-link { color: var(--text-2); }
+.actions button:disabled { opacity: .45; cursor: not-allowed; }
+.selected td { background: var(--info-soft); }
+.empty { height: 230px; text-align: center; color: var(--muted); }
+</style>

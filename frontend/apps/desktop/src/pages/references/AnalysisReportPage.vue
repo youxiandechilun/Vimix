@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import ContentTransition from "@/components/common/ContentTransition.vue";
 import PageHeader from "@/components/common/PageHeader.vue";
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useFrames } from "@/composables/useFrames";
 import { useRoute, useRouter } from "vue-router";
 import UserAvatar from "@/components/common/UserAvatar.vue";
@@ -10,8 +10,8 @@ import { canvasApi, referenceApi } from "@/api/modules";
 import { errorMessage } from "@/api/http";
 import { useLibrary } from "@/stores/library";
 import { useToast } from "@/stores/toast";
-import type { AnalysisReport, AnalysisRow, ReferenceVideo, TaskRow } from "@/types/content";
 import { dateOnly, duration } from "@/utils/format";
+import { useAnalysisReport } from "./use-analysis-report";
 
 /** UI-13：分析报告。事实／评论／推断分别标注，时间轴与证据、缺失范围可见；修正保存为新版本，不覆盖原依据。 */
 const route = useRoute();
@@ -19,11 +19,8 @@ const router = useRouter();
 const library = useLibrary();
 const toast = useToast();
 const id = computed(() => Number(route.params.videoId));
-const video = ref<ReferenceVideo | null>(null);
-const versions = ref<AnalysisRow[]>([]);
-const task = ref<TaskRow | null>(null);
-const row = ref<AnalysisRow | null>(null);
-const report = ref<AnalysisReport | null>(null);
+const versionQuery = computed(() => route.query.version);
+const { video, versions, task, row, report, loading, error, load } = useAnalysisReport(id, versionQuery);
 const transcriptionNote = computed(() => report.value?.transcription?.note
   || (report.value?.transcript?.length ? "已取得语音转写文字。" : "本版报告未提供口播转写文字，请结合覆盖说明查看实际分析范围。"));
 const tab = ref<"overview" | "copy" | "shots" | "audio" | "comments">("overview");
@@ -31,23 +28,7 @@ const editing = ref(false);
 const editSummary = ref("");
 const editTemplate = ref("");
 const marked = ref<Set<number>>(new Set());
-let timer: ReturnType<typeof setTimeout> | null = null;
-
-async function load(versionId?: number): Promise<void> {
-  video.value = await referenceApi.get(id.value);
-  const list = await referenceApi.analyses(id.value);
-  versions.value = list.versions;
-  task.value = list.latestTask;
-  const target = versionId ?? list.versions[0]?.id;
-  if (target) {
-    const d = await referenceApi.analysis(target);
-    row.value = d.row;
-    report.value = d.report;
-  }
-  if (task.value && ["RUNNING", "QUEUED"].includes(task.value.status)) timer = setTimeout(() => void load(), 2500);
-}
-onMounted(() => void load().catch((e) => toast.error(errorMessage(e))));
-onBeforeUnmount(() => { if (timer) clearTimeout(timer); });
+watch([id, versionQuery], () => { editing.value = false; marked.value = new Set(); });
 
 /** 证据指向的时刻：“frame-N”对应第 N 个镜头起点，或文本中的 mm:ss。 */
 function evidenceSec(evidence: string | null | undefined): number | null {
@@ -112,9 +93,11 @@ function toggleMark(i: number): void {
       <button type="button" class="btn" :disabled="!video?.creatorId" @click="router.push(`/creators/${video?.creatorId}?tab=rules`)"><VIcon name="plus" :size="16" />加入规则</button>
     </PageHeader>
     <nav class="crumbs" aria-label="位置"><RouterLink to="/creators">博主库</RouterLink><span class="faint">/</span><RouterLink to="/references">参考视频</RouterLink><span class="faint">/</span><strong>视频分析报告</strong><span v-if="row?.isDev" class="tag dev">开发模拟</span><span v-if="row?.editedByUser" class="tag gray">用户修正</span></nav>
+    <div v-if="error" class="banner warn" role="status"><VIcon name="alert" />{{ error }}<button type="button" class="link-btn" :disabled="loading" @click="load()">重新加载</button></div>
+    <div v-else-if="loading && !row" class="banner info" role="status"><VIcon name="clock" />正在加载分析报告…</div>
     <div v-if="task && ['RUNNING', 'QUEUED'].includes(task.status)" class="banner info"><VIcon name="clock" />分析进行中，完成后自动刷新；你可以离开页面。</div>
     <div v-else-if="task?.status === 'FAILED'" class="banner warn"><VIcon name="alert" />最近一次分析未完成：{{ task.errorMessage }}（已消耗的 token 按实际计费，未用预占已释放）</div>
-    <div v-if="!row && !(task && ['RUNNING', 'QUEUED'].includes(task.status))" class="empty card">该视频尚无分析版本。<button type="button" class="btn primary" @click="router.push(`/references/${id}`)">返回视频详情发起分析</button></div>
+    <div v-if="!loading && !error && !row && !(task && ['RUNNING', 'QUEUED'].includes(task.status))" class="empty card">该视频尚无分析版本。<button type="button" class="btn primary" @click="router.push(`/references/${id}`)">返回视频详情发起分析</button></div>
     <template v-if="video && row && report">
       <section class="meta card content-reveal">
         <div class="row"><UserAvatar :src="library.creator(video.creatorId)?.avatarUrl" :name="video.sourceAuthorName ?? '?'" :size="70" />

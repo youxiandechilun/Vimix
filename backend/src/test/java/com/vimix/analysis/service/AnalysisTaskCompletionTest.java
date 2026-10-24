@@ -11,6 +11,7 @@ import com.vimix.modelcfg.service.ModelCatalogService;
 import com.vimix.workbench.mapper.TaskMapper;
 import com.vimix.workbench.mapper.UserTaskMapper;
 import com.vimix.workbench.model.UserTaskModels.UserTaskRow;
+import com.vimix.workbench.model.UserTaskModels.TaskListQuery;
 import com.vimix.workbench.model.WorkbenchRows.AgentUnitRow;
 import com.vimix.workbench.model.WorkbenchRows.TaskRow;
 import com.vimix.workbench.service.UserTaskService;
@@ -38,11 +39,13 @@ class AnalysisTaskCompletionTest {
         verify(references).updateAnalysisStatus(2, "DONE");
         verify(tasks).updateStatus(eq(3L), eq("FAILED"), eq("UNIT_FAILED"), eq("模型执行未完成，已保存结果可从来源查看"), any());
         var mapper = mock(UserTaskMapper.class);
-        when(mapper.list(7, "FAILED", "ANALYSIS", 20, 0)).thenReturn(List.of(
-                new UserTaskRow(3, "ANALYSIS", "FAILED", "视频", null, null, 2, 3, "UNIT_FAILED", null, 2L, null, null, null)));
+        when(mapper.listFiltered(7, new TaskListQuery("FAILED", "ANALYSIS", null, null, null, null), 20, 0)).thenReturn(List.of(
+                new UserTaskRow(3, "ANALYSIS", "FAILED", "视频", null, null, 2, 3, "UNIT_FAILED", null, 2L, null,
+                        null, null, null, null, null, null, false, 20L)));
         var view = new UserTaskService(mapper).list(7, "FAILED", "ANALYSIS", 1, 20).list().getFirst();
         assertEquals("模型执行未完成，已保存结果可从来源查看", view.errorMessage());
         assertEquals(2L, view.referenceVideoId());
+        assertEquals(20L, view.analysisId());
     }
 
     @Test
