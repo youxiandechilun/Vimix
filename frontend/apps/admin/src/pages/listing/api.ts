@@ -8,6 +8,7 @@ export const listingApi = {
   users: (keyword: string, page: number, signal: AbortSignal, pageSize = 20) => api.get<PageResult<UserSummary>>(`/users${query({ keyword: keyword.trim(), page, pageSize })}`, { signal, parse: parseUserPage }),
   user: (id: number, signal: AbortSignal) => api.get<UserDetail>(`/users/${id}`, { signal, parse: parseUserDetail }),
   userStatus: (id: number, status: "ACTIVE" | "DISABLED", reason: string) => api.post<UserDetail>(`/users/${id}/status`, { status, reason }, { parse: parseUserDetail }),
+  resetUserPassword: (id: number, newPassword: string, reason: string): Promise<void> => api.post(`/users/${id}/password`, { newPassword, reason }, { parse: parseVoid }),
   deleteUser: (id: number, reason: string): Promise<void> => api.delete(`/users/${id}`, { reason }, { parse: parseVoid }),
   grant: (id: number, points: number, reason: string) => api.post<UserDetail>(`/users/${id}/credits`, { points, reason }, { parse: parseUserDetail }),
   tasks: (status: string, type: string, page: number, signal: AbortSignal, pageSize = 20) => api.get<PageResult<TaskRow>>(`/tasks${query({ status, type, page, pageSize })}`, { signal, parse: parseTaskPage }),

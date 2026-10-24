@@ -8,7 +8,7 @@ import PageState from "@/components/PageState.vue";
 import { useResource } from "@/composables/use-resource";
 import { listingApi } from "./listing/api";
 
-const actions: Record<string, string> = { ADMIN_LOGIN: "管理员登录", USER_STATUS: "修改用户状态", CREDIT_ADJUST: "补偿积分", PLAN_VERSION: "发布套餐版本", PLAN_ENABLE: "修改套餐状态", PACKAGE_VERSION: "发布积分包版本", PACKAGE_ENABLE: "修改积分包状态", MODEL_SAVE: "保存模型", MODEL_ENABLE: "修改模型状态", MODEL_DEFAULT: "设置默认模型", MODEL_PRICE: "发布模型价格", REGISTRATION_METHOD: "修改注册方式", MESSAGE_CHANNEL: "保存消息通道", MESSAGE_CHANNEL_TEST: "测试消息通道", VERIFY_POLICY: "修改验证码规则", PAYMENT_CHANNEL: "保存支付通道", BILLING_USAGE_EVIDENCE: "补录用量证据", BILLING_WAIVE: "平台承担待核费用" };
+const actions: Record<string, string> = { ADMIN_LOGIN: "管理员登录", USER_STATUS: "修改用户状态", USER_PASSWORD_RESET: "重置用户密码", CREDIT_ADJUST: "补偿积分", PLAN_VERSION: "发布套餐版本", PLAN_ENABLE: "修改套餐状态", PACKAGE_VERSION: "发布积分包版本", PACKAGE_ENABLE: "修改积分包状态", MODEL_SAVE: "保存模型", MODEL_ENABLE: "修改模型状态", MODEL_DEFAULT: "设置默认模型", MODEL_PRICE: "发布模型价格", REGISTRATION_METHOD: "修改注册方式", MESSAGE_CHANNEL: "保存消息通道", MESSAGE_CHANNEL_TEST: "测试消息通道", VERIFY_POLICY: "修改验证码规则", PAYMENT_CHANNEL: "保存支付通道", BILLING_USAGE_EVIDENCE: "补录用量证据", BILLING_WAIVE: "平台承担待核费用" };
 const targets: Record<string, string> = { user: "用户", plan: "会员套餐", plan_version: "套餐版本", package: "积分包", package_version: "积分包版本", model: "模型", model_config: "模型配置", method: "注册方式", channel: "消息通道", policy: "验证码规则", payment_channel: "支付通道", billing_authorization: "计费单元", admin: "管理员" };
 const page = ref(1);
 const pageSize = ref(20);

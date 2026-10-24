@@ -21,6 +21,9 @@ public interface UserMapper {
     @Select("SELECT " + COLUMNS + " FROM user_account WHERE id = #{id}")
     Optional<UserRow> findById(@Param("id") long id);
 
+    @Select("SELECT " + COLUMNS + " FROM user_account WHERE id = #{id} FOR UPDATE")
+    Optional<UserRow> findByIdForUpdate(@Param("id") long id);
+
     @Select("SELECT " + COLUMNS + " FROM user_account WHERE account_name = #{name}")
     Optional<UserRow> findByAccountName(@Param("name") String name);
 
