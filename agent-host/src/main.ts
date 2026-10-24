@@ -9,8 +9,8 @@ import { handleDevSimulator } from "./dev-simulator.js";
 import { StreamGuard } from "./stream-guard.js";
 import { UnitRunner } from "./unit-runner.js";
 
-const SDK_SHA256 = "5fa95553e4c6f69f6ac954319e4fa543ca4d580c65214e5daf95e675f55509dd";
-const SDK_COMMIT = "46275976e9899e9785f8f89d3f0c4f7858d8a0bd";
+const SDK_SHA256 = "4ef22fc49aa9a4157c0853c2741b379886c472963e88fb9b394998c84cebafca";
+const SDK_COMMIT = "e3cbe947ee358f258112c7e9c35f993248fa6ce3";
 
 const config = loadConfig();
 const backend = new BackendClient(config);

@@ -15,7 +15,7 @@ public interface UserTaskMapper {
 
     @Select("<script>SELECT t.id, t.task_type, t.status, COALESCE(NULLIF(p.title,''), NULLIF(r.title,''),"
             + " NULLIF(c.nickname,'')) AS title, s.step_type, s.status AS step_status, t.progress_done, t.progress_total,"
-            + " t.error_code, t.reference_video_id, t.project_id, t.created_at, t.updated_at"
+            + " t.error_code, t.error_message AS internal_error_message, t.reference_video_id, t.project_id, t.created_at, t.updated_at"
             + " FROM business_task t LEFT JOIN reference_video r ON r.id = t.reference_video_id AND r.user_id = t.user_id"
             + " LEFT JOIN project p ON p.id = t.project_id AND p.user_id = t.user_id"
             + " LEFT JOIN agent_unit u ON u.unit_id = t.sdk_unit_id AND u.user_id = t.user_id"

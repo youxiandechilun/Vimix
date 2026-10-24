@@ -2,14 +2,14 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v0.11 |
+| 文档版本 | v0.12 |
 | 业务基线 | PRD v0.9；本文维护SDK来源、公开契约、宿主接入与已知限制，业务及积分算法引用需求文档 |
-| 更新日期 | 2026-10-24 |
+| 更新日期 | 2026-10-25 |
 | 文档状态 | SDK 已集成；当前制品和验证见 2.2，其他历史调查链接保留原提交 |
-| 本次整理 | 原生账户、逐请求额度、计费投递与恢复；修复上游 SDK 并升至 0.13.0 |
+| 本次整理 | 修复 Responses 分段文本归属与完整性校验；固定 SDK 0.13.1 制品，保留既有原生计费契约 |
 | 指定内核 | [youxiandechilun/agent-foundation](https://github.com/youxiandechilun/agent-foundation) |
 | 调查基线 | `main` 在调查时指向 `e096487441c93ca5b9d1bc69aafee01fe825ecf9`；包版本 `0.12.1` |
-| 当前接入 | `46275976e9899e9785f8f89d3f0c4f7858d8a0bd`；包版本 `0.13.0`；[SDK 修复 PR](https://github.com/youxiandechilun/agent-foundation/pull/1) |
+| 当前接入 | `e3cbe947ee358f258112c7e9c35f993248fa6ce3`；包版本 `0.13.1`；[SDK 修复源码](https://github.com/youxiandechilun/agent-foundation/commit/e3cbe947ee358f258112c7e9c35f993248fa6ce3) |
 | 本文位置 | `E:\Vimix\docs\02_开发\Agent内核SDK集成方案.md` |
 
 ## 1. 已确定的集成边界
@@ -30,7 +30,7 @@ Electron＋Vue 3＋strict TypeScript＋Vite提供客户端，Spring Boot承担�
 
 | 项目 | 源码或文档事实 | Vimix 接入安排 |
 |---|---|---|
-| 包名 | `@local/agent-foundation`，当前 `0.13.0` | 固定制品安装；不假设存在公开 npm 版本 |
+| 包名 | `@local/agent-foundation`，当前 `0.13.1` | 固定制品安装；不假设存在公开 npm 版本 |
 | 包结构 | 根 `package.json` 为单个 npm 包，未声明 `workspaces` | 不将其规划为需要复制源码的 monorepo 子工程 |
 | 模块形式 | `type: module`，编译后的 ESM JavaScript 与 `.d.ts` | Node 服务使用 ESM，TypeScript 开发使用 NodeNext |
 | 核心公开入口 | `@local/agent-foundation` | `Kernel`、配置、Agent、Skill、MCP、集成与服务入口 |
@@ -45,14 +45,25 @@ Electron＋Vue 3＋strict TypeScript＋Vite提供客户端，Spring Boot承担�
 维护者文档中的安装形式为：
 
 ~~~powershell
-npm install --omit=optional --ignore-scripts C:\delivery\local-agent-foundation-0.13.0.tgz
+npm install --omit=optional --ignore-scripts C:\delivery\local-agent-foundation-0.13.1.tgz
 ~~~
 
-上面是安装形式示例；`C:\delivery\local-agent-foundation-0.13.0.tgz` 是示例交付路径。当前宿主使用 `agent-host/vendor/` 中经验证的固定制品。SDK 包不会附带 Node 运行时或全部离线依赖，离线部署还需要受控镜像／缓存。[S2]
+上面是安装形式示例；`C:\delivery\local-agent-foundation-0.13.1.tgz` 是示例交付路径。当前宿主使用 `agent-host/vendor/` 中经验证的固定制品。SDK 包不会附带 Node 运行时或全部离线依赖，离线部署还需要受控镜像／缓存。[S2]
 
 ### 2.2 固定提交与制品不能只看版本号
 
-2026-10-24 当前制品来自已提交的修复源码 `46275976e9899e9785f8f89d3f0c4f7858d8a0bd`，基于上游 `47f7306d64bce2c630de32189df5b8c977fe90b2`。版本升为 `0.13.0`，新增必填结果修订号，并固定源码与制品哈希：
+2026-10-25 当前制品来自修复源码 `e3cbe947ee358f258112c7e9c35f993248fa6ce3`，版本 `0.13.1`。Responses 文本按 `output_index`、`content_index` 与 `item_id` 归属合并；完成快照补齐缺失后缀、核对一致性并去重，真正矛盾仍会失败。已收到非空快照或缓冲文本后，协议失败不自动重发模型请求。未改变计费契约或重结历史账单。
+
+- 当前制品：`E:\Vimix\agent-host\vendor\local-agent-foundation-0.13.1-e3cbe94.tgz`。
+- SHA256：`4ef22fc49aa9a4157c0853c2741b379886c472963e88fb9b394998c84cebafca`；411 个文件。
+- 来源清单：`E:\Vimix\agent-host\vendor\manifest.json`；独立消费者报告：`E:\Vimix\agent-host\vendor\sdk-consumer-verification.json`。
+- `pack:sdk` 与 `verify:sdk` 已通过，在 Node v22.22.0 检查独立安装、公开入口、严格类型与本机 HTTP/SSE；质量检查和协议专项 80 项通过，均为离线数据及本机服务夹具。
+- SDK 核心回归 767 项通过；Vimix 宿主类型检查、构建与 28 项测试通过，覆盖交错文本正确合并、真实矛盾不发布成功及不自动重发。后端专项 16 项通过（含隔离 MySQL），普通回归 264 项通过、99 项按额外环境条件跳过。没有发起实际供应商收费分析。
+- 本次验证日志：`E:\Vimix\logs\responses-sdk-quality.log`、`E:\Vimix\logs\responses-sdk-tests.log`、`E:\Vimix\logs\responses-sdk-consumer.log`、`E:\Vimix\logs\responses-host-regression.log`、`E:\Vimix\logs\analysis-execution-backend-tests.log`、`E:\Vimix\logs\analysis-execution-backend-regression.log`。
+
+以下为 0.13.0 升级记录，保留原验证时点，不代表当前安装制品：
+
+2026-10-24 上一次制品来自修复源码 `46275976e9899e9785f8f89d3f0c4f7858d8a0bd`，基于上游 `47f7306d64bce2c630de32189df5b8c977fe90b2`。该次版本升为 `0.13.0`，新增必填结果修订号，并固定源码与制品哈希：
 
 - 制品：`E:\Vimix\agent-host\vendor\local-agent-foundation-0.13.0-4627597.tgz`。
 - SHA256：`5fa95553e4c6f69f6ac954319e4fa543ca4d580c65214e5daf95e675f55509dd`；409 个文件。
