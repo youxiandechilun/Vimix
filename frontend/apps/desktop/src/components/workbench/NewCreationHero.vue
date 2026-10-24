@@ -36,8 +36,7 @@ watch(() => props.mode, () => { open.value = null; });
 <template>
   <div class="hero">
     <svg class="art" viewBox="0 0 200 130" aria-hidden="true">
-      <rect class="bubble" x="55" y="32" width="90" height="62" rx="16" />
-      <path class="bubble" d="M80 94l-6 18 22-18z" />
+      <path class="bubble" d="M71 32h58a16 16 0 0 1 16 16v30a16 16 0 0 1-16 16H96l-22 18 6-18h-9a16 16 0 0 1-16-16V48a16 16 0 0 1 16-16z" />
       <g class="dots"><circle cx="82" cy="63" r="6" /><circle cx="100" cy="63" r="6" /><circle cx="118" cy="63" r="6" /></g>
       <path d="M165 12l3 9 9 3-9 3-3 9-3-9-9-3 9-3z" /><path d="M178 40l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" />
       <path d="M30 82l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" /><path d="M40 98l1.5 4 4 1.5-4 1.5-1.5 4-1.5-4-4-1.5 4-1.5z" />
@@ -93,9 +92,9 @@ watch(() => props.mode, () => { open.value = null; });
 
 <style scoped>
 .hero { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; width: 100%; max-width: 760px; flex: none; padding: 40px 20px; margin: auto; }
-.art { width: 210px; height: 130px; fill: var(--text-2); }
-.bubble { fill: var(--primary-soft-2); }
-.dots { fill: var(--surface); }
+.art { width: 210px; height: 130px; fill: var(--text); }
+.bubble { fill: var(--surface); stroke: var(--text); stroke-width: 1.5; stroke-linejoin: round; }
+.dots { fill: var(--text); }
 h1 { font-size: 30px; margin: 22px 0 12px; }
 .intro { width: 100%; }
 p { font-size: 16px; line-height: 1.9; margin: 0; text-wrap: pretty; }
