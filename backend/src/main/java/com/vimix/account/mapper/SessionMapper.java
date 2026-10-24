@@ -30,6 +30,9 @@ public interface SessionMapper {
     @Delete("DELETE FROM user_session WHERE user_id = #{userId} AND token_hash <> #{keepHash}")
     int deleteOthers(@Param("userId") long userId, @Param("keepHash") String keepHash);
 
+    @Delete("DELETE FROM user_session WHERE user_id = #{userId}")
+    int deleteByUserId(@Param("userId") long userId);
+
     @Delete("DELETE FROM user_session WHERE expires_at <= #{now}")
     int deleteExpired(@Param("now") Instant now);
 }

@@ -11,6 +11,7 @@ import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
 import com.vimix.common.web.GeneratedId;
 import com.vimix.credit.service.CreditAccountService;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -131,6 +132,7 @@ public class AuthService {
         return new LoginResult(sessionService.open(userId), userId);
     }
 
+    @Transactional
     public LoginResult loginPassword(String identifier, String password) {
         String value = identifier == null ? "" : identifier.trim();
         Optional<UserRow> user = userMapper.findByAccountName(value);
@@ -140,7 +142,9 @@ public class AuthService {
         if (user.isEmpty() && PHONE.matcher(value).matches()) {
             user = userMapper.findByPhone(value).filter(UserRow::hasVerifiedPhone);
         }
-        UserRow row = user.filter(UserRow::hasPassword)
+        // 与密码重置串行：等待账号行锁后重新读取密码，避免旧密码校验后补建会话。
+        UserRow row = user.flatMap(candidate -> userMapper.findByIdForUpdate(candidate.id()))
+                .filter(UserRow::hasPassword)
                 .filter(u -> password != null && passwordEncoder.matches(password, u.passwordHash()))
                 .orElseThrow(() -> new BusinessException(ErrorCode.LOGIN_FAILED));
         requireActive(row);
@@ -188,6 +192,9 @@ public class AuthService {
         if (password == null || password.length() < 8 || password.length() > 64
                 || !password.matches(".*[A-Za-z].*") || !password.matches(".*[0-9].*")) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "密码需 8—64 位，且同时包含字母和数字");
+        }
+        if (password.getBytes(StandardCharsets.UTF_8).length > 72) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "密码内容过长，请减少非英文字符");
         }
     }
 
