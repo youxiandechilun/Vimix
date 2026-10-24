@@ -15,6 +15,7 @@ export const useToast = defineStore("toast", () => {
   let seq = 0;
 
   function show(text: string, kind: ToastKind = "info"): void {
+    if (items.value.some((item) => item.kind === kind && item.text === text)) return;
     const id = ++seq;
     items.value.push({ id, kind, text });
     setTimeout(() => {

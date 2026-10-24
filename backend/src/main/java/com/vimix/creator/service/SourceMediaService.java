@@ -36,6 +36,19 @@ public class SourceMediaService {
         if (url == null || url.isBlank()) {
             return Optional.empty();
         }
+        try {
+            return Optional.of(fetchRequired(userId, url, expected, session));
+        } catch (SourceFailure | BusinessException ex) {
+            log.info("参考媒体获取失败：{}", ex.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    /** 分析必须取得真实媒体；保留数据源的连接、认证和下载失败原因供任务展示。 */
+    public ObjectRow fetchRequired(long userId, String url, MediaKind expected, SourceSession session) {
+        if (url == null || url.isBlank()) {
+            throw new SourceFailure("MEDIA_UNAVAILABLE", "作品未提供视频文件，可能为图集或当前不可见", false);
+        }
         Path downloaded = null;
         try {
             downloaded = client.download(url, session);
@@ -45,12 +58,11 @@ public class SourceMediaService {
             }
             if (staged.probe().kind() != expected) {
                 storage.discard(staged.path());
-                return Optional.empty();
+                throw new SourceFailure("MEDIA_TYPE_INVALID", "数据源未返回所需的媒体文件，请重新获取后重试", false);
             }
-            return Optional.of(storage.commit(userId, Scope.REFERENCE, staged));
-        } catch (SourceFailure | IOException | BusinessException ex) {
-            log.info("参考媒体获取失败：{}", ex.getMessage());
-            return Optional.empty();
+            return storage.commit(userId, Scope.REFERENCE, staged);
+        } catch (IOException ex) {
+            throw new SourceFailure("MEDIA_READ_FAILED", "下载的视频文件无法读取，请重新获取后重试", true, ex);
         } finally {
             if (downloaded != null) {
                 storage.discard(downloaded);

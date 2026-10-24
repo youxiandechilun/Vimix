@@ -61,6 +61,18 @@ public interface TaskMapper {
             + " ORDER BY id DESC LIMIT 1")
     Optional<TaskRow> latestAnalysis(@Param("videoId") long referenceVideoId);
 
+    @Select("SELECT " + COLUMNS + " FROM business_task WHERE user_id = #{userId} AND reference_video_id = #{videoId}"
+            + " AND task_type = 'ANALYSIS' AND status IN ('QUEUED','RUNNING','CANCEL_REQUESTED','UNKNOWN')"
+            + " ORDER BY id DESC LIMIT 1")
+    Optional<TaskRow> activeAnalysis(@Param("userId") long userId, @Param("videoId") long referenceVideoId);
+
+    @Select("SELECT " + COLUMNS + " FROM business_task WHERE task_type IN ('ANALYSIS','DISTILL')"
+            + " AND status IN ('QUEUED','RUNNING') AND sdk_unit_id IS NULL AND created_at < #{before}")
+    List<TaskRow> interruptedAnalyses(@Param("before") Instant before);
+
+    @Update("UPDATE business_task SET status = 'RUNNING', updated_at = #{now} WHERE id = #{id} AND status = 'QUEUED'")
+    int claimQueued(@Param("id") long id, @Param("now") Instant now);
+
     @Insert("INSERT INTO business_task (user_id, project_id, message_id, task_type, status, idempotency_key, plan_version_id,"
             + " reference_video_id, authorization_id, model_config_id, price_version_id, progress_done, progress_total,"
             + " is_dev, created_at, updated_at) VALUES (#{t.userId}, #{t.projectId}, #{t.messageId}, #{t.taskType},"
@@ -103,6 +115,11 @@ public interface TaskMapper {
             + " finished_at = IF(#{status} IN ('SUCCEEDED','FAILED','UNKNOWN','CANCELLED'), #{now}, finished_at) WHERE id = #{id}")
     int updateStep(@Param("id") long id, @Param("status") String status, @Param("providerTaskId") String providerTaskId,
             @Param("errorCode") String errorCode, @Param("errorMessage") String errorMessage, @Param("now") Instant now);
+
+    @Update("UPDATE task_step SET status = #{status}, started_at = COALESCE(started_at, IF(#{status} = 'RUNNING', #{now}, NULL)),"
+            + " finished_at = IF(#{status} = 'SUCCEEDED', #{now}, finished_at)"
+            + " WHERE id = #{id} AND status IN ('QUEUED','RUNNING')")
+    int advancePreparationStep(@Param("id") long id, @Param("status") String status, @Param("now") Instant now);
 
     @Select("SELECT " + CANDIDATE_COLUMNS + " FROM candidate WHERE task_id = #{taskId} ORDER BY id")
     List<CandidateRow> candidatesByTask(@Param("taskId") long taskId);

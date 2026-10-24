@@ -1,6 +1,7 @@
 package com.vimix.creator.service;
 
 import com.vimix.asset.model.StorageRows.MediaKind;
+import com.vimix.asset.model.StorageRows.ObjectRow;
 import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
 import com.vimix.common.web.GeneratedId;
@@ -140,12 +141,14 @@ public class ReferenceService {
             throw new BusinessException(ErrorCode.SOURCE_UNAVAILABLE, "作品媒体获取失败：" + ex.getMessage());
         }
         ensureCover(userId, row, item.coverUrl(), session);
-        var object = media.fetch(userId, item.playUrl(), MediaKind.VIDEO, session);
-        if (object.isEmpty()) {
+        ObjectRow object;
+        try {
+            object = media.fetchRequired(userId, item.playUrl(), MediaKind.VIDEO, session);
+        } catch (SourceFailure | BusinessException ex) {
             mapper.updateMedia(id, null, item.playUrl() == null ? "UNAVAILABLE" : "FAILED", null);
-            throw new BusinessException(ErrorCode.SOURCE_UNAVAILABLE, "作品媒体当前不可用（可能为图集或下载受限）");
+            throw new BusinessException(ErrorCode.SOURCE_UNAVAILABLE, "作品媒体获取失败：" + ex.getMessage());
         }
-        mapper.updateMedia(id, object.get().id(), "FETCHED", object.get().durationMs());
+        mapper.updateMedia(id, object.id(), "FETCHED", object.durationMs());
         return get(userId, id);
     }
 

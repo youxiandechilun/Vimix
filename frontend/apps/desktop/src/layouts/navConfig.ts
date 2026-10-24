@@ -11,7 +11,7 @@ export interface NavChild {
 }
 
 export interface NavGroup {
-  key: "creators" | "assets" | "works" | "source-accounts" | "billing" | "settings";
+  key: "creators" | "assets" | "works" | "tasks" | "source-accounts" | "billing" | "settings";
   label: string;
   icon: string;
   /** 有独立页面的一级入口直接跳转，不显示空的二级菜单。 */
@@ -20,6 +20,13 @@ export interface NavGroup {
 }
 
 export const NAV_GROUPS: NavGroup[] = [
+  {
+    key: "tasks",
+    label: "任务列表",
+    icon: "history",
+    to: "/tasks",
+    children: [],
+  },
   {
     key: "creators",
     label: "博主库",

@@ -113,7 +113,7 @@ export const referenceApi = {
     http.post<CommentList>(`/api/v1/references/${id}/comments/fetch?refresh=${refresh}${parentId ? `&parentId=${parentId}` : ""}`),
   analyses: (id: number) => http.get<{ versions: AnalysisRow[]; latestTask: TaskRow | null }>(`/api/v1/references/${id}/analyses`),
   startAnalysis: (id: number, idempotencyKey: string, maxPoints?: number, modelId?: number) =>
-    http.post<TaskRow>(`/api/v1/references/${id}/analysis`, { idempotencyKey, maxPoints, modelId }),
+    request<TaskRow>(`/api/v1/references/${id}/analysis`, { method: "POST", body: { idempotencyKey, maxPoints, modelId }, timeoutMs: 15_000 }),
   analysis: (id: number) => http.get<{ row: AnalysisRow; report: AnalysisReport }>(`/api/v1/analyses/${id}`),
   editAnalysis: (id: number, contentType: string | null, summary: string, report: AnalysisReport) =>
     http.put<{ row: AnalysisRow; report: AnalysisReport }>(`/api/v1/analyses/${id}`, { contentType, summary, report }),
