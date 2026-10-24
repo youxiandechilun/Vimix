@@ -84,7 +84,7 @@ async function save(): Promise<void> {
 .switch { width: 46px; height: 26px; border-radius: 999px; border: 0; background: var(--switch-track); position: relative; padding: 0; flex: none; }
 .switch span { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--switch-thumb); transition: left .15s; }
 .switch[aria-checked="true"] { background: var(--primary); }
-.switch[aria-checked="true"] span { left: 23px; }
+.switch[aria-checked="true"] span { left: 23px; background: var(--on-primary); }
 .budget { margin-top: 16px; padding: 14px 16px; background: var(--primary-soft); border-radius: 12px; }
 .budget p { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; color: var(--text-2); font-size: 13.5px; }
 .num { width: 110px; height: 36px; }

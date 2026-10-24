@@ -128,7 +128,7 @@ async function save(): Promise<void> {
 .track { width: 64px; height: 36px; border-radius: 99px; background: var(--switch-track); position: relative; transition: background .15s; }
 .track::after { content: ""; position: absolute; top: 4px; left: 4px; width: 28px; height: 28px; border-radius: 50%; background: var(--switch-thumb); transition: transform .15s; }
 .sw input:checked + .track { background: var(--primary); }
-.sw input:checked + .track::after { transform: translateX(28px); }
+.sw input:checked + .track::after { transform: translateX(28px); background: var(--on-primary); }
 .sw input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
 .sw em { font-style: normal; color: var(--primary-text); min-width: 52px; }
 .sw.off { opacity: .5; cursor: not-allowed; }

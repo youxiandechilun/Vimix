@@ -1,24 +1,26 @@
-/* 白色为默认主题；森林绿保留为操作和选中态，深色通过语义变量独立配色。 */
+/* 默认白色主题与纯黑深色主题；界面表面、文字、操作和选中态统一使用中性灰阶。 */
 :root {
   --bg: #ffffff;
-  --bg-mint: #f1f3f2;
+  --bg-mint: #f3f3f3;
   --surface: #ffffff;
-  --surface-soft: #f7f8f8;
-  --surface-muted: #eef0ef;
+  --surface-soft: #f7f7f7;
+  --surface-muted: #eeeeee;
   --surface-overlay: #ffffff;
-  --border: #e1e5e3;
-  --border-strong: #7b8a81;
-  --text: #202622;
-  --text-2: #444e48;
-  --muted: #5e6b63;
-  --faint: #68756d;
-  --primary: #12623a;
-  --primary-hover: #0e5230;
-  --primary-soft: #e5f3eb;
-  --primary-soft-2: #d6ecdf;
-  --primary-text: #12623a;
-  --accent: #198754;
-  --primary-disabled: #648f78;
+  --border: #e3e3e3;
+  --border-strong: #858585;
+  --text: #1b1b1b;
+  --text-2: #484848;
+  --muted: #666666;
+  --faint: #6b6b6b;
+  --primary: #171717;
+  --primary-hover: #303030;
+  --primary-soft: #ededed;
+  --primary-soft-2: #dddddd;
+  --primary-text: #242424;
+  --on-primary: #ffffff;
+  --accent: #4b4b4b;
+  --primary-disabled: #cecece;
+  --on-primary-disabled: #737373;
   --gold: #8f651b;
   --gold-soft: #fbf1df;
   --danger: #bf3d36;
@@ -29,17 +31,17 @@
   --info-soft: #e9f1fb;
   --violet: #4b55b5;
   --violet-soft: #eef0ff;
-  --focus-ring: rgba(25, 135, 84, .2);
-  --scrim: rgba(18, 25, 21, .32);
-  --switch-track: #758179;
+  --focus-ring: rgba(0, 0, 0, .16);
+  --scrim: rgba(0, 0, 0, .32);
+  --switch-track: #858585;
   --switch-thumb: #ffffff;
-  --skeleton-base: #ecefee;
-  --skeleton-highlight: #f7f8f8;
+  --skeleton-base: #eeeeee;
+  --skeleton-highlight: #f7f7f7;
   --radius: 10px;
   --radius-sm: 8px;
   --radius-lg: 14px;
-  --shadow: 0 1px 2px rgba(23, 35, 29, 0.04), 0 4px 16px rgba(23, 35, 29, 0.05);
-  --shadow-lg: 0 12px 40px rgba(23, 35, 29, 0.14);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.05);
+  --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.14);
   --brand-height: 96px;
   --nav-width: 248px;
   --side-width: 392px;
@@ -50,25 +52,27 @@
 }
 
 :root[data-theme="dark"] {
-  --bg: #151918;
-  --bg-mint: #252d29;
-  --surface: #1d2320;
-  --surface-soft: #232b26;
-  --surface-muted: #2b342e;
-  --surface-overlay: #29322c;
-  --border: #36433b;
-  --border-strong: #75877b;
-  --text: #edf2ee;
-  --text-2: #c5d1c8;
-  --muted: #a7b6ac;
-  --faint: #99aa9f;
-  --primary: #267a4d;
-  --primary-hover: #2c8656;
-  --primary-soft: #203d2d;
-  --primary-soft-2: #2d503a;
-  --primary-text: #8bdbac;
-  --primary-disabled: #3f614b;
-  --accent: #73ce97;
+  --bg: #000000;
+  --bg-mint: #222222;
+  --surface: #141414;
+  --surface-soft: #1c1c1c;
+  --surface-muted: #262626;
+  --surface-overlay: #2b2b2b;
+  --border: #333333;
+  --border-strong: #777777;
+  --text: #f5f5f5;
+  --text-2: #d0d0d0;
+  --muted: #b2b2b2;
+  --faint: #a3a3a3;
+  --primary: #f5f5f5;
+  --primary-hover: #dedede;
+  --primary-soft: #2c2c2c;
+  --primary-soft-2: #3c3c3c;
+  --primary-text: #f0f0f0;
+  --on-primary: #111111;
+  --primary-disabled: #3f3f3f;
+  --on-primary-disabled: #8c8c8c;
+  --accent: #c8c8c8;
   --gold: #e4bd72;
   --gold-soft: #3c3220;
   --danger: #ffaaa2;
@@ -79,11 +83,11 @@
   --info-soft: #27374b;
   --violet: #b6baff;
   --violet-soft: #30324b;
-  --focus-ring: rgba(115, 206, 151, .24);
+  --focus-ring: rgba(255, 255, 255, .2);
   --scrim: rgba(0, 0, 0, .6);
-  --switch-track: #64786b;
-  --skeleton-base: #2b342e;
-  --skeleton-highlight: #37433b;
+  --switch-track: #5a5a5a;
+  --skeleton-base: #262626;
+  --skeleton-highlight: #363636;
   --shadow: 0 1px 2px rgba(0, 0, 0, .12), 0 4px 16px rgba(0, 0, 0, .15);
   --shadow-lg: 0 12px 40px rgba(0, 0, 0, .38);
   color-scheme: dark;
@@ -152,7 +156,7 @@ a { color: var(--primary-text); text-decoration: none; }
 }
 .btn:hover:not(:disabled) { border-color: var(--border-strong); background: var(--surface-soft); }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
-.btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+.btn.primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 .btn.primary:hover:not(:disabled) { background: var(--primary-hover); }
 .btn.soft { background: var(--primary-soft); border-color: var(--primary-soft); color: var(--primary-text); }
 .btn.ghost { border-color: transparent; background: transparent; }

@@ -267,7 +267,7 @@ const coverageSummary = computed(() => comments.value?.coverage.fetchedAt
 .creator-name { flex: none; max-width: 180px; }
 .original-link { display: inline-flex; align-items: center; gap: 7px; flex: none; color: var(--text-2); font-size: 12px; }
 .original-link:hover { color: var(--primary-text); }
-.dy { width: 21px; height: 21px; border-radius: 6px; background: #17231d; color: #fff; display: grid; place-items: center; font-size: 12px; font-weight: 700; }
+.dy { width: 21px; height: 21px; border-radius: 6px; background: #171717; color: #fff; display: grid; place-items: center; font-size: 12px; font-weight: 700; }
 .detail-loading { flex: 1; min-height: 0; }
 .cols { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 28vw, 400px); gap: 18px; }
 .card { min-width: 0; min-height: 0; box-shadow: none; overflow: hidden; }
@@ -303,7 +303,7 @@ const coverageSummary = computed(() => comments.value?.coverage.fetchedAt
 .filters { display: grid; grid-template-columns: 1fr 1.3fr 1.1fr; gap: 4px; padding: 3px; background: var(--surface-muted); border-radius: 8px; }
 .filters button { display: flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; height: 32px; padding: 0 5px; border: 0; border-radius: 6px; background: none; color: var(--muted); white-space: nowrap; font-size: 12px; }
 .filters button span { font-size: 10px; font-variant-numeric: tabular-nums; opacity: .8; }
-.filters button.active { background: var(--surface); color: var(--primary-text); font-weight: 600; box-shadow: 0 1px 3px #17231d0d; }
+.filters button.active { background: var(--surface); color: var(--primary-text); font-weight: 600; box-shadow: 0 1px 3px #1717170d; }
 .search { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; margin-top: 10px; color: var(--muted); }
 .search:focus-within { border-color: var(--accent); }
 .search input { flex: 1; min-width: 0; border: 0; outline: none; background: none; font-size: 12px; }

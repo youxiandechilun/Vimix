@@ -213,7 +213,7 @@ async function createText(): Promise<void> {
 .text-preview { padding: 28px 22px 18px; height: 100%; overflow: hidden; font-size: 13px; line-height: 1.85; white-space: pre-wrap; color: var(--text-2); width: 100%; mask-image: linear-gradient(#000 70%, transparent); }
 .duration { position: absolute; bottom: 8px; right: 8px; background: #0009; color: white; padding: 2px 5px; border-radius: 4px; font-size: 11px; }
 .asset-check { position: absolute; top: 12px; left: 12px; display: grid; place-items: center; width: 22px; height: 22px; border: 1.5px solid var(--border-strong); border-radius: 6px; background: var(--surface-overlay); padding: 0; color: white; }
-.asset-check.checked { border-color: var(--primary); background: var(--primary); }
+.asset-check.checked { border-color: var(--primary); background: var(--primary); color: var(--on-primary); }
 .asset-info { padding: 13px 14px 12px; min-width: 0; }
 .asset-title-row { display: flex; align-items: center; gap: 8px; }
 .asset-name { flex: 1; min-width: 0; color: var(--text); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

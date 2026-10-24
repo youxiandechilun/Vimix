@@ -341,7 +341,7 @@ async function distill(): Promise<void> {
 .bar .btn { height: 34px; padding: 0 10px; font-size: 13px; }
 .sel { width: 150px; height: 34px; }
 .video-check { display: grid; place-items: center; flex: none; width: 22px; height: 22px; padding: 0; border: 1.5px solid var(--border-strong); border-radius: 5px; background: var(--surface); color: #fff; }
-.video-check.on { background: var(--primary); border-color: var(--primary); }
+.video-check.on { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 .video-check:disabled { cursor: default; opacity: .5; }
 .compact-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .compact-meta > span, .compact-meta a, .compact-meta .link-btn { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }

@@ -66,10 +66,10 @@ function play(): void {
 .play:hover { background: rgba(0, 0, 0, .6); }
 .placeholder { height: 100%; display: grid; place-items: center; color: var(--muted); font-size: 13px; }
 .badge { position: absolute; top: 8px; display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
-.saved { right: 8px; background: var(--primary); color: #fff; }
+.saved { right: 8px; background: var(--primary); color: var(--on-primary); }
 .temp { right: 8px; background: var(--surface-overlay); color: var(--text-2); }
 .dev { left: 8px; background: rgba(75, 85, 181, .9); color: #fff; }
-.pick { left: 8px; top: 36px; background: rgba(18, 98, 58, .9); color: #fff; }
+.pick { left: 8px; top: 36px; background: rgba(23, 23, 23, .9); color: #fff; }
 figcaption { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 7px 10px; font-size: 14px; color: var(--text-2); position: relative; }
 .more { border: 0; background: none; color: var(--text-2); display: grid; place-items: center; padding: 2px; border-radius: 6px; }
 .more:hover { background: var(--bg-mint); }
