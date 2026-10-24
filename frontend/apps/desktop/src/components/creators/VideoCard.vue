@@ -46,9 +46,9 @@ const STATUS: Record<string, string> = { DONE: "已分析", RUNNING: "分析中"
 .cover { position: relative; aspect-ratio: 16 / 9; overflow: hidden; background: var(--surface-muted); display: grid; place-items: center; border-radius: 10px; }
 .cover img { width: 100%; height: 100%; object-fit: cover; position: absolute; inset: 0; }
 .cover-placeholder { color: var(--muted); }
-.dur { position: absolute; right: 6px; bottom: 6px; background: #101612b3; color: #fff; font-size: 11px; line-height: 1.5; padding: 1px 5px; border-radius: 4px; font-variant-numeric: tabular-nums; }
-.sel { position: absolute; z-index: 1; top: 10px; right: 10px; width: 22px; height: 22px; border-radius: 6px; border: 1.5px solid #fff; background: #17231d40; color: #fff; display: grid; place-items: center; padding: 0; box-shadow: 0 1px 5px #0002; }
-.sel.on { background: var(--primary); border-color: var(--primary); }
+.dur { position: absolute; right: 6px; bottom: 6px; background: #101010b3; color: #fff; font-size: 11px; line-height: 1.5; padding: 1px 5px; border-radius: 4px; font-variant-numeric: tabular-nums; }
+.sel { position: absolute; z-index: 1; top: 10px; right: 10px; width: 22px; height: 22px; border-radius: 6px; border: 1.5px solid #fff; background: #17171740; color: #fff; display: grid; place-items: center; padding: 0; box-shadow: 0 1px 5px #0002; }
+.sel.on { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 .card-body { min-width: 0; display: grid; gap: 8px; }
 .cards .cover { border-radius: 11px 11px 0 0; }
 .cards .card-body { padding: 10px 12px 12px; }

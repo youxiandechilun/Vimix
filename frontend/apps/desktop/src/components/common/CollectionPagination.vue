@@ -98,7 +98,7 @@ function resize(event: Event): void {
 .page-button { display: inline-flex; align-items: center; justify-content: center; flex: none; height: 30px; padding: 0 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text-2); font: inherit; white-space: nowrap; transition: background .15s, border-color .15s, color .15s; }
 .page-button:hover:not(:disabled) { background: var(--bg-mint); border-color: var(--border-strong); color: var(--primary-text); }
 .page-button.number { min-width: 30px; padding: 0 5px; }
-.page-button.active, .page-button.active:hover:not(:disabled) { border-color: var(--primary); background: var(--primary); color: #fff; font-weight: 600; }
+.page-button.active, .page-button.active:hover:not(:disabled) { border-color: var(--primary); background: var(--primary); color: var(--on-primary); font-weight: 600; }
 .page-button:disabled, .page-size select:disabled, .page-jump input:disabled { opacity: .45; cursor: not-allowed; }
 .page-gap { width: 24px; text-align: center; color: var(--muted); }
 .page-jump, .page-jump label { display: inline-flex; align-items: center; gap: 6px; }

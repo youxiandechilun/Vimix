@@ -36,11 +36,11 @@ watch(() => props.mode, () => { open.value = null; });
 <template>
   <div class="hero">
     <svg class="art" viewBox="0 0 200 130" aria-hidden="true">
-      <rect x="55" y="32" width="90" height="62" rx="16" fill="#cdebd9" />
-      <path d="M80 94l-6 18 22-18z" fill="#cdebd9" />
-      <circle cx="82" cy="63" r="6" fill="#fff" /><circle cx="100" cy="63" r="6" fill="#fff" /><circle cx="118" cy="63" r="6" fill="#fff" />
-      <path d="M165 12l3 9 9 3-9 3-3 9-3-9-9-3 9-3z" fill="#3aa36f" /><path d="M178 40l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="#3aa36f" />
-      <path d="M30 82l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" fill="#3aa36f" /><path d="M40 98l1.5 4 4 1.5-4 1.5-1.5 4-1.5-4-4-1.5 4-1.5z" fill="#3aa36f" />
+      <rect class="bubble" x="55" y="32" width="90" height="62" rx="16" />
+      <path class="bubble" d="M80 94l-6 18 22-18z" />
+      <g class="dots"><circle cx="82" cy="63" r="6" /><circle cx="100" cy="63" r="6" /><circle cx="118" cy="63" r="6" /></g>
+      <path d="M165 12l3 9 9 3-9 3-3 9-3-9-9-3 9-3z" /><path d="M178 40l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" />
+      <path d="M30 82l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" /><path d="M40 98l1.5 4 4 1.5-4 1.5-1.5 4-1.5-4-4-1.5 4-1.5z" />
     </svg>
     <h1>今天想创作什么？</h1>
     <div class="intro mode-layers" aria-live="polite">
@@ -93,7 +93,9 @@ watch(() => props.mode, () => { open.value = null; });
 
 <style scoped>
 .hero { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; width: 100%; max-width: 760px; flex: none; padding: 40px 20px; margin: auto; }
-.art { width: 210px; height: 130px; }
+.art { width: 210px; height: 130px; fill: var(--text-2); }
+.bubble { fill: var(--primary-soft-2); }
+.dots { fill: var(--surface); }
 h1 { font-size: 30px; margin: 22px 0 12px; }
 .intro { width: 100%; }
 p { font-size: 16px; line-height: 1.9; margin: 0; text-wrap: pretty; }

@@ -244,7 +244,7 @@ function toggleAll(): void {
 .selbar strong { white-space: nowrap; font-size: 13px; }
 .selection-note { font-size: 12px; white-space: nowrap; }
 .check { width: 22px; height: 22px; border-radius: 5px; border: 1.6px solid var(--border-strong); background: var(--surface); color: #fff; display: grid; place-items: center; padding: 0; }
-.check.on { background: var(--primary); border-color: var(--primary); }
+.check.on { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 .check:disabled { cursor: default; opacity: .5; }
 .video-pagination { margin-top: 12px; }
 @media (max-width: 1200px) { .selection-note { display: none; } }

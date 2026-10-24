@@ -208,13 +208,13 @@ function toggleMark(i: number): void {
 .player.ph img { width: 100%; height: 100%; object-fit: cover; border-radius: 10px; }
 h3 { font-size: 17px; margin: 16px 0 8px; }
 .seg { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
-.fr { position: relative; width: 104px; height: 64px; border-radius: 8px; overflow: hidden; background: #1d2420; flex: none; }
+.fr { position: relative; width: 104px; height: 64px; border-radius: 8px; overflow: hidden; background: #202020; flex: none; }
 .fr img { width: 100%; height: 100%; object-fit: cover; }
 .fr small { position: absolute; right: 4px; bottom: 4px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 11px; padding: 0 5px; border-radius: 4px; }
 .no { width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--border-strong); display: grid; place-items: center; font-size: 13px; flex: none; }
 .t { font-weight: 600; }
 .ck { width: 22px; height: 22px; border-radius: 5px; border: 1.6px solid var(--border-strong); background: var(--surface); color: #fff; display: grid; place-items: center; padding: 0; }
-.ck.on { background: var(--primary); border-color: var(--primary); }
+.ck.on { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 .tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--border); margin-bottom: 14px; }
 .tabs button { height: 44px; padding: 0 26px; border: 0; background: none; font-size: 16px; border-bottom: 3px solid transparent; }
 .tabs button.on { color: var(--primary-text); border-bottom-color: var(--primary); font-weight: 700; }
@@ -230,7 +230,7 @@ h3 { font-size: 17px; margin: 16px 0 8px; }
 .ev { border-left: 3px solid var(--primary); padding-left: 10px; }
 .findings { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .finding { padding: 14px; display: flex; gap: 12px; align-items: flex-start; }
-.ef { position: relative; width: 96px; height: 72px; border-radius: 8px; overflow: hidden; flex: none; background: #1d2420; }
+.ef { position: relative; width: 96px; height: 72px; border-radius: 8px; overflow: hidden; flex: none; background: #202020; }
 .ef img { width: 100%; height: 100%; object-fit: cover; }
 .ef small { position: absolute; right: 4px; bottom: 4px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 11px; padding: 0 5px; border-radius: 4px; }
 .finding p { margin: 8px 0 6px; font-weight: 500; }

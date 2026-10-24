@@ -24,7 +24,7 @@ h1 { margin: 0; font-size: 56px; line-height: 1.25; font-weight: 800; letter-spa
 h1 em { font-style: normal; color: var(--primary-text); }
 p { margin: 22px 0 0; font-size: 21px; line-height: 1.6; color: var(--text-2); }
 .cards { position: relative; margin-top: 40px; height: 392px; perspective: 1400px; }
-.cards img { position: absolute; object-fit: cover; border-radius: 14px; box-shadow: 0 18px 40px rgba(23, 35, 29, 0.14); }
+.cards img { position: absolute; object-fit: cover; border-radius: 14px; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.14); }
 .c1 { left: 0; top: 28px; width: 204px; height: 346px; transform: rotateY(18deg); transform-origin: right center; }
 .c2 { left: 218px; top: 0; width: 264px; height: 392px; }
 .c3 { left: 496px; top: 28px; width: 196px; height: 330px; transform: rotateY(-18deg); transform-origin: left center; }

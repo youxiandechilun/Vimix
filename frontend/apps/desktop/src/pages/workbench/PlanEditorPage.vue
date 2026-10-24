@@ -250,8 +250,8 @@ async function doConfirm(quote: Quote): Promise<void> {
 .th img { width: 100%; height: 100%; object-fit: cover; }
 .ask { position: sticky; bottom: 0; display: flex; align-items: center; gap: 12px; margin-top: 14px; padding: 12px 12px 12px 20px; }
 .ask .text { flex: 1; border: 0; outline: none; resize: none; font: inherit; font-size: 15px; background: transparent; }
-.ask .send { width: 48px; height: 48px; border-radius: 50%; border: 0; background: var(--primary); color: #fff; display: grid; place-items: center; }
-.ask .send:disabled { opacity: .5; }
+.ask .send { width: 48px; height: 48px; border-radius: 50%; border: 0; background: var(--primary); color: var(--on-primary); display: grid; place-items: center; }
+.ask .send:disabled { background: var(--primary-disabled); color: var(--on-primary-disabled); cursor: not-allowed; }
 .no { width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--border-strong); display: grid; place-items: center; font-size: 13px; flex: none; background: var(--surface); }
 .no.big { width: 34px; height: 34px; font-size: 15px; }
 .add { margin-top: 6px; }

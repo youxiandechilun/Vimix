@@ -83,7 +83,7 @@ const TYPES: [AssetType | null, string][] = [[null, "全部"], ["IMAGE", "图片
 .wave i { width: 3px; background: var(--accent); border-radius: 2px; }
 .txt { display: block; padding: 8px; font-size: 12px; text-align: left; color: var(--text-2); height: 100%; overflow: hidden; }
 .check { position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid #fff; background: rgba(0, 0, 0, .15); display: grid; place-items: center; color: #fff; }
-.thumb.on .check { left: 6px; right: auto; background: var(--primary); border-color: var(--primary); }
+.thumb.on .check { left: 6px; right: auto; background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 .dur { position: absolute; right: 6px; bottom: 5px; background: rgba(0, 0, 0, .5); color: #fff; font-size: 12px; padding: 0 5px; border-radius: 4px; }
 .cap { display: flex; align-items: center; justify-content: space-between; font-size: 13.5px; margin-top: 4px; }
 .more { border: 0; background: none; color: var(--text-2); padding: 2px; }

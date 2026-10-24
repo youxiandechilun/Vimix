@@ -212,7 +212,7 @@ function lines(text: string | null): string[] {
 .intro-copy p { color: var(--muted); font-size: 14px; line-height: 1.9; max-width: 490px; margin: 0; }
 .intro-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 26px; }
 .rule-art { width: 228px; min-width: 180px; height: 240px; position: relative; display: grid; place-items: center; flex: none; }
-.art-sheet { width: 174px; height: 220px; padding: 20px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; transform: rotate(5deg); box-shadow: 0 12px 30px #2b684217; }
+.art-sheet { width: 174px; height: 220px; padding: 20px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; transform: rotate(5deg); box-shadow: 0 12px 30px #00000017; }
 .art-stamp { display: grid; place-items: center; width: 43px; height: 43px; border-radius: 11px; background: var(--primary-soft); color: var(--primary-text); margin-bottom: 18px; }
 .art-sheet>i { display: block; height: 5px; width: 100%; border-radius: 3px; background: var(--surface-muted); margin-bottom: 8px; }
 .art-sheet>i:nth-of-type(2) { width: 78%; }
