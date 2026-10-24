@@ -60,6 +60,8 @@ Vimix 显式启用 `limits.modelRecovery`：每 run 累计最多恢复 3 次，�
 
 宿主通过公开 `store.replay`／`eventCursor` 读取恢复事件，白名单转换为固定中文并串行、有界上报；后端只在运行中展示，取消或终态不受晚到进度覆盖。日志改为居中弹窗。当前验证记录见 `E:\Vimix\logs\automatic-recovery-sdk-quality.log`、`E:\Vimix\logs\automatic-recovery-sdk-tests-final.log`、`E:\Vimix\logs\automatic-recovery-sdk-consumer.log`、`E:\Vimix\logs\automatic-recovery-host.log`、`E:\Vimix\logs\automatic-recovery-backend.log`、`E:\Vimix\logs\automatic-recovery-desktop.log`；均使用本机协议服务和隔离数据，不以此宣称真实供应商已收费验收。
 
+本次实际验证：SDK 质量检查、860／860 项核心回归、正规打包和 Node v22.22.0 独立消费者验证通过；Vimix 宿主 51／51、客户端 57／57 项通过，类型与构建通过；后端 312 项通过、64 项按额外环境条件跳过，其中任务管理 10 项真实 MySQL 测试均通过。后端已打包重启，宿主健康信息为 SDK 0.14.0、上述源码与制品哈希，活动单元为 0。弹窗截图保存在 `E:\Vimix\logs\task-log-modal-20261025.png`，汇总记录为 `E:\Vimix\logs\automatic-recovery-verification.json`。
+
 以下为 0.13.1 升级记录，保留原验证时点，不代表当前安装制品：
 
 2026-10-25 当前制品来自修复源码 `e3cbe947ee358f258112c7e9c35f993248fa6ce3`，版本 `0.13.1`。Responses 文本按 `output_index`、`content_index` 与 `item_id` 归属合并；完成快照补齐缺失后缀、核对一致性并去重，真正矛盾仍会失败。已收到非空快照或缓冲文本后，协议失败不自动重发模型请求。未改变计费契约或重结历史账单。
