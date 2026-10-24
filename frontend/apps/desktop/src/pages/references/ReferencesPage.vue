@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import ContentTransition from "@/components/common/ContentTransition.vue";
 import PageHeader from "@/components/common/PageHeader.vue";
-import { onActivated, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onActivated, onBeforeUnmount, ref, watch } from "vue";
 import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useRoute, useRouter } from "vue-router";
 import UserAvatar from "@/components/common/UserAvatar.vue";
@@ -11,7 +11,8 @@ import CollectionPagination from "@/components/common/CollectionPagination.vue";
 import VideoCollection from "@/components/creators/VideoCollection.vue";
 import { useCollectionLayout } from "@/composables/useCollectionLayout";
 import { useVideoPageSize } from "@/composables/useVideoPageSize";
-import AnalyzeConfirmDialog from "@/components/creators/AnalyzeConfirmDialog.vue";
+import TextModelSelect from "@/components/common/TextModelSelect.vue";
+import { useDirectAnalysis } from "@/components/creators/use-direct-analysis";
 import { creatorApi, referenceApi } from "@/api/modules";
 import { errorMessage } from "@/api/http";
 import { useLibrary } from "@/stores/library";
@@ -19,7 +20,7 @@ import { useSession } from "@/stores/session";
 import { useToast } from "@/stores/toast";
 import type { ReferenceVideo } from "@/types/content";
 
-/** UI-11：参考视频库。链接收录不扣积分；批量分析前确认预计积分；单视频复刻不强制添加博主。 */
+/** UI-11：参考视频库。链接收录不扣积分；分析沿用户模型偏好直接提交；单视频复刻不强制添加博主。 */
 const router = useRouter();
 const route = useRoute();
 const library = useLibrary();
@@ -39,7 +40,10 @@ const page = ref(1);
 const pageSize = useVideoPageSize();
 const selected = ref<Set<number>>(new Set());
 const busy = ref(false);
-const analyzeOpen = ref(false);
+const analysisModelId = ref<number | null>(null);
+const selectedVideos = computed(() => list.value.filter(video => selected.value.has(video.id)));
+const { busy: analysisBusy, message: analysisMessage, lockedModelId: analysisLockedModelId, start: submitAnalysis } =
+  useDirectAnalysis(selectedVideos, analysisModelId, computed(() => session.profile?.id ?? null));
 const listViewport = ref<HTMLElement | null>(null);
 const layout = useCollectionLayout("vimix.videos.layout");
 const listLoading = ref(false);
@@ -153,6 +157,15 @@ function toggle(id: number): void {
 function toggleAll(): void {
   selected.value = selected.value.size === list.value.length ? new Set() : new Set(list.value.map((v) => v.id));
 }
+
+async function analyze(): Promise<void> {
+  const submittedFrom = route.fullPath;
+  const result = await submitAnalysis();
+  if (!result?.complete || !result.isCurrent()) return;
+  toast.success(`已提交 ${result.acceptedCount} 条视频分析`);
+  selected.value = new Set();
+  if (route.fullPath === submittedFrom) await router.push("/tasks");
+}
 </script>
 
 <template>
@@ -189,10 +202,12 @@ function toggleAll(): void {
     </div>
     <div v-if="creatorId !== null" class="selbar">
       <button type="button" class="check" :class="{ on: selected.size > 0 }" role="checkbox" :aria-checked="selected.size === 0 ? false : selected.size === list.length ? true : 'mixed'" aria-label="全选" :disabled="!list.length" @click="toggleAll"><VIcon v-if="selected.size" name="check" :size="14" :stroke="3" /></button>
-      <strong>已选择 {{ selected.size }} 条参考视频</strong><span class="muted selection-note">｜ 分析前确认预计积分。</span><span class="grow" />
+      <strong>已选择 {{ selected.size }} 条参考视频</strong><span class="grow" />
       <CollectionLayoutSwitch v-model="layout" label="视频排列方式" />
-      <button type="button" class="btn primary lg" :disabled="!selected.size" @click="analyzeOpen = true"><VIcon name="play-fill" :size="15" />分析选中视频</button>
+      <TextModelSelect v-model="analysisModelId" class="analysis-model" :active="true" requires-images :disabled="analysisBusy" :locked-value="analysisLockedModelId" />
+      <button type="button" class="btn primary lg" :disabled="analysisBusy || !selected.size || (analysisModelId === null && analysisLockedModelId === undefined)" @click="analyze"><VIcon name="play-fill" :size="15" />{{ analysisBusy ? '提交中…' : '分析选中视频' }}</button>
     </div>
+    <p v-if="analysisMessage" class="analysis-message" role="status">{{ analysisMessage }} <RouterLink to="/tasks">查看任务列表</RouterLink></p>
     </div>
     <div v-if="creatorId === null" class="library-loading skeleton" role="status"><span class="sr-only">正在加载博主与视频…</span></div>
     <div v-else ref="listViewport" class="video-viewport" role="region" aria-label="参考视频列表" :aria-busy="listLoading" tabindex="0">
@@ -208,7 +223,6 @@ function toggleAll(): void {
         </ContentTransition>
     </div>
     <CollectionPagination v-if="creatorId !== null" v-model="page" v-model:page-size="pageSize" class="video-pagination" :total="total" :loading="listLoading" label="参考视频分页" />
-    <AnalyzeConfirmDialog :open="analyzeOpen" :videos="list.filter((v) => selected.has(v.id))" @close="analyzeOpen = false" @started="selected = new Set(); load()" />
   </div>
 </template>
 
@@ -240,12 +254,15 @@ function toggleAll(): void {
 .filter { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 10px 0 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
 .filter:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--primary-soft-2); }
 .filter select { height: 100%; border: 0; border-radius: 0; padding: 0 4px; background: transparent; min-width: 120px; outline: none; cursor: pointer; }
-.selbar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-radius: 12px; background: var(--primary-soft); }
+.selbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 10px 16px; border-radius: 12px; background: var(--primary-soft); }
 .selbar strong { white-space: nowrap; font-size: 13px; }
-.selection-note { font-size: 12px; white-space: nowrap; }
+.analysis-model { margin: 0; max-width: 360px; }
+.analysis-model :deep(label) { flex-wrap: nowrap; font-size: 13px; }
+.analysis-model :deep(select) { height: 38px; }
+.analysis-message { font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; margin: 10px 0 0; color: var(--danger); }
+.analysis-message a { margin-left: 8px; color: var(--info); }
 .check { width: 22px; height: 22px; border-radius: 5px; border: 1.6px solid var(--border-strong); background: var(--surface); color: #fff; display: grid; place-items: center; padding: 0; }
 .check.on { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 .check:disabled { cursor: default; opacity: .5; }
 .video-pagination { margin-top: 12px; }
-@media (max-width: 1200px) { .selection-note { display: none; } }
 </style>

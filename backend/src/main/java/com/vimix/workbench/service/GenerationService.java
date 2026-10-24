@@ -40,6 +40,7 @@ public class GenerationService {
     private final GenerationPlanner planner;
     private final BillingService billing;
     private final TaskMapper tasks;
+    private final TaskCreationService taskCreation;
     private final ProjectMapper projectMapper;
     private final GenerationRunner runner;
     private final TransactionTemplate transactions;
@@ -48,11 +49,12 @@ public class GenerationService {
 
     public GenerationService(PlanService plans, GenerationPlanner planner, BillingService billing, TaskMapper tasks,
             ProjectMapper projectMapper, GenerationRunner runner, TransactionTemplate transactions, JsonMapper json,
-            Clock clock) {
+            Clock clock, TaskCreationService taskCreation) {
         this.plans = plans;
         this.planner = planner;
         this.billing = billing;
         this.tasks = tasks;
+        this.taskCreation = taskCreation;
         this.projectMapper = projectMapper;
         this.runner = runner;
         this.transactions = transactions;
@@ -137,7 +139,7 @@ public class GenerationService {
                     plans.confirm(userId, plan.id());
                 }
                 GeneratedId taskId = new GeneratedId();
-                tasks.insert(taskId, new TaskRow(0, userId, plan.projectId(), null, taskType, "QUEUED", taskKey, plan.id(),
+                taskCreation.create(taskId, new TaskRow(0, userId, plan.projectId(), null, taskType, "QUEUED", taskKey, plan.id(),
                         null, null, null, null, 0, quote.units().size(), null, null, null, null, isDev, now, now), now);
                 for (int i = 0; i < quote.lines().size(); i++) {
                     tasks.insertTaskAuthorization(taskId.value(), quote.lines().get(i).kind(), auths.get(i).id());

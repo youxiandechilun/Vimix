@@ -7,12 +7,13 @@ import VideoCollection from "@/components/creators/VideoCollection.vue";
 import CollectionLayoutSwitch from "@/components/common/CollectionLayoutSwitch.vue";
 import CollectionPagination from "@/components/common/CollectionPagination.vue";
 import TextModelSelect from "@/components/common/TextModelSelect.vue";
-import AnalyzeConfirmDialog from "@/components/creators/AnalyzeConfirmDialog.vue";
+import { useDirectAnalysis } from "@/components/creators/use-direct-analysis";
 import { creatorApi, referenceApi } from "@/api/modules";
 import { errorMessage, newKey } from "@/api/http";
 import { useShortfall } from "@/composables/useShortfall";
 import { useLibrary } from "@/stores/library";
 import { useToast } from "@/stores/toast";
+import { useSession } from "@/stores/session";
 import { useSyncPolling } from "@/composables/useSyncPolling";
 import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useCollectionLayout } from "@/composables/useCollectionLayout";
@@ -26,6 +27,7 @@ const route = useRoute();
 const router = useRouter();
 const library = useLibrary();
 const toast = useToast();
+const session = useSession();
 const handleShortfall = useShortfall();
 // 每位博主按路由路径独立缓存，离开后不跟随其他页面的 params 改变。
 const id = ref(Number(route.params.creatorId));
@@ -70,7 +72,7 @@ const rules = ref<RuleView[]>([]);
 const series = ref("");
 const status = ref("");
 const selected = ref<Set<number>>(new Set());
-const analyzeOpen = ref(false);
+const analysisModelId = ref<number | null>(null);
 const editingTags = ref(false);
 const tagText = ref("");
 const distillSeries = ref("默认系列");
@@ -126,6 +128,8 @@ watch(layout, () => {
 });
 
 const selectedVideos = computed(() => videos.value.filter((v) => selected.value.has(v.id)));
+const { busy: analysisBusy, message: analysisMessage, lockedModelId: analysisLockedModelId, start: submitAnalysis } =
+  useDirectAnalysis(selectedVideos, analysisModelId, computed(() => session.profile?.id ?? null));
 const latestJob = computed(() => detail.value?.syncJobs[0]);
 const coverage = computed(() => {
   const job = latestJob.value;
@@ -190,6 +194,15 @@ async function distill(): Promise<void> {
     if (!handleShortfall(e, route.fullPath)) toast.error(errorMessage(e));
   } finally { distilling.value = false; }
 }
+
+async function analyze(): Promise<void> {
+  const submittedFrom = route.fullPath;
+  const result = await submitAnalysis();
+  if (!result?.complete || !result.isCurrent()) return;
+  toast.success(`已提交 ${result.acceptedCount} 条视频分析`);
+  selected.value = new Set();
+  if (route.fullPath === submittedFrom) await router.push("/tasks");
+}
 </script>
 
 <template>
@@ -246,9 +259,11 @@ async function distill(): Promise<void> {
             <VIcon v-if="selected.size" name="check" :size="13" :stroke="3" />
           </button>
           <span class="muted">已选择 {{ selected.size }} 个视频</span>
-          <button type="button" class="btn" :disabled="!selected.size" @click="analyzeOpen = true"><VIcon name="wand" />开始分析</button>
+          <TextModelSelect v-model="analysisModelId" class="analysis-model" :active="tab === 'videos'" requires-images :disabled="analysisBusy" :locked-value="analysisLockedModelId" />
+          <button type="button" class="btn" :disabled="analysisBusy || !selected.size || (analysisModelId === null && analysisLockedModelId === undefined)" @click="analyze"><VIcon name="wand" />{{ analysisBusy ? '提交中…' : '开始分析' }}</button>
           <button type="button" class="btn" :disabled="selected.size !== 1" @click="router.push(`/references/${[...selected][0]}`)"><VIcon name="message" />查看评论</button>
         </div>
+        <p v-if="analysisMessage" class="analysis-message" role="status">{{ analysisMessage }} <RouterLink to="/tasks">查看任务列表</RouterLink></p>
         </div>
         <div ref="worksViewport" class="works-viewport" role="region" aria-label="博主作品列表" :aria-busy="worksLoading" tabindex="0">
           <div v-if="!videos.length" class="empty"><template v-if="appliedWorksKeyword || series || status">没有符合筛选条件的作品，可调整标题或点击“重置”。</template><template v-else-if="detail.creator.syncStatus === 'SYNCING'">正在获取博主作品，稍后会自动显示…</template><template v-else>暂无可见作品。可点击上方“更新资料”重试。</template></div>
@@ -296,7 +311,6 @@ async function distill(): Promise<void> {
       </section>
       </div>
     </template>
-    <AnalyzeConfirmDialog :open="analyzeOpen" :videos="selectedVideos" @close="analyzeOpen = false" @started="selected = new Set(); load()" />
   </div>
 </template>
 
@@ -341,6 +355,11 @@ async function distill(): Promise<void> {
 .body { padding: 12px 14px; box-shadow: none; }
 .bar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; }
 .bar .btn { height: 34px; padding: 0 10px; font-size: 13px; }
+.analysis-model { margin: 0; max-width: 320px; }
+.analysis-model :deep(label) { flex-wrap: nowrap; gap: 8px; font-size: 13px; }
+.analysis-model :deep(select) { height: 34px; }
+.analysis-message { margin: 0 0 10px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; color: var(--danger); }
+.analysis-message a { margin-left: 8px; color: var(--info); }
 .sel { width: 150px; height: 34px; }
 .video-check { display: grid; place-items: center; flex: none; width: 22px; height: 22px; padding: 0; border: 1.5px solid var(--border-strong); border-radius: 5px; background: var(--surface); color: #fff; }
 .video-check.on { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }

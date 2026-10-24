@@ -18,7 +18,7 @@ class CompletionRetryTest {
     void successfulAutoGenerationRetryReturnsExistingTaskBeforeConfirmedPlanValidation() {
         var tasks = mock(TaskMapper.class); var plans = mock(PlanService.class); var task = mock(TaskRow.class);
         when(tasks.findByKey(1, "generate:2:auto-2")).thenReturn(Optional.of(task));
-        var generation = new GenerationService(plans, null, null, tasks, null, null, null, null, Clock.systemUTC());
+        var generation = new GenerationService(plans, null, null, tasks, null, null, null, null, Clock.systemUTC(), null);
         assertSame(task, generation.confirm(1, 2, new ConfirmRequest("auto-2", null, null, 1L)));
         verifyNoInteractions(plans);
         verify(tasks).findByKey(1, "generate:2:auto-2");

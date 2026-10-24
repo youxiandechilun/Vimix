@@ -5,6 +5,8 @@ import com.vimix.workbench.model.UserTaskModels.TaskListQuery;
 import com.vimix.workbench.model.UserTaskModels.UserTaskStepRow;
 import java.util.List;
 import java.util.Optional;
+import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -13,7 +15,7 @@ import org.apache.ibatis.annotations.Select;
 @Mapper
 public interface UserTaskMapper {
     String TITLE = "COALESCE(NULLIF(p.title,''), NULLIF(r.title,''), NULLIF(c.nickname,''))";
-    String FROM = " FROM business_task t"
+    String FROM = " FROM user_task_entry entry JOIN business_task t ON t.id = entry.task_id AND t.user_id = entry.user_id"
             + " LEFT JOIN reference_video r ON r.id = t.reference_video_id AND r.user_id = t.user_id"
             + " LEFT JOIN project p ON p.id = t.project_id AND p.user_id = t.user_id"
             + " LEFT JOIN agent_unit u ON u.unit_id = (SELECT x.unit_id FROM agent_unit x"
@@ -69,8 +71,19 @@ public interface UserTaskMapper {
 
     @Select("SELECT s.id, s.step_no, s.step_type, s.status, s.error_code, s.error_message AS internal_error_message,"
             + " s.started_at, s.finished_at FROM task_step s JOIN business_task t ON t.id = s.task_id"
+            + " JOIN user_task_entry entry ON entry.task_id = t.id AND entry.user_id = t.user_id"
             + " WHERE t.user_id = #{userId} AND t.id = #{id} ORDER BY s.step_no, s.id")
     List<UserTaskStepRow> stepsOwned(@Param("userId") long userId, @Param("id") long id);
+
+    @Insert("INSERT INTO user_task_entry (task_id, user_id) VALUES (#{taskId}, #{userId})")
+    int insertEntry(@Param("userId") long userId, @Param("taskId") long taskId);
+
+    /** 条件删除与任务状态更新使用同一行锁，不能删除执行中或结果待确认的任务条目。 */
+    @Delete("DELETE entry FROM user_task_entry entry JOIN business_task t"
+            + " ON t.id = entry.task_id AND t.user_id = entry.user_id"
+            + " WHERE entry.user_id = #{userId} AND entry.task_id = #{id}"
+            + " AND t.status IN ('SUCCEEDED','FAILED','PARTIAL','CANCELLED')")
+    int deleteFinishedEntry(@Param("userId") long userId, @Param("id") long id);
 
     default List<UserTaskRow> list(long userId, String status, String type, int limit, long offset) {
         return listFiltered(userId, new TaskListQuery(status, type, null, null, null, null), limit, offset);

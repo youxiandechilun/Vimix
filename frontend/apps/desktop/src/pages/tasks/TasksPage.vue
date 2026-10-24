@@ -4,7 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import PageHeader from "@/components/common/PageHeader.vue";
 import CollectionPagination from "@/components/common/CollectionPagination.vue";
 import VIcon from "@/components/common/VIcon.vue";
-import AnalyzeConfirmDialog from "@/components/creators/AnalyzeConfirmDialog.vue";
+import TextModelSelect from "@/components/common/TextModelSelect.vue";
 import { usePageSize } from "@/composables/usePageSize";
 import { useSession } from "@/stores/session";
 import TaskFiltersForm from "./components/TaskFilters.vue";
@@ -15,6 +15,7 @@ import { parseTaskFilters, taskFilterRoute, taskFiltersActive, taskListQuery, ty
 import { useTaskList } from "./use-task-list";
 import { useTaskActions } from "./use-task-actions";
 import { useTaskCreators } from "./use-task-creators";
+import { canDeleteTask, useTaskDelete } from "./use-task-delete";
 
 const route = useRoute();
 const router = useRouter();
@@ -35,7 +36,13 @@ const selected = ref(new Set<number>());
 const chosenTasks = computed(() => tasks.value.filter(task => selected.value.has(task.id)));
 const retryCount = computed(() => chosenTasks.value.filter(canRetryTask).length);
 const cancelCount = computed(() => chosenTasks.value.filter(task => task.canCancel).length);
-const { busy, results, retryVideos, retryOpen, cancel, prepareRetry } = useTaskActions(refresh);
+const deleteCount = computed(() => chosenTasks.value.filter(canDeleteTask).length);
+const { busy: actionsBusy, results: actionResults, retryLockedModelId, retryMessage, cancel, prepareRetry } = useTaskActions(refresh, identity);
+const deletion = useTaskDelete(refresh, identity);
+const busy = computed(() => actionsBusy.value || deletion.busy.value);
+const lastAction = ref<"actions" | "delete">("actions");
+const results = computed(() => lastAction.value === "delete" ? deletion.results.value : actionResults.value);
+const retryModelId = ref<number | null>(null);
 const activityId = ref<number | null>(null);
 const emptyText = computed(() => loading.value ? "正在加载任务…" : error.value ? "任务列表暂未加载" : taskFiltersActive(filters.value)
   ? "没有符合筛选条件的任务" : "暂无任务，提交视频分析或创作后可在这里查看进度");
@@ -45,7 +52,7 @@ function onVisibility(): void { visible.value = !document.hidden; }
 document.addEventListener("visibilitychange", onVisibility);
 onBeforeUnmount(() => document.removeEventListener("visibilitychange", onVisibility));
 watch(pageSize, () => { page.value = 1; });
-watch(query, () => { selected.value = new Set(); });
+watch(query, () => { selected.value = new Set(); deletion.dismiss(); });
 watch(tasks, list => { const ids = new Set(list.map(task => task.id)); selected.value = new Set([...selected.value].filter(id => ids.has(id))); });
 watch([total, loading], ([value, pending]) => {
   if (pending || error.value) return;
@@ -63,7 +70,23 @@ function toggle(id: number): void {
 function toggleAll(): void {
   selected.value = tasks.value.every(task => selected.value.has(task.id)) ? new Set() : new Set(tasks.value.map(task => task.id));
 }
-function onStarted(): void { selected.value = new Set(); void refresh(); }
+function requestDelete(tasks: typeof chosenTasks.value): void {
+  if (busy.value) return;
+  lastAction.value = "delete";
+  deletion.prepare(tasks);
+}
+function retry(tasks: typeof chosenTasks.value): void {
+  if (busy.value) return;
+  deletion.dismiss();
+  lastAction.value = "actions";
+  void prepareRetry(tasks, retryModelId.value);
+}
+function requestCancel(tasks: typeof chosenTasks.value): void {
+  if (busy.value) return;
+  deletion.dismiss();
+  lastAction.value = "actions";
+  void cancel(tasks);
+}
 </script>
 
 <template>
@@ -77,31 +100,50 @@ function onStarted(): void { selected.value = new Set(); void refresh(); }
     <section class="records" aria-label="任务管理" :aria-busy="loading">
       <div class="table-toolbar">
         <div class="bulk-actions">
-          <button type="button" class="btn sm" :disabled="busy || !retryCount" @click="prepareRetry(chosenTasks)"><VIcon name="refresh" :size="15" />重试{{ retryCount ? `（${retryCount}）` : '' }}</button>
-          <button type="button" class="btn sm" :disabled="busy || !cancelCount" @click="cancel(chosenTasks)"><VIcon name="close" :size="15" />取消{{ cancelCount ? `（${cancelCount}）` : '' }}</button>
+          <button type="button" class="btn sm" :disabled="busy || !retryCount" @click="retry(chosenTasks)"><VIcon name="refresh" :size="15" />重试{{ retryCount ? `（${retryCount}）` : '' }}</button>
+          <button type="button" class="btn sm" :disabled="busy || !cancelCount" @click="requestCancel(chosenTasks)"><VIcon name="close" :size="15" />取消{{ cancelCount ? `（${cancelCount}）` : '' }}</button>
+          <button type="button" class="btn sm danger" :disabled="busy || !deleteCount" :title="selected.size && !deleteCount ? '任务进行中或结果待核实，暂不能删除' : '删除选中的已结束任务记录'" @click="requestDelete(chosenTasks)"><VIcon name="trash" :size="15" />删除{{ deleteCount ? `（${deleteCount}）` : '' }}</button>
           <span v-if="selected.size" class="selection-count">已选 {{ selected.size }} 项</span>
         </div>
-        <label class="auto-refresh"><input v-model="autoRefresh" type="checkbox" role="switch" /><span class="switch-track" aria-hidden="true" /><span>自动刷新</span></label>
+        <div class="list-controls">
+          <div class="retry-model"><TextModelSelect v-model="retryModelId" :active="true" requires-images :disabled="busy" :locked-value="retryLockedModelId" /></div>
+          <label class="auto-refresh"><input v-model="autoRefresh" type="checkbox" role="switch" /><span class="switch-track" aria-hidden="true" /><span>自动刷新</span></label>
+        </div>
+      </div>
+      <p v-if="retryMessage" class="retry-message" role="status">{{ retryMessage }}</p>
+      <div v-if="deletion.pending.value.length" class="delete-confirm" role="group" aria-label="确认删除任务记录">
+        <div><strong>删除 {{ deletion.pending.value.length }} 条任务记录？</strong><p>只删除列表记录，报告和账单保留。<span v-if="deletion.skippedCount.value">另 {{ deletion.skippedCount.value }} 条任务尚未结束或待核实，将保留。</span></p></div>
+        <div class="confirm-actions"><button type="button" class="btn sm" :disabled="busy" @click="deletion.dismiss">保留</button>
+          <button type="button" class="btn sm danger" :disabled="busy" @click="deletion.confirm">{{ deletion.busy.value ? '删除中…' : '确认删除' }}</button></div>
       </div>
       <details v-if="results.length" class="action-results" open>
         <summary role="status">操作结果：{{ successCount }} 项成功，{{ results.length - successCount }} 项未完成</summary>
         <ul><li v-for="result in results" :key="result.id" :class="{ failed: !result.success }"><strong>#{{ result.id }} {{ result.title }}</strong><span>{{ result.message }}</span></li></ul>
       </details>
       <TaskTable :tasks="tasks" :selected="selected" :loading="loading" :busy="busy" :empty-text="emptyText"
-        @toggle="toggle" @toggle-all="toggleAll" @retry="prepareRetry([$event])" @cancel="cancel([$event])" @activity="activityId = $event" />
+        @toggle="toggle" @toggle-all="toggleAll" @retry="retry([$event])" @cancel="requestCancel([$event])" @remove="requestDelete([$event])" @activity="activityId = $event" />
       <CollectionPagination v-model="page" v-model:page-size="pageSize" :total="total" :loading="loading" label="任务列表分页" />
     </section>
-    <AnalyzeConfirmDialog :open="retryOpen" :videos="retryVideos" @close="retryOpen = false" @started="onStarted" />
     <TaskActivityDialog :task-id="activityId" @close="activityId = null" />
   </div>
 </template>
 
 <style scoped>
-.tasks-page { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 16px; padding: 0 28px 24px; }
+.tasks-page { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 0 28px 24px; }
 .tasks-page > .page-header { margin: 0; }
 .records { display: flex; flex-direction: column; flex: 1; min-height: 220px; }
 .table-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
-.bulk-actions { display: flex; align-items: center; gap: 10px; }
+.bulk-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.list-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; }
+.retry-model { width: 320px; max-width: 100%; }
+.retry-model :deep(.text-model-select) { margin: 0; }
+.retry-model :deep(label) { flex-wrap: nowrap; font-size: 12px; color: var(--muted); gap: 10px; white-space: nowrap; }
+.retry-model :deep(select) { height: 32px; font-size: 12px; border-radius: 7px; }
+.retry-message { margin: 0 0 12px; font-size: 13px; color: var(--text-2); line-height: 1.6; }
+.delete-confirm { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 12px 14px; margin-bottom: 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; }
+.delete-confirm strong { font-weight: 500; }
+.delete-confirm p { margin: 5px 0 0; color: var(--muted); line-height: 1.6; }
+.confirm-actions { display: flex; align-items: center; gap: 8px; }
 .selection-count { color: var(--muted); font-size: 12px; }
 .auto-refresh { display: inline-flex; align-items: center; gap: 8px; position: relative; color: var(--text-2); font-size: 13px; cursor: pointer; }
 .auto-refresh input { position: absolute; width: 32px; height: 20px; opacity: 0; }

@@ -53,6 +53,7 @@ public class ComposeService {
     private final PlanService plans;
     private final CandidateService candidates;
     private final TaskMapper tasks;
+    private final TaskCreationService taskCreation;
     private final ProjectMapper projectMapper;
     private final StorageService storage;
     private final VimixProperties properties;
@@ -64,12 +65,14 @@ public class ComposeService {
 
     public ComposeService(PlanService plans, CandidateService candidates, TaskMapper tasks, ProjectMapper projectMapper,
             StorageService storage, VimixProperties properties, @Qualifier("jobExecutor") Executor executor,
-            JsonMapper json, Clock clock, ElementBindingMapper bindings, AssetService assets) {
+            JsonMapper json, Clock clock, ElementBindingMapper bindings, AssetService assets,
+            TaskCreationService taskCreation) {
         this.bindings = bindings;
         this.assets = assets;
         this.plans = plans;
         this.candidates = candidates;
         this.tasks = tasks;
+        this.taskCreation = taskCreation;
         this.projectMapper = projectMapper;
         this.storage = storage;
         this.properties = properties;
@@ -97,7 +100,7 @@ public class ComposeService {
         Instant now = clock.instant();
         GeneratedId taskId = new GeneratedId();
         boolean isDev = ordered.stream().allMatch(CandidateRow::isDev);
-        tasks.insert(taskId, new TaskRow(0, userId, projectId, null, "COMPOSE", "RUNNING", key, plan.id(), null, null, null,
+        taskCreation.create(taskId, new TaskRow(0, userId, projectId, null, "COMPOSE", "RUNNING", key, plan.id(), null, null, null,
                 null, 0, 1, null, null, null, null, isDev, now, now), now);
         GeneratedId message = new GeneratedId();
         projectMapper.insertMessage(message, projectId, "AGENT", "TASK", "正在合成成片（不调用模型、不扣积分）。",

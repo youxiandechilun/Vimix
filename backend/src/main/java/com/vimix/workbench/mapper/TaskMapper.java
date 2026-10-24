@@ -73,6 +73,7 @@ public interface TaskMapper {
     @Update("UPDATE business_task SET status = 'RUNNING', updated_at = #{now} WHERE id = #{id} AND status = 'QUEUED'")
     int claimQueued(@Param("id") long id, @Param("now") Instant now);
 
+    /** 执行行的底层插入；业务创建通过 TaskCreationService 同时登记用户任务列表条目。 */
     @Insert("INSERT INTO business_task (user_id, project_id, message_id, task_type, status, idempotency_key, plan_version_id,"
             + " reference_video_id, authorization_id, model_config_id, price_version_id, progress_done, progress_total,"
             + " is_dev, created_at, updated_at) VALUES (#{t.userId}, #{t.projectId}, #{t.messageId}, #{t.taskType},"

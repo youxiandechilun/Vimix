@@ -3,6 +3,7 @@ import { after, test } from "node:test";
 import { resolve } from "node:path";
 import { effectScope, nextTick, ref } from "vue";
 import { createServer } from "vite";
+import { mountComposable } from "./helpers/composable-host.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const server = await createServer({ root, configFile: false, appType: "custom", logLevel: "silent",
@@ -14,7 +15,7 @@ const { taskProgressPercent, canRetryTask, retryReferenceIds, tokenCount, taskRe
 const { useTaskList } = await server.ssrLoadModule("/src/pages/tasks/use-task-list.ts");
 const { useTaskActions } = await server.ssrLoadModule("/src/pages/tasks/use-task-actions.ts");
 const { useTaskCreators } = await server.ssrLoadModule("/src/pages/tasks/use-task-creators.ts");
-const { referenceApi, workbenchApi, creatorApi } = await server.ssrLoadModule("/src/api/modules.ts");
+const { referenceApi, workbenchApi, creatorApi, modelApi } = await server.ssrLoadModule("/src/api/modules.ts");
 const task = (overrides = {}) => ({ id: 2, taskType: "ANALYSIS", status: "RUNNING", title: "测试视频", progressText: "获取媒体",
   progressDone: null, progressTotal: null, errorMessage: null, referenceVideoId: 4, analysisId: null, projectId: null,
   creatorId: 7, creatorName: "测试博主", inputTokens: null, outputTokens: null, canCancel: false,
@@ -165,7 +166,8 @@ test("请求尚未完成时关自动刷新，结果仍显示但不排下一次�
 test("批量取消严格遵循 canCancel 并逐项报告，不把拒绝和网络失败当成功", async context => {
   const called = []; let refreshed = 0;
   context.mock.method(workbenchApi, "cancelTask", async id => { called.push(id); if (id === 4) throw new Error("offline"); return id === 2; });
-  const actions = useTaskActions(async () => { refreshed++; });
+  context.mock.method(modelApi, "preferences", async () => [{ kind: "TRANSCRIPTION", status: "LOCAL" }]);
+  const actions = mountComposable(context, () => useTaskActions(async () => { refreshed++; }, ref(1)));
   await actions.cancel([task({ id: 1, status: "RUNNING", canCancel: false }), task({ id: 2, canCancel: true }),
     task({ id: 3, canCancel: true }), task({ id: 4, canCancel: true })]);
   assert.deepEqual(called, [2, 3, 4]);
@@ -174,17 +176,20 @@ test("批量取消严格遵循 canCancel 并逐项报告，不把拒绝和网络
   assert.equal(actions.busy.value, false);
 });
 
-test("重试只读取去重后的参考视频并打开确认，部分读取失败保留结果，不直接提交收费任务", async context => {
+test("重试去重读取参考视频后直接提交，部分读取失败保留结果，不处理待核实任务", async context => {
   const reads = []; let writes = 0;
+  context.mock.method(modelApi, "preferences", async () => [{ kind: "TRANSCRIPTION", status: "LOCAL" }]);
   context.mock.method(referenceApi, "get", async id => { reads.push(id); if (id === 5) throw new Error("missing"); return { id, title: "视频" }; });
-  context.mock.method(referenceApi, "startAnalysis", async () => { writes++; });
-  const actions = useTaskActions(async () => {});
+  context.mock.method(referenceApi, "startAnalysis", async (_id, _key, maxPoints, modelId) => {
+    writes++; assert.equal(maxPoints, 30); assert.equal(modelId, 101); return task({ status: "QUEUED" });
+  });
+  const actions = mountComposable(context, () => useTaskActions(async () => {}, ref(1)));
+  await settle();
   await actions.prepareRetry([task({ status: "FAILED" }), task({ id: 3, status: "CANCELLED" }),
-    task({ id: 4, status: "FAILED", referenceVideoId: 5 }), task({ id: 5, status: "UNKNOWN", referenceVideoId: 6 })]);
+    task({ id: 4, status: "FAILED", referenceVideoId: 5 }), task({ id: 5, status: "UNKNOWN", referenceVideoId: 6 })], 101);
   assert.deepEqual(reads, [4, 5]);
-  assert.equal(writes, 0);
-  assert.equal(actions.retryOpen.value, true);
-  assert.deepEqual(actions.retryVideos.value.map(video => video.id), [4]);
+  assert.equal(writes, 1);
   assert.equal(actions.results.value[0].success, false);
   assert.equal(actions.results.value[0].id, 4);
+  assert.equal(actions.results.value[1].success, true);
 });

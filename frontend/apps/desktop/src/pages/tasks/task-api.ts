@@ -112,4 +112,8 @@ export const taskApi = {
   async activity(id: number, signal?: AbortSignal): Promise<TaskActivity> {
     return parseTaskActivity(await http.get<unknown>(`/api/v1/tasks/${id}/activity`, signal));
   },
+  async remove(id: number): Promise<void> {
+    const result = await http.del<unknown>(`/api/v1/tasks/${id}`);
+    if (result !== null) throw new ApiError("BAD_RESPONSE", "删除任务返回格式不完整，请刷新列表核实", 0, null, "");
+  },
 };
