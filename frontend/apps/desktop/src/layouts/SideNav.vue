@@ -230,7 +230,7 @@ function newCreation(creatorId: number | null): void {
 </template>
 
 <style scoped>
-.nav { width: var(--nav-width); flex: none; height: 100%; display: flex; flex-direction: column; background: var(--surface-soft); border-right: 1px solid var(--border); }
+.nav { width: var(--nav-width); flex: none; height: 100%; display: flex; flex-direction: column; background: var(--nav-surface); border-right: 1px solid var(--border); }
 .brand-row { height: var(--brand-height); display: flex; align-items: center; padding: 0 24px; flex: none; }
 .scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 4px 16px 12px; }
 .nav-bottom { flex: none; padding: 8px 16px 12px; border-top: 1px solid var(--border); }
