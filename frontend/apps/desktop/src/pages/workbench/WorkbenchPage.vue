@@ -15,6 +15,7 @@ import { assetApi, workbenchApi } from "@/api/modules";
 import { errorMessage, newKey } from "@/api/http";
 import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useWorkbench } from "@/composables/useWorkbench";
+import { useWorkbenchDraft } from "@/composables/use-workbench-draft";
 import { useShortfall } from "@/composables/useShortfall";
 import { useLibrary } from "@/stores/library";
 import { useSession } from "@/stores/session";
@@ -34,7 +35,14 @@ const projectId = computed(() => (route.params.projectId ? Number(route.params.p
 const wb = useWorkbench(projectId);
 useReturnRefresh(wb.load);
 
-const text = ref("");
+const project = computed(() => wb.detail.value?.project ?? null);
+const composerDraft = useWorkbenchDraft({
+  userId: computed(() => session.profile?.id ?? null),
+  projectId,
+  project,
+  saveProjectDraft: async (id, value) => { await workbenchApi.draft(id, value); },
+});
+const text = composerDraft.text;
 const sending = ref(false);
 const modelSaving = ref(false);
 const maxTextPoints = 20;
@@ -47,8 +55,13 @@ const modelId = ref<number | null>(null);
 const effort = ref<string | null>(null);
 const confirmPlanId = ref<number | null>(null);
 const repeatOpen = ref(false);
+let pageActive = true;
+onBeforeUnmount(() => { pageActive = false; });
 
-const project = computed(() => wb.detail.value?.project ?? null);
+function isCurrentPage(path: string, ownerId: number | undefined): boolean {
+  return pageActive && route.fullPath === path && session.profile?.id === ownerId;
+}
+
 const mode = computed<ProjectMode>(() => project.value?.mode ?? draftMode.value);
 const creatorId = computed(() => (project.value ? project.value.creatorId : draftCreatorId.value));
 const creator = computed(() => library.creator(creatorId.value) ?? null);
@@ -86,11 +99,6 @@ watch([() => route.query.creator, () => route.query.reference], ([creatorValue, 
   }
 }, { immediate: true });
 
-watch(() => wb.detail.value?.project, (p) => {
-  if (!p) return;
-  if (p.draftText && !text.value) text.value = p.draftText;
-}, { immediate: true });
-
 watch(() => wb.textPref.value, pref => {
   modelId.value = pref?.selectedModelId ?? null;
   effort.value = pref?.reasoningEffort ?? null;
@@ -104,24 +112,13 @@ async function selectModel(id: number | null, reasoningEffort: string | null): P
   finally { modelSaving.value = false; }
 }
 
-let draftTimer: ReturnType<typeof setTimeout> | null = null;
-watch(text, (value) => {
-  if (!projectId.value) return;
-  if (draftTimer) clearTimeout(draftTimer);
-  draftTimer = setTimeout(() => void workbenchApi.draft(projectId.value!, value).catch(() => undefined), 800);
-});
-const unregister = ui.registerGuard(() => !projectId.value && text.value.trim().length > 0);
-onBeforeUnmount(() => {
-  unregister();
-  if (draftTimer) clearTimeout(draftTimer);
-  if (projectId.value) void workbenchApi.draft(projectId.value, text.value).catch(() => undefined);
-});
-
 async function ensureProject(title?: string): Promise<number> {
   if (projectId.value) return projectId.value;
+  const ownerId = session.profile?.id;
   const created = await workbenchApi.create({ creatorId: draftCreatorId.value, mode: draftMode.value,
     replaceMode: draftMode.value === "REFERENCE" ? draftReplaceMode.value : "NONE",
     title: title ? title.slice(0, 24) : undefined, referenceVideoId: draftReference.value, ruleVersionId: draftRule.value });
+  if (session.profile?.id !== ownerId) throw new Error("账号已切换，请重新操作");
   if (draftRule.value) await workbenchApi.select(created.project.id, "RULE", draftRule.value, true);
   return created.project.id;
 }
@@ -133,17 +130,25 @@ async function send(): Promise<void> {
     toast.error("请选择一个可用的文本模型");
     return;
   }
+  const submittedDraft = composerDraft.capture();
+  const sourcePath = route.fullPath;
+  const ownerId = session.profile?.id;
   sending.value = true;
   const isNew = !projectId.value;
   try {
     const id = await ensureProject(content);
+    if (session.profile?.id !== ownerId) return;
     await workbenchApi.send(id, { text: content, clientMessageId: newKey(), textModelId: modelId.value,
       reasoningEffort: effort.value, maxPoints: maxTextPoints });
-    text.value = "";
+    composerDraft.complete(submittedDraft);
+    if (!isCurrentPage(sourcePath, ownerId)) return;
     if (isNew) {
       await library.refresh();
-      void router.replace(`/workbench/${id}`);
-    } else {
+      if (isCurrentPage(sourcePath, ownerId)) {
+        composerDraft.moveToProject(id);
+        void router.replace(`/workbench/${id}`);
+      }
+    } else if (projectId.value === id) {
       await wb.refreshMessages();
       void wb.refreshEstimate();
     }
@@ -155,17 +160,25 @@ async function send(): Promise<void> {
 }
 
 async function toggleSelection(type: string, id: number, selected: boolean): Promise<void> {
+  const sourcePath = route.fullPath;
+  const ownerId = session.profile?.id;
+  const isNew = projectId.value === null;
   try {
     const pid = await ensureProject();
+    if (session.profile?.id !== ownerId) return;
     if (type === "RULE" && selected) {
       for (const s of selections.value.filter((x) => x.itemType === "RULE")) await workbenchApi.select(pid, "RULE", s.itemId, false);
     }
     await workbenchApi.select(pid, type, id, selected);
-    if (!projectId.value) {
+    if (isNew) {
       await library.refresh();
-      void router.replace(`/workbench/${pid}`);
+      if (isCurrentPage(sourcePath, ownerId)) {
+        composerDraft.moveToProject(pid);
+        void router.replace(`/workbench/${pid}`);
+      }
       return;
     }
+    if (!isCurrentPage(sourcePath, ownerId)) return;
     await wb.refreshDetail();
     void wb.refreshEstimate();
   } catch (error) {
