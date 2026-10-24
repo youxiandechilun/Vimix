@@ -68,19 +68,23 @@ for (const adapter of adapters) {
     });
   }
 
-  test(`${adapter} 缺终态不得发布成功，UnitRunner 每次只授权一个请求`, { timeout: 15000 }, async context => {
+  test(`${adapter} 缺终态最多恢复3次，仍不得发布成功，每次独立记录未知计量`, { timeout: 15000 }, async context => {
+    const actualTimeout = globalThis.setTimeout;
+    context.mock.method(globalThis, "setTimeout", (callback: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) =>
+      actualTimeout(callback, ms === 2_000 || ms === 4_000 || ms === 8_000 ? 5 : ms, ...args));
     let calls = 0;
     const fixture = await harness(context, (_body, _req, res) => {
       calls++; res.writeHead(200, { "Content-Type": "text/event-stream" }); res.end(partial(adapter, "text"));
     });
     await fixture.runner.run(request(`u_native_eof_${adapter.replaceAll("-", "_")}`, fixture.baseUrl, adapter));
-    assert.equal(calls, 1);
+    assert.equal(calls, 4);
     assert.equal(fixture.results[0]?.body.status, "failed");
     assert.match(String(fixture.results[0]?.body.error), /without a terminal status/);
     const billing = billingCallbacks(fixture.callbacks);
-    assert.equal(billing.authorized.length, 1);
-    assert.equal(billing.recorded.length, 1);
-    assert.equal(billing.recorded[0]?.outcome.status, "unknown");
+    assert.equal(billing.authorized.length, 4);
+    assert.equal(billing.recorded.length, 4);
+    assert.ok(billing.recorded.every(item => item.outcome.status === "unknown"));
+    assert.equal(new Set(billing.authorized.map(charge => charge.id)).size, 4);
     await fixture.assertClean();
   });
 }

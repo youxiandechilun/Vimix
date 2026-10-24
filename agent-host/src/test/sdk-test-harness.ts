@@ -121,7 +121,10 @@ export async function harness(context: TestContext, modelHandler: ModelHandler) 
       }
     } else {
       assert.ok(pathname.endsWith("/events"), pathname);
-      assert.deepEqual(body, { type: "progress", text: "正在执行：vimix_project_get" });
+      assert.equal(body.type, "progress");
+      assert.deepEqual(Object.keys(body).sort(), ["text", "type"]);
+      assert.equal(typeof body.text, "string");
+      assert.match(String(body.text), /^(正在执行：vimix_project_get|模型连接暂时中断，正在自动重连（第 [1-3]\/3 次）|模型连接已恢复，继续执行（已自动重连 [1-3] 次）)$/);
     }
     response.writeHead(200, { "Content-Type": "application/json" });
     response.end(JSON.stringify({ data }));

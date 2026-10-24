@@ -45,6 +45,7 @@ public interface UserTaskMapper {
             + " ORDER BY v.version_no ASC, v.id ASC LIMIT 1)";
     String COLUMNS = "SELECT t.id, t.task_type, t.status, " + TITLE + " AS title, s.step_type, s.status AS step_status,"
             + " t.progress_done, t.progress_total, t.error_code, t.error_message AS internal_error_message,"
+            + " u.progress_text AS unit_progress_text,"
             + " t.reference_video_id, t.project_id, t.created_at, t.updated_at, c.id AS creator_id, c.nickname AS creator_name,"
             + " CASE WHEN " + COMPLETE_USAGE + " THEN metering.input_tokens ELSE NULL END AS input_tokens,"
             + " CASE WHEN " + COMPLETE_USAGE + " THEN metering.output_tokens ELSE NULL END AS output_tokens,"

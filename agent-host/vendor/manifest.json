@@ -1,21 +1,21 @@
 {
-  "id": "@local/agent-foundation@0.13.1",
+  "id": "@local/agent-foundation@0.14.0",
   "name": "@local/agent-foundation",
-  "version": "0.13.1",
-  "size": 625767,
-  "unpackedSize": 2441753,
-  "shasum": "85a3742a91c82331acf62157cae435e128d1b7d0",
-  "integrity": "sha512-uTQsY0vxfahHiSqVkleP/o3e5VlhwxesvxXyDeJmDpsu+2HWbltkZIn60bLhJ6TvB8UH6sACbh9MdtnQW3ZGHA==",
-  "filename": "local-agent-foundation-0.13.1-e3cbe94.tgz",
+  "version": "0.14.0",
+  "size": 631111,
+  "unpackedSize": 2462760,
+  "shasum": "2057a5904327d343de236afce782ab05b9da2194",
+  "integrity": "sha512-hGZyi56G2Yz4YidUbbB1KHDfwQDf0YAkuczPCD8+Ug9dplS/72aG5TVK7vGFDvvG2mcD2Ydrctxj4NLIBnJlLA==",
+  "filename": "local-agent-foundation-0.14.0-afb338f.tgz",
   "files": [
     {
       "path": "README.md",
-      "size": 22934,
+      "size": 23205,
       "mode": 420
     },
     {
       "path": "config.example.json",
-      "size": 5926,
+      "size": 6064,
       "mode": 420
     },
     {
@@ -330,12 +330,12 @@
     },
     {
       "path": "dist/core/config.d.ts",
-      "size": 36759,
+      "size": 37389,
       "mode": 420
     },
     {
       "path": "dist/core/config.js",
-      "size": 25530,
+      "size": 26172,
       "mode": 420
     },
     {
@@ -375,7 +375,7 @@
     },
     {
       "path": "dist/core/kernel/engine.js",
-      "size": 6209,
+      "size": 6268,
       "mode": 420
     },
     {
@@ -1090,12 +1090,12 @@
     },
     {
       "path": "dist/index.d.ts",
-      "size": 5443,
+      "size": 5634,
       "mode": 420
     },
     {
       "path": "dist/index.js",
-      "size": 2704,
+      "size": 2781,
       "mode": 420
     },
     {
@@ -1160,12 +1160,12 @@
     },
     {
       "path": "dist/providers/protocol.d.ts",
-      "size": 4625,
+      "size": 4672,
       "mode": 420
     },
     {
       "path": "dist/providers/protocol.js",
-      "size": 7614,
+      "size": 7929,
       "mode": 420
     },
     {
@@ -1175,7 +1175,7 @@
     },
     {
       "path": "dist/providers/protocols/anthropic-messages.js",
-      "size": 9055,
+      "size": 9171,
       "mode": 420
     },
     {
@@ -1185,7 +1185,7 @@
     },
     {
       "path": "dist/providers/protocols/openai-completions.js",
-      "size": 2952,
+      "size": 3330,
       "mode": 420
     },
     {
@@ -1195,7 +1195,7 @@
     },
     {
       "path": "dist/providers/protocols/openai-responses.js",
-      "size": 7494,
+      "size": 7975,
       "mode": 420
     },
     {
@@ -1270,12 +1270,12 @@
     },
     {
       "path": "dist/providers/sse.d.ts",
-      "size": 1335,
+      "size": 2586,
       "mode": 420
     },
     {
       "path": "dist/providers/sse.js",
-      "size": 2557,
+      "size": 6162,
       "mode": 420
     },
     {
@@ -1285,7 +1285,7 @@
     },
     {
       "path": "dist/providers/text.js",
-      "size": 12059,
+      "size": 14900,
       "mode": 420
     },
     {
@@ -1320,12 +1320,12 @@
     },
     {
       "path": "dist/runtime/engine.d.ts",
-      "size": 3691,
+      "size": 4425,
       "mode": 420
     },
     {
       "path": "dist/runtime/engine.js",
-      "size": 23943,
+      "size": 28502,
       "mode": 420
     },
     {
@@ -1840,7 +1840,7 @@
     },
     {
       "path": "docs/API.md",
-      "size": 38847,
+      "size": 39908,
       "mode": 420
     },
     {
@@ -1990,12 +1990,12 @@
     },
     {
       "path": "docs/RELEASE.md",
-      "size": 8658,
+      "size": 9368,
       "mode": 420
     },
     {
       "path": "docs/SDK.md",
-      "size": 21049,
+      "size": 23950,
       "mode": 420
     },
     {
@@ -2066,11 +2066,11 @@
   ],
   "entryCount": 411,
   "bundled": [],
-  "sha256": "4ef22fc49aa9a4157c0853c2741b379886c472963e88fb9b394998c84cebafca",
+  "sha256": "6e0028d052d82aaa75ae6697ebeda10fe623fc5e30354f758a51d4ca5b6cc12e",
   "source": {
     "modified": false,
     "repository": "https://github.com/youxiandechilun/agent-foundation",
-    "commit": "e3cbe947ee358f258112c7e9c35f993248fa6ce3"
+    "commit": "afb338fc746ce78c8026badf8e80a83fbf4392cb"
   },
-  "upstreamFilename": "local-agent-foundation-0.13.1.tgz"
+  "upstreamFilename": "local-agent-foundation-0.14.0.tgz"
 }

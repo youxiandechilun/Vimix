@@ -8,6 +8,7 @@ import type { UnitRequest, UnitStatus } from "./contracts.js";
 import type { StreamGuard } from "./stream-guard.js";
 import { businessIntegration } from "./tools.js";
 import { createReceipt, readReceipt, removeUnitContent, saveReceipt, unitDirectory, type UnitReceipt } from "./unit-receipt.js";
+import { followRecoveryProgress, recoveryProgressText } from "./unit-recovery-progress.js";
 
 /**
  * 一次有界交互对应独立 SDK；原生费用确认后清理正文，结果回执确认后回收目录。
@@ -107,7 +108,9 @@ export class UnitRunner {
       const submitted = await kernel.submit(session.id, { text: req.text, assetIds, clientMessageId: req.unitId });
       sdkRunId = submitted.runId;
       this.active.set(req.unitId, { kernel, runId: sdkRunId });
-      const run = await kernel.wait(sdkRunId);
+      const recovery = followRecoveryProgress(kernel.store, sdkRunId,
+        (text, signal) => this.backend.progress(req.unitId, req.unitToken, text, signal));
+      const run = await kernel.wait(sdkRunId).finally(() => recovery.stop());
       status = normalizeStatus(run.status);
       error = run.error ?? null;
       let trace: string;
@@ -220,7 +223,10 @@ export class UnitRunner {
       workspaceRoots: [path.join(dir, "workspace")],
       defaultRoutes: { chat: "main", code: "main", office: "main" },
       // 分析工具包含抽取音轨与转写；SDK 的单元截止时间同时约束工具 HTTP 和模型调用。
-      ...(req.purpose === "ANALYSIS" ? { limits: { maxRunMs: 20 * 60_000 } } : {}),
+      limits: {
+        ...(req.purpose === "ANALYSIS" ? { maxRunMs: 20 * 60_000 } : {}),
+        modelRecovery: { maxRetries: 3, initialDelayMs: 2_000, maxDelayMs: 20_000, maxElapsedMs: 300_000 },
+      },
       routes: {
         main: {
           kind: "text",
@@ -267,6 +273,8 @@ function collect(kernel: Kernel, runId: string): { finalText: string; trace: str
   const trace: string[] = [];
   for (const event of kernel.store.replay(runId)) {
     const data = event.data as Record<string, unknown>;
+    const recoveryText = recoveryProgressText(event);
+    if (recoveryText) trace.push(`${event.type}:${recoveryText}`);
     if (event.type.startsWith("tool.") || event.type.startsWith("approval.") || event.type === "run.status") {
       let name = typeof data.name === "string" ? data.name : typeof data.tool === "string" ? data.tool : "";
       // skill_load 记录加载的是哪个 Skill，便于核对规则 Skill 确实被读取
