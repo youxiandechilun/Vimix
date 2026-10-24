@@ -81,7 +81,7 @@ function kindLabel(a: Asset): string {
 </template>
 
 <style scoped>
-.composer { padding: 12px 14px; border-radius: 16px; }
+.composer { padding: 14px 14px 12px; border-radius: 24px; box-shadow: var(--shadow-composer); }
 .audio-note { margin: 0 0 8px; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .chips { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
 .asset-chip { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
@@ -97,7 +97,7 @@ function kindLabel(a: Asset): string {
 .plus-menu { position: absolute; bottom: calc(100% + 8px); left: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lg); padding: 6px; z-index: 30; width: 170px; }
 .plus-menu button { width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px; border: 0; background: none; border-radius: 8px; font-size: 14px; }
 .plus-menu button:hover { background: var(--bg-mint); }
-.text { display: block; width: 100%; min-width: 0; min-height: 64px; max-height: 144px; field-sizing: content; border: 0; outline: none; resize: none; font-size: 16px; line-height: 24px; padding: 6px 4px; background: transparent; }
+.text { display: block; width: 100%; min-width: 0; min-height: 72px; max-height: 144px; field-sizing: content; border: 0; outline: none; resize: none; font-size: 16px; line-height: 24px; padding: 4px 6px; background: transparent; }
 .text::placeholder { color: var(--faint); }
 .send { width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--primary); color: var(--on-primary); display: grid; place-items: center; flex: none; }
 .send:disabled { background: var(--primary-disabled); color: var(--on-primary-disabled); box-shadow: inset 0 0 0 1px var(--border); cursor: not-allowed; }

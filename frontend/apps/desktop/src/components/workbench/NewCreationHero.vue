@@ -54,7 +54,7 @@ watch(() => props.mode, () => { open.value = null; });
     <div class="pickers mode-layer" :class="{ 'is-active': mode === 'SAME_STYLE' }" :aria-hidden="mode !== 'SAME_STYLE'" :inert="mode !== 'SAME_STYLE'">
       <div class="picker card">
         <button type="button" class="pick" :aria-expanded="open === 'creator'" @click="open = open === 'creator' ? null : 'creator'">
-          <UserAvatar v-if="creator" :src="creator.avatarUrl" :name="creator.nickname" :size="48" />
+          <UserAvatar v-if="creator" :src="creator.avatarUrl" :name="creator.nickname" :size="36" />
           <span v-else class="ph"><VIcon name="creator" /></span>
           <span class="grow"><small>当前博主</small><strong>{{ creator?.nickname ?? "未选择博主" }}</strong></span>
           <VIcon name="chevron-down" />
@@ -91,24 +91,28 @@ watch(() => props.mode, () => { open.value = null; });
 </template>
 
 <style scoped>
-.hero { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; width: 100%; max-width: 760px; flex: none; padding: 40px 20px; margin: auto; }
-.art { width: 210px; height: 130px; fill: var(--brand); }
+.hero { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; width: 100%; max-width: 760px; flex: none; padding: 32px 12px; margin: auto; }
+.art { width: 152px; height: 98px; fill: var(--brand); }
 .bubble { fill: var(--brand); }
 .dots { fill: var(--on-brand); }
-h1 { font-size: 30px; margin: 22px 0 12px; }
+h1 { font-size: 28px; font-weight: 600; margin: 18px 0 12px; text-wrap: balance; }
 .intro { width: 100%; }
-p { font-size: 16px; line-height: 1.9; margin: 0; text-wrap: pretty; }
-.options { width: min(100%, 578px); min-height: 82px; margin-top: 36px; align-items: center; }
-.pickers { display: flex; gap: 18px; }
+p { font-size: 15px; line-height: 1.8; margin: 0; text-wrap: pretty; }
+.options { width: min(100%, 536px); min-height: 76px; margin-top: 32px; align-items: center; }
+.pickers { display: flex; gap: 12px; }
 .picker { position: relative; flex: 1; min-width: 0; border-radius: 12px; box-shadow: none; }
-.reference-options { display: flex; align-items: center; justify-content: center; min-height: 82px; }
-.pick { width: 100%; display: flex; align-items: center; gap: 14px; padding: 16px 18px; border: 0; background: none; text-align: left; }
-.pick small { display: block; color: var(--muted); font-size: 13px; }
-.pick strong { display: block; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ph { width: 48px; height: 48px; border-radius: 50%; background: var(--surface-soft); border: 1px solid var(--border); display: grid; place-items: center; }
-.drop { position: absolute; top: 86px; left: 0; right: 0; z-index: 20; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lg); padding: 6px; max-height: 260px; overflow: auto; }
+.reference-options { display: flex; align-items: center; justify-content: center; min-height: 76px; }
+.pick { width: 100%; display: flex; align-items: center; gap: 10px; padding: 14px; border: 0; border-radius: inherit; background: none; text-align: left; }
+.pick:hover:not(:disabled) { background: var(--bg-mint); }
+.pick:disabled { cursor: not-allowed; color: var(--muted); }
+.pick small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 3px; }
+.pick strong { display: block; font-size: 15px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ph { width: 36px; height: 36px; flex: none; display: grid; place-items: center; color: var(--muted); }
+.drop { position: absolute; top: calc(100% + 8px); left: 0; right: 0; z-index: 20; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lg); padding: 6px; max-height: 260px; overflow: auto; }
 .drop button { width: 100%; text-align: left; padding: 10px 12px; border: 0; background: none; border-radius: 8px; font-size: 14px; }
 .drop button:hover { background: var(--bg-mint); }
-.links { display: flex; align-items: center; gap: 28px; margin-top: 28px; font-size: 16px; }
-.bar { width: 1px; height: 28px; background: var(--border); }
+.links { display: flex; align-items: center; gap: 24px; margin-top: 24px; font-size: 14px; }
+.links .link-btn { font-weight: 400; color: var(--text-2); }
+.links .link-btn:disabled { color: var(--muted); cursor: not-allowed; }
+.bar { width: 1px; height: 16px; background: var(--border); }
 </style>
