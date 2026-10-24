@@ -1,26 +1,27 @@
 /* 默认白色主题与纯黑深色主题；界面表面、文字、操作和选中态统一使用中性灰阶。 */
 :root {
   --bg: #ffffff;
-  --bg-mint: #fafafa;
+  --bg-mint: #fcfcfc;
   --nav-surface: #ffffff;
   --surface: #ffffff;
-  --surface-soft: #fafafa;
-  --surface-muted: #f5f5f5;
+  --surface-soft: #ffffff;
+  --surface-muted: #ffffff;
   --surface-overlay: #ffffff;
-  --border: #dcdcdc;
-  --border-strong: #858585;
+  --border: #e8e8e8;
+  --border-strong: #171717;
   --text: #111111;
-  --text-2: #3d3d3d;
-  --muted: #666666;
-  --faint: #6b6b6b;
+  --text-2: #222222;
+  --muted: #333333;
+  --faint: #444444;
   --primary: #171717;
   --primary-hover: #303030;
-  --primary-soft: #f5f5f5;
-  --primary-soft-2: #ebebeb;
+  --primary-soft: #ffffff;
+  --primary-soft-2: #ffffff;
+  --selection-ring: #171717;
   --primary-text: #242424;
   --on-primary: #ffffff;
-  --accent: #4b4b4b;
-  --primary-disabled: #cecece;
+  --accent: #171717;
+  --primary-disabled: #ffffff;
   --on-primary-disabled: #737373;
   --gold: #8f651b;
   --gold-soft: #fbf1df;
@@ -41,8 +42,8 @@
   --radius: 10px;
   --radius-sm: 8px;
   --radius-lg: 14px;
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.05);
-  --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.14);
+  --shadow: none;
+  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.08);
   --brand-height: 96px;
   --nav-width: 248px;
   --side-width: 392px;
@@ -70,6 +71,7 @@
   --primary-hover: #dedede;
   --primary-soft: #2c2c2c;
   --primary-soft-2: #3c3c3c;
+  --selection-ring: transparent;
   --primary-text: #f0f0f0;
   --on-primary: #111111;
   --primary-disabled: #3f3f3f;
@@ -160,7 +162,7 @@ a { color: var(--primary-text); text-decoration: none; }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 .btn.primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 .btn.primary:hover:not(:disabled) { background: var(--primary-hover); }
-.btn.soft { background: var(--primary-soft); border-color: var(--primary-soft); color: var(--primary-text); }
+.btn.soft { background: var(--primary-soft); border-color: var(--border); color: var(--primary-text); }
 .btn.ghost { border-color: transparent; background: transparent; }
 .btn.ghost:hover:not(:disabled) { background: var(--bg-mint); }
 .btn.danger { color: var(--danger); }
@@ -184,7 +186,7 @@ textarea.input { height: auto; padding: 10px 14px; resize: vertical; line-height
   display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px; border-radius: 8px;
   background: var(--surface-soft); border: 1px solid var(--border); color: var(--text-2); font-size: 13px;
 }
-.chip.active { background: var(--primary-soft); border-color: var(--primary-soft); color: var(--primary-text); font-weight: 600; }
+.chip.active { background: var(--primary-soft); border-color: var(--selection-ring); color: var(--primary-text); font-weight: 600; }
 .tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; font-size: 12px; white-space: nowrap; flex: none; background: var(--bg-mint); color: var(--primary-text); }
 .tag.gray { background: var(--surface-muted); color: var(--muted); }
 .tag.warn { background: var(--warning-soft); color: var(--warning); }

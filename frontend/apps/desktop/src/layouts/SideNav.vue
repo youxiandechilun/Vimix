@@ -238,7 +238,7 @@ function newCreation(creatorId: number | null): void {
 .item { width: 100%; display: flex; align-items: center; gap: 12px; height: 46px; padding: 0 14px; border-radius: 12px; border: 0;
   background: transparent; color: var(--text); font-size: 17px; font-weight: 600; text-align: left; margin-top: 6px; }
 .item:hover { background: var(--bg-mint); }
-.item.active { background: var(--primary-soft); color: var(--primary-text); }
+.item.active { background: var(--primary-soft); color: var(--primary-text); box-shadow: inset 0 0 0 1px var(--selection-ring); }
 .item.current { color: var(--primary-text); }
 .section { display: flex; align-items: center; gap: 2px; height: 44px; margin-top: 10px; }
 .section-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 6px 0 14px;
@@ -255,13 +255,13 @@ function newCreation(creatorId: number | null): void {
 .session { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 12px; border-radius: 10px; color: var(--text-2);
   border: 0; background: none; font-size: 14.5px; text-align: left; margin-left: 8px; }
 .session:hover { background: var(--bg-mint); }
-.session.active { background: var(--primary-soft); color: var(--primary-text); font-weight: 600; }
+.session.active { background: var(--primary-soft); color: var(--primary-text); font-weight: 600; box-shadow: inset 0 0 0 1px var(--selection-ring); }
 .group { margin-top: 10px; }
 .settings-group { padding-bottom: 12px; margin-bottom: 8px; border-bottom: 1px solid var(--border); }
 .children { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 4px 26px; padding-left: 8px; border-left: 1px solid var(--border); }
 .child { display: flex; align-items: center; gap: 10px; height: 42px; padding: 0 12px; border-radius: 10px; color: var(--text-2); font-size: 15px; }
 .child:hover { background: var(--bg-mint); }
-.child.active { background: var(--primary-soft); color: var(--primary-text); font-weight: 600; }
+.child.active { background: var(--primary-soft); color: var(--primary-text); font-weight: 600; box-shadow: inset 0 0 0 1px var(--selection-ring); }
 .me { display: flex; align-items: center; gap: 10px; padding: 16px 18px 20px; border-top: 1px solid var(--border); margin: 0 6px; color: var(--text); }
 .me:hover, .me.active { background: var(--bg-mint); border-radius: 12px; }
 .small { font-size: 13px; margin-top: 2px; }

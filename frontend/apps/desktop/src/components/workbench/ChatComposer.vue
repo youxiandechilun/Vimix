@@ -100,6 +100,6 @@ function kindLabel(a: Asset): string {
 .text { display: block; width: 100%; min-width: 0; min-height: 64px; max-height: 144px; field-sizing: content; border: 0; outline: none; resize: none; font-size: 16px; line-height: 24px; padding: 6px 4px; background: transparent; }
 .text::placeholder { color: var(--faint); }
 .send { width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--primary); color: var(--on-primary); display: grid; place-items: center; flex: none; }
-.send:disabled { background: var(--primary-disabled); color: var(--on-primary-disabled); cursor: not-allowed; }
+.send:disabled { background: var(--primary-disabled); color: var(--on-primary-disabled); box-shadow: inset 0 0 0 1px var(--border); cursor: not-allowed; }
 .spinner { width: 16px; height: 16px; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; animation: spin 1s linear infinite; }
 </style>
