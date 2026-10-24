@@ -119,7 +119,8 @@ public class ReferencePlaybackService {
             if(!"https".equalsIgnoreCase(uri.getScheme()) || host==null || uri.getUserInfo()!=null || (uri.getPort()!=-1 && uri.getPort()!=443))
                 throw new IllegalArgumentException();
             host=host.toLowerCase(java.util.Locale.ROOT);
-            for(String domain:java.util.List.of("douyinvod.com","douyin.com","snssdk.com","amemv.com","ixigua.com","bytecdn.cn","bytecdn.com"))
+            // 抖音数据源也会返回 zjcdn.com 视频分发地址；初始地址和每次重定向均使用同一白名单。
+            for(String domain:java.util.List.of("douyinvod.com","douyin.com","snssdk.com","amemv.com","ixigua.com","bytecdn.cn","bytecdn.com","zjcdn.com"))
                 if(host.equals(domain) || host.endsWith("."+domain)) return uri;
         } catch(IllegalArgumentException ignored) {}
         throw new BusinessException(ErrorCode.SOURCE_UNAVAILABLE,"视频预览地址无效");

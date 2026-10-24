@@ -9,7 +9,6 @@ import { useShortfall } from "@/composables/useShortfall";
 import { useTranscriptionPrice } from "@/composables/useTranscriptionPrice";
 import { useToast } from "@/stores/toast";
 import type { ReferenceVideo } from "@/types/content";
-import { points } from "@/utils/format";
 
 /** 主动发起视频分析前确认：每条按本轮授权上限预占、按实际 token 结算；需要支持看图的文本模型。 */
 const props = defineProps<{ open: boolean; videos: ReferenceVideo[] }>();
@@ -20,8 +19,6 @@ const maxPoints = ref(30);
 const busy = ref(false);
 const modelId = ref<number | null>(null);
 const { notice: transcriptionPrice, unitPriceMicro } = useTranscriptionPrice(computed(() => props.open));
-const totalBudget = computed(() => unitPriceMicro.value === null || !Number.isInteger(maxPoints.value) ? null : points(
-  ((BigInt(maxPoints.value) * 1_000_000n + unitPriceMicro.value) * BigInt(props.videos.length)).toString(), 6));
 
 async function start(): Promise<void> {
   if (modelId.value === null || unitPriceMicro.value === null || busy.value) return;
@@ -50,13 +47,7 @@ async function start(): Promise<void> {
     <div class="row budget">每条文字模型授权上限
       <input v-model.number="maxPoints" class="input num" type="number" min="1" max="500" aria-label="每条文字模型积分上限" /> 积分，
       文字模型合计最多 {{ maxPoints * videos.length }} 积分</div>
-    <ul class="facts">
-      <li>按实际 usage 结算，未用完的预占会释放；失败但已消耗的 token 仍按实际计费。</li>
-      <li>{{ transcriptionPrice }}</li>
-      <li v-if="totalBudget !== null">按每条视频最多一次转写计算，文字与转写合计最多 {{ totalBudget }} 积分；无音轨或缓存命中会减少转写费用。</li>
-      <li>先将音轨中的语音转成文字，再交给文本模型；转写失败或未识别到人声时会记录实际结果。音乐、音效与真实语气仍不作听辨分析。</li>
-      <li>浏览、收录与整理不会触发分析或扣积分。</li>
-    </ul>
+    <p v-if="unitPriceMicro === null" class="price-error" role="status">{{ transcriptionPrice }}</p>
     <template #footer>
       <button type="button" class="btn" @click="emit('close')">取消</button>
       <button type="button" class="btn primary" :disabled="busy || !videos.length || modelId === null || unitPriceMicro === null" @click="start"><VIcon name="wand" :size="16" />{{ busy ? "提交中…" : "确认并开始分析" }}</button>
@@ -67,5 +58,5 @@ async function start(): Promise<void> {
 <style scoped>
 .budget { margin: 12px 0; padding: 12px 14px; background: var(--primary-soft); border-radius: 10px; flex-wrap: wrap; }
 .num { width: 90px; height: 34px; }
-.facts { padding-left: 18px; color: var(--text-2); font-size: 13.5px; line-height: 1.8; margin: 0; }
+.price-error { color: var(--danger); font-size: 14px; line-height: 1.6; margin: 0; }
 </style>
