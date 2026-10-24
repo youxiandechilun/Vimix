@@ -1,21 +1,22 @@
 /* 默认白色主题与纯黑深色主题；界面表面、文字、操作和选中态统一使用中性灰阶。 */
 :root {
   --bg: #ffffff;
-  --bg-mint: #f3f3f3;
+  --bg-mint: #fafafa;
+  --nav-surface: #ffffff;
   --surface: #ffffff;
-  --surface-soft: #f7f7f7;
-  --surface-muted: #eeeeee;
+  --surface-soft: #fafafa;
+  --surface-muted: #f5f5f5;
   --surface-overlay: #ffffff;
-  --border: #e3e3e3;
+  --border: #dcdcdc;
   --border-strong: #858585;
-  --text: #1b1b1b;
-  --text-2: #484848;
+  --text: #111111;
+  --text-2: #3d3d3d;
   --muted: #666666;
   --faint: #6b6b6b;
   --primary: #171717;
   --primary-hover: #303030;
-  --primary-soft: #ededed;
-  --primary-soft-2: #dddddd;
+  --primary-soft: #f5f5f5;
+  --primary-soft-2: #ebebeb;
   --primary-text: #242424;
   --on-primary: #ffffff;
   --accent: #4b4b4b;
@@ -54,6 +55,7 @@
 :root[data-theme="dark"] {
   --bg: #000000;
   --bg-mint: #222222;
+  --nav-surface: #1c1c1c;
   --surface: #141414;
   --surface-soft: #1c1c1c;
   --surface-muted: #262626;
