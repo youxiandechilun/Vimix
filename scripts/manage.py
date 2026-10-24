@@ -7,6 +7,7 @@
   check backend                               后端编译与回归测试
   check host                                  宿主类型检查、编译与 SDK 接入回归测试
   check admin                                 后台回归测试、类型检查与构建
+  check desktop                               客户端回归测试、类型检查与构建
   check frontend                              客户端与后台回归测试、类型检查与构建
   build                                       构建后端 jar、前端产物与宿主
   build host                                  仅构建 Agent 宿主
@@ -204,6 +205,12 @@ def main(argv: list[str]) -> int:
                 ("后台回归测试", ["node", "--test"], ROOT / "frontend" / "apps" / "admin"),
                 ("后台类型检查", [tool("pnpm"), "--filter", "@vimix/admin", "typecheck"], ROOT / "frontend"),
                 ("后台构建", [tool("pnpm"), "--filter", "@vimix/admin", "build"], ROOT / "frontend"),
+            ])
+        if rest == ["desktop"]:
+            return run_steps([
+                ("客户端回归测试", ["node", "--test"], ROOT / "frontend" / "apps" / "desktop"),
+                ("客户端类型检查", [tool("pnpm"), "--filter", "@vimix/desktop", "typecheck"], ROOT / "frontend"),
+                ("客户端构建", [tool("pnpm"), "--filter", "@vimix/desktop", "build"], ROOT / "frontend"),
             ])
         return run_steps([
             ("后端编译与测试", [tool("mvn"), "-q", "test"], ROOT / "backend"),

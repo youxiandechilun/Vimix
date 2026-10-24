@@ -36,6 +36,8 @@ python scripts\manage.py status
 
 管理后台专项检查：`python scripts\manage.py check admin`（回归测试、类型检查与生产构建）。本轮结果与截图见 [后台优化验收](docs/03_验收/后台优化/验收记录.md)，完整路径：`E:\Vimix\docs\03_验收\后台优化\验收记录.md`。
 
+客户端专项检查：`python scripts\manage.py check desktop`（客户端回归测试、类型检查、渲染进程及 Electron 构建）。
+
 Agent 宿主专项检查：`python scripts\manage.py check host`（类型检查、构建、SDK 接入回归测试）；仅构建宿主使用 `python scripts\manage.py build host`。SDK 的固定提交、制品校验和验证边界见 [Agent内核SDK集成方案](docs/02_开发/Agent内核SDK集成方案.md)，完整路径：`E:\Vimix\docs\02_开发\Agent内核SDK集成方案.md`。
 
 客户端与后台联合检查：`python scripts\manage.py check frontend`（两端回归测试、类型检查、渲染进程及 Electron 构建）。分页条数与滚动条调整的实际验证见 [分页与滚动条验收](docs/03_验收/分页与滚动条/验收记录.md)，完整路径：`E:\Vimix\docs\03_验收\分页与滚动条\验收记录.md`。
