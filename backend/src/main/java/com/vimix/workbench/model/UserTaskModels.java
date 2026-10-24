@@ -12,6 +12,7 @@ public final class UserTaskModels {
     /** 列表专用投影，外部服务错误不直接向用户展示。 */
     public record UserTaskRow(long id, String taskType, String status, String title, String stepType,
             String stepStatus, Integer progressDone, Integer progressTotal, String errorCode, String internalErrorMessage,
+            String unitProgressText,
             Long referenceVideoId, Long projectId, Instant createdAt, Instant updatedAt,
             Long creatorId, String creatorName, Long inputTokens, Long outputTokens, boolean canCancel, Long analysisId) {
         @Override public String toString() { return "UserTaskRow[id=" + id + ", errorCode=" + errorCode + "]"; }

@@ -181,7 +181,7 @@ public interface TaskMapper {
     @Update("UPDATE agent_unit SET status = 'RUNNING' WHERE unit_id = #{unitId} AND status = 'STARTING'")
     int markUnitRunning(@Param("unitId") String unitId);
 
-    @Update("UPDATE agent_unit SET progress_text = #{text} WHERE unit_id = #{unitId}")
+    @Update("UPDATE agent_unit SET progress_text = #{text} WHERE unit_id = #{unitId} AND status IN ('STARTING','RUNNING')")
     int unitProgress(@Param("unitId") String unitId, @Param("text") String text);
 
     @Update("UPDATE agent_unit SET saved_plan_id = COALESCE(#{planId}, saved_plan_id),"

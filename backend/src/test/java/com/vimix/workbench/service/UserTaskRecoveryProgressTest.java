@@ -1,0 +1,47 @@
+package com.vimix.workbench.service;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+import com.vimix.workbench.mapper.UserTaskMapper;
+import com.vimix.workbench.model.UserTaskModels.UserTaskRow;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+
+class UserTaskRecoveryProgressTest {
+    @Test
+    void runningTasksExposeOnlyCompleteControlledRecoveryMessages() {
+        for (String text : List.of("模型连接暂时中断，正在自动重连（第 2/3 次）",
+                "模型连接已恢复，继续执行（已自动重连 2 次）")) {
+            assertEquals(text, progress("RUNNING", text));
+        }
+        for (String text : List.of("正在执行：private tool", "private https://example.invalid/?key=secret",
+                "模型连接暂时中断，正在自动重连（第 4/3 次）", "模型连接暂时中断，正在自动重连（第 0/3 次）",
+                "模型连接已恢复，继续执行（已自动重连 21 次）", "模型连接已恢复，继续执行（已自动重连 2 次）\nsecret")) {
+            assertEquals("正在分析视频", progress("RUNNING", text));
+        }
+    }
+
+    @Test
+    void cancellationAndTerminalStatesAlwaysTakePrecedenceOverRecoveryProgress() {
+        String text = "模型连接暂时中断，正在自动重连（第 2/3 次）";
+        assertEquals("正在取消", progress("CANCEL_REQUESTED", text));
+        assertEquals("已取消", progress("CANCELLED", text));
+        assertEquals("已完成", progress("SUCCEEDED", text));
+        assertEquals("执行失败", progress("FAILED", text));
+        assertEquals("结果待确认，请勿重复提交", progress("UNKNOWN", text));
+    }
+
+    private String progress(String status, String text) {
+        var mapper = mock(UserTaskMapper.class);
+        var row = mock(UserTaskRow.class);
+        when(row.id()).thenReturn(4L);
+        when(row.taskType()).thenReturn("ANALYSIS");
+        when(row.status()).thenReturn(status);
+        when(row.unitProgressText()).thenReturn(text);
+        when(mapper.findOwned(2, 4)).thenReturn(Optional.of(row));
+        when(mapper.stepsOwned(2, 4)).thenReturn(List.of());
+        return new UserTaskService(mapper).activity(2, 4).task().progressText();
+    }
+}

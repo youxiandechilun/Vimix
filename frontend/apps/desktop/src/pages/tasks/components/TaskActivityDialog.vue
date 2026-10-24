@@ -35,7 +35,7 @@ onBeforeUnmount(() => controller?.abort());
 </script>
 
 <template>
-  <ModalDialog :open="taskId !== null" title="任务日志" :width="620" drawer @close="emit('close')">
+  <ModalDialog :open="taskId !== null" title="任务日志" :width="680" @close="emit('close')">
     <div class="activity-toolbar"><span>任务 #{{ taskId }}</span><button type="button" class="btn sm" :disabled="loading" @click="load"><VIcon name="refresh" :size="14" />刷新</button></div>
     <p v-if="error" class="activity-error" role="status">{{ error }}</p>
     <p v-if="loading && !activity" class="muted" role="status">正在加载日志…</p>

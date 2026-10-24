@@ -13,6 +13,7 @@ import com.vimix.workbench.model.UserTaskModels.UserTaskActivity;
 import com.vimix.workbench.model.UserTaskModels.UserTaskStepView;
 import java.time.Instant;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 
 /** 全部本人业务任务的分页列表；步骤名称和故障说明来自受控中文映射。 */
@@ -21,6 +22,8 @@ public class UserTaskService {
     private static final Set<String> STATUSES = Set.of("QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "UNKNOWN",
             "CANCEL_REQUESTED", "CANCELLED", "PARTIAL");
     private static final Set<String> TYPES = Set.of("ANALYSIS", "DISTILL", "CHAT", "GENERATE", "REDO_SHOT", "COMPOSE");
+    private static final Pattern RECOVERING = Pattern.compile("模型连接暂时中断，正在自动重连（第 ([1-9]|1[0-9]|20)/([1-9]|1[0-9]|20) 次）");
+    private static final Pattern RECOVERED = Pattern.compile("模型连接已恢复，继续执行（已自动重连 ([1-9]|1[0-9]|20) 次）");
     private final UserTaskMapper mapper;
 
     public UserTaskService(UserTaskMapper mapper) { this.mapper = mapper; }
@@ -93,6 +96,10 @@ public class UserTaskService {
     }
 
     private static String progress(UserTaskRow row) {
+        if ("RUNNING".equals(row.status())) {
+            String controlled = recoveryProgress(row.unitProgressText());
+            if (controlled != null) return controlled;
+        }
         return switch (row.status()) {
             case "QUEUED" -> "已接收，等待执行";
             case "SUCCEEDED" -> "已完成";
@@ -108,6 +115,14 @@ public class UserTaskService {
                 default -> "正在执行";
             } : stepName(row.stepType());
         };
+    }
+
+    private static String recoveryProgress(String text) {
+        if (text == null) return null;
+        if (RECOVERED.matcher(text).matches()) return text;
+        var scheduled = RECOVERING.matcher(text);
+        return scheduled.matches() && Integer.parseInt(scheduled.group(1)) <= Integer.parseInt(scheduled.group(2))
+                ? text : null;
     }
 
     private static String stepName(String type) {

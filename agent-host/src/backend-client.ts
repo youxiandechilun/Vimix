@@ -33,8 +33,9 @@ export class BackendClient {
     return { content, isError: data.isError === true };
   }
 
-  async progress(unitId: string, unitToken: string, text: string): Promise<void> {
-    await this.post(`/internal/agent/units/${encodeURIComponent(unitId)}/events`, unitToken, { type: "progress", text })
+  async progress(unitId: string, unitToken: string, text: string, signal?: AbortSignal): Promise<void> {
+    await this.post(`/internal/agent/units/${encodeURIComponent(unitId)}/events`, unitToken, { type: "progress", text },
+      signal ?? AbortSignal.timeout(5_000))
       .catch(() => undefined);
   }
 

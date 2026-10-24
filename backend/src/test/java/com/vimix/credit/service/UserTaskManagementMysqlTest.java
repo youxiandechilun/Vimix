@@ -212,6 +212,25 @@ class UserTaskManagementMysqlTest extends SdkBillingMysqlFixture {
     }
 
     @Test
+    void recoveryProgressRemainsControlledAndLateEventsCannotOverwriteFinishedUnits() {
+        var owner = unit(500_000); long user = owner.userId(), id = owner.taskId();
+        String scheduled = "模型连接暂时中断，正在自动重连（第 2/3 次）";
+        assertEquals(1, tasks.unitProgress(owner.unitId(), scheduled));
+        assertEquals(scheduled, view(user, id).progressText());
+        sql("UPDATE business_task SET status='CANCEL_REQUESTED' WHERE id=" + id);
+        assertEquals("正在取消", view(user, id).progressText());
+        sql("UPDATE business_task SET status='RUNNING' WHERE id=" + id);
+        assertEquals(1, tasks.unitProgress(owner.unitId(), "private model body https://example.invalid/?key=secret"));
+        assertEquals("正在准备资料或生成回复", view(user, id).progressText());
+        assertEquals(1, tasks.unitProgress(owner.unitId(), scheduled));
+        sql("UPDATE agent_unit SET status='COMPLETED' WHERE task_id=" + id);
+        sql("UPDATE business_task SET status='SUCCEEDED' WHERE id=" + id);
+        assertEquals(0, tasks.unitProgress(owner.unitId(), "模型连接已恢复，继续执行（已自动重连 2 次）"));
+        assertEquals(scheduled, tasks.unit(owner.unitId()).orElseThrow().progressText());
+        assertEquals("已完成", view(user, id).progressText());
+    }
+
+    @Test
     void activityHttpIsTenantProtectedOrderedAndContainsOnlyControlledFailureDescriptions() throws Exception {
         var owner = unit(500_000); var other = unit(500_000); long id = owner.taskId();
         sql("UPDATE business_task SET task_type='ANALYSIS', status='FAILED',error_code='api_key=secret',"

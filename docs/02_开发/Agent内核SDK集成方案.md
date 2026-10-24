@@ -2,14 +2,14 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v0.12 |
+| 文档版本 | v0.13 |
 | 业务基线 | PRD v0.9；本文维护SDK来源、公开契约、宿主接入与已知限制，业务及积分算法引用需求文档 |
 | 更新日期 | 2026-10-25 |
 | 文档状态 | SDK 已集成；当前制品和验证见 2.2，其他历史调查链接保留原提交 |
-| 本次整理 | 修复 Responses 分段文本归属与完整性校验；固定 SDK 0.13.1 制品，保留既有原生计费契约 |
+| 本次整理 | 原生模型步骤自动恢复、三协议传输与语义拒绝分类；固定 SDK 0.14.0 制品，保留独立费用与未知账单 |
 | 指定内核 | [youxiandechilun/agent-foundation](https://github.com/youxiandechilun/agent-foundation) |
 | 调查基线 | `main` 在调查时指向 `e096487441c93ca5b9d1bc69aafee01fe825ecf9`；包版本 `0.12.1` |
-| 当前接入 | `e3cbe947ee358f258112c7e9c35f993248fa6ce3`；包版本 `0.13.1`；[SDK 修复源码](https://github.com/youxiandechilun/agent-foundation/commit/e3cbe947ee358f258112c7e9c35f993248fa6ce3) |
+| 当前接入 | `afb338fc746ce78c8026badf8e80a83fbf4392cb`；包版本 `0.14.0`；[SDK 修复源码](https://github.com/youxiandechilun/agent-foundation/commit/afb338fc746ce78c8026badf8e80a83fbf4392cb) |
 | 本文位置 | `E:\Vimix\docs\02_开发\Agent内核SDK集成方案.md` |
 
 ## 1. 已确定的集成边界
@@ -30,7 +30,7 @@ Electron＋Vue 3＋strict TypeScript＋Vite提供客户端，Spring Boot承担�
 
 | 项目 | 源码或文档事实 | Vimix 接入安排 |
 |---|---|---|
-| 包名 | `@local/agent-foundation`，当前 `0.13.1` | 固定制品安装；不假设存在公开 npm 版本 |
+| 包名 | `@local/agent-foundation`，当前 `0.14.0` | 固定制品安装；不假设存在公开 npm 版本 |
 | 包结构 | 根 `package.json` 为单个 npm 包，未声明 `workspaces` | 不将其规划为需要复制源码的 monorepo 子工程 |
 | 模块形式 | `type: module`，编译后的 ESM JavaScript 与 `.d.ts` | Node 服务使用 ESM，TypeScript 开发使用 NodeNext |
 | 核心公开入口 | `@local/agent-foundation` | `Kernel`、配置、Agent、Skill、MCP、集成与服务入口 |
@@ -45,12 +45,22 @@ Electron＋Vue 3＋strict TypeScript＋Vite提供客户端，Spring Boot承担�
 维护者文档中的安装形式为：
 
 ~~~powershell
-npm install --omit=optional --ignore-scripts C:\delivery\local-agent-foundation-0.13.1.tgz
+npm install --omit=optional --ignore-scripts C:\delivery\local-agent-foundation-0.14.0.tgz
 ~~~
 
-上面是安装形式示例；`C:\delivery\local-agent-foundation-0.13.1.tgz` 是示例交付路径。当前宿主使用 `agent-host/vendor/` 中经验证的固定制品。SDK 包不会附带 Node 运行时或全部离线依赖，离线部署还需要受控镜像／缓存。[S2]
+上面是安装形式示例；`C:\delivery\local-agent-foundation-0.14.0.tgz` 是示例交付路径。当前宿主使用 `agent-host/vendor/` 中经验证的固定制品。SDK 包不会附带 Node 运行时或全部离线依赖，离线部署还需要受控镜像／缓存。[S2]
 
 ### 2.2 固定提交与制品不能只看版本号
+
+2026-10-25 当前制品来自源码 `afb338fc746ce78c8026badf8e80a83fbf4392cb`，版本 `0.14.0`，411 个文件，SHA256 为 `6e0028d052d82aaa75ae6697ebeda10fe623fc5e30354f758a51d4ca5b6cc12e`。固定文件位于 `E:\Vimix\agent-host\vendor\local-agent-foundation-0.14.0-afb338f.tgz`，完整来源清单与消费者报告仍分别为同目录 `manifest.json`、`sdk-consumer-verification.json`。
+
+Vimix 显式启用 `limits.modelRecovery`：每 run 累计最多恢复 3 次，初始等待 2 秒、指数增长至最多 20 秒；每个模型步骤从首次可恢复故障开始最多恢复 5 分钟，包含在途模型请求，仍受原 run 总时限、取消与预算限制。仅在已经输出且明确网络中断、请求超时或传输截断时，SDK 丢弃失败草稿、半截工具参数及供应商状态，在原 run 从已提交上下文重生成当前模型步骤；恢复本身不重跑先前完成的工具批次。默认关闭的 SDK 策略由宿主通过公开配置开启，不修改安装包源码。
+
+尚未输出时的原路由重试仍独立生效，因此 3 次模型步骤恢复不等于整个任务最多 4 个 HTTP 请求。每个真实请求继续经过原生费用授权，旧 unknown 保留占用且新请求独立计费；预算不足即停止。协议矛盾、流内明确额度／参数／鉴权／权限拒绝、消费回调异常、已启动原生搜索及不确定写效果不会自动恢复。不自动重跑历史任务，也不提供进程重启后自动续跑。
+
+宿主通过公开 `store.replay`／`eventCursor` 读取恢复事件，白名单转换为固定中文并串行、有界上报；后端只在运行中展示，取消或终态不受晚到进度覆盖。日志改为居中弹窗。当前验证记录见 `E:\Vimix\logs\automatic-recovery-sdk-quality.log`、`E:\Vimix\logs\automatic-recovery-sdk-tests-final.log`、`E:\Vimix\logs\automatic-recovery-sdk-consumer.log`、`E:\Vimix\logs\automatic-recovery-host.log`、`E:\Vimix\logs\automatic-recovery-backend.log`、`E:\Vimix\logs\automatic-recovery-desktop.log`；均使用本机协议服务和隔离数据，不以此宣称真实供应商已收费验收。
+
+以下为 0.13.1 升级记录，保留原验证时点，不代表当前安装制品：
 
 2026-10-25 当前制品来自修复源码 `e3cbe947ee358f258112c7e9c35f993248fa6ce3`，版本 `0.13.1`。Responses 文本按 `output_index`、`content_index` 与 `item_id` 归属合并；完成快照补齐缺失后缀、核对一致性并去重，真正矛盾仍会失败。已收到非空快照或缓冲文本后，协议失败不自动重发模型请求。未改变计费契约或重结历史账单。
 
