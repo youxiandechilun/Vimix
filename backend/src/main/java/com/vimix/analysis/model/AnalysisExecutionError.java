@@ -7,6 +7,10 @@ public enum AnalysisExecutionError {
     UNIT_CANCELLED("任务已取消"),
     ANALYSIS_EXECUTION_FAILED("模型执行失败，分析未完成，请稍后重试"),
     ANALYSIS_INTERRUPTED("模型执行被中断，分析未完成，请稍后重试"),
+    UPSTREAM_RESPONSE_INTERRUPTED("模型服务连接中断，未收到完整响应，分析未完成"),
+    UPSTREAM_UNAVAILABLE("模型服务暂时不可用，分析未完成，请稍后重试"),
+    UPSTREAM_RATE_LIMITED("模型服务请求受限，分析未完成，请稍后重试"),
+    UPSTREAM_AUTH_FAILED("模型服务凭据无效或没有访问权限，请联系管理员检查模型配置"),
     STREAM_RESULT_MISMATCH("模型服务返回的流式内容与最终结果不一致，分析未完成");
 
     public record Completion(String status, AnalysisExecutionError error) {
@@ -46,6 +50,14 @@ public enum AnalysisExecutionError {
     }
 
     private static AnalysisExecutionError knownFailure(String detail, AnalysisExecutionError otherwise) {
-        return detail != null && TERMINAL_TEXT_MISMATCH.equals(detail.trim()) ? STREAM_RESULT_MISMATCH : otherwise;
+        if (detail == null) return otherwise;
+        return switch (detail.trim()) {
+            case TERMINAL_TEXT_MISMATCH -> STREAM_RESULT_MISMATCH;
+            case "UPSTREAM_RESPONSE_INTERRUPTED" -> UPSTREAM_RESPONSE_INTERRUPTED;
+            case "UPSTREAM_UNAVAILABLE" -> UPSTREAM_UNAVAILABLE;
+            case "UPSTREAM_RATE_LIMITED" -> UPSTREAM_RATE_LIMITED;
+            case "UPSTREAM_AUTH_FAILED" -> UPSTREAM_AUTH_FAILED;
+            default -> otherwise;
+        };
     }
 }

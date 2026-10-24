@@ -145,7 +145,7 @@ export async function harness(context: TestContext, modelHandler: ModelHandler) 
   };
   runner = newRunner();
   return {
-    runner, callbacks, traces, results, faults, unitsRoot, baseUrl: `http://127.0.0.1:${upstreamPort}/v1`,
+    runner, guard, callbacks, traces, results, faults, unitsRoot, baseUrl: `http://127.0.0.1:${upstreamPort}/v1`,
     beforeResultReply(handler: () => Promise<void>) {
       beforeResultReply = handler;
     },

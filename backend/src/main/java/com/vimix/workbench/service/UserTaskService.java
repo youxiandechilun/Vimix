@@ -8,6 +8,10 @@ import com.vimix.common.web.PageResult;
 import com.vimix.workbench.mapper.UserTaskMapper;
 import com.vimix.workbench.model.UserTaskModels.UserTaskRow;
 import com.vimix.workbench.model.UserTaskModels.UserTaskView;
+import com.vimix.workbench.model.UserTaskModels.TaskListQuery;
+import com.vimix.workbench.model.UserTaskModels.UserTaskActivity;
+import com.vimix.workbench.model.UserTaskModels.UserTaskStepView;
+import java.time.Instant;
 import java.util.Set;
 import org.springframework.stereotype.Service;
 
@@ -22,13 +26,55 @@ public class UserTaskService {
     public UserTaskService(UserTaskMapper mapper) { this.mapper = mapper; }
 
     public PageResult<UserTaskView> list(long userId, String status, String type, int page, int pageSize) {
-        String filteredStatus = filter(status, STATUSES);
-        String filteredType = filter(type, TYPES);
+        return list(userId, new TaskListQuery(status, type, null, null, null, null), page, pageSize);
+    }
+
+    public PageResult<UserTaskView> list(long userId, TaskListQuery query, int page, int pageSize) {
+        TaskListQuery filtered = validate(query);
         int current = Math.max(1, page);
         int size = PageResult.clampSize(pageSize);
-        var rows = mapper.list(userId, filteredStatus, filteredType, size, (long) (current - 1) * size);
+        var rows = mapper.listFiltered(userId, filtered, size, (long) (current - 1) * size);
         return new PageResult<>(rows.stream().map(this::view).toList(),
-                mapper.count(userId, filteredStatus, filteredType), current, size);
+                mapper.countFiltered(userId, filtered), current, size);
+    }
+
+    public UserTaskActivity activity(long userId, long taskId) {
+        UserTaskRow row = mapper.findOwned(userId, taskId).orElseThrow(BusinessException::notFound);
+        var steps = mapper.stepsOwned(userId, taskId).stream().map(step -> new UserTaskStepView(step.id(), step.stepNo(),
+                step.stepType(), step.status(), switch (step.status()) {
+                    case "QUEUED" -> "等待执行";
+                    case "SUCCEEDED" -> "已完成";
+                    case "FAILED" -> "执行失败";
+                    case "UNKNOWN" -> "结果待确认";
+                    case "CANCEL_REQUESTED" -> "正在取消";
+                    case "CANCELLED" -> "已取消";
+                    case "PARTIAL" -> "部分完成";
+                    default -> stepName(step.stepType());
+                }, error(row.taskType(), step.status(), step.errorCode(), step.internalErrorMessage()),
+                step.startedAt(), step.finishedAt())).toList();
+        return new UserTaskActivity(view(row), steps, safeErrorCode(row.errorCode()));
+    }
+
+    private static TaskListQuery validate(TaskListQuery query) {
+        String keyword = query.keyword() == null || query.keyword().isBlank() ? null : query.keyword().trim();
+        if (query.keyword() != null && query.keyword().length() > 200) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "任务关键词最多 200 个字符");
+        }
+        if (query.creatorId() != null && query.creatorId() <= 0) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "博主筛选条件不正确");
+        }
+        Instant from = query.createdFrom(), to = query.createdTo();
+        Instant minimum = Instant.parse("1000-01-01T00:00:00Z");
+        Instant maximum = Instant.parse("9999-12-31T23:59:59.999Z");
+        if (from != null && (from.isBefore(minimum) || from.isAfter(maximum))
+                || to != null && (to.isBefore(minimum) || to.isAfter(maximum))) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "任务时间超出可查询范围");
+        }
+        if (from != null && to != null && !from.isBefore(to)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "开始时间必须早于结束时间");
+        }
+        return new TaskListQuery(filter(query.status(), STATUSES), filter(query.type(), TYPES), keyword,
+                query.creatorId(), from, to);
     }
 
     private static String filter(String value, Set<String> allowed) {
@@ -41,7 +87,9 @@ public class UserTaskService {
         String name = typeName(row.taskType());
         String title = row.title() == null || row.title().isBlank() ? name + " #" + row.id() : row.title();
         return new UserTaskView(row.id(), row.taskType(), row.status(), title, progress(row), row.progressDone(),
-                row.progressTotal(), error(row), row.referenceVideoId(), row.projectId(), row.createdAt(), row.updatedAt());
+                row.progressTotal(), error(row.taskType(), row.status(), row.errorCode(), row.internalErrorMessage()),
+                row.referenceVideoId(), row.projectId(), row.createdAt(), row.updatedAt(), row.creatorId(),
+                row.creatorName(), row.inputTokens(), row.outputTokens(), row.canCancel(), row.analysisId());
     }
 
     private static String progress(UserTaskRow row) {
@@ -75,16 +123,27 @@ public class UserTaskService {
         };
     }
 
-    private static String error(UserTaskRow row) {
-        if (!Set.of("FAILED", "UNKNOWN", "PARTIAL").contains(row.status())) return null;
-        if (row.errorCode() == null) return "任务未完成，请查看相关内容后重试";
-        String execution = AnalysisExecutionError.taskMessage(row.taskType(), row.errorCode(), row.internalErrorMessage());
+    private static String error(String taskType, String status, String code, String internalDetail) {
+        if (!Set.of("FAILED", "UNKNOWN", "PARTIAL").contains(status)) return null;
+        if (code == null) return "UNKNOWN".equals(status) ? "结果待确认，请勿重复提交" : "任务未完成，请查看相关内容后重试";
+        String execution = AnalysisExecutionError.taskMessage(taskType, code, internalDetail);
         if (execution != null) return execution;
-        return switch (row.errorCode()) {
+        return switch (code) {
             case "PREPARATION_INTERRUPTED" -> "服务重启中断了准备过程，文字模型未启动，已释放文字预算，请重新提交";
             case "UNIT_STALE" -> "模型结果暂未确认，正在等待原任务结果，请勿重复提交";
-            default -> knownError(row.errorCode());
+            default -> "UNKNOWN".equals(status) ? "结果待确认，请勿重复提交" : knownError(code);
         };
+    }
+
+    private static String safeErrorCode(String code) {
+        if (code == null) return null;
+        if (Set.of("PREPARATION_INTERRUPTED", "PREPARATION_CANCELLED", "UNIT_STALE", "RUNNER_ERROR", "GENERATION_FAILED",
+                "COMPOSE_FAILED", "PLAN_CHANGED", "ADAPTER_MISSING", "RESULT_UNKNOWN").contains(code)) return code;
+        if (AnalysisPreparationError.messageForCode(code) != null) return code;
+        try { return AnalysisExecutionError.valueOf(code).name(); }
+        catch (IllegalArgumentException ignored) { /* 检查业务错误白名单。 */ }
+        try { return ErrorCode.valueOf(code).name(); }
+        catch (IllegalArgumentException ignored) { return "TASK_FAILED"; }
     }
 
     private static String knownError(String code) {

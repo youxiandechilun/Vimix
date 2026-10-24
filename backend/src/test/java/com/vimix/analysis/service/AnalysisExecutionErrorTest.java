@@ -9,6 +9,19 @@ class AnalysisExecutionErrorTest {
     private static final String MISMATCH = "Responses terminal text differs from streamed text";
 
     @Test
+    void upstreamDiagnosticsUseOnlyExactSafeCodesAndPreserveCompletedResults() {
+        for (String code : java.util.List.of("UPSTREAM_RESPONSE_INTERRUPTED", "UPSTREAM_UNAVAILABLE",
+                "UPSTREAM_RATE_LIMITED", "UPSTREAM_AUTH_FAILED")) {
+            var completion = AnalysisExecutionError.completion("failed", false, code);
+            assertEquals(code, completion.errorCode());
+            assertEquals(AnalysisExecutionError.valueOf(code).message(), completion.errorMessage());
+            assertEquals("SUCCEEDED", AnalysisExecutionError.completion("completed", true, code).status());
+            assertEquals("ANALYSIS_EXECUTION_FAILED", AnalysisExecutionError.completion("failed", false,
+                    code + " https://private.example/token=secret").errorCode());
+        }
+    }
+
+    @Test
     void executionFailureAndMissingSavedResultHaveDifferentTerminalCodes() {
         assertEquals("NOT_SAVED", AnalysisExecutionError.completion("completed", false, null).errorCode());
         assertEquals("ANALYSIS_EXECUTION_FAILED", AnalysisExecutionError.completion("failed", false, "provider error").errorCode());

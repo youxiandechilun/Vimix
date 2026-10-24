@@ -54,6 +54,8 @@ npm install --omit=optional --ignore-scripts C:\delivery\local-agent-foundation-
 
 2026-10-25 当前制品来自修复源码 `e3cbe947ee358f258112c7e9c35f993248fa6ce3`，版本 `0.13.1`。Responses 文本按 `output_index`、`content_index` 与 `item_id` 归属合并；完成快照补齐缺失后缀、核对一致性并去重，真正矛盾仍会失败。已收到非空快照或缓冲文本后，协议失败不自动重发模型请求。未改变计费契约或重结历史账单。
 
+宿主的本机转发仅用于当前单元凭据注入及逐块网络传输，不缓存整段成功响应，也不把有输出后的断流改成可重试 HTTP 错误；SDK 可实时观察原生文本、工具参数与推理事件，决定 `started`、完整性和重试。非 2xx 响应保留状态及有界脱敏的原结构，使 SDK 原生上下文修整继续有效。连接 Key 使用 `kernel.redaction.register` 加入该 Kernel 的脱敏域，三种文本 adapter 的部分输出断流、原生有界重试、计量及恢复清理均用本机 HTTP 隔离测试验证。
+
 - 当前制品：`E:\Vimix\agent-host\vendor\local-agent-foundation-0.13.1-e3cbe94.tgz`。
 - SHA256：`4ef22fc49aa9a4157c0853c2741b379886c472963e88fb9b394998c84cebafca`；411 个文件。
 - 来源清单：`E:\Vimix\agent-host\vendor\manifest.json`；独立消费者报告：`E:\Vimix\agent-host\vendor\sdk-consumer-verification.json`。
