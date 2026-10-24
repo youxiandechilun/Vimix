@@ -3,6 +3,7 @@ package com.vimix.analysis.service;
 import com.vimix.agent.model.AgentModels.UnitResult;
 import com.vimix.agent.service.AgentUnitService.CompletionHandler;
 import com.vimix.agent.service.AgentUnitService.StartRequest;
+import com.vimix.analysis.model.AnalysisExecutionError;
 import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
 import com.vimix.creator.mapper.ReferenceMapper;
@@ -106,21 +107,18 @@ public class AnalysisTaskService implements CompletionHandler {
     @Override
     public void complete(AgentUnitRow unit, TaskRow task, UnitResult result) {
         boolean saved = "ANALYSIS".equals(unit.purpose()) ? unit.savedAnalysisId() != null : unit.savedRuleVersionId() != null;
-        boolean ok = "completed".equals(result.status()) && saved;
+        var completion = AnalysisExecutionError.completion(result.status(), saved, result.error());
+        boolean ok = "SUCCEEDED".equals(completion.status());
         if ("ANALYSIS".equals(unit.purpose()) && unit.referenceVideoId() != null) {
             referenceMapper.updateAnalysisStatus(unit.referenceVideoId(), saved ? "DONE"
                     : analyses.latest(unit.userId(), unit.referenceVideoId()) != null ? "DONE" : "FAILED");
         }
-        boolean cancelled = "cancelled".equals(result.status());
-        String state = ok ? "SUCCEEDED" : cancelled ? "CANCELLED" : "FAILED";
-        String message = ok ? null : cancelled ? "任务已取消" : saved ? "模型执行未完成" : "模型未保存分析结果，请重试";
-        String errorCode = ok ? null : cancelled ? "UNIT_CANCELLED" : saved ? "UNIT_FAILED" : "NOT_SAVED";
-        tasks.updateStatus(task.id(), state, errorCode, message, clock.instant());
+        tasks.updateStatus(task.id(), completion.status(), completion.errorCode(), completion.errorMessage(), clock.instant());
         var steps = tasks.steps(task.id());
         for (int i = 0; i < steps.size(); i++) {
             boolean last = i == steps.size() - 1;
-            tasks.updateStep(steps.get(i).id(), last ? state : "SUCCEEDED", null,
-                    last ? errorCode : null, last ? message : null, clock.instant());
+            tasks.updateStep(steps.get(i).id(), last ? completion.status() : "SUCCEEDED", null,
+                    last ? completion.errorCode() : null, last ? completion.errorMessage() : null, clock.instant());
         }
         if (!steps.isEmpty()) tasks.updateProgress(task.id(), ok ? steps.size() : steps.size() - 1, steps.size(), clock.instant());
     }

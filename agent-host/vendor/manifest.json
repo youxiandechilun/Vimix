@@ -1,12 +1,12 @@
 {
-  "id": "@local/agent-foundation@0.13.0",
+  "id": "@local/agent-foundation@0.13.1",
   "name": "@local/agent-foundation",
-  "version": "0.13.0",
-  "size": 623957,
-  "unpackedSize": 2432958,
-  "shasum": "7fc6d946118f85c8ccbf492a387fae50cfd2bc3d",
-  "integrity": "sha512-v9u+/CrkMNIIpQruRcZarfUQvHpHvWx0n1tjpyJriZ4bGD+ST+xTLGfj4hJgZLUMMjbAg9HOblj5MchQj2iNqg==",
-  "filename": "local-agent-foundation-0.13.0-4627597.tgz",
+  "version": "0.13.1",
+  "size": 625767,
+  "unpackedSize": 2441753,
+  "shasum": "85a3742a91c82331acf62157cae435e128d1b7d0",
+  "integrity": "sha512-uTQsY0vxfahHiSqVkleP/o3e5VlhwxesvxXyDeJmDpsu+2HWbltkZIn60bLhJ6TvB8UH6sACbh9MdtnQW3ZGHA==",
+  "filename": "local-agent-foundation-0.13.1-e3cbe94.tgz",
   "files": [
     {
       "path": "README.md",
@@ -1195,17 +1195,27 @@
     },
     {
       "path": "dist/providers/protocols/openai-responses.js",
-      "size": 7689,
+      "size": 7494,
+      "mode": 420
+    },
+    {
+      "path": "dist/providers/protocols/responses-text.d.ts",
+      "size": 601,
+      "mode": 420
+    },
+    {
+      "path": "dist/providers/protocols/responses-text.js",
+      "size": 7089,
       "mode": 420
     },
     {
       "path": "dist/providers/protocols/wire.d.ts",
-      "size": 6927,
+      "size": 7701,
       "mode": 420
     },
     {
       "path": "dist/providers/protocols/wire.js",
-      "size": 4511,
+      "size": 4701,
       "mode": 420
     },
     {
@@ -1985,7 +1995,7 @@
     },
     {
       "path": "docs/SDK.md",
-      "size": 20713,
+      "size": 21049,
       "mode": 420
     },
     {
@@ -2054,13 +2064,13 @@
       "mode": 420
     }
   ],
-  "entryCount": 409,
+  "entryCount": 411,
   "bundled": [],
-  "sha256": "5fa95553e4c6f69f6ac954319e4fa543ca4d580c65214e5daf95e675f55509dd",
+  "sha256": "4ef22fc49aa9a4157c0853c2741b379886c472963e88fb9b394998c84cebafca",
   "source": {
     "modified": false,
     "repository": "https://github.com/youxiandechilun/agent-foundation",
-    "commit": "46275976e9899e9785f8f89d3f0c4f7858d8a0bd"
+    "commit": "e3cbe947ee358f258112c7e9c35f993248fa6ce3"
   },
-  "upstreamFilename": "local-agent-foundation-0.13.0.tgz"
+  "upstreamFilename": "local-agent-foundation-0.13.1.tgz"
 }

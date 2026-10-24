@@ -1,6 +1,7 @@
 package com.vimix.workbench.service;
 
 import com.vimix.analysis.model.AnalysisPreparationError;
+import com.vimix.analysis.model.AnalysisExecutionError;
 import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
 import com.vimix.common.web.PageResult;
@@ -77,11 +78,11 @@ public class UserTaskService {
     private static String error(UserTaskRow row) {
         if (!Set.of("FAILED", "UNKNOWN", "PARTIAL").contains(row.status())) return null;
         if (row.errorCode() == null) return "任务未完成，请查看相关内容后重试";
+        String execution = AnalysisExecutionError.taskMessage(row.taskType(), row.errorCode(), row.internalErrorMessage());
+        if (execution != null) return execution;
         return switch (row.errorCode()) {
             case "PREPARATION_INTERRUPTED" -> "服务重启中断了准备过程，文字模型未启动，已释放文字预算，请重新提交";
             case "UNIT_STALE" -> "模型结果暂未确认，正在等待原任务结果，请勿重复提交";
-            case "UNIT_FAILED" -> "模型执行未完成，已保存结果可从来源查看";
-            case "NOT_SAVED" -> "模型未保存结果，请重新执行";
             default -> knownError(row.errorCode());
         };
     }
