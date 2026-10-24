@@ -20,6 +20,8 @@
   --selection-ring: #171717;
   --primary-text: #242424;
   --on-primary: #ffffff;
+  --brand: #0057ff;
+  --on-brand: #ffffff;
   --accent: #171717;
   --primary-disabled: #ffffff;
   --on-primary-disabled: #737373;
@@ -74,6 +76,8 @@
   --selection-ring: transparent;
   --primary-text: #f0f0f0;
   --on-primary: #111111;
+  --brand: #78a8ff;
+  --on-brand: #091a38;
   --primary-disabled: #3f3f3f;
   --on-primary-disabled: #8c8c8c;
   --accent: #c8c8c8;

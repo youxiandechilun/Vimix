@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** 客户端品牌标志跟随主题前景色，与 Vimix 和“AI 视频创作”副标题统一呈现。 */
+/** 蓝色品牌标志独立于黑白界面配色，深色主题使用更明亮的品牌色。 */
 withDefaults(defineProps<{ compact?: boolean }>(), { compact: false });
 </script>
 
@@ -18,7 +18,7 @@ withDefaults(defineProps<{ compact?: boolean }>(), { compact: false });
 
 <style scoped>
 .brand { display: flex; align-items: center; gap: 10px; }
-.mark { display: block; flex: none; width: 40px; height: 40px; color: var(--text); }
+.mark { display: block; flex: none; width: 40px; height: 40px; color: var(--brand); }
 .name { font-size: 26px; font-weight: 800; letter-spacing: .2px; line-height: 1; }
 .sub { font-size: 14px; color: var(--muted); margin-top: 4px; }
 .compact .mark { width: 32px; height: 32px; }
