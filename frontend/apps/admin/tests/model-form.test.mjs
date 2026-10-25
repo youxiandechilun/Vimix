@@ -6,6 +6,7 @@ import { createServer } from 'vite';
 const server = await createServer({ root: resolve(import.meta.dirname, '..'), configFile: false, appType: 'custom', logLevel: 'silent', server: { middlewareMode: true, hmr: false }, optimizeDeps: { noDiscovery: true } });
 after(() => server.close());
 const { configuredReasoning, modelCapacityOptions, modelEditInput, normalizeServiceUrl, serviceUrlError, splitOptions, providerLabel } = await server.ssrLoadModule('/src/modules/models/model-form.ts');
+const { changeDraftKind, modelDraftImportRow, newModelDraft, parseModelCapacity } = await server.ssrLoadModule('/src/modules/models/model-draft.ts');
 const { blankModel } = await server.ssrLoadModule('/src/modules/models/types.ts');
 const initial = { ...blankModel('TEXT'), id: 9, code: 'text-a', displayName: '文字 A', connectionId: 21,
   baseUrl: 'https://example.invalid/v1', provider: '共享供应商', modelId: 'vision-model', protocol: 'openai-responses',
@@ -63,4 +64,78 @@ test('已配置扩展选项不静默丢弃；默认思考不指定参数，手�
   assert.equal(configuredReasoning('provider', 'low,high'), null);
   assert.equal(configuredReasoning('manual', ' low, high '), 'low,high');
   assert.equal(modelEditInput(initial, initial, 'provider').reasoningEfforts, null);
+});
+
+test('目录候选只提供ID和名称，不凭模型名称推断视觉、思考或容量，也不携带保存身份和凭据', () => {
+  const candidate = { modelId: 'gpt-vision-reasoning-128k', displayName: '上游显示名称' };
+  const draft = newModelDraft(candidate, { kind: 'TEXT', protocol: 'openai-responses', modelIds: [] });
+  assert.equal(draft.modelId, candidate.modelId);
+  assert.equal(draft.displayName, candidate.displayName);
+  assert.equal(draft.protocol, 'openai-responses');
+  assert.equal(draft.acceptsImages, false);
+  assert.equal(draft.reasoningEfforts, null);
+  assert.equal(draft.contextWindow, null);
+  assert.equal(draft.maxOutputTokens, null);
+  for (const key of ['id', 'connectionId', 'code', 'provider', 'baseUrl', 'apiKeyEnv', 'enabled', 'isDev', 'updatedAt']) assert.equal(key in draft, false);
+  assert.deepEqual(candidate, { modelId: 'gpt-vision-reasoning-128k', displayName: '上游显示名称' });
+});
+
+test('新模型必须明确填写真实容量后才能保存，最大输出不能超过上下文', () => {
+  const draft = newModelDraft({ modelId: 'text-custom', displayName: '' }, { kind: 'TEXT', protocol: 'openai-completions', modelIds: [] });
+  assert.throws(() => modelDraftImportRow(draft, 'provider'), /上下文窗口/);
+  assert.throws(() => modelDraftImportRow({ ...draft, contextWindow: 64000 }, 'provider'), /最大输出/);
+  assert.throws(() => modelDraftImportRow({ ...draft, contextWindow: 64000, maxOutputTokens: 96000 }, 'provider'), /最大输出/);
+  const saved = modelDraftImportRow({ ...draft, contextWindow: 64000, maxOutputTokens: 12000 }, 'provider');
+  assert.equal(saved.contextWindow, 64000);
+  assert.equal(saved.maxOutputTokens, 12000);
+});
+
+test('草稿保存留空名称会回退模型ID，固定停用且不会沿用注入的既有身份、凭据或价格', () => {
+  const draft = { ...newModelDraft({ modelId: 'text-custom', displayName: 'text-custom' }, { kind: 'TEXT', protocol: 'openai-responses', modelIds: [] }),
+    displayName: ' ', contextWindow: 64000, maxOutputTokens: 12000, reasoningEfforts: 'low,high',
+    id: 99, connectionId: 88, provider: '其他供应商', baseUrl: 'https://other.invalid', apiKeyEnv: 'OTHER_KEY', enabled: true, isDev: true,
+    prices: [{ unitPriceMicro: '1000000' }] };
+  const saved = modelDraftImportRow(draft, 'provider');
+  assert.equal(saved.displayName, 'text-custom');
+  assert.equal(saved.enabled, false);
+  assert.equal(saved.isDev, false);
+  assert.equal(saved.id, 0);
+  assert.equal(saved.connectionId, null);
+  assert.equal(saved.provider, '');
+  assert.equal(saved.baseUrl, '');
+  assert.equal(saved.apiKeyEnv, '');
+  assert.equal(saved.reasoningEfforts, null);
+  assert.equal('prices' in saved, false);
+  assert.equal(modelDraftImportRow(draft, 'manual').reasoningEfforts, 'low,high');
+  assert.equal(draft.enabled, true);
+  assert.equal(draft.id, 99);
+});
+
+test('创建时更换类型保留ID和名称，旧的文本视觉、思考及容量不会流入新类型', () => {
+  const draft = { ...newModelDraft({ modelId: 'multi-kind', displayName: '自定义名称' }, { kind: 'TEXT', protocol: 'openai-responses', modelIds: [] }),
+    acceptsImages: true, reasoningEfforts: 'high', contextWindow: 64000, maxOutputTokens: 12000 };
+  const image = changeDraftKind(draft, 'IMAGE');
+  assert.equal(image.modelId, 'multi-kind');
+  assert.equal(image.displayName, '自定义名称');
+  assert.equal(image.kind, 'IMAGE');
+  assert.equal(image.protocol, 'openai-image');
+  assert.equal(image.contextWindow, null);
+  assert.equal(image.maxOutputTokens, null);
+  assert.equal(image.reasoningEfforts, null);
+  assert.equal(image.acceptsImages, false);
+  assert.equal(image.inputTypes, null);
+  assert.throws(() => modelDraftImportRow(image, 'provider'), /可接收的内容/);
+  const transcription = changeDraftKind(image, 'TRANSCRIPTION');
+  assert.equal(transcription.maxDurationSeconds, null);
+  assert.throws(() => modelDraftImportRow(transcription, 'provider'), /音频时长上限/);
+  assert.equal(draft.kind, 'TEXT');
+});
+
+test('自定义容量输入转换为整数Token数，支持K单位并拒绝小数、无效内容与非有限数', () => {
+  assert.equal(parseModelCapacity(' 96000 '), 96000);
+  assert.equal(parseModelCapacity('96K'), 96 * 1024);
+  assert.equal(parseModelCapacity('96 k'), 96 * 1024);
+  assert.equal(parseModelCapacity(64000), 64000);
+  assert.equal(parseModelCapacity(null), null);
+  for (const value of ['', 'abc', '64.5', '64.5K', '-1', '1e5', '96000 tokens', Number.NaN, Number.POSITIVE_INFINITY, 64000.5]) assert.equal(parseModelCapacity(value), null);
 });

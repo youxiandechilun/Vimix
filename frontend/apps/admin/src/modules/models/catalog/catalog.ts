@@ -8,7 +8,7 @@ import type { ImportPrice } from './import-pricing';
 export interface DiscoveredModel { modelId: string; displayName: string }
 export interface DiscoveryResult { models: DiscoveredModel[]; truncated: boolean }
 export interface DiscoveryInput { baseUrl: string; apiKey: string; connectionId: number | null; protocol: string }
-export interface ImportInput { connection: ConnectionDraft | { id: number }; models: ModelRow[]; prices: ImportPrice[]; reason: string }
+export interface ImportInput { connection: ConnectionDraft | { id: number }; models: ModelRow[]; prices: ImportPrice[]; reason: string; createOnly?: boolean }
 export interface ImportResult { connection: ModelConnection; models: ModelView[]; createdCount: number; enabledCount: number; existingCount: number }
 export interface ManualModelAccess { baseUrl: string; apiKey: string }
 

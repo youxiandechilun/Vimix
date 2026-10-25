@@ -45,7 +45,7 @@ test('供应商模型支持跨类型筛选、搜索、状态；刷新仅保留�
   assert.deepEqual(retainProviderSelection(owned, [1, 2, 2, 4, 999]), [1, 2]);
 });
 
-test('目录、配置、价格返回同一供应商，保留列表筛选分页与勾选，不改模型归属', async () => {
+test('候选配置、能力、价格返回同一供应商，保留列表筛选分页与勾选，不改模型归属', async () => {
   const original = globalThis.fetch;
   globalThis.fetch = async url => envelope(fetched(url));
   const scope = effectScope();
@@ -53,11 +53,13 @@ test('目录、配置、价格返回同一供应商，保留列表筛选分页�
   try {
     await state.reload(); state.openModels(provider);
     assert.equal(state.listState.value.kind, '', '供应商模型列表默认全部类型');
+    state.addCandidate('manual-new');
     state.listState.value = { kind: '', keyword: '模型', enabled: '', page: 2, pageSize: 20, selectedIds: [1, 2] };
     const retained = { ...state.listState.value };
-    state.openCatalog(); assert.equal(state.dialog.value.kind, 'catalog');
+    await state.openDraft('manual-new'); assert.equal(state.dialog.value.kind, 'draft');
     await state.finishChild();
     assert.equal(state.dialog.value.provider.id, 21);
+    assert.deepEqual(state.candidates.value.map(row => row.modelId), ['manual-new']);
     assert.deepEqual(state.listState.value, retained);
     await state.openModel(2, 'edit');
     assert.equal(state.dialog.value.kind, 'edit');
@@ -69,19 +71,27 @@ test('目录、配置、价格返回同一供应商，保留列表筛选分页�
   } finally { scope.stop(); globalThis.fetch = original; }
 });
 
-test('新增供应商的协议、类型和多个指定ID进入同一目录流程，关闭后回全部模型列表', async () => {
+test('新增供应商后直接显示同一模型列表，指定ID不读目录，能力配置采用明确的类型协议', async () => {
   const original = globalThis.fetch;
   const created = { ...zero, id: 24, displayName: '新供应商' };
-  globalThis.fetch = async url => envelope(new URL(url).pathname.endsWith('/model-connections') ? [provider, zero, created] : models);
+  const requests = [];
+  globalThis.fetch = async url => {
+    requests.push(new URL(url).pathname);
+    return envelope(new URL(url).pathname.endsWith('/model-connections') ? [provider, zero, created] : models);
+  };
   const scope = effectScope();
   const state = scope.run(() => useProviderModelWorkflow(() => '', () => null));
   try {
     await state.reload(); state.openProvider();
     const options = { kind: 'IMAGE', protocol: 'openai-image', modelIds: ['image-a', 'image-b'] };
     await state.providerSaved(created, true, options);
-    assert.equal(state.dialog.value.kind, 'catalog');
-    assert.equal(state.dialog.value.modelKind, 'IMAGE');
-    assert.deepEqual(state.dialog.value.options, options);
+    assert.equal(state.dialog.value.kind, 'models');
+    assert.deepEqual(state.candidates.value.map(row => row.modelId), options.modelIds);
+    assert.equal(requests.some(path => path.endsWith('/discover')), false);
+    await state.openDraft('image-b');
+    assert.equal(state.dialog.value.kind, 'draft');
+    assert.equal(state.dialog.value.draft.kind, 'IMAGE');
+    assert.equal(state.dialog.value.draft.protocol, 'openai-image');
     await state.finishChild();
     assert.equal(state.dialog.value.kind, 'models');
     assert.equal(state.dialog.value.provider.id, 24);

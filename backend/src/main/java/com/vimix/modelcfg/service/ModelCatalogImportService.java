@@ -34,9 +34,13 @@ import org.springframework.transaction.annotation.Transactional;
 /** 勾选模型共享连接，能力、价格与启停逐项配置，在同一事务中提交。 */
 @Service
 public class ModelCatalogImportService {
-    public record ImportInput(ConnectionInput connection, List<ModelRow> models, String reason, List<ImportPrice> prices) {
+    public record ImportInput(ConnectionInput connection, List<ModelRow> models, String reason, List<ImportPrice> prices,
+            boolean createOnly) {
+        public ImportInput(ConnectionInput connection, List<ModelRow> models, String reason, List<ImportPrice> prices) {
+            this(connection, models, reason, prices, false);
+        }
         public ImportInput(ConnectionInput connection, List<ModelRow> models, String reason) {
-            this(connection, models, reason, List.of());
+            this(connection, models, reason, List.of(), false);
         }
     }
     public record ImportPrice(String modelId, String kind, String protocol, PriceInput price) { }
@@ -82,6 +86,9 @@ public class ModelCatalogImportService {
         int created = 0, enabled = 0, existing = 0;
         for (ModelRow row : input.models()) {
             Long previous = imports.findExisting(connection.id(), row.modelId(), row.kind(), row.protocol()).orElse(null);
+            if (previous != null && input.createOnly()) {
+                throw new BusinessException(ErrorCode.CONFLICT, "该模型已添加，请刷新模型列表后编辑");
+            }
             ModelView saved;
             if (previous != null) {
                 var stored = models.lockForUpdate(previous).orElseThrow(BusinessException::notFound);
