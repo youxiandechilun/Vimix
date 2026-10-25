@@ -9,6 +9,7 @@ const server = await componentServer(resolve(import.meta.dirname, '..'), { hoist
 after(() => server.close());
 const { default: WorkbenchPage } = await server.ssrLoadModule('/src/pages/workbench/WorkbenchPage.vue');
 const { creatorApi, referenceApi, assetApi, modelApi, workbenchApi } = await server.ssrLoadModule('/src/api/modules.ts');
+const { creativeApi } = await server.ssrLoadModule('/src/api/creative.ts');
 const { useSession } = await server.ssrLoadModule('/src/stores/session.ts');
 const { useLibrary } = await server.ssrLoadModule('/src/stores/library.ts');
 const { useUi } = await server.ssrLoadModule('/src/stores/ui.ts');
@@ -51,11 +52,11 @@ async function mount(context, options = {}) {
   context.mock.method(referenceApi, 'list', async () => ({ list: options.videos ?? [video], total: (options.videos ?? [video]).length }));
   context.mock.method(referenceApi, 'get', async id => (options.videos ?? [video]).find(item => item.id === id) ?? video);
   context.mock.method(referenceApi, 'analyses', async () => ({ versions: [], latestTask: null }));
-  context.mock.method(assetApi, 'list', async () => ({ list: [], total: 0 }));
-  context.mock.method(assetApi, 'get', async () => uploaded);
+  context.mock.method(assetApi, 'list', async () => ({ list: options.assets ?? [], total: options.assets?.length ?? 0 }));
+  context.mock.method(assetApi, 'get', async id => options.assetGet ? options.assetGet(id) : uploaded);
   context.mock.method(workbenchApi, 'projects', async () => [...snapshots.values()].map(row => row.project));
   context.mock.method(workbenchApi, 'get', async id => { calls.get.push(id); return structuredClone(snapshots.get(id)); });
-  context.mock.method(workbenchApi, 'messages', async () => []);
+  context.mock.method(workbenchApi, 'messages', async () => options.messages ?? []);
   context.mock.method(workbenchApi, 'context', async () => null);
   context.mock.method(workbenchApi, 'draft', async (id, value) => { calls.draft.push([id, value]); return null; });
   context.mock.method(workbenchApi, 'send', async (...args) => { calls.send.push(args); return []; });
@@ -295,4 +296,28 @@ test('查看博主资料的两个入口只打开右栏，返回恢复焦点、�
   }
   assert.deepEqual(reads, [3, 3]);
   for (const action of ['create', 'setup', 'select', 'send', 'upload']) assert.deepEqual(state.calls[action], []);
+});
+
+test('更换图片设计参考图后只准备明确引用与设计草稿，保留原输入并等待主动发送', async context => {
+  const design = { id: 12, planVersionId: 70, outputKind: 'POSTER', aspectRatio: '1:1', title: '新品海报', sourceAssetIds: [91], visibleElements: ['旧瓶身'], colorPalette: [], composition: '居中', visibleText: [], uncertainties: [], headline: '新品', body: '商品事实', prompt: '海报要求' };
+  const newImage = { id: 92, assetType: 'IMAGE', name: '新商品参考图', url: '/new-product.png' };
+  context.mock.method(creativeApi, 'designs', async () => [design]);
+  let edits = 0; context.mock.method(creativeApi, 'saveDesign', async () => { edits++; });
+  const state = await mount(context, { assets: [newImage], assetGet: async id => ({ asset: id === 92 ? newImage : uploaded.asset }),
+    messages: [{ id: 100, role: 'AGENT', kind: 'PLAN', content: '图片设计已准备好', status: 'COMPLETE', createdAt: '2026-10-26T00:00:00Z', plan: { id: 70, outputKind: 'POSTER', versionNo: 1 } }],
+    select: async (id, kind, itemId) => [choice('RULE', 71, id), choice(kind, itemId, id)] });
+  // 轻量宿主只需补这一条标准DOM查找，验证正式引用动作恢复输入焦点。
+  document.querySelector = () => labeled(state.view, '对话输入');
+  await type(state.view, '保留我先前写下的创作想法');
+  await click(button(state.view, '编辑设计'));
+  await click(state.view.nodes().find(node => node.tag === 'button' && textOf(node).startsWith('添加商品／参考图片')));
+  await click(button(state.view, '清空选择')); await click(button(state.view, '新商品参考图'));
+  await click(button(state.view, '重新分析并设计')); await settle(); await settle();
+  assert.equal(edits, 0); assert.deepEqual(state.calls.send, []);
+  assert.deepEqual(state.calls.select, [[8, 'ASSET', 92, true]]);
+  assert.ok(labeled(state.view, '取消引用 新商品参考图'));
+  const draft = labeled(state.view, '对话输入').props.value;
+  assert.match(draft, /^保留我先前写下的创作想法/); assert.match(draft, /设计名称：新品海报/); assert.match(draft, /商品事实/);
+  await click(labeled(state.view, '发送'));
+  assert.equal(state.calls.send.length, 1); assert.deepEqual(state.calls.send[0][1].references, [{ type: 'ASSET', id: 92 }]);
 });

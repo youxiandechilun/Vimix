@@ -115,11 +115,13 @@ class GenerationPlannerTest {
     }
 
     @Test
-    void referencesAreCappedAtSeven() {
+    void allReferencesRemainVisibleAndExcessInputsBlockBeforeAuthorization() {
         when(profiles.imageGroups(USER)).thenReturn(Map.of(30L, List.of(30L, 31L, 32L, 33L, 34L, 35L, 36L, 37L, 38L)));
-        List<UnitPlan> units = quote(List.of(shot(1, "TEXT_TO_VIDEO")), Map.of(1L, List.of(30L))).units();
-        assertEquals(GenerationPlanner.MAX_REFERENCES - 1, units.get(0).referenceAssetIds().size());
+        Quote quote = quote(List.of(shot(1, "TEXT_TO_VIDEO")), Map.of(1L, List.of(30L)));
+        List<UnitPlan> units = quote.units();
+        assertEquals(8, units.get(0).referenceAssetIds().size());
         assertEquals(31L, units.get(0).referenceAssetIds().get(0));
+        assertTrue(quote.blockers().stream().anyMatch(message -> message.contains("4 张输入图上限")));
     }
 
     @Test

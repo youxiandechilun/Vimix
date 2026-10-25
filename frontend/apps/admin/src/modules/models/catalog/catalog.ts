@@ -32,7 +32,7 @@ export function parseImport(value: unknown): ImportResult {
 /** 目录只用于名称和 ID，不从名称猜测用途、协议或能力。 */
 export function discoveredModelDraft(row: DiscoveredModel, kind: ModelKind): ModelRow {
   return { ...blankModel(kind), modelId: row.modelId, displayName: (row.displayName.trim() || row.modelId).slice(0, 64),
-    inputTypes: kind === 'TEXT' ? 'text' : kind === 'TRANSCRIPTION' ? 'audio' : null, maxDurationSeconds: null };
+    inputTypes: kind === 'TEXT' || kind === 'SPEECH' ? 'text' : kind === 'TRANSCRIPTION' ? 'audio' : null, maxDurationSeconds: null };
 }
 
 export function configurationIssue(model: ModelRow): string | null {
@@ -43,6 +43,8 @@ export function configurationIssue(model: ModelRow): string | null {
   if (model.kind === 'TEXT') {
     if (model.contextWindow === null || !Number.isInteger(model.contextWindow) || model.contextWindow < 512 || model.contextWindow > 10000000) return '请填写 512—10000000 的上下文窗口';
     if (model.maxOutputTokens === null || !Number.isInteger(model.maxOutputTokens) || model.maxOutputTokens < 64 || model.maxOutputTokens > 1000000 || model.maxOutputTokens > model.contextWindow) return '请填写有效的最大输出，且不能超过上下文窗口';
+  } else if (model.kind === 'SPEECH') {
+    if (model.inputTypes !== 'text') return '口播配音模型仅接收文字';
   } else if (model.kind === 'TRANSCRIPTION') {
     if (model.maxDurationSeconds === null || !Number.isInteger(model.maxDurationSeconds) || model.maxDurationSeconds < 1 || model.maxDurationSeconds > 900) return '请填写 1—900 秒的音频时长上限';
   } else {

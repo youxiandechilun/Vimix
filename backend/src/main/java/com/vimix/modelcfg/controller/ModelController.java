@@ -35,7 +35,8 @@ public class ModelController {
         return ApiResponse.ok(List.of(preferenceService.preference(user.userId(), Kind.TEXT),
                 preferenceService.preference(user.userId(), Kind.IMAGE),
                 preferenceService.preference(user.userId(), Kind.VIDEO),
-                preferenceService.preference(user.userId(), Kind.TRANSCRIPTION)));
+                preferenceService.preference(user.userId(), Kind.TRANSCRIPTION),
+                preferenceService.preference(user.userId(), Kind.SPEECH)));
     }
 
     @PutMapping("/preferences/{kind}")

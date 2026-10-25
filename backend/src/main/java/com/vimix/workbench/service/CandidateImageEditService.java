@@ -17,8 +17,15 @@ import org.springframework.stereotype.Service;
 @Service
 public class CandidateImageEditService {
     public record EditContext(long candidateId, long planVersionId, long shotId, String prompt) {}
-    public record QuoteRequest(String prompt, Long imageModelId) {}
-    public record RedoRequest(String prompt, String idempotencyKey, Long expectedTotalMicro, Long imageModelId) {}
+    public record QuoteRequest(String prompt, Long imageModelId, List<Long> referenceAssetIds) {
+        public QuoteRequest(String prompt, Long imageModelId) { this(prompt, imageModelId, List.of()); }
+    }
+    public record RedoRequest(String prompt, String idempotencyKey, Long expectedTotalMicro, Long imageModelId,
+            List<Long> referenceAssetIds) {
+        public RedoRequest(String prompt, String idempotencyKey, Long expectedTotalMicro, Long imageModelId) {
+            this(prompt, idempotencyKey, expectedTotalMicro, imageModelId, List.of());
+        }
+    }
     private record Source(PlanDetail plan, ShotRow shot, long stepId) {}
 
     private final TaskMapper tasks;
@@ -42,7 +49,8 @@ public class CandidateImageEditService {
 
     public Quote quote(long userId, long candidateId, QuoteRequest request) {
         Source source = source(userId, candidateId);
-        return planner.imageEditQuote(userId, source.plan(), source.shot(), candidateId, prompt(request.prompt()), request.imageModelId());
+        return planner.imageEditQuote(userId, source.plan(), source.shot(), candidateId, prompt(request.prompt()),
+                request.imageModelId(), request.referenceAssetIds());
     }
 
     public TaskRow redo(long userId, long candidateId, RedoRequest request) {
@@ -60,7 +68,7 @@ public class CandidateImageEditService {
         if (existing != null) return existing;
         Source source = source(userId, candidateId);
         Quote quote = planner.imageEditQuote(userId, source.plan(), source.shot(), candidateId,
-                prompt(request.prompt()), request.imageModelId());
+                prompt(request.prompt()), request.imageModelId(), request.referenceAssetIds());
         return generation.submitImageEdit(userId, source.plan().plan(), quote,
                 new ConfirmRequest(scopedKey, request.imageModelId(), null, request.expectedTotalMicro(), "IMAGES", List.of()));
     }

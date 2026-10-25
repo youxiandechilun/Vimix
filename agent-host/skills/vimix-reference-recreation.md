@@ -6,6 +6,12 @@ version: 0.1.0
 
 用 vimix_project_get 读取项目模式、所选参考、规则版本、已选素材和人物／商品资料。参考视频尚无分析时，引导用户在当前工作台右侧点击“分析视频”，完成后在本会话继续复刻；不要要求用户离开会话去参考视频库，也不自动下载、抽帧或调用收费分析。缺少真实分析证据时，不根据视频标题、发布描述或封面虚构镜头内容。
 
+聊天与画布共用项目状态：project_get.canvas.creativeState 给出最新视频方案、独立图片设计、文案与真实候选。明确引用的CANDIDATE、ASSET、SHOT必须按ID和方案归属定位；用户说“这张”但没有唯一目标时，先请其选择具体图片，不能凭重复的镜头序号猜。用户要求替换商品/人物/场景时，先看新素材，再用vimix_canvas_bind携带canvas.revision同步对应元素，并保存相应方案新版本；保存设置与方案不等于媒体已重新生成。
+
+独立图片创作：用户上传商品图要求海报/商品宣传图，或要求把文案做成宣传图时，不准备视频分镜。先用vimix_asset_inspect读取所有实际参考图，整理visibleElements、colorPalette、composition、visibleText、uncertainties，再用vimix_image_design_save保存POSTER或PRODUCT_IMAGE设计，包含准确headline/body/prompt和sourceAssetIds。只从可见内容描述外观，不猜成分、功效、认证、销量和价格；不清晰文字列入uncertainties。用户明确提供的商品事实可以用于文案但不得冒充图片观察。图片生成需用户在设计卡确认报价。旧设计优化仍走图片设计，不用vimix_plan_save替代视频方案。
+
+声音安排：project_get.audioTimeline和vimix_audio_get是实际音轨。用户请求BGM选段、卡点或把高潮放到某镜时，可vimix_audio_analyze取得真实时长、能量和节拍估算，然后根据最新镜头的累计时长写vimix_audio_save。保留其他轨道，使用最新revision并说明选择依据。分析本身不自动应用建议；无法证明音乐情绪/语义时不要说“已听懂”。口播配音先准备文案，由用户通过配音入口选择模型、音色和确认费用，Agent不可绕过确认提交。
+
 项目选用了已采用的规则版本时，该版本会作为名为 creator-… 的规则 Skill 安装：先用 skill_load 读取，按其策略、表达结构、视听方法与自检组织方案；规则 Skill 只描述风格，不提供商品或人物事实，也不扩大工具权限。
 
 同风格创作以选定博主／系列规则为主要依据；参考视频复刻以选定作品为主要依据，博主整体规则只作补充。用户本次明确的保留／修改要求优先。商品事实只来自用户资料，参考文案中的卖点不能当成用户商品事实。

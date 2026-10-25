@@ -87,7 +87,7 @@ class TranscriptionLedgerMysqlTest {
         try (Connection c = source.getConnection()) {
             var runner = new ScriptRunner(c); runner.setLogWriter(null); runner.setStopOnError(true);
             Path root = Files.isDirectory(Path.of("database")) ? Path.of("database") : Path.of("..", "database");
-            for (String file : List.of("schema/001_account_billing.sql", "schema/002_content_workbench.sql",
+            for (String file : List.of("schema/001_account_billing.sql", "schema/002_content_workbench.sql", "upgrade/024_audio_timeline_speech.sql", "upgrade/023_unified_creative_state.sql",
                     "upgrade/011_model_connections.sql", "upgrade/012_sdk_billing.sql", "upgrade/013_model_catalog_deletion.sql",
                     "upgrade/014_audio_transcription.sql")) {
                 try (Reader reader = Files.newBufferedReader(root.resolve(file))) { runner.runScript(reader); }

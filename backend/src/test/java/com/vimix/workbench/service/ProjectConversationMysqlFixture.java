@@ -59,6 +59,7 @@ abstract class ProjectConversationMysqlFixture {
     protected TaskMapper tasks;
     protected UserTaskMapper userTasks;
     protected GenerationInputMapper generationInputs;
+    protected SqlSessionTemplate session;
     protected ProjectService projectService;
     protected ProjectConversationService service;
     protected PlanService planService;
@@ -81,10 +82,10 @@ abstract class ProjectConversationMysqlFixture {
         try (Connection c = source.getConnection()) {
             ScriptRunner runner = new ScriptRunner(c); runner.setLogWriter(null); runner.setStopOnError(true);
             Path root = Files.isDirectory(Path.of("database")) ? Path.of("database") : Path.of("..", "database");
-            for (String script : List.of("schema/001_account_billing.sql", "schema/002_content_workbench.sql",
+            for (String script : List.of("schema/001_account_billing.sql", "schema/002_content_workbench.sql", "upgrade/023_unified_creative_state.sql",
                     "upgrade/010_element_canvas.sql", "upgrade/019_user_task_entries.sql",
                     "upgrade/020_generation_review.sql", "upgrade/021_chat_organization.sql",
-                    "upgrade/022_project_creation_canvas.sql")) {
+                    "upgrade/022_project_creation_canvas.sql", "upgrade/024_audio_timeline_speech.sql")) {
                 try (Reader reader = Files.newBufferedReader(root.resolve(script))) { runner.runScript(reader); }
             }
         }
@@ -92,7 +93,7 @@ abstract class ProjectConversationMysqlFixture {
         config.setMapUnderscoreToCamelCase(true); config.setArgNameBasedConstructorAutoMapping(true);
         for (Class<?> mapper : List.of(ProjectMapper.class, ProjectConversationMapper.class, PlanMapper.class,
                 TaskMapper.class, UserTaskMapper.class, GenerationInputMapper.class, ElementBindingMapper.class)) config.addMapper(mapper);
-        var session = new SqlSessionTemplate(new SqlSessionFactoryBuilder().build(config));
+        session = new SqlSessionTemplate(new SqlSessionFactoryBuilder().build(config));
         projects = session.getMapper(ProjectMapper.class); conversations = session.getMapper(ProjectConversationMapper.class);
         plans = session.getMapper(PlanMapper.class); tasks = session.getMapper(TaskMapper.class); userTasks = session.getMapper(UserTaskMapper.class);
         elementBindings = session.getMapper(ElementBindingMapper.class);
@@ -113,8 +114,14 @@ abstract class ProjectConversationMysqlFixture {
     }
 
     protected ProjectConversationService conversationService(ProjectConversationMapper mapper, ProjectMapper projectRows) {
-        return proxy(new ProjectConversationService(mapper, projectRows, new ProjectForkCopier(mapper, projectRows, plans, json), clock),
+        return proxy(new ProjectConversationService(mapper, projectRows, new ProjectForkCopier(mapper, projectRows, plans, json,
+                mapper(com.vimix.workbench.mapper.ImageDesignMapper.class), mock(com.vimix.audio.service.AudioTimelineService.class)), clock),
                 ProjectConversationService.class);
+    }
+
+    protected <T> T mapper(Class<T> type) {
+        if (!session.getConfiguration().hasMapper(type)) session.getConfiguration().addMapper(type);
+        return session.getMapper(type);
     }
 
     protected <T> T proxy(T value, Class<T> type) {

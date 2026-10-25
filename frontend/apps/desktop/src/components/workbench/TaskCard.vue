@@ -9,11 +9,13 @@ import type { CandidateView, TaskView } from "@/types/content";
 const props = withDefaults(defineProps<{ task: TaskView; candidateBusyIds?: number[] }>(), { candidateBusyIds: () => [] });
 const emit = defineEmits<{ cancel: []; save: [c: CandidateView]; discard: [c: CandidateView]; select: [c: CandidateView, selected: boolean];
   restore: [c: CandidateView]; restoreAll: [candidates: CandidateView[]]; modify: [c: CandidateView]; optimize: [c: CandidateView]; chooseImage: [c: CandidateView];
+  reference: [c: CandidateView]; addAudio: [c: CandidateView];
   discardRest: []; compose: []; adjust: []; continueVideo: [] }>();
 const expanded = ref(false);
 
 const running = computed(() => ["QUEUED", "RUNNING", "CANCEL_REQUESTED"].includes(props.task.status));
-const title = computed(() => props.task.taskType === "COMPOSE" ? "合成成片" : props.task.generationStage === "IMAGES" ? "生成图片" : props.task.generationStage === "VIDEOS" ? "生成视频" : props.task.taskType === "REDO_SHOT" ? "重做镜头" : "生成镜头");
+const isImageDesign = computed(() => props.task.outputKind === "POSTER" || props.task.outputKind === "PRODUCT_IMAGE");
+const title = computed(() => props.task.taskType === "SPEECH" ? "生成口播配音" : props.task.outputKind === "POSTER" || props.task.outputKind === "PRODUCT_IMAGE" ? "生成宣传图片" : props.task.taskType === "COMPOSE" ? "合成成片" : props.task.generationStage === "IMAGES" ? "生成图片" : props.task.generationStage === "VIDEOS" ? "生成视频" : props.task.taskType === "REDO_SHOT" ? "重做镜头" : "生成镜头");
 const statusText = computed(() => ({
   QUEUED: "排队中", RUNNING: "进行中", SUCCEEDED: "已完成", PARTIAL: "部分完成", FAILED: "失败", UNKNOWN: "结果待核实",
   CANCEL_REQUESTED: "取消请求中", CANCELLED: "已取消",
@@ -25,7 +27,7 @@ const summary = computed(() => {
   const queued = s.filter((x) => x.status === "QUEUED").length;
   const failed = s.filter((x) => x.status === "FAILED").length;
   const parts: string[] = [];
-  if (runningStep) parts.push(`镜头 ${runningStep.shotNo ?? "-"} ${runningStep.stepType === "IMAGE" ? "关键帧" : "视频"}处理中`);
+  if (runningStep) parts.push(isImageDesign.value && runningStep.stepType === "IMAGE" ? "宣传图片生成中" : `镜头 ${runningStep.shotNo ?? "-"} ${runningStep.stepType === "IMAGE" ? "关键帧" : "视频"}处理中`);
   if (queued) parts.push(`${queued} 个单位等待中`);
   if (failed) parts.push(`${failed} 个失败（未交付不扣积分）`);
   return parts.join("，");
@@ -34,7 +36,7 @@ const visible = computed(() => props.task.candidates.filter((c) => c.status !== 
 const discarded = computed(() => props.task.candidates.filter((c) => c.status === "DISCARDED"));
 const hasLive = computed(() => props.task.candidates.some((c) => c.status === "AVAILABLE"));
 const hasSelected = computed(() => props.task.candidates.some((c) => c.selectedForCompose && c.status === "AVAILABLE"));
-const reviewImages = computed(() => props.task.generationStage === "IMAGES" && !running.value && ["SUCCEEDED", "PARTIAL"].includes(props.task.status) &&
+const reviewImages = computed(() => props.task.outputKind !== "POSTER" && props.task.outputKind !== "PRODUCT_IMAGE" && props.task.generationStage === "IMAGES" && !running.value && ["SUCCEEDED", "PARTIAL"].includes(props.task.status) &&
   props.task.candidates.some((c) => c.kind === "IMAGE" && c.url && (c.status === "SAVED" || (c.status === "AVAILABLE" && new Date(c.expiresAt).getTime() > Date.now()))));
 const selectedImages = computed(() => props.task.candidates.filter((c) => c.kind === "IMAGE" && c.selectedForVideo).length);
 const stepStatus: Record<string, string> = { QUEUED: "等待", RUNNING: "处理中", SUCCEEDED: "完成", FAILED: "失败", UNKNOWN: "待核实", CANCELLED: "已取消" };
@@ -63,14 +65,14 @@ const stepStatus: Record<string, string> = { QUEUED: "等待", RUNNING: "处理�
     <ol v-if="expanded" class="steps">
       <li v-for="s in task.steps" :key="s.stepNo">
         <span class="no">{{ s.stepNo }}</span>
-        <span class="grow">镜头 {{ s.shotNo ?? "-" }} · {{ s.stepType === "IMAGE" ? "图片" : "视频" }}</span>
+        <span class="grow">{{ isImageDesign && s.stepType === 'IMAGE' ? '图片' : `镜头 ${s.shotNo ?? '-'} · ${s.stepType === 'IMAGE' ? '图片' : '视频'}` }}</span>
         <span class="tag" :class="s.status === 'FAILED' ? 'danger' : s.status === 'SUCCEEDED' ? '' : 'gray'">{{ stepStatus[s.status] ?? s.status }}</span>
         <span v-if="s.errorMessage" class="muted small err">{{ s.errorMessage }}</span>
       </li>
     </ol>
     <div v-if="visible.length" class="tiles">
-      <CandidateTile v-for="c in visible" :key="c.id" :candidate="c" :busy="candidateBusyIds.includes(c.id)" @save="emit('save', c)" @discard="emit('discard', c)"
-                     @select="(v) => emit('select', c, v)" @modify="emit('modify', c)" @optimize="emit('optimize', c)" @choose-image="emit('chooseImage', c)" />
+      <CandidateTile v-for="c in visible" :key="c.id" :candidate="c" :busy="candidateBusyIds.includes(c.id)" :allow-video-select="task.outputKind !== 'POSTER' && task.outputKind !== 'PRODUCT_IMAGE'" @save="emit('save', c)" @discard="emit('discard', c)"
+                     @select="(v) => emit('select', c, v)" @modify="emit('modify', c)" @optimize="emit('optimize', c)" @choose-image="emit('chooseImage', c)" @reference="emit('reference', c)" @add-audio="emit('addAudio', c)" />
     </div>
     <DiscardedCandidates :candidates="discarded" :busy-ids="candidateBusyIds" @restore="(c) => emit('restore', c)" @restore-all="(candidates) => emit('restoreAll', candidates)" />
     <div v-if="reviewImages" class="image-review">

@@ -107,6 +107,7 @@ async function save(): Promise<void> {
         </el-collapse-item></el-collapse>
       </template>
       <el-form-item v-else-if="form.kind === 'TRANSCRIPTION'" label="最长音频" prop="maxDurationSeconds"><el-input-number v-model="form.maxDurationSeconds" :min="1" :max="900" :precision="0" /><span class="inline-note">秒</span></el-form-item>
+      <el-form-item v-else-if="form.kind === 'SPEECH'" label="接收内容"><span>文字，单段最多 4096 字；音色与语速由用户生成时选择</span></el-form-item>
       <template v-else>
         <el-form-item label="接收内容" prop="inputTypes"><el-select v-model="inputTypes" multiple placeholder="选择实际支持的内容" :disabled="form.protocol === 'yuanai-video'"><el-option v-for="option in inputOptions" :key="option.value" :value="option.value" :label="option.label" /></el-select></el-form-item>
         <el-form-item v-if="form.kind === 'VIDEO'" label="最长视频" prop="maxDurationSeconds"><el-input-number v-model="form.maxDurationSeconds" :min="1" :precision="0" :disabled="form.protocol === 'yuanai-video'" /><span class="inline-note">秒</span></el-form-item>

@@ -209,7 +209,7 @@ export const workbenchApi = {
   remove: (id: number) => http.del<null>(`/api/v1/projects/${id}`),
   messages: (id: number, signal?: AbortSignal) => http.get<MessageView[]>(`/api/v1/projects/${id}/messages`, signal),
   stream: (id: number, signal: AbortSignal) => openEventStream(`/api/v1/projects/${id}/messages/stream`, signal),
-  send: (id: number, body: { text: string; clientMessageId: string; textModelId: number | null; reasoningEffort: string | null; maxPoints: number; candidateId?: number | null }) =>
+  send: (id: number, body: { text: string; clientMessageId: string; textModelId: number | null; reasoningEffort: string | null; maxPoints: number; candidateId?: number | null; references?: import("@/types/creative").ChatReference[]; audioIntent?: "ARRANGE" | "TRANSCRIBE" }) =>
     http.post<MessageView[]>(`/api/v1/projects/${id}/messages`, body),
   context: (id: number, signal?: AbortSignal) => http.get<ContextEstimate>(`/api/v1/projects/${id}/context`, signal),
   plan: (id: number, signal?: AbortSignal) => http.get<PlanDetail>(`/api/v1/plans/${id}`, signal),
@@ -224,8 +224,8 @@ export const workbenchApi = {
   restore: (candidateId: number) => http.post<CandidateView>(`/api/v1/candidates/${candidateId}/restore`),
   selectImage: (candidateId: number, selected: boolean) => http.post<null>(`/api/v1/candidates/${candidateId}/select-image`, { selected }),
   imageEditContext: (candidateId: number, signal?: AbortSignal) => http.get<{ candidateId: number; planVersionId: number; shotId: number; prompt: string }>(`/api/v1/candidates/${candidateId}/image-edit`, signal),
-  imageQuote: (candidateId: number, prompt: string) => http.post<Quote>(`/api/v1/candidates/${candidateId}/image-quote`, { prompt }),
-  imageRedo: (candidateId: number, prompt: string, idempotencyKey: string, expectedTotalMicro: string, imageModelId?: number) => http.post<TaskRow>(`/api/v1/candidates/${candidateId}/image-redo`, { prompt, idempotencyKey, expectedTotalMicro: Number(expectedTotalMicro), imageModelId }),
+  imageQuote: (candidateId: number, prompt: string, referenceAssetIds: number[] = []) => http.post<Quote>(`/api/v1/candidates/${candidateId}/image-quote`, { prompt, referenceAssetIds }),
+  imageRedo: (candidateId: number, prompt: string, idempotencyKey: string, expectedTotalMicro: string, imageModelId?: number, referenceAssetIds: number[] = []) => http.post<TaskRow>(`/api/v1/candidates/${candidateId}/image-redo`, { prompt, idempotencyKey, expectedTotalMicro: Number(expectedTotalMicro), imageModelId, referenceAssetIds }),
   selectCandidate: (candidateId: number, selected: boolean) => http.post<null>(`/api/v1/candidates/${candidateId}/select`, { selected }),
   saveCandidate: (candidateId: number) => http.post<Work>(`/api/v1/candidates/${candidateId}/save`),
   saveScript: (planId: number) => http.post<Work>(`/api/v1/plans/${planId}/save-script`),
@@ -240,7 +240,7 @@ export const workbenchApi = {
 export const canvasApi = {
   open: (referenceId: number) => http.post<{ projectId: number }>(`/api/v1/references/${referenceId}/canvas`),
   get: (projectId: number) => http.get<CanvasView>(`/api/v1/projects/${projectId}/canvas`),
-  bind: (projectId: number, elementId: string, body: { action: ElementAction; assetId?: number | null; profileId?: number | null; text?: string | null }) =>
+  bind: (projectId: number, elementId: string, body: { action: ElementAction; assetId?: number | null; profileId?: number | null; text?: string | null; expectedRevision?: string }) =>
     http.put<CanvasView>(`/api/v1/projects/${projectId}/canvas/elements/${encodeURIComponent(elementId)}`, body),
   reset: (projectId: number, elementId: string) =>
     http.del<CanvasView>(`/api/v1/projects/${projectId}/canvas/elements/${encodeURIComponent(elementId)}`),

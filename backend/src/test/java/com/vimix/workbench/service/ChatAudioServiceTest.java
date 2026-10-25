@@ -95,4 +95,20 @@ class ChatAudioServiceTest {
         assertEquals("原文", service.text(7, "原文", plan, () -> false));
         verifyNoInteractions(transcripts);
     }
+
+    @Test void explicitMusicArrangementNeverQuotesOrTranscribesSelectedAudio() {
+        var preparation=service.prepare(7,3,"ARRANGE");
+        assertTrue(preparation.inputs().isEmpty());
+        assertEquals("请使用这段配乐",service.text(7,"请使用这段配乐",preparation,() -> false));
+        verifyNoInteractions(transcripts);
+    }
+
+    @Test void musicTracksAreExcludedUnlessUserExplicitlyRequestsTranscription() {
+        var mapper=mock(com.vimix.audio.mapper.AudioMapper.class);
+        when(mapper.nonSpeechAssetIds(3)).thenReturn(List.of(5L));
+        var routed=new ChatAudioService(projects,assets,storage,transcripts,json,mapper);
+        assertTrue(routed.prepare(7,3).inputs().isEmpty()); verifyNoInteractions(transcripts);
+        assertEquals(1,routed.prepare(7,3,"TRANSCRIBE").inputs().size());
+        verify(transcripts).quote(7);
+    }
 }

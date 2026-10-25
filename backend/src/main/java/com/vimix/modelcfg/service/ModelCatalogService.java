@@ -99,6 +99,7 @@ public class ModelCatalogService {
             case IMAGE -> "图片生成";
             case VIDEO -> "视频生成";
             case TRANSCRIPTION -> "语音转写";
+            case SPEECH -> "口播配音";
         };
     }
 

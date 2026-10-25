@@ -65,6 +65,7 @@ class ChatCandidateFeedbackTest {
     private final TaskCreationService taskCreation = mock(TaskCreationService.class);
     private final ChatStreamService streams = mock(ChatStreamService.class);
     private final CandidateFeedbackContextService feedback = mock(CandidateFeedbackContextService.class);
+    private final PlanService plans = mock(PlanService.class);
     private final AtomicReference<TaskRow> currentTask = new AtomicReference<>();
     private final List<Runnable> queued = new ArrayList<>();
     private final Context context = new Context("目标图片和完整方案资料", List.of(new UnitImage("目标图", "image/png", "AQ==")), 30L);
@@ -76,7 +77,9 @@ class ChatCandidateFeedbackTest {
         Executor executor = queued::add;
         service = new ChatService(projects, briefs, messages, tasks, catalog, billing, units, assets, storage,
                 new TransactionTemplate(mock(PlatformTransactionManager.class)), repeats, JsonMapper.builder().build(),
-                Clock.systemUTC(), audio, executor, taskCreation, streams, feedback);
+                Clock.systemUTC(), audio, executor, taskCreation, streams, feedback, mock(CreativeReferenceService.class), plans);
+        when(plans.planRow(anyLong())).thenAnswer(inv -> new com.vimix.workbench.model.WorkbenchRows.PlanRow(
+                inv.getArgument(0), 3, 1, "DRAFT", "测试", null, "文案", null, null, null, null, "AGENT", false, Instant.EPOCH, null));
         when(projects.get(7, 3)).thenReturn(new ProjectRow(3, 7, null, "STYLE", "NONE", "项目", "PLAN_READY", null,
                 null, null, 1L, null, Instant.EPOCH, Instant.EPOCH));
         when(messages.lock(3)).thenAnswer(ignored -> Optional.of(projects.get(7, 3)));

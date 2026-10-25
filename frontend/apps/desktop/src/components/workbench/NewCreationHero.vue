@@ -8,7 +8,7 @@ import type { Creator, RuleView } from "@/types/content";
 
 /** UI-03：新建创作的空状态；切换博主与规则只改变来源，不分析、不生成、不扣积分。 */
 const props = defineProps<{ creators: Creator[]; creatorId: number | null; ruleVersionId: number | null; mode: "SAME_STYLE" | "REFERENCE"; disabled?: boolean }>();
-const emit = defineEmits<{ creator: [id: number | null]; rule: [versionId: number | null]; suggest: []; viewCreator: [] }>();
+const emit = defineEmits<{ creator: [id: number | null]; rule: [versionId: number | null]; suggest: []; viewCreator: []; imageDesign: [] }>();
 const router = useRouter();
 const rules = ref<RuleView[]>([]);
 const rulesLoading = ref(false);
@@ -44,7 +44,7 @@ watch(() => props.mode, () => { open.value = null; });
     <h1>今天想创作什么？</h1>
     <div class="intro mode-layers" aria-live="polite">
       <p class="muted mode-layer" :class="{ 'is-active': mode === 'SAME_STYLE' }" :aria-hidden="mode !== 'SAME_STYLE'">
-        告诉我你的想法，一起准备符合博主风格的视频方案<br />也可以从已分析的视频和素材中寻找灵感。
+        描述短视频想法，或上传商品图片设计海报与宣传图<br />也可以从已分析的视频和素材中寻找灵感。
       </p>
       <p class="muted mode-layer" :class="{ 'is-active': mode === 'REFERENCE' }" :aria-hidden="mode !== 'REFERENCE'">
         在右侧选择参考视频，或粘贴视频链接<br />告诉我想保留什么、调整什么，也可以替换人物或商品。
@@ -86,6 +86,7 @@ watch(() => props.mode, () => { open.value = null; });
       <button type="button" class="link-btn" :disabled="!creator" @click="creator && emit('viewCreator')">查看博主资料 <VIcon name="arrow-right" :size="16" /></button>
       <span class="bar" />
       <button type="button" class="link-btn" @click="emit('suggest')">推荐选题 <VIcon name="arrow-right" :size="16" /></button>
+      <span class="bar" /><button type="button" class="link-btn" :disabled="disabled" @click="emit('imageDesign')">做海报／商品图 <VIcon name="arrow-right" :size="16" /></button>
     </div>
   </div>
 </template>

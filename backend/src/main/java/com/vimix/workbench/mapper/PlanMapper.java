@@ -18,7 +18,7 @@ import org.apache.ibatis.annotations.Update;
 public interface PlanMapper {
 
     String COLUMNS = "id, project_id, version_no, status, title, topic, script_text, voice_plan, subtitle_plan, keep_notes,"
-            + " change_notes, author, is_dev, created_at, confirmed_at";
+            + " change_notes, author, is_dev, created_at, confirmed_at, output_kind";
     String SHOT_COLUMNS = "id, plan_version_id, shot_no, duration_ms, visual, copy_text, subtitle, audio_note,"
             + " generation_method, prompt, source_range, needs_update";
 
@@ -28,31 +28,40 @@ public interface PlanMapper {
     @Select("SELECT " + COLUMNS + " FROM plan_version WHERE id = #{id} FOR UPDATE")
     Optional<PlanRow> lock(@Param("id") long id);
 
-    @Select("SELECT " + COLUMNS + " FROM plan_version WHERE project_id = #{projectId} ORDER BY version_no DESC")
+    @Select("SELECT " + COLUMNS + " FROM plan_version WHERE project_id = #{projectId} AND output_kind='VIDEO' ORDER BY version_no DESC")
     List<PlanRow> versions(@Param("projectId") long projectId);
 
-    @Select("SELECT " + COLUMNS + " FROM plan_version WHERE project_id = #{projectId} ORDER BY version_no DESC LIMIT 1")
+    @Select("SELECT " + COLUMNS + " FROM plan_version WHERE project_id = #{projectId} ORDER BY version_no DESC")
+    List<PlanRow> allVersions(@Param("projectId") long projectId);
+
+    @Select("SELECT " + COLUMNS + " FROM plan_version WHERE project_id = #{projectId} AND output_kind = 'VIDEO' ORDER BY version_no DESC LIMIT 1")
     Optional<PlanRow> latest(@Param("projectId") long projectId);
 
     /** 保存持有项目行锁后读取当前最新版本，不使用外层事务可能已有的旧快照。 */
-    @Select("SELECT " + COLUMNS + " FROM plan_version WHERE project_id = #{projectId} ORDER BY version_no DESC LIMIT 1 FOR UPDATE")
+    @Select("SELECT " + COLUMNS + " FROM plan_version WHERE project_id = #{projectId} AND output_kind = 'VIDEO' ORDER BY version_no DESC LIMIT 1 FOR UPDATE")
     Optional<PlanRow> latestForUpdate(@Param("projectId") long projectId);
 
     @Select("SELECT COALESCE(MAX(version_no), 0) FROM plan_version WHERE project_id = #{projectId}")
     int maxVersion(@Param("projectId") long projectId);
 
     @Insert("INSERT INTO plan_version (project_id, version_no, status, title, topic, script_text, voice_plan, subtitle_plan,"
-            + " keep_notes, change_notes, author, is_dev, created_at) VALUES (#{p.projectId}, #{p.versionNo}, 'DRAFT',"
+            + " keep_notes, change_notes, author, is_dev, created_at, output_kind) VALUES (#{p.projectId}, #{p.versionNo}, 'DRAFT',"
             + " #{p.title}, #{p.topic}, #{p.scriptText}, #{p.voicePlan}, #{p.subtitlePlan}, #{p.keepNotes}, #{p.changeNotes},"
-            + " #{p.author}, #{p.isDev}, #{now})")
+            + " #{p.author}, #{p.isDev}, #{now}, #{p.outputKind})")
     @Options(useGeneratedKeys = true, keyProperty = "key.id")
     int insert(@Param("key") GeneratedId key, @Param("p") PlanRow plan, @Param("now") Instant now);
 
     @Update("UPDATE plan_version SET status = 'CONFIRMED', confirmed_at = #{now} WHERE id = #{id} AND status = 'DRAFT'")
     int confirm(@Param("id") long id, @Param("now") Instant now);
 
-    @Update("UPDATE plan_version SET status = 'SUPERSEDED' WHERE project_id = #{projectId} AND id <> #{keepId} AND status = 'DRAFT'")
+    @Update("UPDATE plan_version SET status = 'SUPERSEDED' WHERE project_id = #{projectId} AND output_kind = 'VIDEO' AND id <> #{keepId} AND status = 'DRAFT'")
     int supersedeDrafts(@Param("projectId") long projectId, @Param("keepId") long keepId);
+
+    @Update("UPDATE plan_version SET status='SUPERSEDED' WHERE id=#{id} AND status='DRAFT' AND output_kind<>'VIDEO'")
+    int supersedeImageDraft(@Param("id") long id);
+
+    @Select("SELECT EXISTS(SELECT 1 FROM image_design WHERE plan_version_id=#{id} AND replaced_by IS NULL)")
+    boolean currentImageDesign(@Param("id") long id);
 
     @Select("SELECT " + SHOT_COLUMNS + " FROM plan_shot WHERE plan_version_id = #{planId} ORDER BY shot_no")
     List<ShotRow> shots(@Param("planId") long planVersionId);

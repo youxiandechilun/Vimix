@@ -6,6 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.vimix.workbench.service.ComposeCommand.Clip;
 import com.vimix.workbench.service.ComposeCommand.Soundtrack;
+import com.vimix.audio.model.AudioModels.Mix;
+import com.vimix.audio.model.AudioModels.MixTrack;
+import com.vimix.audio.model.AudioModels.Cue;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -61,6 +64,48 @@ class ComposeCommandTest {
         assertEquals(null, ComposeCommand.subtitleText("无字幕", null));
         assertEquals("先看这个细节", ComposeCommand.subtitleText("", "先看这个细节"));
         assertEquals("字幕不是重点，手感才是", ComposeCommand.subtitleText("字幕不是重点，手感才是", null));
+    }
+
+    @Test
+    void scheduledSfxAndTrimmedLoopMusicAreActuallyMixedAtTheirPositions() throws Exception {
+        Path video=ffmpeg("silent.mp4","-f","lavfi","-i","color=c=white:s=360x640:d=4","-c:v","libx264","-pix_fmt","yuv420p");
+        Path source=ffmpeg("effect.wav","-f","lavfi","-i","sine=frequency=700:duration=2","-c:a","pcm_s16le");
+        var mix=new Mix(0,List.of(new MixTrack(source,"SFX",500,1000,1000,1500,1,false,50,50),
+                new MixTrack(source,"MUSIC",1000,1500,2000,3500,.5,true,100,100)),List.of());
+        Path out=dir.resolve("scheduled.mp4");
+        run(ComposeCommand.build("ffmpeg",List.of(new Clip(video,4,false,null)),mix,out));
+        Path pcm=dir.resolve("decoded.pcm");
+        run(List.of("ffmpeg","-v","error","-y","-i",out.toString(),"-vn","-ac","1","-ar","8000","-f","s16le",pcm.toString()));
+        byte[] samples=Files.readAllBytes(pcm);
+        assertTrue(rms(samples,.1,.7)<.002,"音效前应静音");
+        assertTrue(rms(samples,1.1,1.4)>.01,"SFX必须实际混入");
+        assertTrue(rms(samples,1.6,1.9)<.002,"不能在裁切段结束后继续播放");
+        assertTrue(rms(samples,2.7,3.2)>.005,"裁切后的音乐应循环");
+        assertTrue(rms(samples,3.7,3.9)<.002,"音乐项目结束后应静音");
+    }
+
+    @Test void subtitlesFollowUploadedVoiceSegmentPositionsRatherThanWholeShot() {
+        var ass=ComposeCommand.ass(List.of(new Clip(dir,5,false,"整镜字幕")),List.of(new Cue(1200,2400,"实际录音字幕")));
+        assertTrue(ass.contains("0:00:01.20,0:00:02.40,Default,实际录音字幕"));
+        assertFalse(ass.contains("整镜字幕"));
+    }
+
+    @Test void replacementVoiceSuppressesOnlyOverlappingOldCaptionsAndNeverFallsBackToThem() {
+        var clips=List.of(new Clip(dir,6,false,"原方案字幕"));
+        var voice=new MixTrack(dir,"VOICE",0,2000,2000,4000,1,false,0,0);
+        var mix=new Mix(1,List.of(voice),List.of(new Cue(2000,4000,"新口播字幕")),true);
+        String ass=ComposeCommand.ass(clips,mix);
+        assertTrue(ass.contains("0:00:00.00,0:00:02.00,Default,原方案字幕"));
+        assertTrue(ass.contains("0:00:02.00,0:00:04.00,Default,新口播字幕"));
+        assertTrue(ass.contains("0:00:04.00,0:00:06.00,Default,原方案字幕"));
+        var silentCaptions=new Mix(1,List.of(new MixTrack(dir,"VOICE",0,6000,0,6000,1,false,0,0)),List.of(),true);
+        assertFalse(ComposeCommand.ass(clips,silentCaptions).contains("Dialogue:"),"关闭新口播字幕不能重新套用旧文案");
+    }
+
+    private double rms(byte[] bytes,double start,double end) {
+        int from=(int)(start*8000),to=Math.min(bytes.length/2,(int)(end*8000)); double sum=0;
+        for (int i=from;i<to;i++) { short value=(short)((bytes[i*2]&255)|(bytes[i*2+1]<<8)); double n=value/32768.0; sum+=n*n; }
+        return Math.sqrt(sum/(to-from));
     }
 
     private Path ffmpeg(String name, String... args) throws Exception {

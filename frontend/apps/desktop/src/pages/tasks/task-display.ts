@@ -1,7 +1,7 @@
 import type { UserTaskView } from "./task-api";
 
 export const TASK_TYPES: Record<string, string> = {
-  ANALYSIS: "视频分析", DISTILL: "规则提炼", CHAT: "创作对话", GENERATE: "生成镜头", REDO_SHOT: "重做镜头", COMPOSE: "合成成片",
+  ANALYSIS: "视频分析", DISTILL: "规则提炼", CHAT: "创作对话", GENERATE: "生成镜头", REDO_SHOT: "重做镜头", COMPOSE: "合成成片", SPEECH: "口播配音",
 };
 export const TASK_STATUSES: Record<string, string> = {
   QUEUED: "排队中", RUNNING: "进行中", SUCCEEDED: "已完成", FAILED: "失败", PARTIAL: "部分完成",
@@ -10,7 +10,7 @@ export const TASK_STATUSES: Record<string, string> = {
 
 const TASK_STEPS: Record<string, string> = {
   MEDIA_FETCH: "获取媒体", MODEL_START: "启动模型", ANALYSIS: "视频分析", DISTILL: "提炼规则",
-  IMAGE: "生成图片", VIDEO: "生成视频", COMPOSE: "合成成片",
+  IMAGE: "生成图片", VIDEO: "生成视频", COMPOSE: "合成成片", SPEECH: "口播配音",
 };
 
 export function taskStepLabel(step: { stepType: string; progressText: string }): string {

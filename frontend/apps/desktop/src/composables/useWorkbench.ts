@@ -4,6 +4,8 @@ import { useSession } from "@/stores/session";
 import type { KindPreference } from "@/types/api";
 import type { Asset, ContextEstimate, MessageView, ProjectDetail, Selection } from "@/types/content";
 import { useWorkbenchStream } from "./use-workbench-stream";
+import { creativeApi } from "@/api/creative";
+import type { ImageDesign } from "@/types/creative";
 
 /** 会话快照与临时流分离，账号/项目/页面切换后取消读取并忽略旧响应。 */
 export function useWorkbench(projectId: Ref<number | null>, ownerId?: Ref<number | null>) {
@@ -14,6 +16,7 @@ export function useWorkbench(projectId: Ref<number | null>, ownerId?: Ref<number
   const estimate = ref<ContextEstimate | null>(null);
   const textPref = ref<KindPreference | null>(null);
   const selectedAssets = ref<Asset[]>([]);
+  const designs = ref<ImageDesign[]>([]);
   const loading = ref(false);
   let timer: ReturnType<typeof setTimeout> | null = null;
   let messagesController: AbortController | null = null;
@@ -24,6 +27,7 @@ export function useWorkbench(projectId: Ref<number | null>, ownerId?: Ref<number
   let detailVersion = 0;
   let estimateVersion = 0;
   let assetsVersion = 0;
+  let designsVersion = 0;
   let active = true;
 
   const running = computed(() => snapshots.value.some(message => message.status === "RUNNING"
@@ -80,7 +84,14 @@ export function useWorkbench(projectId: Ref<number | null>, ownerId?: Ref<number
     const result = await workbenchApi.get(id, contextController.signal);
     if (!current(expected) || request !== detailVersion) return;
     detail.value = result;
-    await refreshSelectedAssets();
+    await Promise.all([refreshSelectedAssets(), refreshDesigns()]);
+  }
+
+  async function refreshDesigns(): Promise<void> {
+    const id = projectId.value; if (id === null || identity.value === null || !active) return;
+    const expected = generation; const request = ++designsVersion;
+    try { const result = await creativeApi.designs(id, contextController.signal); if (current(expected) && request === designsVersion) designs.value = result; }
+    catch { /* 设计后台刷新失败时保留已有设计；原消息仍可查看生成方案。 */ }
   }
 
   async function applySelections(id: number, selections: Selection[]): Promise<void> {
@@ -117,7 +128,7 @@ export function useWorkbench(projectId: Ref<number | null>, ownerId?: Ref<number
     messagesController?.abort();
     if (timer) clearTimeout(timer);
     timer = null;
-    detail.value = null; snapshots.value = []; selectedAssets.value = []; estimate.value = null; textPref.value = null; loading.value = false;
+    detail.value = null; snapshots.value = []; selectedAssets.value = []; designs.value = []; estimate.value = null; textPref.value = null; loading.value = false;
     void load();
   }, { immediate: true, flush: "sync" });
   watch(running, schedule);
@@ -127,6 +138,6 @@ export function useWorkbench(projectId: Ref<number | null>, ownerId?: Ref<number
     contextController.abort(); messagesController?.abort();
   });
 
-  return { detail, messages, estimate, textPref, selectedAssets, loading, running, load, refreshDetail, refreshMessages,
+  return { detail, messages, estimate, textPref, selectedAssets, designs, loading, running, load, refreshDetail, refreshMessages, refreshDesigns,
     refreshEstimate, refreshSelectedAssets, selectTextModel, applySelections };
 }

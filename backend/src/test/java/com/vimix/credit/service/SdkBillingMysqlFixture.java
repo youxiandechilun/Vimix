@@ -98,7 +98,7 @@ abstract class SdkBillingMysqlFixture {
         try (Connection c = source.getConnection()) {
             ScriptRunner runner = new ScriptRunner(c); runner.setLogWriter(null); runner.setStopOnError(true);
             Path root = Files.isDirectory(Path.of("database")) ? Path.of("database") : Path.of("..", "database");
-            for (String script : List.of("schema/001_account_billing.sql", "schema/002_content_workbench.sql",
+            for (String script : List.of("schema/001_account_billing.sql", "schema/002_content_workbench.sql", "upgrade/024_audio_timeline_speech.sql", "upgrade/023_unified_creative_state.sql",
                     "upgrade/004_comment_avatar.sql",
                     "upgrade/011_model_connections.sql", "upgrade/012_sdk_billing.sql", "upgrade/013_model_catalog_deletion.sql",
                     "upgrade/015_agent_transcription_evidence.sql", "upgrade/019_user_task_entries.sql",

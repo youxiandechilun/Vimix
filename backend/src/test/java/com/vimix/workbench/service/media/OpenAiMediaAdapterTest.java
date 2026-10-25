@@ -172,7 +172,7 @@ class OpenAiMediaAdapterTest {
     }
 
     @Test
-    void videoSendsReferenceImagesAsDataUrisCappedAtSeven() throws Exception {
+    void videoSendsAllSevenReferenceImagesAndRejectsExcessBeforeHttp() throws Exception {
         List<Path> refs = new java.util.ArrayList<>();
         for (int i = 0; i < 9; i++) {
             Path ref = dir.resolve("ref" + i + (i % 2 == 0 ? ".png" : ".jpg"));
@@ -180,7 +180,10 @@ class OpenAiMediaAdapterTest {
             refs.add(ref);
         }
         Input input = new Input(model("openai-video", 15), Kind.VIDEO, "p", 4000, null, null, refs, "9:16", dir);
-        adapter().submit(input);
+        assertThrows(MediaAdapter.RejectedException.class, () -> adapter().submit(input));
+        assertFalse(lastBodies.containsKey("/v1/videos"));
+        adapter().submit(new Input(model("openai-video", 15), Kind.VIDEO, "p", 4000, null, null,
+                refs.subList(0, 7), "9:16", dir));
         JsonNode body = JsonMapper.builder().build().readTree(lastBodies.get("/v1/videos"));
         JsonNode sent = body.path("reference_images");
         assertEquals(OpenAiMediaAdapter.MAX_VIDEO_REFERENCES, sent.size());
@@ -228,7 +231,7 @@ class OpenAiMediaAdapterTest {
     }
 
     @Test
-    void editCapsInputImagesAtFour() throws Exception {
+    void editRejectsExcessImagesBeforeHttpAndAcceptsAllFour() throws Exception {
         Path main = dir.resolve("main.png");
         Files.write(main, png);
         List<Path> refs = new java.util.ArrayList<>();
@@ -237,7 +240,10 @@ class OpenAiMediaAdapterTest {
             Files.write(ref, png);
             refs.add(ref);
         }
-        adapter().submit(new Input(model("openai-image", 0), Kind.IMAGE, "p", 0, main, null, refs, "9:16", dir));
+        assertThrows(MediaAdapter.RejectedException.class, () -> adapter().submit(
+                new Input(model("openai-image", 0), Kind.IMAGE, "p", 0, main, null, refs, "9:16", dir)));
+        assertFalse(lastBodies.containsKey("/v1/images/edits"));
+        adapter().submit(new Input(model("openai-image", 0), Kind.IMAGE, "p", 0, main, null, refs.subList(0, 3), "9:16", dir));
         String multipart = lastBodies.get("/v1/images/edits");
         assertEquals(OpenAiMediaAdapter.MAX_EDIT_IMAGES, imageParts(multipart));
     }

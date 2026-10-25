@@ -1,0 +1,23 @@
+<script setup lang="ts">
+import { onBeforeUnmount, ref, watch } from "vue";
+import { assetApi } from "@/api/modules";
+import { errorMessage } from "@/api/http";
+import type { Asset } from "@/types/content";
+const props = withDefaults(defineProps<{ modelValue: number[]; disabled: boolean; max: number; hint?: string }>(), { hint: "所选参考图将用于图片生成，模型支持数量在报价时校验。" });
+const emit = defineEmits<{ "update:modelValue": [ids: number[]] }>();
+const images = ref<Asset[]>([]); const open = ref(false); const loading = ref(false); const error = ref(""); const keyword = ref(""); const page = ref(1); const total = ref(0); let version = 0;
+async function load(): Promise<void> { const expected = ++version; loading.value = true; error.value = ""; try { const result = await assetApi.list("IMAGE", keyword.value.trim(), page.value, 12); if (expected === version) { images.value = result.list; total.value = result.total; } } catch (cause) { if (expected === version) error.value = errorMessage(cause); } finally { if (expected === version) loading.value = false; } }
+watch(open, value => { if (value && !images.value.length) void load(); });
+watch(page, () => { void load(); });
+onBeforeUnmount(() => { version++; });
+function toggle(id: number): void { if (props.disabled) return; if (props.modelValue.includes(id)) emit("update:modelValue", props.modelValue.filter(value => value !== id)); else if (props.modelValue.length < props.max) emit("update:modelValue", [...props.modelValue, id]); }
+</script>
+<template>
+  <section class="reference-picker">
+    <button type="button" class="btn ghost sm" :aria-expanded="open" :disabled="disabled" @click="open = !open">{{ open ? '收起' : '添加' }}商品／参考图片{{ modelValue.length ? `（已选 ${modelValue.length} 张）` : '' }}</button>
+    <div v-if="open" class="picker-body"><form class="search" @submit.prevent="page === 1 ? load() : page = 1"><input v-model="keyword" aria-label="搜索参考图片" placeholder="搜索素材库图片" :disabled="disabled" /><button type="submit" class="btn sm" :disabled="loading || disabled">搜索</button></form><p class="muted">最多选择 {{ max }} 张。{{ hint }}<button v-if="modelValue.length" type="button" class="btn ghost sm" :disabled="disabled" @click="emit('update:modelValue', [])">清空选择</button></p><p v-if="modelValue.length > max" class="error" role="alert">已选 {{ modelValue.length }} 张，超出上限，请移除多余参考图后再提交。</p><div class="grid"><button v-for="image in images" :key="image.id" type="button" :aria-pressed="modelValue.includes(image.id)" :disabled="disabled || (!modelValue.includes(image.id) && modelValue.length >= max)" @click="toggle(image.id)"><img v-if="image.url" :src="image.url" :alt="image.name" /><span>{{ image.name }}</span><span v-if="modelValue.includes(image.id)" class="checked">已选</span></button></div><p v-if="!images.length && !loading && !error" class="muted">暂无图片，请先通过工作台上传或加入素材库。</p><p v-if="error" class="error" role="alert">{{ error }}<button type="button" class="btn ghost sm" @click="load">重试</button></p><div v-if="total > 12" class="paging"><button type="button" class="btn sm" :disabled="loading || page <= 1" @click="page--">上一页</button><span>{{ page }} / {{ Math.ceil(total / 12) }}</span><button type="button" class="btn sm" :disabled="loading || page * 12 >= total" @click="page++">下一页</button></div></div>
+  </section>
+</template>
+<style scoped>
+.reference-picker { margin-block: 14px; }.picker-body { padding: 12px; border: 1px solid var(--border); border-radius: 10px; margin-top: 8px; }.search { display: flex; gap: 8px; }.search input { min-width: 0; flex: 1; padding: 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text); }.picker-body p { font-size: 12px; line-height: 1.5; }.grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }.grid button { position: relative; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 8px; padding: 5px; min-width: 0; }.grid button[aria-pressed=true] { border-color: var(--primary); outline: 1px solid var(--primary); }.grid img { width: 100%; height: 72px; object-fit: contain; display: block; }.grid span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; margin-top: 4px; }.grid .checked { position: absolute; top: 4px; right: 4px; background: var(--primary); color: var(--on-primary); padding: 2px 4px; border-radius: 3px; }.paging { display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 12px; margin-top: 12px; }.error { color: var(--danger); }@media(max-width: 600px) { .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+</style>

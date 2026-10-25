@@ -23,7 +23,7 @@ const work = ref<Work | null>(null);
 const events = ref<WorkEvent[]>([]);
 const removeOpen = ref(false);
 const scriptOpen = ref(false);
-const TYPE_LABEL = { IMAGE: "图片", VIDEO: "视频", TEXT: "文案" } as const;
+const TYPE_LABEL = { IMAGE: "图片", VIDEO: "视频", AUDIO: "音频", TEXT: "文案" } as const;
 const EVENT_LABEL: Record<string, string> = { SAVE: "保存到作品库", EXTEND: "延长保留", RECOVER: "从恢复区恢复", RECOVERABLE: "到期进入恢复区",
   EXPIRE: "到期进入恢复区", MOVE: "移入素材库", PURGE: "已清理", DELETE: "用户删除" };
 
@@ -82,9 +82,10 @@ async function remove(): Promise<void> {
       <span v-if="work?.isDev" class="state warn">开发模拟</span></div>
     <div v-if="!work" class="skeleton" style="height: 680px" />
     <div v-else class="cols">
-      <div class="media">
+      <div class="media" :class="{ 'audio-media': work.workType === 'AUDIO' }">
         <video v-if="work.workType === 'VIDEO' && work.previewUrl" :src="work.previewUrl" controls />
         <img v-else-if="work.workType === 'IMAGE' && work.previewUrl" :src="work.previewUrl" :alt="work.title" />
+        <div v-else-if="work.workType === 'AUDIO' && work.previewUrl" class="audio-player"><VIcon name="volume" :size="56" /><strong>{{ work.title }}</strong><audio :src="work.previewUrl" :aria-label="`试听 ${work.title}`" controls preload="metadata" /></div>
         <pre v-else-if="work.workType === 'TEXT'" class="txt">{{ work.textContent }}</pre>
         <div v-else class="gone muted">作品文件已不可用</div>
       </div>
@@ -143,6 +144,10 @@ async function remove(): Promise<void> {
 .cols { display: grid; grid-template-columns: 472px 1fr; gap: 64px; padding-left: 28px; }
 .media { height: 738px; border-radius: 14px; overflow: hidden; background: #111; display: grid; place-items: center; }
 .media video, .media img { width: 100%; height: 100%; object-fit: cover; }
+.media img { object-fit: contain; }
+.media.audio-media { background: var(--surface-soft); }
+.audio-player { display: flex; flex-direction: column; align-items: center; gap: 24px; width: 100%; padding: 28px; color: var(--text); text-align: center; overflow-wrap: anywhere; }
+.audio-player audio { width: 100%; }
 .txt { margin: 0; width: 100%; height: 100%; overflow: auto; background: var(--surface); padding: 20px; white-space: pre-wrap; font-family: inherit; line-height: 1.7; }
 .gone { background: var(--surface-muted); width: 100%; height: 100%; display: grid; place-items: center; }
 .side { display: flex; flex-direction: column; gap: 14px; }

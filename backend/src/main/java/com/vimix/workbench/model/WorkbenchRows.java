@@ -21,7 +21,15 @@ public final class WorkbenchRows {
 
     public record PlanRow(long id, long projectId, int versionNo, String status, String title, String topic,
             String scriptText, String voicePlan, String subtitlePlan, String keepNotes, String changeNotes,
-            String author, boolean isDev, Instant createdAt, Instant confirmedAt) {
+            String author, boolean isDev, Instant createdAt, Instant confirmedAt, String outputKind) {
+        @org.apache.ibatis.annotations.AutomapConstructor
+        public PlanRow {}
+        public PlanRow(long id, long projectId, int versionNo, String status, String title, String topic,
+                String scriptText, String voicePlan, String subtitlePlan, String keepNotes, String changeNotes,
+                String author, boolean isDev, Instant createdAt, Instant confirmedAt) {
+            this(id, projectId, versionNo, status, title, topic, scriptText, voicePlan, subtitlePlan, keepNotes,
+                    changeNotes, author, isDev, createdAt, confirmedAt, "VIDEO");
+        }
     }
 
     public record ShotRow(long id, long planVersionId, int shotNo, int durationMs, String visual, String copyText,

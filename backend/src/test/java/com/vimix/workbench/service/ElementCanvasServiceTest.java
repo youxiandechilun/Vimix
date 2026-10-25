@@ -62,6 +62,7 @@ class ElementCanvasServiceTest {
     @BeforeEach
     void setUp() {
         mapper = mock(ElementBindingMapper.class);
+        when(mapper.lockProject(USER, PROJECT)).thenReturn(java.util.Optional.of(PROJECT));
         projects = mock(ProjectService.class);
         references = mock(ReferenceService.class);
         analyses = mock(AnalysisService.class);
@@ -98,7 +99,7 @@ class ElementCanvasServiceTest {
         });
         canvas = new ElementCanvasService(mapper, projects, references,
                 new ElementCanvasSourceService(references, analyses, plans, assets, storage), assets, profiles, storage,
-                Clock.systemUTC());
+                Clock.systemUTC(), mock(CreativeStateService.class));
     }
 
     @Test

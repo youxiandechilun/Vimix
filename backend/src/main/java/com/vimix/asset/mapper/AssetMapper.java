@@ -62,6 +62,8 @@ public interface AssetMapper {
             + " UNION ALL SELECT 'SHOT', sh.id, CONCAT(p.title, ' · 镜头 ', sh.shot_no) FROM plan_shot_asset sa"
             + " JOIN plan_shot sh ON sh.id = sa.shot_id JOIN plan_version v ON v.id = sh.plan_version_id"
             + " JOIN project p ON p.id = v.project_id WHERE sa.asset_id = #{assetId} AND p.user_id = #{userId}"
+            + " UNION ALL SELECT 'PROJECT', p.id, CONCAT(p.title,' · 音轨 ',t.label) FROM project_audio_track t"
+            + " JOIN project p ON p.id=t.project_id WHERE t.asset_id=#{assetId} AND p.user_id=#{userId}"
             + " UNION ALL SELECT 'PROFILE', pr.id, pr.name FROM asset_profile_item i JOIN asset_profile pr ON pr.id = i.profile_id"
             + " WHERE i.asset_id = #{assetId} AND pr.user_id = #{userId}")
     List<AssetReference> references(@Param("userId") long userId, @Param("assetId") long assetId);

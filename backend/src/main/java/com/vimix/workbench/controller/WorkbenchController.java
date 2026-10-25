@@ -48,7 +48,9 @@ public class WorkbenchController {
     }
 
     public record SendMessageRequest(@NotBlank @Size(max = 8000) String text, @NotBlank @Size(max = 64) String clientMessageId,
-            Long textModelId, @Size(max = 16) String reasoningEffort, Long maxPoints, Long candidateId) {
+            Long textModelId, @Size(max = 16) String reasoningEffort, Long maxPoints, Long candidateId,
+            @Size(max = 8) List<com.vimix.workbench.service.CreativeReferenceService.Reference> references,
+            @Size(max = 16) String audioIntent) {
     }
 
     public record KeyRequest(@NotBlank @Size(max = 64) String idempotencyKey) {
@@ -135,7 +137,7 @@ public class WorkbenchController {
     public ApiResponse<List<MessageView>> send(CurrentUser user, @PathVariable long id,
             @Valid @RequestBody SendMessageRequest r) {
         chat.send(user.userId(), id, new SendRequest(r.text(), r.clientMessageId(), r.textModelId(), r.reasoningEffort(),
-                r.maxPoints(), r.candidateId()));
+                r.maxPoints(), r.candidateId(), r.references(), r.audioIntent()));
         return ApiResponse.ok(views.messages(id));
     }
 

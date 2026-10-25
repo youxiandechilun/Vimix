@@ -15,7 +15,7 @@ public class ModelCatalogDiscoveryService {
         @Override public String toString() { return "DiscoverInput[connectionId=" + connectionId + ", apiKey=[REDACTED]]"; }
     }
     private static final Set<String> PROTOCOLS = Set.of("openai-models", "anthropic-models", "openai-completions", "openai-responses", "anthropic-messages",
-            "openai-image", "ark-image", "openai-video", "yuanai-video", "ark-video", "openai-transcription");
+            "openai-image", "ark-image", "openai-video", "yuanai-video", "ark-video", "openai-transcription", "openai-speech");
     private final ModelConnectionMapper connections;
     private final ModelSecretVault vault;
     private final SecretResolver secrets;

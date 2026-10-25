@@ -34,9 +34,10 @@ public class ContextEstimateService {
     private final BillingService billing;
     private final JsonMapper json;
     private final Clock clock;
+    private final ProjectAgentContextService contexts;
 
     public ContextEstimateService(ProjectService projects, ProjectBriefService briefs, ModelCatalogService catalog,
-            TaskMapper tasks, BillingService billing, JsonMapper json, Clock clock) {
+            TaskMapper tasks, BillingService billing, JsonMapper json, Clock clock, ProjectAgentContextService contexts) {
         this.projects = projects;
         this.briefs = briefs;
         this.catalog = catalog;
@@ -44,19 +45,20 @@ public class ContextEstimateService {
         this.billing = billing;
         this.json = json;
         this.clock = clock;
+        this.contexts = contexts;
     }
 
     public ContextEstimate estimate(long userId, long projectId) {
         ProjectRow project = projects.get(userId, projectId);
         ModelCatalogService.Resolved resolved;
         try {
-            resolved = catalog.resolve(userId, Kind.TEXT, null);
+            resolved = catalog.resolve(userId, Kind.TEXT, project.textModelId());
         } catch (BusinessException ex) {
             return new ContextEstimate(null, null, null, null, null, "当前没有可用的文本模型，无法估算", null, clock.instant());
         }
         var ruleSkill = briefs.ruleSkill(userId, projectId);
         String material = ChatService.instructions(project, ruleSkill) + (ruleSkill == null ? "" : ruleSkill.source())
-                + json.writeValueAsString(briefs.brief(userId, projectId))
+                + json.writeValueAsString(contexts.context(userId, projectId, null))
                 + (project.draftText() == null ? "" : project.draftText());
         long estimated = Math.round(material.length() / 2.0) + 1200;
         Integer window = resolved.model().contextWindow();
@@ -73,7 +75,8 @@ public class ContextEstimateService {
                 .orElse(null);
         return new ContextEstimate(resolved.model().displayName(), window, reserve, estimated, ratio,
                 "估算：按下一轮将带入的指令、已选资料与草稿字符数（约 2 字符／token，另加约 1200 token 的 Skill 与工具定义）计算；"
-                        + "不含屏幕上的历史对话（每轮使用新的工作单元）。容量为模型配置的声明值。",
+                        + "包含最近12条已完成对话（合计最多24000字）、当前方案、画布与音轨的有界业务上下文；"
+                        + "图片像素、尚未转写音频和工具后续返回可能增加实际用量。容量为模型配置的声明值。",
                 last, clock.instant());
     }
 }

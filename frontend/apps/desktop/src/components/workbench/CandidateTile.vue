@@ -6,8 +6,8 @@ import type { CandidateView } from "@/types/content";
 import { remaining } from "@/utils/format";
 
 /** 聊天内有限尺寸的候选：图片缩略图、视频封面＋播放控件；选定、保存、丢弃都是明确操作。 */
-const props = withDefaults(defineProps<{ candidate: CandidateView; busy?: boolean }>(), { busy: false });
-const emit = defineEmits<{ save: []; discard: []; select: [selected: boolean]; modify: []; optimize: []; chooseImage: [] }>();
+const props = withDefaults(defineProps<{ candidate: CandidateView; busy?: boolean; allowVideoSelect?: boolean }>(), { busy: false, allowVideoSelect: true });
+const emit = defineEmits<{ save: []; discard: []; select: [selected: boolean]; modify: []; optimize: []; chooseImage: []; reference: []; addAudio: [] }>();
 const menu = ref(false);
 const preview = ref(false);
 const imageFailed = ref(false);
@@ -43,6 +43,7 @@ function play(): void {
         <video ref="video" :src="candidate.url + '#t=0.5'" preload="metadata" playsinline :controls="playing" @ended="playing = false" />
         <button v-if="!playing" type="button" class="play" :aria-label="`播放 ${candidate.title}`" @click="play"><VIcon name="play-fill" :size="18" /></button>
       </template>
+      <div v-else-if="candidate.kind === 'AUDIO' && candidate.url" class="audio-preview"><VIcon name="audio" :size="26" /><audio :src="candidate.url" controls preload="metadata" /></div>
       <div v-else class="placeholder">{{ candidate.status === "EXPIRED" ? "已过期" : candidate.status === "DISCARDED" ? "已丢弃" : "不可预览" }}</div>
       <span v-if="candidate.status === 'SAVED'" class="badge saved"><VIcon name="check-circle" :size="14" />已保存</span>
       <span v-else-if="live()" class="badge temp" :title="`临时候选，${remaining(candidate.expiresAt)}过期`">临时</span>
@@ -57,6 +58,7 @@ function play(): void {
       </button>
       <div v-if="menu" class="menu">
         <button type="button" :disabled="busy" @click="menu = false; emit('save')"><VIcon name="download" />保存到作品库</button>
+        <button type="button" :disabled="busy" @click="menu = false; emit('reference')"><VIcon name="message" />引用到对话</button>
         <button v-if="candidate.kind === 'VIDEO' && candidate.shotNo !== null" type="button" :disabled="busy" @click="menu = false; emit('select', !candidate.selectedForCompose)">
           <VIcon name="film" />{{ candidate.selectedForCompose ? "取消选入合成" : "选入合成" }}
         </button>
@@ -67,7 +69,8 @@ function play(): void {
       <button type="button" :disabled="busy" @click="emit('modify')"><VIcon name="edit" :size="15" />修改</button>
       <button type="button" :disabled="busy" @click="emit('optimize')"><VIcon name="sparkle" :size="15" />优化</button>
     </div>
-    <button v-if="usableImage && candidate.shotId !== null" type="button" class="choose-image" :class="{ chosen: candidate.selectedForVideo }" :disabled="busy"
+    <button v-if="candidate.kind === 'AUDIO' && live()" type="button" class="choose-image" :disabled="busy" @click="emit('addAudio')"><VIcon name="audio" :size="15" />加入声音编排</button>
+    <button v-if="allowVideoSelect && usableImage && candidate.shotId !== null" type="button" class="choose-image" :class="{ chosen: candidate.selectedForVideo }" :disabled="busy"
             :aria-pressed="candidate.selectedForVideo" @click="emit('chooseImage')">
       <VIcon :name="candidate.selectedForVideo ? 'check-circle' : 'image'" :size="15" />{{ candidate.selectedForVideo ? '已选作视频首帧' : '选作视频首帧' }}
     </button>
@@ -89,6 +92,7 @@ function play(): void {
   background: rgba(0, 0, 0, .45); color: #fff; display: grid; place-items: center; }
 .play:hover { background: rgba(0, 0, 0, .6); }
 .placeholder { height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+.audio-preview { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; gap: 10px; padding: 12px; color: var(--text-2); }.audio-preview audio { width: 100%; height: 32px; }
 .badge { pointer-events: none; position: absolute; top: 8px; display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
 .saved { right: 8px; background: var(--primary); color: var(--on-primary); }
 .temp { right: 8px; background: var(--surface-overlay); color: var(--text-2); }

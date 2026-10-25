@@ -3,6 +3,7 @@ import { useVueFlow, type Edge, type Node } from "@vue-flow/core";
 import { LANES, TYPE_META, type DragSource } from "@/components/canvas/elementTypes";
 import { useFrames } from "@/composables/useFrames";
 import type { CanvasElementView, CanvasView } from "@/types/content";
+import { resourceNodes, type ResourceActions } from "@/components/canvas/creative-resources";
 
 interface GraphOptions {
   id: string;
@@ -10,6 +11,7 @@ interface GraphOptions {
   graphKey: Readonly<Ref<string>>;
   selectedId: Ref<string | null>;
   dropOn: (view: CanvasElementView, source: DragSource) => Promise<void>;
+  resources?: ResourceActions;
 }
 const SHOT_STEP = 174;
 const ELEM_W = 220;
@@ -71,7 +73,7 @@ export function useElementCanvasGraph(options: GraphOptions) {
         data: { view, frame: null, active: view.element.id === options.selectedId.value, source: "CREATION",
           onDropSource: (source: DragSource) => { void options.dropOn(view, source); } } });
       });
-      return list;
+      return appendResources(list, top + Math.ceil(ordered.length / columns.value) * LANE_H);
     }
     LANES.forEach((lane, laneIndex) => {
       const y = LANE_TOP + laneIndex * LANE_H;
@@ -94,8 +96,14 @@ export function useElementCanvasGraph(options: GraphOptions) {
             source: "REFERENCE", onDropSource: (source: DragSource) => { void options.dropOn(view, source); } } });
       }
     });
-    return list;
+    return appendResources(list, LANE_TOP + LANES.length * LANE_H);
   });
+
+  function appendResources(list: Node[], top: number): Node[] {
+    if (!options.resources) return list;
+    const resources = resourceNodes(options.canvas.value, options.resources, top + 24, columns.value);
+    return [...list, ...resources.map(node => ({ ...node, position: positions[node.id] ?? node.position }))];
+  }
 
   const edges = computed<Edge[]>(() => views.value.flatMap(view => (view.element.shots ?? [])
     .filter(no => no >= 1 && no <= shots.value.length).map(no => ({
@@ -124,5 +132,6 @@ export function useElementCanvasGraph(options: GraphOptions) {
   }
   flow.onNodesInitialized(initializeViewport);
   function onDragStop(event: { node: Node }): void { positions[event.node.id] = { ...event.node.position }; }
-  return { nodes, edges, onDragStop };
+  async function focusResources(): Promise<void> { await flow.fitView({ nodes: nodes.value.filter(node => node.type === "resource").map(node => node.id), padding: .15, maxZoom: 1 }); }
+  return { nodes, edges, onDragStop, focusResources };
 }

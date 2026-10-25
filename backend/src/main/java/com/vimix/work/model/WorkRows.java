@@ -14,7 +14,7 @@ public final class WorkRows {
     }
 
     public record GroupRow(String sourceGroupKey, String sourceGroupName, Long sourceCreatorId, int imageCount,
-            int videoCount, int textCount, int recoverableCount) {
+            int videoCount, int textCount, int recoverableCount, int audioCount) {
     }
 
     public record WorkExtraRow(long id, String projectTitle, Long durationMs) {

@@ -24,7 +24,7 @@ export function newModelDraft(row: DiscoveredModel, options: ProviderCatalogOpti
   return editableModelDraft(applyProtocolCapabilities({ ...defaults, modelId: row.modelId,
     displayName: row.displayName === row.modelId ? '' : row.displayName.slice(0, 64),
     protocol: protocols[options.kind].includes(options.protocol) ? options.protocol : defaults.protocol,
-    inputTypes: options.kind === 'TEXT' ? 'text' : options.kind === 'TRANSCRIPTION' ? 'audio' : null,
+    inputTypes: options.kind === 'TEXT' || options.kind === 'SPEECH' ? 'text' : options.kind === 'TRANSCRIPTION' ? 'audio' : null,
     maxDurationSeconds: null }));
 }
 

@@ -107,7 +107,7 @@ class ChatDeletionBillingMysqlTest extends SdkBillingMysqlFixture {
         var transactions=new TransactionTemplate(manager);
         return new ChatService(projectService(rows),mock(ProjectBriefService.class),rows,tasks,catalog,billingService,units,
                 assets,mock(StorageService.class),transactions,mock(RepeatConfigService.class),JsonMapper.builder().build(),
-                Clock.systemUTC(),audio,Runnable::run,new TaskCreationService(tasks,userTasks,rows,transactions),chatStreams,feedback);
+                Clock.systemUTC(),audio,Runnable::run,new TaskCreationService(tasks,userTasks,rows,transactions),chatStreams,feedback,mock(com.vimix.workbench.service.CreativeReferenceService.class),mock(com.vimix.workbench.service.PlanService.class));
     }
 
     private static ChatService.SendRequest request(String key) {

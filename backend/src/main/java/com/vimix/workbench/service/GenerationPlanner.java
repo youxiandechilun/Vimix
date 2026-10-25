@@ -11,6 +11,7 @@ import com.vimix.modelcfg.service.ModelCatalogService;
 import com.vimix.modelcfg.service.ModelCatalogService.Resolved;
 import com.vimix.workbench.model.WorkbenchRows.ShotRow;
 import com.vimix.workbench.service.PlanService.PlanDetail;
+import com.vimix.workbench.service.media.MediaReferencePolicy;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -83,10 +84,13 @@ public class GenerationPlanner {
             String requestedStage, Map<Long, Long> imageSelections) {
         String stage = stage(requestedStage);
         List<String> blockers = new ArrayList<>();
+        if ("VIDEOS".equals(stage) && !"VIDEO".equals(plan.plan().outputKind())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "海报和商品宣传图只生成静态图片，不能提交视频阶段");
+        }
         if ("VIDEOS".equals(stage) && !"CONFIRMED".equals(plan.plan().status())) {
             blockers.add("请先确认方案并生成图片，再审核图片后开始视频");
         }
-        Map<Long, List<Long>> profileImages = profiles.imageGroups(userId);
+        Map<Long, List<Long>> profileImages = "VIDEO".equals(plan.plan().outputKind()) ? profiles.imageGroups(userId) : Map.of();
         LinkedHashSet<Long> assetIds = new LinkedHashSet<>();
         plan.shotAssets().values().forEach(ids -> ids.forEach(id -> {
             assetIds.add(id);
@@ -106,7 +110,8 @@ public class GenerationPlanner {
                 if ("IMAGE_EDIT".equals(shot.generationMethod()) && image == null) {
                     blockers.add("镜头 " + shot.shotNo() + " 为图像编辑，需要先选择一张图片素材");
                 }
-                String prompt = image == null ? shot.prompt() : EDIT_PROMPT_PREFIX + shot.prompt();
+                String prompt = image == null ? shot.prompt() : ("VIDEO".equals(plan.plan().outputKind()) ? EDIT_PROMPT_PREFIX
+                        : "以输入图片里的真实商品、人物外观为准，按照以下独立图片设计生成完整宣传图，不生成视频或分镜：") + shot.prompt();
                 units.add(new UnitPlan(step++, "IMAGE", shot.id(), shot.shotNo(), image == null ? "TEXT_TO_IMAGE" : "IMAGE_EDIT",
                         image, false, prompt, shot.durationMs(), without(references, image), null));
             } else {
@@ -139,9 +144,21 @@ public class GenerationPlanner {
     }
 
     public Quote imageEditQuote(long userId, PlanDetail plan, ShotRow shot, long candidateId, String prompt, Long modelId) {
+        return imageEditQuote(userId, plan, shot, candidateId, prompt, modelId, List.of());
+    }
+
+    public Quote imageEditQuote(long userId, PlanDetail plan, ShotRow shot, long candidateId, String prompt, Long modelId,
+            List<Long> referenceAssetIds) {
         review.validate(userId, plan.plan().id(), shot.id(), candidateId);
+        List<Long> references = referenceAssetIds == null ? List.of() : referenceAssetIds.stream().distinct().toList();
+        if (references.size() > 3) throw new BusinessException(ErrorCode.BAD_REQUEST, "目标图片之外最多添加 3 张商品参考图");
+        references.forEach(id -> {
+            if (id == null || id <= 0 || !"IMAGE".equals(assets.get(userId, id).assetType())) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "商品参考素材必须是本人可用图片");
+            }
+        });
         List<UnitPlan> units = List.of(new UnitPlan(1, "IMAGE", shot.id(), shot.shotNo(), "IMAGE_EDIT", null,
-                false, prompt, shot.durationMs(), List.of(), candidateId));
+                false, prompt, shot.durationMs(), references, candidateId));
         List<QuoteLine> lines = new ArrayList<>();
         List<String> blockers = new ArrayList<>();
         line(userId, Kind.IMAGE, modelId, 1, lines, blockers, units, Map.of());
@@ -160,6 +177,14 @@ public class GenerationPlanner {
             return;
         }
         List<String> inputs = resolved.model().inputs();
+        if (kind == Kind.IMAGE) {
+            int limit = MediaReferencePolicy.imageInputs(resolved.model().protocol());
+            units.stream().filter(unit -> "IMAGE".equals(unit.stepType()))
+                    .filter(unit -> (unit.inputAssetId() == null && unit.inputCandidateId() == null ? 0 : 1)
+                            + unit.referenceAssetIds().size() > limit)
+                    .forEach(unit -> blockers.add("画面 " + unit.shotNo() + " 超过所选图片协议的 " + limit
+                            + " 张输入图上限，请减少参考图片或更换模型"));
+        }
         if (kind == Kind.VIDEO) {
             Integer maxDuration = resolved.model().maxDurationSeconds();
             boolean yuanAi = "yuanai-video".equals(resolved.model().protocol());
@@ -176,6 +201,10 @@ public class GenerationPlanner {
                 units.stream().filter(u -> "VIDEO".equals(u.stepType()) && u.durationMs() > (long) limit * 1000)
                         .forEach(u -> blockers.add("镜头 " + u.shotNo() + " 超过所选视频模型的 " + limit + " 秒上限，请先调整方案"));
             }
+            int referenceLimit = MediaReferencePolicy.videoReferences(resolved.model().protocol());
+            units.stream().filter(unit -> "VIDEO".equals(unit.stepType()) && unit.referenceAssetIds().size() > referenceLimit)
+                    .forEach(unit -> blockers.add("镜头 " + unit.shotNo() + " 的额外参考图超过协议支持的 " + referenceLimit
+                            + " 张；请在图片阶段合成主体，或更换支持这些参考图的视频模型"));
             boolean needsImage = units.stream().anyMatch(u -> "VIDEO".equals(u.stepType())
                     && (u.inputCandidateId() != null || u.fromPreviousImage()
                     || (u.inputAssetId() != null && assetMap.get(u.inputAssetId()) != null
@@ -196,13 +225,13 @@ public class GenerationPlanner {
                 price, count, price * count, resolved.model().isDev(), resolved.source()));
     }
 
-    /** 本镜参考图：先是绑定的图片，再补所属资料的其他图片，去重后最多 {@link #MAX_REFERENCES} 张。 */
+    /** 本镜参考图：先是明确绑定图，再补资料其他角度；保留全部ID供报价检查，不能截断后假装全部使用。 */
     private static List<Long> references(List<Long> images, Map<Long, List<Long>> profileImages,
             Map<Long, AssetListRow> assetMap) {
         LinkedHashSet<Long> refs = new LinkedHashSet<>(images);
         images.forEach(id -> refs.addAll(profileImages.getOrDefault(id, List.of())));
         return refs.stream().filter(id -> assetMap.get(id) != null && "IMAGE".equals(assetMap.get(id).assetType()))
-                .limit(MAX_REFERENCES).toList();
+                .toList();
     }
 
     private static List<Long> without(List<Long> ids, Long excluded) {

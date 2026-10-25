@@ -232,7 +232,7 @@ public interface TaskMapper {
     @Select("SELECT authorization_id FROM task_authorization WHERE task_id = #{taskId} AND media_kind = #{kind}")
     Optional<Long> taskAuthorization(@Param("taskId") long taskId, @Param("kind") String kind);
 
-    @Select("SELECT " + COLUMNS + " FROM business_task WHERE task_type IN ('GENERATE','REDO_SHOT')"
+    @Select("SELECT " + COLUMNS + " FROM business_task WHERE task_type IN ('GENERATE','REDO_SHOT','SPEECH')"
             + " AND (status IN ('QUEUED','RUNNING') OR (status='UNKNOWN' AND EXISTS (SELECT 1 FROM task_step s"
             + " WHERE s.task_id=business_task.id AND s.status IN ('QUEUED','RUNNING'))))")
     List<TaskRow> unfinishedGeneration();

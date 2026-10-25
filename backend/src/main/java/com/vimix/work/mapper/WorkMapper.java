@@ -74,6 +74,7 @@ public interface WorkMapper {
             + " SUM(work_type = 'IMAGE' AND status <> 'RECOVERABLE') AS image_count,"
             + " SUM(work_type = 'VIDEO' AND status <> 'RECOVERABLE') AS video_count,"
             + " SUM(work_type = 'TEXT' AND status <> 'RECOVERABLE') AS text_count,"
+            + " SUM(work_type = 'AUDIO' AND status <> 'RECOVERABLE') AS audio_count,"
             + " SUM(status = 'RECOVERABLE') AS recoverable_count FROM final_work WHERE user_id = #{userId} AND " + VISIBLE
             + " GROUP BY source_group_key ORDER BY MAX(saved_at) DESC")
     List<GroupRow> groups(@Param("userId") long userId);

@@ -22,7 +22,7 @@ import org.springframework.stereotype.Service;
 public class UserTaskService {
     private static final Set<String> STATUSES = Set.of("QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "UNKNOWN",
             "CANCEL_REQUESTED", "CANCELLED", "PARTIAL");
-    private static final Set<String> TYPES = Set.of("ANALYSIS", "DISTILL", "CHAT", "GENERATE", "REDO_SHOT", "COMPOSE");
+    private static final Set<String> TYPES = Set.of("ANALYSIS", "DISTILL", "CHAT", "GENERATE", "REDO_SHOT", "COMPOSE", "SPEECH");
     private static final Pattern RECOVERING = Pattern.compile("模型连接暂时中断，正在自动重连（第 ([1-9]|1[0-9]|20)/([1-9]|1[0-9]|20) 次）");
     private static final Pattern RECOVERED = Pattern.compile("模型连接已恢复，继续执行（已自动重连 ([1-9]|1[0-9]|20) 次）");
     private final UserTaskMapper mapper;
@@ -134,7 +134,7 @@ public class UserTaskService {
     }
 
     private static String stepError(String taskType, UserTaskStepRow step) {
-        if ("UNKNOWN".equals(step.status()) && Set.of("IMAGE", "VIDEO").contains(step.stepType())
+        if ("UNKNOWN".equals(step.status()) && Set.of("IMAGE", "VIDEO", "SPEECH").contains(step.stepType())
                 && !step.providerTaskRecorded()) {
             return "未取得上游任务号，正在核实；超过期限未交付将自动结束并释放积分";
         }
@@ -150,6 +150,7 @@ public class UserTaskService {
             case "IMAGE" -> "正在生成图片";
             case "VIDEO" -> "正在生成视频";
             case "COMPOSE" -> "正在合成视频";
+            case "SPEECH" -> "正在生成口播配音";
             default -> "正在执行";
         };
     }
@@ -198,6 +199,7 @@ public class UserTaskService {
             case "GENERATE" -> "生成素材";
             case "REDO_SHOT" -> "重新生成镜头";
             case "COMPOSE" -> "视频合成";
+            case "SPEECH" -> "口播配音";
             default -> "任务";
         };
     }

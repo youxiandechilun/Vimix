@@ -9,7 +9,7 @@ const props = withDefaults(defineProps<{ crumbs: string[]; plan: PlanSummary | n
   deleting?: boolean; deleteDisabled?: boolean; busy?: boolean; canvasBusy?: boolean; canvasOpen?: boolean; canvasPlacement?: CanvasPlacement }>(),
 { canvasOpen: false, canvasPlacement: "right" });
 const emit = defineEmits<{ mode: [mode: "SAME_STYLE" | "REFERENCE"]; togglePanel: []; openPlan: []; openCanvas: [];
-  canvasPlacement: [value: CanvasPlacement]; repeat: []; remove: []; saveScript: [] }>();
+  canvasPlacement: [value: CanvasPlacement]; repeat: []; remove: []; saveScript: []; audio: []; imageDesign: [] }>();
 type HeaderMenu = "layout" | "more";
 const menu = ref<HeaderMenu | null>(null);
 const menuRoot = ref<HTMLElement | null>(null);
@@ -117,6 +117,8 @@ onBeforeUnmount(() => {
               :aria-controls="menu === 'more' ? moreMenuId : undefined" @click="menu === 'more' ? closeMenu(true) : openMenu('more')"
               @keydown.down.prevent="openMenu('more', 0)" @keydown.up.prevent="openMenu('more', -1)"><VIcon name="more" :size="20" :stroke="3" /></button>
       <div v-if="menu === 'more'" :id="moreMenuId" ref="menuRoot" class="menu" role="menu" aria-label="会话操作" @keydown="onMenuKey">
+        <button type="button" role="menuitem" tabindex="-1" :disabled="deleting" @click="closeMenu(true); emit('imageDesign')"><VIcon name="image" />设计海报／宣传图</button>
+        <button type="button" role="menuitem" tabindex="-1" :disabled="!hasProject || deleting" @click="closeMenu(true); emit('audio')"><VIcon name="audio" />声音与口播</button>
         <button type="button" role="menuitem" tabindex="-1" :disabled="!hasProject || deleting" @click="closeMenu(true); emit('repeat')"><VIcon name="refresh" />生成流程</button>
         <button type="button" role="menuitem" tabindex="-1" :disabled="!plan || deleting" @click="closeMenu(true); emit('openPlan')"><VIcon name="file" />文案与分镜</button>
         <button type="button" role="menuitem" tabindex="-1" :disabled="!plan || deleting" @click="closeMenu(true); emit('saveScript')"><VIcon name="download" />保存最终文案到作品库</button>

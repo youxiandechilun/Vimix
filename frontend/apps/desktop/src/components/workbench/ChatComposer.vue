@@ -8,17 +8,18 @@ import SelectedSourceChips from "./SelectedSourceChips.vue";
 import type { ContextSource } from "@/composables/use-workbench-context";
 import type { ModelOption } from "@/types/api";
 import type { Asset, ContextEstimate } from "@/types/content";
+import type { ComposerReference } from "@/types/creative";
 import { points } from "@/utils/format";
 
 /** 底部常驻输入：左下紧凑“+”添加素材，已选素材为可移除标签；Enter 发送、Shift+Enter 换行。 */
 const props = withDefaults(defineProps<{ modelValue: string; placeholder: string; sending: boolean; assets: Asset[];
   models: ModelOption[]; modelId: number | null; effort: string | null; estimate: ContextEstimate | null;
-  maxTextPoints: number; sources?: ContextSource[]; selectionBusy?: boolean }>(), { sources: () => [], selectionBusy: false });
+  maxTextPoints: number; sources?: ContextSource[]; selectionBusy?: boolean; references?: ComposerReference[]; audioIntent?: "ARRANGE" | "TRANSCRIBE" }>(), { sources: () => [], selectionBusy: false, references: () => [], audioIntent: "ARRANGE" });
 const emit = defineEmits<{ "update:modelValue": [value: string]; send: []; removeAsset: [asset: Asset]; pickAssets: [];
-  upload: [file: File]; modelChange: [modelId: number | null, effort: string | null]; removeSource: [source: ContextSource]; contextHeight: [height: number] }>();
+  upload: [file: File]; modelChange: [modelId: number | null, effort: string | null]; removeSource: [source: ContextSource]; contextHeight: [height: number]; removeReference: [index: number]; referenceAsset: [asset: Asset]; imageDesign: []; audioIntentChange: [intent: "ARRANGE" | "TRANSCRIBE"] }>();
 const menu = ref(false);
 const fileInput = ref<HTMLInputElement | null>(null);
-const hasContext = computed(() => props.sources.length > 0 || props.assets.length > 0);
+const hasContext = computed(() => props.sources.length > 0 || props.assets.length > 0 || props.references.length > 0);
 const contextTray = ref<HTMLElement | null>(null);
 watch(contextTray, (element, _previous, onCleanup) => {
   emit("contextHeight", element?.offsetHeight ?? 0);
@@ -28,10 +29,11 @@ watch(contextTray, (element, _previous, onCleanup) => {
   observer.observe(element);
   onCleanup(() => { active = false; observer.disconnect(); });
 }, { flush: "post" });
-const hasAudioSource = computed(() => props.assets.some(asset => asset.assetType === "AUDIO"));
+const hasAudioAttachments = computed(() => props.assets.some(asset => asset.assetType === "AUDIO"));
+const hasAudioSource = computed(() => hasAudioAttachments.value && props.audioIntent === "TRANSCRIBE");
 const { notice: transcriptionPrice, unitPriceMicro } = useTranscriptionPrice(hasAudioSource);
 const selectedModel = computed(() => props.models.find(model => model.id === props.modelId));
-const canSend = computed(() => !props.sending && !props.selectionBusy && Boolean(props.modelValue.trim()) && Boolean(selectedModel.value?.priceReady)
+const canSend = computed(() => !props.sending && !props.selectionBusy && (Boolean(props.modelValue.trim()) || props.assets.some(asset => asset.assetType === "IMAGE")) && Boolean(selectedModel.value?.priceReady)
   && (!hasAudioSource.value || unitPriceMicro.value !== null));
 const totalBudget = computed(() => unitPriceMicro.value === null ? null : points(
   (BigInt(props.maxTextPoints) * 1_000_000n
@@ -60,15 +62,17 @@ function kindLabel(a: Asset): string {
   <div class="composer card" :class="{ 'has-context': hasContext }">
     <div v-if="hasContext" ref="contextTray" class="context-tray" role="region" aria-label="已选文件与创作资料" tabindex="0">
       <SelectedSourceChips :sources="sources" :busy="sending || selectionBusy" @remove="emit('removeSource', $event)" />
+      <div v-if="references.length" class="references" aria-label="本轮明确引用"><span v-for="(reference, index) in references" :key="`${reference.type}:${reference.id}`" class="reference"><img v-if="reference.previewUrl && reference.type !== 'SHOT'" :src="reference.previewUrl" alt="" /><VIcon v-else name="message" :size="14" />{{ reference.label }}<button type="button" :disabled="sending || selectionBusy" :aria-label="`取消引用 ${reference.label}`" @click="emit('removeReference', index)"><VIcon name="close" :size="13" /></button></span></div>
       <div v-if="assets.length" class="chips">
         <div v-for="a in assets" :key="a.id" class="asset-chip">
-          <img v-if="a.assetType === 'IMAGE' && a.url" :src="a.url" alt="" />
+          <button v-if="a.assetType === 'IMAGE' && a.url" type="button" class="reference-asset" :disabled="sending || selectionBusy" :aria-label="`引用图片 ${a.name}`" title="引用这张图片后输入修改要求" @click="emit('referenceAsset', a)"><img :src="a.url" alt="" /></button>
           <span v-else class="thumb"><VIcon :name="a.assetType === 'VIDEO' ? 'video' : a.assetType === 'AUDIO' ? 'audio' : 'text'" /></span>
           <span class="pill"><span class="asset-name" :title="a.name">{{ kindLabel(a) }} · {{ a.name }}</span>
             <button type="button" :disabled="sending || selectionBusy" :aria-label="`移除 ${a.name}`" @click="emit('removeAsset', a)"><VIcon name="close" :size="14" /></button>
           </span>
         </div>
       </div>
+      <div v-if="hasAudioAttachments" class="audio-use" aria-label="音频用途"><button type="button" :aria-pressed="audioIntent === 'ARRANGE'" :disabled="sending || selectionBusy" @click="emit('audioIntentChange', 'ARRANGE')">用于配乐／音轨</button><button type="button" :aria-pressed="audioIntent === 'TRANSCRIBE'" :disabled="sending || selectionBusy" @click="emit('audioIntentChange', 'TRANSCRIBE')">转写人声</button></div>
       <p v-if="hasAudioSource" class="audio-note">{{ transcriptionPrice }}<template v-if="totalBudget !== null">本轮文字与所选音频合计最多 {{ totalBudget }} 积分。</template></p>
     </div>
     <textarea class="text" rows="2" :value="modelValue" :placeholder="placeholder" aria-label="对话输入"
@@ -79,6 +83,7 @@ function kindLabel(a: Asset): string {
         <div v-if="menu" class="plus-menu">
           <button type="button" @click="menu = false; emit('pickAssets')"><VIcon name="folder" />从素材库选择</button>
           <button type="button" @click="fileInput?.click()"><VIcon name="upload" />上传新素材</button>
+          <button type="button" @click="menu = false; emit('imageDesign')"><VIcon name="image" />设计海报／宣传图</button>
         </div>
         <input ref="fileInput" type="file" class="sr-only" tabindex="-1" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,audio/mpeg,audio/wav,audio/mp4" @change="onFile" />
       </div>
@@ -102,12 +107,14 @@ function kindLabel(a: Asset): string {
 .context-tray { position: absolute; inset-inline: -1px; bottom: calc(100% - 1px); max-height: min(30dvh, 240px); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 14px 14px 0; background: var(--surface); border: 1px solid var(--border); border-bottom: 0; border-radius: 24px 24px 0 0; }
 .context-tray :deep(.source-chips) { max-height: none; overflow: visible; }
 .audio-note { margin: 0 0 8px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.audio-use { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }.audio-use button { border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text-2); padding: 5px 8px; font-size: 12px; }.audio-use button[aria-pressed=true] { color: var(--text); border-color: var(--primary); background: var(--primary-soft); }
 .chips { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
 .asset-chip { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
 .asset-chip img, .thumb { width: 66px; height: 44px; border-radius: 8px; object-fit: cover; display: grid; place-items: center; background: var(--bg-mint); }
 .pill { display: inline-flex; align-items: center; gap: 8px; min-width: 0; height: 36px; padding: 0 12px; border-radius: 8px; background: var(--surface-soft); border: 1px solid var(--border); font-size: 14px; }
 .asset-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pill button { flex: none; border: 0; background: none; color: var(--muted); display: grid; place-items: center; }
+.reference-asset { padding: 0; border: 0; background: transparent; border-radius: 8px; flex: none; }.references { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }.reference { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; border: 1px solid var(--border-strong); border-radius: 8px; padding: 5px 8px; font-size: 12px; color: var(--text); }.reference img { width: 24px; height: 24px; object-fit: cover; border-radius: 4px; }.reference button { display: grid; place-items: center; border: 0; background: none; color: var(--muted); }
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
 .toolbar-actions { --model-menu-offset: 44px; position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; }
 .plus-wrap { position: relative; flex: none; }

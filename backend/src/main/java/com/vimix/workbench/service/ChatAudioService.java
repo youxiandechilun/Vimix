@@ -5,6 +5,7 @@ import com.vimix.analysis.service.TranscriptService;
 import com.vimix.asset.model.StorageRows.ObjectRow;
 import com.vimix.asset.service.AssetService;
 import com.vimix.asset.service.StorageService;
+import com.vimix.audio.mapper.AudioMapper;
 import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
 import com.vimix.transcription.service.CloudTranscriptionService.Quote;
@@ -12,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import tools.jackson.databind.json.JsonMapper;
 
 /** 仅在用户发送后转写其已选音频；估算和资料浏览不触发供应商请求。 */
@@ -30,23 +32,41 @@ public class ChatAudioService {
     private final StorageService storage;
     private final TranscriptService transcripts;
     private final JsonMapper json;
+    private final AudioMapper audio;
 
     public ChatAudioService(ProjectService projects, AssetService assets, StorageService storage,
             TranscriptService transcripts, JsonMapper json) {
+        this(projects,assets,storage,transcripts,json,null);
+    }
+
+    @Autowired
+    public ChatAudioService(ProjectService projects, AssetService assets, StorageService storage,
+            TranscriptService transcripts, JsonMapper json,AudioMapper audio) {
         this.projects = projects;
         this.assets = assets;
         this.storage = storage;
         this.transcripts = transcripts;
         this.json = json;
+        this.audio = audio;
     }
 
     /** 固定本轮选用的素材及报价，排队期间的选择或模型修改不改变本轮输入。 */
     public Preparation prepare(long userId, long projectId) {
+        return prepare(userId,projectId,null);
+    }
+
+    public Preparation prepare(long userId,long projectId,String audioIntent) {
+        if (audioIntent!=null && !java.util.Set.of("ARRANGE","TRANSCRIBE").contains(audioIntent)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST,"音频用途无效，请选择配乐编排或转写人声");
+        }
+        if ("ARRANGE".equals(audioIntent)) { projects.get(userId,projectId); return new Preparation(List.of(),null); }
         var ids = projects.selections(userId, projectId).stream().filter(s -> "ASSET".equals(s.itemType()))
                 .map(s -> s.itemId()).toList();
         List<AudioInput> inputs = new ArrayList<>();
+        var nonSpeech=audio==null || "TRANSCRIBE".equals(audioIntent) ? List.<Long>of() : audio.nonSpeechAssetIds(projectId);
         for (var asset : assets.byIds(userId, ids)) {
             if (!"AUDIO".equals(asset.assetType()) || asset.objectId() == null) continue;
+            if (nonSpeech.contains(asset.id())) continue;
             ObjectRow object = storage.object(asset.objectId());
             if (object.ownerUserId() != userId || !object.mimeType().startsWith("audio/")) {
                 throw BusinessException.notFound();

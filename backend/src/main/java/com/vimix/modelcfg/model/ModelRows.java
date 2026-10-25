@@ -11,7 +11,7 @@ public final class ModelRows {
     private ModelRows() {
     }
 
-    public enum Kind { TEXT, IMAGE, VIDEO, TRANSCRIPTION }
+    public enum Kind { TEXT, IMAGE, VIDEO, TRANSCRIPTION, SPEECH }
 
     public record ModelRow(long id, String code, String displayName, String kind, String protocol, String provider,
             String baseUrl, String apiKeyEnv, String modelId, boolean acceptsImages, String reasoningEfforts,

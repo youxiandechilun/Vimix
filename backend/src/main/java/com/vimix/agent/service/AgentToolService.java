@@ -26,6 +26,7 @@ import com.vimix.workbench.service.PlanService.PlanDraft;
 import com.vimix.workbench.service.PlanService.ShotDraft;
 import com.vimix.workbench.service.ElementCanvasService;
 import com.vimix.workbench.service.ProjectBriefService;
+import com.vimix.workbench.service.ProjectAgentContextService;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -77,12 +78,16 @@ public class AgentToolService {
     private final TranscriptService transcripts;
     private final ElementCanvasService canvas;
     private final AgentTranscriptMapper transcriptEvidence;
+    private final AgentCreativeToolService creative;
+    private final AgentAudioToolService audio;
+    private final ProjectAgentContextService contexts;
 
     public AgentToolService(TaskMapper tasks, ProjectBriefService briefs, PlanService plans, AnalysisService analyses,
             RuleService rules, ReferenceService references, MediaEvidenceService evidence, CommentService comments,
             StorageService storage,
             ModelCatalogService catalog, JsonMapper json, TranscriptService transcripts, ElementCanvasService canvas,
-            AgentTranscriptMapper transcriptEvidence) {
+            AgentTranscriptMapper transcriptEvidence, AgentCreativeToolService creative, AgentAudioToolService audio,
+            ProjectAgentContextService contexts) {
         this.transcripts = transcripts;
         this.canvas = canvas;
         this.tasks = tasks;
@@ -97,6 +102,9 @@ public class AgentToolService {
         this.catalog = catalog;
         this.json = json;
         this.transcriptEvidence = transcriptEvidence;
+        this.creative = creative;
+        this.audio = audio;
+        this.contexts = contexts;
     }
 
     public ToolReply handle(AgentUnitRow unit, String tool, JsonNode args) {
@@ -111,6 +119,8 @@ public class AgentToolService {
                 case "vimix_media_evidence" -> mediaEvidence(unit, args);
                 case "vimix_analysis_save" -> analysisSave(unit, json.treeToValue(args, AnalysisSave.class));
                 case "vimix_profile_save" -> profileSave(unit, json.treeToValue(args, ProfileSave.class));
+                case "vimix_asset_inspect", "vimix_canvas_bind", "vimix_image_design_save" -> creative.handle(unit, tool, args);
+                case "vimix_audio_get", "vimix_audio_save", "vimix_audio_analyze" -> audio.handle(unit, tool, args);
                 default -> ToolReply.error("未注册的业务工具");
             };
         } catch (BusinessException ex) {
@@ -124,17 +134,11 @@ public class AgentToolService {
         if (unit.projectId() == null) {
             return ToolReply.error("当前单元没有关联创作项目");
         }
-        JsonNode brief = json.valueToTree(briefs.brief(unit.userId(), unit.projectId()));
-        var latest = plans.latest(unit.projectId());
-        if (latest != null && brief instanceof ObjectNode node) {
-            node.set("latestPlanDetail", json.valueToTree(plans.detail(unit.userId(), latest.id())));
-        }
-        // 元素画布上的替换选择（没有时不附加）：逐镜方案按它绑定素材、改写剧情与口播
-        var elementCanvas = canvas.brief(unit.userId(), unit.projectId());
-        if (elementCanvas != null && brief instanceof ObjectNode node) {
-            node.set("elementCanvas", json.valueToTree(elementCanvas));
-        }
-        return ToolReply.ok(json.writeValueAsString(brief));
+        TaskRow task = tasks.find(unit.taskId()).orElseThrow(BusinessException::notFound);
+        String prefix = "chat:" + unit.projectId() + ":";
+        String excludeClientId = task.idempotencyKey() != null && task.idempotencyKey().startsWith(prefix)
+                ? task.idempotencyKey().substring(prefix.length()) : null;
+        return ToolReply.ok(json.writeValueAsString(contexts.context(unit.userId(), unit.projectId(), excludeClientId)));
     }
 
     private ToolReply planSave(AgentUnitRow unit, PlanArgs args) {
@@ -142,6 +146,9 @@ public class AgentToolService {
             return ToolReply.error("缺少项目或镜头");
         }
         TaskRow task = tasks.find(unit.taskId()).orElseThrow();
+        if (task.planVersionId() != null && !"VIDEO".equals(plans.planRow(task.planVersionId()).outputKind())) {
+            return ToolReply.error("当前目标是独立图片设计，请使用 vimix_image_design_save 保存图片设计，不要创建视频方案");
+        }
         List<ShotDraft> shots = args.shots().stream().map(s -> new ShotDraft((int) Math.round(s.durationSec() * 1000),
                 s.visual(), s.copy(), s.subtitle(), s.audioNote(), s.method(), s.prompt(), s.sourceRange(),
                 s.assetIds())).toList();
