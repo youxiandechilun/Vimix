@@ -271,7 +271,7 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
           <button type="button" :class="{ on: tab === 'library' }" @click="tab = 'library'">我的素材</button>
         </div>
 
-        <section v-if="tab === 'detail' && selected && meta" class="detail">
+        <section v-if="tab === 'detail' && selected && meta" class="detail" role="region" aria-label="元素详情" tabindex="0">
           <div class="dh" :style="{ '--c': meta.color }">
             <span class="type"><VIcon :name="meta.icon" :size="14" />{{ meta.label }} · {{ selected.element.id }}</span>
             <span class="tag" :class="selected.action === 'KEEP' ? 'gray' : ''">{{ ACTION_LABEL[selected.action] }}</span>
@@ -325,7 +325,7 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
           </template>
         </section>
 
-        <section v-else class="library">
+        <section v-else class="library" role="region" aria-label="我的素材" tabindex="0">
           <div class="seg">
             <button type="button" :class="{ on: libraryTab === 'PROFILE' }" @click="libraryTab = 'PROFILE'">人物／商品资料</button>
             <button type="button" :class="{ on: libraryTab === 'IMAGE' }" @click="libraryTab = 'IMAGE'">图片</button>
@@ -357,13 +357,14 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
 </template>
 
 <style scoped>
-.canvas-page { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 12px; padding-bottom: 12px; }
-.bar { display: flex; align-items: center; gap: 12px; flex: none; }
+.canvas-page { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; gap: 12px; padding: 44px 20px 12px; overflow: hidden; }
+.bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 12px; flex: none; }
+.bar > .small { max-width: 264px; line-height: 1.5; }
 .title { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
 .title strong { font-size: 18px; flex: none; }
-.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .small { font-size: 12px; }
-.main { flex: 1; min-height: 0; display: flex; gap: 12px; }
+.main { flex: 1; min-height: 0; min-width: 0; display: flex; gap: 12px; overflow: hidden; }
 .flow { flex: 1; min-width: 0; position: relative; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-soft); overflow: hidden; }
 .flow :deep(.vue-flow) { --vf-node-bg: var(--surface); --vf-node-text: var(--text); --vf-connection-path: var(--border-strong); --vf-handle: var(--primary-text); }
 .flow :deep(.vue-flow__controls) { box-shadow: var(--shadow); border: 1px solid var(--border); }
@@ -371,15 +372,17 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
 .flow :deep(.vue-flow__controls-button:hover) { background: var(--surface-muted); }
 .flow :deep(.vue-flow__edge-textbg) { fill: var(--surface); }
 .flow :deep(.vue-flow__edge-text) { fill: var(--text); }
-.hint { position: absolute; left: 12px; top: 10px; margin: 0; display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; background: var(--surface-overlay); color: var(--muted); font-size: 12px; box-shadow: var(--shadow); }
+.hint { position: absolute; left: 12px; top: 10px; max-width: calc(100% - 24px); margin: 0; display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; background: var(--surface-overlay); color: var(--muted); font-size: 12px; box-shadow: var(--shadow); }
 .lane { width: 150px; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-left: 4px solid var(--primary); background: var(--surface-overlay); border-radius: 6px; color: var(--text); }
 .lane span { color: var(--muted); font-size: 12px; }
-.side { width: 360px; flex: none; display: flex; flex-direction: column; min-height: 0; padding: 0; overflow: hidden; }
+.side { width: 360px; flex: none; display: flex; flex-direction: column; min-height: 0; min-width: 0; padding: 0; overflow: hidden; }
 .tabs { display: flex; border-bottom: 1px solid var(--border); flex: none; }
 .tabs button { flex: 1; height: 42px; border: 0; background: none; color: var(--muted); font-weight: 600; border-bottom: 2px solid transparent; }
 .tabs button.on { color: var(--primary-text); border-bottom-color: var(--primary); }
 .tabs button:disabled { opacity: .45; }
-.detail, .library { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.detail, .library { flex: 1; min-height: 0; min-width: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; overflow-wrap: anywhere; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.detail:focus-visible, .library:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.detail > *, .library > * { flex-shrink: 0; }
 .dh { display: flex; align-items: center; justify-content: space-between; }
 .dh .type { display: inline-flex; align-items: center; gap: 4px; color: var(--c); font-weight: 700; font-size: 13px; }
 h3 { margin: 2px 0 0; font-size: 17px; }
@@ -391,8 +394,9 @@ h4 { margin: 10px 0 0; font-size: 13px; color: var(--text); }
 .current img { width: 48px; height: 64px; object-fit: cover; border-radius: 6px; }
 .current audio { width: 150px; height: 32px; }
 .current p { margin: 2px 0 0; }
+.current .grow { min-width: 0; }
 .actions { display: flex; gap: 8px; }
-.picks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.picks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .pick { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); font-size: 12px; color: var(--text); cursor: pointer; min-height: 72px; justify-content: center; }
 .pick img { width: 100%; height: 70px; object-fit: cover; border-radius: 6px; }
 .pick span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -401,11 +405,16 @@ h4 { margin: 10px 0 0; font-size: 13px; color: var(--text); }
 .seg { display: flex; gap: 4px; padding: 3px; background: var(--bg-mint); border-radius: 999px; }
 .seg button { flex: 1; height: 30px; border: 0; border-radius: 999px; background: none; color: var(--muted); font-size: 12px; font-weight: 600; }
 .seg button.on { background: var(--surface); color: var(--primary-text); box-shadow: var(--shadow); }
-.grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .src { display: flex; flex-direction: column; gap: 4px; padding: 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); cursor: grab; font-size: 12px; align-items: flex-start; }
 .src img { width: 100%; height: 110px; object-fit: cover; border-radius: 6px; }
 .src span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .src:active { cursor: grabbing; }
 .grid > p { grid-column: 1 / -1; }
-@media (max-width: 1280px) { .side { width: 300px; } .picks { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 1280px) { .side { width: 300px; } .picks { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 1100px) {
+  .bar { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; }
+  .bar > .small { grid-column: 2; grid-row: 2; max-width: none; }
+  .bar > .primary { grid-column: 3; grid-row: 1 / 3; }
+}
 </style>
