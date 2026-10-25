@@ -13,7 +13,7 @@ import RepeatConfigDialog from "@/components/workbench/RepeatConfigDialog.vue";
 import ReferenceBrief from "@/components/workbench/ReferenceBrief.vue";
 import ReplaceModeBar from "@/components/workbench/ReplaceModeBar.vue";
 import { assetApi, workbenchApi } from "@/api/modules";
-import { errorMessage, newKey } from "@/api/http";
+import { errorMessage, getToken, newKey } from "@/api/http";
 import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useWorkbench } from "@/composables/useWorkbench";
 import { useWorkbenchContext } from "@/composables/use-workbench-context";
@@ -49,6 +49,8 @@ const text = composerDraft.text;
 const sending = ref(false);
 const modelSaving = ref(false);
 const selectionBusy = ref(false);
+const deletingProject = ref(false);
+let deleteVersion = 0;
 const maxTextPoints = 20;
 const draftMode = ref<ProjectMode>("SAME_STYLE");
 const draftReplaceMode = ref<ReplaceMode>("NONE");
@@ -72,8 +74,9 @@ const repeatOpen = ref(false);
 const referencePickerOpen = ref(false);
 const referenceAnalysisRevision = ref(0);
 watch(candidateScope, () => { referencePickerOpen.value = false; }, { flush: "sync" });
+watch(candidateScope, () => { deleteVersion++; deletingProject.value = false; }, { flush: "sync" });
 let pageActive = true;
-onBeforeUnmount(() => { pageActive = false; });
+onBeforeUnmount(() => { pageActive = false; deleteVersion++; });
 
 function isCurrentPage(path: string, ownerId: number | undefined): boolean {
   return pageActive && route.fullPath === path && session.profile?.id === ownerId;
@@ -145,7 +148,7 @@ async function ensureProject(title?: string): Promise<number> {
 
 async function send(): Promise<void> {
   const content = text.value.trim();
-  if (!content || sending.value || modelSaving.value || selectionBusy.value) return;
+  if (!content || sending.value || modelSaving.value || selectionBusy.value || deletingProject.value) return;
   if (!wb.textPref.value?.options.some(model => model.id === modelId.value && model.priceReady)) {
     toast.error("请选择一个可用的文本模型");
     return;
@@ -216,7 +219,7 @@ async function saveSelection(type: string, id: number, selected: boolean): Promi
 }
 
 async function toggleSelection(type: string, id: number, selected: boolean): Promise<void> {
-  if (selectionBusy.value || sending.value || id <= 0) return;
+  if (selectionBusy.value || sending.value || deletingProject.value || id <= 0) return;
   selectionBusy.value = true;
   try {
     if (await saveSelection(type, id, selected)) toast.success(selected ? "已加入创作资料" : "已移除创作资料");
@@ -224,14 +227,14 @@ async function toggleSelection(type: string, id: number, selected: boolean): Pro
 }
 
 function chooseRule(id: number | null): void {
-  if (selectionBusy.value) return;
+  if (selectionBusy.value || deletingProject.value) return;
   if (!project.value) { draftRule.value = id; return; }
   const target = id ?? ruleVersionId.value;
   if (target) void toggleSelection("RULE", target, id !== null);
 }
 
 async function changeSetup(next: { mode?: ProjectMode; replaceMode?: ReplaceMode; referenceVideoId?: number | null; creatorId?: number | null }): Promise<boolean> {
-  if (selectionBusy.value || sending.value) return false;
+  if (selectionBusy.value || sending.value || deletingProject.value) return false;
   const sourcePath = route.fullPath;
   const ownerId = session.profile?.id;
   selectionBusy.value = true;
@@ -273,7 +276,7 @@ async function changeSetup(next: { mode?: ProjectMode; replaceMode?: ReplaceMode
 }
 
 function openReferencePicker(): void {
-  if (selectionBusy.value || sending.value) return;
+  if (selectionBusy.value || sending.value || deletingProject.value) return;
   referencePickerOpen.value = true;
   if (!ui.sidePanelOpen) ui.toggleSidePanel();
 }
@@ -335,7 +338,7 @@ async function compose(): Promise<void> {
 }
 
 async function uploadAsset(file: File): Promise<void> {
-  if (selectionBusy.value || sending.value) return;
+  if (selectionBusy.value || sending.value || deletingProject.value) return;
   const type = file.type.startsWith("image/") ? "IMAGE" : file.type.startsWith("video/") ? "VIDEO" : file.type.startsWith("audio/") ? "AUDIO" : null;
   if (!type) { toast.error("仅支持 JPEG／PNG／WebP、MP4／MOV、MP3／WAV／M4A"); return; }
   const sourcePath = route.fullPath;
@@ -351,10 +354,33 @@ async function uploadAsset(file: File): Promise<void> {
 }
 
 async function removeProject(): Promise<void> {
-  if (!projectId.value || !window.confirm("删除本会话及其方案与临时候选？已保存到作品库的作品不受影响。")) return;
-  await workbenchApi.remove(projectId.value);
-  await library.refresh();
-  void router.replace("/workbench/new");
+  const id = projectId.value;
+  const owner = session.profile?.id;
+  if (!id || owner === undefined || deletingProject.value || sending.value || selectionBusy.value || modelSaving.value) return;
+  if (!window.confirm("永久删除本会话、聊天记录和创作方案？此操作无法撤销，请先保存需要保留的生成结果。已保存作品、任务和账单保留。")) return;
+  const currentVersion = ++deleteVersion;
+  const sourcePath = route.fullPath;
+  const token = getToken();
+  const current = () => currentVersion === deleteVersion && isCurrentPage(sourcePath, owner) && token === getToken();
+  deletingProject.value = true;
+  let deleted = false;
+  try {
+    await workbenchApi.remove(id);
+    deleted = true;
+    if (!current()) return;
+    let sidebarFailed = false;
+    try { await library.refresh(); } catch { sidebarFailed = true; }
+    if (!current()) return;
+    await router.replace("/workbench/new");
+    if (pageActive && session.profile?.id === owner && token === getToken() && route.path === "/workbench/new") {
+      if (sidebarFailed) toast.error("聊天已删除，侧栏刷新失败，请重新进入工作台查看");
+      else toast.success("聊天已删除");
+    } else if (current()) toast.error("聊天已删除，请返回工作台继续操作");
+  } catch (cause) {
+    if (current()) toast.error(deleted ? "聊天已删除，页面切换失败，请返回工作台" : errorMessage(cause));
+  } finally {
+    if (currentVersion === deleteVersion) deletingProject.value = false;
+  }
 }
 
 async function saveScript(): Promise<void> {
@@ -378,6 +404,7 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
   <div class="wb">
     <section class="center">
       <ChatHeader :crumbs="crumbs" :plan="wb.detail.value?.latestPlan ?? null" :mode="mode" :panel-open="ui.sidePanelOpen" :has-project="Boolean(project)"
+                  :deleting="deletingProject" :delete-disabled="sending || selectionBusy || modelSaving"
                   @mode="(m) => changeSetup({ mode: m })" @toggle-panel="ui.toggleSidePanel()" @repeat="repeatOpen = true" @remove="removeProject"
                   @save-script="saveScript" @open-plan="projectId && router.push(`/workbench/${projectId}/plan`)" />
       <MessageList :messages="wb.messages.value" :user-name="session.profile?.nickname ?? '我'" :user-avatar="session.profile?.avatarUrl ?? null"
@@ -390,12 +417,12 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
                    @continue-video="continueVideo"
                    @discard-rest="discardRest" @compose="compose" @adjust="text = text || '这一版需要调整：'" @open-work="(id) => router.push(`/works/${id}`)">
         <template v-if="mode === 'REFERENCE' && project" #top>
-          <ReferenceBrief :key="`${ownerId}:${referenceAnalysisRevision}`" :reference-video-id="referenceVideoId" :replace-mode="project.replaceMode" :busy="selectionBusy || sending" @replace="(r) => changeSetup({ replaceMode: r })"
+          <ReferenceBrief :key="`${ownerId}:${referenceAnalysisRevision}`" :reference-video-id="referenceVideoId" :replace-mode="project.replaceMode" :busy="selectionBusy || sending || deletingProject" @replace="(r) => changeSetup({ replaceMode: r })"
                           @change-reference="openReferencePicker" />
         </template>
         <template #empty>
           <ContentTransition :view-key="creatorId ?? 'none'" preserve fill>
-            <NewCreationHero :creators="library.creators" :creator-id="creatorId" :rule-version-id="ruleVersionId" :mode="mode" :disabled="selectionBusy"
+            <NewCreationHero :creators="library.creators" :creator-id="creatorId" :rule-version-id="ruleVersionId" :mode="mode" :disabled="selectionBusy || deletingProject"
                            @creator="(id) => changeSetup({ creatorId: id })" @rule="chooseRule"
                            @suggest="text = '请根据这个博主的风格推荐 3 个适合我的选题方向，每个说明亮点。'">
             <template v-if="!project" #reference-options>
@@ -407,7 +434,7 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
       </MessageList>
       <div class="bottom">
         <ChatComposer v-model="text" :placeholder="placeholder" :sending="sending || modelSaving" :assets="wb.selectedAssets.value"
-                      :sources="selectedSources" :selection-busy="selectionBusy"
+                      :sources="selectedSources" :selection-busy="selectionBusy || deletingProject"
                       :max-text-points="maxTextPoints"
                       :models="wb.textPref.value?.options ?? []" :model-id="modelId" :effort="effort"
                       :estimate="wb.estimate.value" @send="send" @remove-asset="(a) => toggleSelection('ASSET', a.id, false)"
@@ -417,7 +444,7 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
       </div>
     </section>
     <SidePanel v-if="ui.sidePanelOpen" :key="ownerId ?? 'anonymous'" :creator="creator" :mode="mode" :selections="selections" :reference-video-id="referenceVideoId"
-               :rule-version-id="ruleVersionId" :selection-busy="selectionBusy || sending" :picking-reference="referencePickerOpen"
+               :rule-version-id="ruleVersionId" :selection-busy="selectionBusy || sending || deletingProject" :picking-reference="referencePickerOpen"
                :model-id="modelId" :model-supports-images="Boolean(currentTextModel?.acceptsImages && currentTextModel.priceReady)"
                @toggle="toggleSelection" @pick-reference="chooseReference" @change-reference="openReferencePicker" @cancel-reference="closeReferencePicker" @reference-analyzed="referenceAnalysisRevision++" />
     <ConfirmGenerateDialog :open="confirmPlanId !== null" :plan-id="confirmPlanId" :shot-id="confirmShotId" :stage="confirmStage" @close="confirmPlanId = null" @confirmed="generated" />

@@ -58,6 +58,18 @@ public interface ProjectMapper {
     @Update("UPDATE project SET updated_at = #{now} WHERE id = #{id}")
     int touch(@Param("id") long id, @Param("now") Instant now);
 
+    /** 普通一致性读取不获取执行依赖行锁，避免与完成回调的 task → project 锁序互相等待。 */
+    @Select("SELECT (EXISTS(SELECT 1 FROM business_task t WHERE t.project_id = #{id} AND t.user_id = #{userId}"
+            + " AND t.status IN ('QUEUED','RUNNING','CANCEL_REQUESTED','UNKNOWN'))"
+            + " OR EXISTS(SELECT 1 FROM task_step s JOIN business_task t ON t.id = s.task_id"
+            + " WHERE t.project_id = #{id} AND t.user_id = #{userId}"
+            + " AND s.status IN ('QUEUED','RUNNING','CANCEL_REQUESTED','UNKNOWN'))"
+            + " OR EXISTS(SELECT 1 FROM agent_unit u JOIN business_task t ON t.id = u.task_id"
+            + " WHERE t.project_id = #{id} AND t.user_id = #{userId} AND u.status IN ('STARTING','RUNNING'))"
+            + " OR EXISTS(SELECT 1 FROM project_message m WHERE m.project_id = #{id}"
+            + " AND m.role = 'AGENT' AND m.status = 'RUNNING'))")
+    boolean hasUnfinishedWork(@Param("userId") long userId, @Param("id") long id);
+
     @Delete("DELETE FROM project WHERE id = #{id} AND user_id = #{userId}")
     int delete(@Param("userId") long userId, @Param("id") long id);
 
