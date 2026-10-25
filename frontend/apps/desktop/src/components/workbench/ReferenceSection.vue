@@ -2,6 +2,7 @@
 import { computed, onScopeDispose, ref, watch } from "vue";
 import { useFrames } from "@/composables/useFrames";
 import VIcon from "@/components/common/VIcon.vue";
+import FrameThumbnail from "@/components/common/FrameThumbnail.vue";
 import ReferenceAnalysisAction from "./ReferenceAnalysisAction.vue";
 import { referenceApi } from "@/api/modules";
 import { errorMessage } from "@/api/http";
@@ -19,7 +20,7 @@ const session = useSession();
 const reference = ref<ReferenceVideo | null>(null);
 const report = ref<AnalysisReport | null>(null);
 const latestTask = ref<TaskRow | null>(null);
-const frameTimes = computed(() => (report.value?.shots ?? []).slice(0, 12).map((s) => (s.startSec ?? 0) + 0.2));
+const frameTimes = computed(() => (report.value?.shots ?? []).map((s) => (s.startSec ?? 0) + 0.2));
 const frames = useFrames(computed(() => props.referenceVideoId), frameTimes);
 const candidates = ref<ReferenceVideo[]>([]);
 const link = ref("");
@@ -199,7 +200,7 @@ function analysisCompleted(): void {
                                  :model-supports-images="modelSupportsImages ?? false" :disabled="selectionBusy" @completed="analysisCompleted" />
         <div v-else-if="!report.shots?.length" class="muted small pad">此分析版本没有可展示的关键片段。</div>
         <div v-for="(s, i) in report?.shots ?? []" :key="i" class="seg">
-          <span class="fr"><img v-if="frames.at((s.startSec ?? 0) + 0.2)" :src="frames.at((s.startSec ?? 0) + 0.2)!" alt="" />
+          <span class="fr"><FrameThumbnail :frame="frames.preview((s.startSec ?? 0) + 0.2)" :label="`片段 ${i + 1} 封面`" />
             <small>{{ duration((s.startSec ?? 0) * 1000) }}</small></span>
           <div class="grow"><div class="t">{{ s.subject || s.framing || `片段 ${i + 1}` }}</div><div class="muted small">{{ s.action || s.scene || "未描述" }}</div></div>
         </div>

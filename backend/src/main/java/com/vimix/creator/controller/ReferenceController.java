@@ -3,6 +3,8 @@ package com.vimix.creator.controller;
 import com.vimix.asset.service.StorageService;
 import com.vimix.common.auth.CurrentUser;
 import com.vimix.common.web.ApiResponse;
+import com.vimix.common.web.BusinessException;
+import com.vimix.common.web.ErrorCode;
 import com.vimix.common.web.PageResult;
 import com.vimix.creator.model.CreatorRows.ReferenceRow;
 import com.vimix.creator.service.CommentService;
@@ -74,14 +76,21 @@ public class ReferenceController {
     public record FrameView(long atMs, String url) {
     }
 
-    /** 片段／证据缩略图：返回各时刻预览帧的签名地址（最多 40 个；媒体未获取时为空）。 */
+    /** 片段／证据缩略图：每批最多 40 个，调用方可分批获取；媒体未获取时为空。 */
     @GetMapping("/{id}/frames")
     public ApiResponse<List<FrameView>> frames(CurrentUser user, @PathVariable long id, @RequestParam List<Double> at) {
+        if (at == null || at.isEmpty() || at.size() > 40) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "每批请请求 1 至 40 个预览时刻");
+        }
+        if (at.stream().anyMatch(sec -> sec == null || !Double.isFinite(sec) || sec < 0
+                || sec >= Long.MAX_VALUE / 1000.0)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "预览时刻必须是有效的非负秒数");
+        }
         ReferenceRow row = references.get(user.userId(), id);
         if (row.mediaObjectId() == null) {
             return ApiResponse.ok(List.of());
         }
-        return ApiResponse.ok(at.stream().limit(40).map(sec -> Math.max(0, Math.round(sec * 1000))).distinct()
+        return ApiResponse.ok(at.stream().map(sec -> Math.round(sec * 1000)).distinct()
                 .map(ms -> new FrameView(ms, storage.signedFrameUrl(row.mediaObjectId(), ms))).toList());
     }
 

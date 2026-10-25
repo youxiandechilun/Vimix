@@ -2,12 +2,14 @@
 import { computed, ref } from "vue";
 import { Handle, Position } from "@vue-flow/core";
 import VIcon from "@/components/common/VIcon.vue";
+import FrameThumbnail from "@/components/common/FrameThumbnail.vue";
+import type { FramePreview } from "@/composables/useFrames";
 import type { CanvasElementView } from "@/types/content";
 import { ACTION_LABEL, DRAG_MIME, TYPE_META, accepts, type DragSource } from "./elementTypes";
 
 /** 画布上的一个元素：原始描述＋替换状态；可把素材面板里的图片、音频或资料直接拖到卡片上替换。 */
 const props = defineProps<{
-  data: { view: CanvasElementView; thumb: string | null; active: boolean; onDropSource: (source: DragSource) => void };
+  data: { view: CanvasElementView; frame: FramePreview | null; active: boolean; onDropSource: (source: DragSource) => void };
 }>();
 
 const meta = computed(() => TYPE_META[props.data.view.element.type]);
@@ -54,8 +56,8 @@ function drop(e: DragEvent): void {
       <span class="state">{{ ACTION_LABEL[data.view.action] }}</span>
     </div>
     <div class="body">
-      <div v-if="data.thumb || (rep && rep.previewUrl && rep.assetType !== 'AUDIO')" class="thumbs">
-        <img v-if="data.thumb" :src="data.thumb" alt="" class="orig" />
+      <div v-if="data.frame || (rep && rep.previewUrl && rep.assetType !== 'AUDIO')" class="thumbs">
+        <FrameThumbnail v-if="data.frame" :frame="data.frame" :label="`${data.view.element.name}封面`" class="orig" />
         <template v-if="rep && data.view.action === 'REPLACE' && rep.previewUrl && rep.assetType !== 'AUDIO'">
           <VIcon name="arrow-right" :size="14" class="arrow" />
           <img :src="rep.previewUrl" alt="" class="new" />
@@ -86,7 +88,7 @@ function drop(e: DragEvent): void {
 .replace .state { background: color-mix(in srgb, var(--c) 16%, var(--surface)); color: var(--c); font-weight: 700; }
 .body { padding: 6px 10px 10px; }
 .thumbs { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
-.thumbs img { width: 54px; height: 72px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-soft); }
+.thumbs img, .thumbs .orig { width: 54px; height: 72px; flex: none; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-soft); }
 .thumbs .new { border-color: var(--c); }
 .arrow { color: var(--c); }
 .name { display: block; font-size: 13px; color: var(--text); margin-bottom: 2px; }

@@ -109,6 +109,19 @@ test('旧参考抽帧晚到不把新视频关键片段替换成旧缩略图', as
   assert.equal(view.nodes().some(node => node.tag === 'img' && node.props.src === 'https://example.test/old-frame.jpg'), false);
 });
 
+test('关键片段展示全部镜头时会请求全部封面，不再只加载前12张', async context => {
+  reads(context);
+  const requested = [];
+  context.mock.method(referenceApi, 'analysis', async () => ({ report: { shots: Array.from({ length: 81 }, (_, i) => ({ startSec: i, subject: `片段 ${i + 1}` })) } }));
+  context.mock.method(referenceApi, 'frames', async (id, times) => {
+    requested.push(times);
+    return times.map(sec => ({ atMs: Math.round(sec * 1000), url: `https://example.test/frame/${sec}` }));
+  });
+  const { view } = await mount(context); await flush();
+  assert.deepEqual(requested.map(batch => batch.length), [40, 40, 1]);
+  assert.ok(view.nodes().find(node => node.tag === 'img' && node.props.src === 'https://example.test/frame/80.2'));
+});
+
 test('参考视频和候选读取失败可原地重试，错误不伪装为空库', async context => {
   reads(context);
   let failVideo = true; let failList = true;
