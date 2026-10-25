@@ -206,10 +206,10 @@ export function useProviderModelWorkflow(pageKind: () => ModelKind | '', session
     if (dialog.value?.kind !== 'deleteProvider') throw new ApiError('CANCELLED', '操作已关闭');
     await deleteProvider(dialog.value.provider.id, reason);
   }
-  async function removeModel(reason: string): Promise<void> {
+  async function removeModel(): Promise<void> {
     if (dialog.value?.kind !== 'deleteModel' || dialog.value.model.model.connectionId !== providerId)
       throw new ApiError('CANCELLED', '操作已关闭');
-    await deleteModel(dialog.value.model.model.id, reason);
+    await deleteModel(dialog.value.model.model.id);
   }
   async function providerDeleted(): Promise<void> { dialog.value = null; await resource.reload(); }
   return { ...resource, dialog, listState, pending, openModels, openProvider, openLocal, closeList, finishChild,

@@ -74,6 +74,29 @@ class ModelCatalogHttpClientTest {
         assertEquals(3, requests.get());
     }
 
+    @Test void independentDirectoryProtocolsUseTheirOwnPathAndAuthentication() {
+        var requests = new AtomicInteger();
+        server.createContext("/v1/models", exchange -> {
+            requests.incrementAndGet();
+            if (exchange.getRequestURI().getRawQuery() == null) {
+                assertEquals("Bearer test-secret", exchange.getRequestHeaders().getFirst("Authorization"));
+                assertNull(exchange.getRequestHeaders().getFirst("x-api-key"));
+            } else {
+                assertEquals("limit=100", exchange.getRequestURI().getRawQuery());
+                assertEquals("test-secret", exchange.getRequestHeaders().getFirst("x-api-key"));
+                assertNull(exchange.getRequestHeaders().getFirst("Authorization"));
+            }
+            respond(exchange, 200, "{\"data\":[{\"id\":\"directory-model\"}]}");
+        });
+        for (String protocol : new String[] { "openai-models", "anthropic-models" }) {
+            for (String url : new String[] { base.substring(0, base.length() - 3), base, base + "/" }) {
+                assertEquals("directory-model", client(Duration.ofSeconds(5)).discover(url, "test-secret", protocol)
+                        .models().getFirst().modelId());
+            }
+        }
+        assertEquals(6, requests.get());
+    }
+
     @Test void anthropicPaginationUsesSameOriginAndEscapedCursor() {
         var requests = new AtomicInteger();
         server.createContext("/v1/models", exchange -> {

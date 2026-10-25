@@ -2,11 +2,19 @@ import { normalizeServiceUrl, serviceUrlError } from '../model-form';
 import type { ConnectionDraft, ModelConnection, ModelKind } from '../types';
 
 export interface ProviderCatalogOptions { kind: ModelKind; protocol: string; modelIds: string[] }
+export type ModelCatalogProtocol = 'openai-models' | 'anthropic-models';
+export const catalogProtocols = [
+  { value: 'openai-models', label: 'OpenAI 兼容模型列表' },
+  { value: 'anthropic-models', label: 'Anthropic 模型列表' },
+] as const;
+export function normalizeCatalogProtocol(protocol: string): ModelCatalogProtocol {
+  return protocol === 'anthropic-models' || protocol === 'anthropic-messages' ? 'anthropic-models' : 'openai-models';
+}
 export const providerProtocols = [
   { value: 'openai-completions', label: 'OpenAI 对话接口', kind: 'TEXT' },
   { value: 'openai-responses', label: 'OpenAI Responses', kind: 'TEXT' },
   { value: 'anthropic-messages', label: 'Anthropic 接口', kind: 'TEXT' },
-  { value: 'yuanai-video', label: 'YuanAI 视频中转', kind: 'VIDEO' },
+  { value: 'yuanai-video', label: '视频接口（6 秒）', kind: 'VIDEO' },
   { value: 'openai-image', label: 'OpenAI 图片接口', kind: 'IMAGE' },
   { value: 'openai-video', label: 'OpenAI 视频接口', kind: 'VIDEO' },
   { value: 'openai-transcription', label: 'OpenAI 语音转写', kind: 'TRANSCRIPTION' },

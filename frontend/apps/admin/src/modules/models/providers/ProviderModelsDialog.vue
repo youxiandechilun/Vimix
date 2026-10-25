@@ -16,20 +16,21 @@ import { kindLabels } from '../types';
 import type { ModelConnection, ModelView } from '../types';
 import { filterProviderModels, initialProviderModelsState, providerModels, retainProviderSelection } from './provider-model-list';
 import type { ProviderModelsState } from './provider-model-list';
-import { parseProviderModelIds, providerProtocols } from './provider-form';
+import { catalogProtocols, parseProviderModelIds } from './provider-form';
+import type { ModelCatalogProtocol } from './provider-form';
 
 type ModelListRow = { rowKey: string; source: 'saved'; view: ModelView }
   | { rowKey: string; source: 'candidate'; candidate: DiscoveredModel };
 const props = defineProps<{
   provider: ModelConnection; models: ModelView[]; candidates: DiscoveredModel[];
   state: ProviderModelsState; loading: boolean; error: string | null; pending: boolean;
-  catalogLoading: boolean; catalogError: string | null; catalogTraceId: string; catalogTruncated: boolean; catalogProtocol: string;
+  catalogLoading: boolean; catalogError: string | null; catalogTraceId: string; catalogTruncated: boolean; catalogProtocol: ModelCatalogProtocol;
 }>();
 const emit = defineEmits<{
   close: []; edit: [id: number]; price: [id: number]; delete: [id: number];
   status: [ids: number[], enabled: boolean]; reload: []; 'update:state': [state: ProviderModelsState];
   discover: [protocol: string]; manual: [modelId: string]; configureDraft: [modelId: string];
-  removeCandidate: [modelId: string]; 'update:catalogProtocol': [value: string];
+  removeCandidate: [modelId: string]; 'update:catalogProtocol': [value: ModelCatalogProtocol];
 }>();
 const dialogRef = ref<AdminDialogHandle>();
 const tableRef = ref<TableInstance>();
@@ -137,7 +138,7 @@ async function leave(action: 'edit' | 'price' | 'delete' | 'draft', id: number |
     <div class="provider-models-body">
       <div class="provider-context"><el-tooltip :content="provider.baseUrl" placement="top"><span class="provider-url">{{ provider.baseUrl }}</span></el-tooltip><span class="provider-key" :class="{ 'is-missing': !provider.hasApiKey }">{{ provider.hasApiKey ? 'API Key 已配置' : 'API Key 未配置' }}</span></div>
       <div class="catalog-toolbar">
-        <div class="catalog-fetch"><el-select :model-value="catalogProtocol" :disabled="catalogDisabled" aria-label="模型目录协议" @update:model-value="emit('update:catalogProtocol', $event)"><el-option v-for="protocol in providerProtocols" :key="protocol.value" :value="protocol.value" :label="protocol.label" /></el-select><el-button type="primary" :loading="catalogLoading" :disabled="disabled || !provider.hasApiKey" @click="emit('discover', catalogProtocol)">获取模型</el-button></div>
+        <div class="catalog-fetch"><el-select :model-value="catalogProtocol" :disabled="catalogDisabled" aria-label="模型列表接口" @update:model-value="emit('update:catalogProtocol', $event)"><el-option v-for="protocol in catalogProtocols" :key="protocol.value" :value="protocol.value" :label="protocol.label" /></el-select><el-button type="primary" :loading="catalogLoading" :disabled="disabled || !provider.hasApiKey" @click="emit('discover', catalogProtocol)">获取模型</el-button></div>
         <div class="catalog-tools"><el-button :icon="Refresh" :loading="loading" :disabled="pending || closing" @click="emit('reload')">刷新</el-button><el-button :icon="Plus" :disabled="catalogDisabled" :aria-expanded="manualOpen" @click="openManual">手动添加</el-button></div>
       </div>
       <form v-if="manualOpen" class="manual-model-form" @submit.prevent="manual">

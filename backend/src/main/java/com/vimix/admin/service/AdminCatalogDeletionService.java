@@ -64,16 +64,21 @@ public class AdminCatalogDeletionService {
     @Transactional
     public void deleteModel(AdminPrincipal admin, long id, String reason) {
         admin.require("models");
-        String checkedReason = reason(reason);
         try {
             var target = mapper.lockModel(id).orElseThrow(BusinessException::notFound);
             if (mapper.modelHasActiveWork(id)) {
-                conflict("该模型仍有正在执行或结果待确认的任务，请待任务结束或完成对账后删除；已完成的历史记录不会阻止删除");
+                conflict("该模型仍有正在执行的任务，请待任务结束后删除");
+            }
+            if (mapper.modelHasRecoverableUnknownWork(id)) {
+                conflict("该模型有已取得供应商任务号、结果尚待核实的媒体任务，需保留原配置查询结果；请完成核实后删除");
+            }
+            if (mapper.modelHasUnconfirmedAgentWork(id)) {
+                conflict("该模型的原 Agent 单元超时后尚未确认结束，请确认原单元结束后删除");
             }
             changed(mapper.preserveModelIdentity(id));
             int repeats = mapper.disableRepeatModels(id);
             changed(mapper.deleteModel(id));
-            audit.audit(admin.adminId(), "MODEL_DELETE", "model", Long.toString(id), checkedReason,
+            audit.audit(admin.adminId(), "MODEL_DELETE", "model", Long.toString(id), "管理员删除模型配置",
                     target.name() + "；保留历史账单和价格，原选择标记为不可用，停用重复配置 " + repeats + " 条");
         } catch (DataIntegrityViolationException ex) {
             throw new BusinessException(ErrorCode.CONFLICT, "该模型仍有关联记录，不能删除，请刷新后查看");

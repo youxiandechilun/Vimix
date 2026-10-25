@@ -164,7 +164,7 @@ public class AdminModelService {
         if ("yuanai-video".equals(m.protocol()) && (m.isDev() || m.maxDurationSeconds() == null
                 || m.maxDurationSeconds() < 1 || m.maxDurationSeconds() > 6 || m.supportsCancel()
                 || m.inputs().isEmpty() || m.inputs().stream().anyMatch(value -> !Set.of("text", "image").contains(value)))) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "YuanAI 视频仅支持文字和首帧图片输入，时长上限需为 1—6 秒，不支持取消或视频输入");
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "该视频接口仅支持文字和首帧图片输入，时长上限需为 1—6 秒，不支持取消或视频输入");
         }
         if ("TRANSCRIPTION".equals(m.kind()) && (m.isDev() || m.maxDurationSeconds() != null
                 && (m.maxDurationSeconds() < 1 || m.maxDurationSeconds() > 900))) {

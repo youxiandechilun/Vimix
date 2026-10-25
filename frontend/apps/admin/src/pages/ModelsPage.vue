@@ -13,6 +13,7 @@ import ProviderFormDialog from '@/modules/models/providers/ProviderFormDialog.vu
 import ProviderModelsDialog from '@/modules/models/providers/ProviderModelsDialog.vue';
 import { useTableViewport } from '@/composables/use-table-viewport';
 import { kindLabels } from '@/modules/models/types';
+import { protocolLabels } from '@/modules/models/protocol-capabilities';
 import type { ModelConnection, ModelKind } from '@/modules/models/types';
 import { providerMatches, summarizeProviders } from '@/modules/models/providers/provider-model-list';
 import { useProviderModelWorkflow } from '@/modules/models/providers/use-provider-model-workflow';
@@ -37,6 +38,7 @@ onMounted(reload);
 function search(): void { appliedKeyword.value = keyword.value.trim(); currentPage.value = 1; }
 function reset(): void { keyword.value = ''; search(); }
 function kindSummary(kinds: ModelKind[]): string { return kinds.map(kind => kindLabels[kind]).join(' / '); }
+function protocolLabel(protocol: string): string { return protocolLabels[protocol] ?? protocol; }
 function showModels(provider: ModelConnection, event: MouseEvent): void {
   modelsTrigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
   openModels(provider);
@@ -58,7 +60,7 @@ async function closeModels(): Promise<void> {
     <PageState :loading="loading" :error="error" :empty="data !== null && filtered.length === 0" :empty-text="data?.providers.length ? '没有符合条件的供应商' : '暂无供应商，请先新增供应商'" @retry="reload">
       <el-table :data="rows" border row-key="provider.id" class="provider-table">
         <el-table-column label="供应商" min-width="140" show-overflow-tooltip><template #default="{ row }"><span class="provider-name">{{ row.provider.displayName }}</span></template></el-table-column>
-        <el-table-column label="模型协议" min-width="125"><template #default="{ row }"><el-tooltip v-if="row.protocols.length" :content="row.protocols.join('、')"><span class="cell-ellipsis">{{ row.protocols.length > 1 ? `${row.protocols.length} 种协议` : row.protocols[0] }}</span></el-tooltip><span v-else class="provider-muted">尚未配置</span></template></el-table-column>
+        <el-table-column label="模型协议" min-width="125"><template #default="{ row }"><el-tooltip v-if="row.protocols.length" :content="row.protocols.map(protocolLabel).join('、')"><span class="cell-ellipsis">{{ row.protocols.length > 1 ? `${row.protocols.length} 种协议` : protocolLabel(row.protocols[0]) }}</span></el-tooltip><span v-else class="provider-muted">尚未配置</span></template></el-table-column>
         <el-table-column label="服务 URL" min-width="170"><template #default="{ row }"><el-tooltip :content="row.provider.baseUrl"><span class="provider-url cell-ellipsis">{{ row.provider.baseUrl }}</span></el-tooltip></template></el-table-column>
         <el-table-column label="API Key" width="88" align="center"><template #default="{ row }"><el-tag :type="row.provider.hasApiKey ? 'success' : 'warning'">{{ row.provider.hasApiKey ? '已配置' : '未配置' }}</el-tag></template></el-table-column>
         <el-table-column label="模型数" width="90" align="center"><template #default="{ row }">{{ row.totalCount }}</template></el-table-column>
@@ -77,7 +79,7 @@ async function closeModels(): Promise<void> {
     <ModelFormDialog v-else-if="dialog?.kind === 'edit'" :initial="dialog.model" @close="finishChild" @saved="modelSaved" />
     <PriceFormDialog v-else-if="dialog?.kind === 'price'" :model="dialog.model" @close="finishChild" @saved="modelSaved" />
     <DeleteRecordDialog v-else-if="dialog?.kind === 'deleteProvider'" title="删除空供应商" :object-name="dialog.provider.displayName" impact="删除该供应商的地址与凭据配置。只有名下没有模型的供应商才可删除。" :remove="removeProvider" @close="dialog = null" @deleted="providerDeleted" />
-    <DeleteRecordDialog v-else-if="dialog?.kind === 'deleteModel'" title="删除模型配置" :object-name="dialog.model.model.displayName" impact="删除当前模型配置，历史账单和价格记录保留。仍有任务使用该模型时，服务端会阻止删除。" :remove="removeModel" @close="finishChild" @deleted="finishChild" />
+    <DeleteRecordDialog v-else-if="dialog?.kind === 'deleteModel'" title="删除模型" :object-name="dialog.model.model.displayName" variant="simple" :remove="removeModel" @close="finishChild" @deleted="finishChild" />
     <LocalModelsDialog v-else-if="dialog?.kind === 'local'" :model="dialog.model" @close="dialog = null" />
   </div>
 </template>

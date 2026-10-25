@@ -40,19 +40,30 @@ class AdminCatalogDeletionServiceTest {
     }
 
     @Test
-    void permissionsAndReasonAreRequiredBeforeAnyDatabaseAccess() {
+    void permissionsAndPlanReasonsAreRequiredBeforeAnyDatabaseAccess() {
         var noPermission = new AdminPrincipal(2, "无权限", Set.of());
         assertEquals(ErrorCode.FORBIDDEN, assertThrows(BusinessException.class,
                 () -> service.deletePlanVersion(noPermission, 7, "清理")).code());
+        assertEquals(ErrorCode.FORBIDDEN, assertThrows(BusinessException.class,
+                () -> service.deleteModel(noPermission, 7, null)).code());
         for (String reason : new String[] { null, "  ", "删".repeat(501) }) {
             assertEquals(ErrorCode.BAD_REQUEST, assertThrows(BusinessException.class,
                     () -> service.deletePlanVersion(admin, 7, reason)).code());
             assertEquals(ErrorCode.BAD_REQUEST, assertThrows(BusinessException.class,
                     () -> service.deletePackageVersion(admin, 7, reason)).code());
-            assertEquals(ErrorCode.BAD_REQUEST, assertThrows(BusinessException.class,
-                    () -> service.deleteModel(admin, 7, reason)).code());
         }
         verifyNoInteractions(mapper, audit);
+    }
+
+    @Test
+    void modelDeletionNeedsNoReasonAndAlwaysUsesTheServerAuditDescription() {
+        model();
+        when(mapper.deleteModel(7)).thenReturn(1);
+        for (String reason : new String[] { null, "  ", "不采用客户端原因" }) {
+            service.deleteModel(admin, 7, reason);
+        }
+        verify(audit, times(3)).audit(1L, "MODEL_DELETE", "model", "7", "管理员删除模型配置",
+                "图片模型；保留历史账单和价格，原选择标记为不可用，停用重复配置 0 条");
     }
 
     @Test
@@ -135,6 +146,23 @@ class AdminCatalogDeletionServiceTest {
     }
 
     @Test
+    void recoverableMediaAndUnconfirmedAgentHaveAccurateSeparateReasons() {
+        model();
+        when(mapper.modelHasRecoverableUnknownWork(7)).thenReturn(true);
+        var media = conflict(() -> service.deleteModel(admin, 7, null));
+        assertTrue(media.getMessage().contains("供应商任务号"));
+        assertFalse(media.getMessage().contains("正在执行"));
+        when(mapper.modelHasRecoverableUnknownWork(7)).thenReturn(false);
+        when(mapper.modelHasUnconfirmedAgentWork(7)).thenReturn(true);
+        var agent = conflict(() -> service.deleteModel(admin, 7, null));
+        assertTrue(agent.getMessage().contains("原 Agent 单元超时后尚未确认结束"));
+        assertFalse(agent.getMessage().contains("正在执行"));
+        verify(mapper, never()).preserveModelIdentity(anyLong());
+        verify(mapper, never()).deleteModel(anyLong());
+        verifyNoInteractions(audit);
+    }
+
+    @Test
     void modelDeletionPreservesBillingIdentityBeforeDeletingConfigurationAndAudits() {
         model();
         when(mapper.disableRepeatModels(7)).thenReturn(2);
@@ -143,10 +171,12 @@ class AdminCatalogDeletionServiceTest {
         var ordered = inOrder(mapper, audit);
         ordered.verify(mapper).lockModel(7);
         ordered.verify(mapper).modelHasActiveWork(7);
+        ordered.verify(mapper).modelHasRecoverableUnknownWork(7);
+        ordered.verify(mapper).modelHasUnconfirmedAgentWork(7);
         ordered.verify(mapper).preserveModelIdentity(7);
         ordered.verify(mapper).disableRepeatModels(7);
         ordered.verify(mapper).deleteModel(7);
-        ordered.verify(audit).audit(1L, "MODEL_DELETE", "model", "7", "误建模型", "图片模型；保留历史账单和价格，原选择标记为不可用，停用重复配置 2 条");
+        ordered.verify(audit).audit(1L, "MODEL_DELETE", "model", "7", "管理员删除模型配置", "图片模型；保留历史账单和价格，原选择标记为不可用，停用重复配置 2 条");
     }
 
     @Test
