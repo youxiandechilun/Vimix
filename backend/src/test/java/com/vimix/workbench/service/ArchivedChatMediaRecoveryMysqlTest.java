@@ -81,7 +81,7 @@ class ArchivedChatMediaRecoveryMysqlTest extends ProjectConversationMysqlFixture
         var inputs=new GenerationInputService(generationInputs,mock(AssetService.class),storage,
                 mock(CandidateMediaAccess.class),json,clock);
         var completion=new MediaTaskCompletionService(tasks,projects,billing,inputs,mock(AdminAuthService.class),
-                new TransactionTemplate(manager),clock,new MediaRecoveryProperties(10,30));
+                new TransactionTemplate(manager),clock,new MediaRecoveryProperties(5,5));
         var runner=new GenerationRunner(tasks,projects,missingPlans,generationInputs,catalog,List.of(adapter),inputs,
                 storage,billing,properties,Runnable::run,clock,completion);
 

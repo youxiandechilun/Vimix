@@ -54,5 +54,5 @@ vimix:
   ffmpeg-dir: ${VIMIX_FFMPEG_DIR:}
   dev-media-delay-seconds: ${VIMIX_DEV_MEDIA_DELAY:0}
   media-recovery:
-    no-task-id-minutes: ${VIMIX_MEDIA_NO_TASK_ID_MINUTES:10}
-    task-deadline-minutes: ${VIMIX_MEDIA_TASK_DEADLINE_MINUTES:30}
+    no-task-id-minutes: ${VIMIX_MEDIA_NO_TASK_ID_MINUTES:5}
+    task-deadline-minutes: ${VIMIX_MEDIA_TASK_DEADLINE_MINUTES:5}

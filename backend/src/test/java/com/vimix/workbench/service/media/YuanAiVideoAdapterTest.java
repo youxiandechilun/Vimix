@@ -243,17 +243,17 @@ class YuanAiVideoAdapterTest {
             for (Input in : List.of(input(3000, null), input(3000, first))) {
                 int before = submits.get();
                 var failure = assertThrows(MediaAdapter.RejectedException.class, () -> adapter().submit(in));
-                assertTrue(failure.getMessage().contains("未受理"));
+                assertTrue(failure.getMessage().contains("生成已停止"));
                 assertEquals("PROVIDER_UNAVAILABLE", failure.errorCode());
-                assertTrue(failure.retryable());
+                assertFalse(failure.retryable());
                 assertEquals(before + 1, submits.get());
             }
         }
     }
 
-    @Test void vague503AndNon503AccountErrorsStayUnknownWithoutReposting() {
+    @Test void vague503AndUnrecognizedErrorsStayUnknownWithoutReposting() {
         submitStatus = 503;
-        for (String body : List.of("{}", "", "null", "not-json", "{\"message\":\"No eligible Grok media accounts\"}",
+        for (String body : List.of("{}", "", "null", "not-json",
                 "{\"error\":\"temporarily unavailable\"}", "{\"error\":\"No eligible Grok media accounts; retry\"}",
                 "{\"error\":\" No eligible Grok media accounts\"}")) {
             submitReply = body;
@@ -262,9 +262,9 @@ class YuanAiVideoAdapterTest {
             assertEquals(before + 1, submits.get());
         }
         submitStatus = 502;
-        submitReply = "{\"error\":\"No eligible Grok media accounts\"}";
+        submitReply = "{\"error\":\"gateway failed\"}";
         assertThrows(MediaAdapter.UnknownResultException.class, () -> adapter().submit(input(3000, null)));
-        assertEquals(9, submits.get());
+        assertEquals(8, submits.get());
     }
 
     @Test void acceptanceEvidenceOverridesAccountRejectionAndRetainsKnownTaskIds() {
@@ -283,13 +283,15 @@ class YuanAiVideoAdapterTest {
         assertEquals(9, submits.get());
     }
 
-    @Test void accountRejectionRuleDoesNotApplyToOtherVideoProtocols() {
+    @Test void explicitUpstreamAccountRejectionDoesNotDependOnWireProtocol() {
         submitStatus = 503;
         submitReply = "{\"error\":{\"message\":\"No eligible Grok media accounts\"}}";
         VimixProperties props = new VimixProperties("local", dir.toString(), 24, 24, "t", "k", "p", "http://h", "http://s", "http://b", null, 0);
         var adapter = new OpenAiMediaAdapter(JsonMapper.builder().build(), new SecretResolver(props), props);
         var in = withModel(input(3000, null), model("grok-imagine-video-6s", "openai-video", "/v1", 6));
-        assertThrows(MediaAdapter.UnknownResultException.class, () -> adapter.submit(in));
+        var rejected = assertThrows(MediaAdapter.RejectedException.class, () -> adapter.submit(in));
+        assertEquals("PROVIDER_UNAVAILABLE", rejected.errorCode());
+        assertFalse(rejected.retryable());
         assertEquals(1, submits.get());
     }
 

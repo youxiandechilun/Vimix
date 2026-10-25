@@ -40,13 +40,13 @@ public class MediaTaskWatchdog {
         }
     }
 
-    @Scheduled(fixedDelay=30_000L,initialDelay=15_000L)
+    @Scheduled(fixedDelay=10_000L,initialDelay=10_000L)
     public void reconcile() {
         runner.retryInterrupted();
         var now=clock.instant();
         for (var step:recovery.expired(now.minus(Duration.ofMinutes(policy.noTaskIdMinutes())),
                 now.minus(Duration.ofMinutes(policy.taskDeadlineMinutes())),100)) {
-            try { completion.expire(step.taskId(),step.id()); }
+            try { if (completion.expire(step.taskId(),step.id())) runner.cancelExpiredStep(step.id()); }
             catch (RuntimeException ex) { log.error("媒体任务超期处理失败 step={}",step.id(),ex); }
         }
         for (long taskId:recovery.unfinalized(100)) {

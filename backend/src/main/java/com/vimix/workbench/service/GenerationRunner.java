@@ -43,7 +43,7 @@ import org.springframework.stereotype.Component;
 public class GenerationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(GenerationRunner.class);
-    private static final Duration POLL_LIMIT = Duration.ofMinutes(20);
+    private static final Duration POLL_LIMIT = Duration.ofMinutes(5);
 
     private final TaskMapper tasks;
     private final PlanService plans;
@@ -59,6 +59,15 @@ public class GenerationRunner {
     private final MediaTaskCompletionService completion;
     private final Set<Long> recovering = ConcurrentHashMap.newKeySet();
     private final Set<Long> interruptedRuns = ConcurrentHashMap.newKeySet();
+    private final ConcurrentHashMap<Long,ExecutionHandle> executingSteps = new ConcurrentHashMap<>();
+
+    /** 注销与中断共用同步门，不能在池线程已被复用于其他任务后再中断旧句柄。 */
+    private static final class ExecutionHandle {
+        private final Thread thread=Thread.currentThread();
+        private boolean active=true;
+        synchronized void cancel() { if (active) thread.interrupt(); }
+        synchronized void close() { active=false; }
+    }
 
     public GenerationRunner(TaskMapper tasks, ProjectMapper projectMapper, PlanService plans, GenerationInputMapper inputMapper,
             ModelCatalogService catalog, List<MediaAdapter> adapters, GenerationInputService inputs, StorageService storage,
@@ -85,7 +94,7 @@ public class GenerationRunner {
             } catch (RuntimeException ex) {
                 log.error("生成任务执行异常 task={}", taskId, ex);
                 interrupt(taskId);
-            }
+            } finally { Thread.interrupted(); }
         }); } catch (RuntimeException rejected) {
             log.error("生成任务未能进入执行队列 task={}",taskId,rejected);
             interrupt(taskId);
@@ -102,6 +111,12 @@ public class GenerationRunner {
         for (long id:interruptedRuns) interrupt(id);
     }
 
+    /** 只中断已经落库结束的单位；其余任务线程不受影响。 */
+    public void cancelExpiredStep(long stepId) {
+        ExecutionHandle handle=executingSteps.get(stepId);
+        if (handle!=null) handle.cancel();
+    }
+
     private void run(long taskId) {
         TaskRow task = tasks.find(taskId).orElseThrow();
         // 重复启动或历史 UNKNOWN/RUNNING 任务不能再次提交供应商。
@@ -112,8 +127,15 @@ public class GenerationRunner {
         try {
             Files.createDirectories(workDir);
             for (StepRow step : steps) {
+                if (Thread.interrupted()) { completion.interrupted(taskId); break; }
                 InputRow unit = inputMapper.find(step.id()).orElse(null);
-                if ("QUEUED".equals(step.status())) execute(task, step, unit, workDir);
+                if ("QUEUED".equals(step.status())) {
+                    var handle=new ExecutionHandle();
+                    executingSteps.put(step.id(),handle);
+                    try { execute(task, step, unit, workDir); }
+                    finally { handle.close(); executingSteps.remove(step.id(),handle); }
+                }
+                if (Thread.interrupted()) { completion.interrupted(taskId); break; }
                 done++;
                 tasks.updateProgress(taskId, done, steps.size(), clock.instant());
             }
@@ -144,12 +166,12 @@ public class GenerationRunner {
         try {
             Input input = inputs.input(task.userId(), unit, model, Kind.valueOf(step.stepType()), workDir);
             requestStarted = true;
-            MediaAdapter.Submission submission = submitWithRetry(adapter,input);
+            MediaAdapter.Submission submission = adapter.submit(input);
             providerTaskId = submission.providerTaskId();
             if (!completion.submitted(task.id(),step.id(),providerTaskId)) return "CANCELLED";
             Path result = submission.resultFile();
             if (result == null) {
-                MediaAdapter.Poll poll = pollUntilDone(adapter, input, submission.providerTaskId());
+                MediaAdapter.Poll poll = pollUntilDone(adapter, input, submission.providerTaskId(),task.id(),step.id());
                 if ("UNKNOWN".equals(poll.status())) {
                     completion.finish(task.id(),step.id(),"UNKNOWN",providerTaskId,"RESULT_UNKNOWN",poll.error());
                     return "UNKNOWN";
@@ -209,8 +231,16 @@ public class GenerationRunner {
     }
 
     private void recoverSafely(StepRow step) {
-        try { recover(step); }
+        var handle=new ExecutionHandle();
+        executingSteps.put(step.id(),handle);
+        try {
+            if (completion.expire(step.taskId(),step.id())) return;
+            var current=tasks.steps(step.taskId()).stream().filter(s -> s.id()==step.id()).findFirst().orElse(null);
+            if (current==null || !"UNKNOWN".equals(current.status())) return;
+            recover(current);
+        }
         catch (RuntimeException ex) { log.warn("未知结果复查失败 step={}：{}", step.id(), ex.getMessage()); }
+        finally { handle.close(); executingSteps.remove(step.id(),handle); Thread.interrupted(); }
     }
 
     private void recover(StepRow step) {
@@ -264,24 +294,15 @@ public class GenerationRunner {
         }
     }
 
-    private MediaAdapter.Submission submitWithRetry(MediaAdapter adapter, Input input) {
-        for (int attempt=1;;attempt++) {
-            try { return adapter.submit(input); }
-            catch (MediaAdapter.RejectedException ex) {
-                if (!ex.retryable() || attempt>=3 || Thread.currentThread().isInterrupted()) throw ex;
-                try { Thread.sleep(attempt*1000L); }
-                catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    throw new MediaAdapter.RejectedException("PROVIDER_UNAVAILABLE","已停止等待，上游未受理请求");
-                }
-            }
-        }
-    }
-
-    private MediaAdapter.Poll pollUntilDone(MediaAdapter adapter, Input input, String providerTaskId) {
-        Instant deadline = clock.instant().plus(POLL_LIMIT);
+    private MediaAdapter.Poll pollUntilDone(MediaAdapter adapter, Input input, String providerTaskId,long taskId,long stepId) {
+        Instant started=tasks.steps(taskId).stream().filter(s -> s.id()==stepId).map(StepRow::startedAt)
+                .filter(java.util.Objects::nonNull).findFirst().orElse(clock.instant());
+        Instant deadline = started.plus(POLL_LIMIT);
         long delay = 3000;
         while (clock.instant().isBefore(deadline)) {
+            if (tasks.steps(taskId).stream().noneMatch(s -> s.id()==stepId && Set.of("RUNNING","UNKNOWN").contains(s.status()))) {
+                return new MediaAdapter.Poll("UNKNOWN",null,"该生成单位已经结束");
+            }
             MediaAdapter.Poll poll = adapter.poll(input, providerTaskId);
             if (!"RUNNING".equals(poll.status())) {
                 return poll;

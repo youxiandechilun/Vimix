@@ -1,6 +1,7 @@
 package com.vimix.workbench.service;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -23,6 +24,7 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.ArrayList;
 import java.util.Optional;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
@@ -68,6 +70,7 @@ class GenerationRecoveryTest {
         Path workDir = dataDir.resolve("temporary").resolve("recovery").resolve("3");
         var input = new Input(model, Kind.VIDEO, frozen.prompt(), frozen.durationMs(), null, null, "9:16", workDir);
         when(tasks.unknownMediaSteps(any(), anyInt())).thenReturn(List.of(step));
+        when(tasks.steps(2)).thenReturn(List.of(step));
         when(tasks.find(2)).thenReturn(Optional.of(task));
         when(task.id()).thenReturn(2L); when(task.userId()).thenReturn(7L);
         // 删除聊天保留任务中的原始关联编号；项目和方案本身已经不存在。
@@ -105,6 +108,7 @@ class GenerationRecoveryTest {
         var task = mock(TaskRow.class); var authorization = mock(AuthorizationRow.class);
         var step = new StepRow(3, 2, 1, "VIDEO", 4L, "UNKNOWN", "model:99", "provider-task", null, null, null, null);
         when(tasks.unknownMediaSteps(any(), anyInt())).thenReturn(List.of(step));
+        when(tasks.steps(2)).thenReturn(List.of(step));
         when(tasks.find(2)).thenReturn(Optional.of(task));
         when(task.id()).thenReturn(2L);
         when(tasks.taskAuthorization(2, "VIDEO")).thenReturn(Optional.of(9L));
@@ -145,6 +149,34 @@ class GenerationRecoveryTest {
         verify(tasks, never()).updateStatus(anyLong(), anyString(), any(), any(), any());
         verify(inputs, never()).releaseCompletedInputs(any());
         verify(billing, never()).recordMediaUnit(anyLong(), anyString(), any(), anyString());
+    }
+
+    @Test
+    void queuedRecoveryRechecksExpiryAndCurrentStepBeforeAnyProviderWork() {
+        for (String state : List.of("EXPIRED", "FAILED", "CANCELLED")) {
+            var tasks = mock(TaskMapper.class); var completion = mock(MediaTaskCompletionService.class);
+            var billing = mock(BillingService.class); var catalog = mock(ModelCatalogService.class);
+            var adapter = mock(MediaAdapter.class); var pending = new ArrayList<Runnable>();
+            var original = new StepRow(3, 2, 1, "VIDEO", 4L, "UNKNOWN", "model:99", "provider-original", null, null, null, null);
+            when(tasks.unknownMediaSteps(any(), anyInt())).thenReturn(List.of(original));
+            var runner = new GenerationRunner(tasks, mock(ProjectMapper.class), mock(PlanService.class),
+                    mock(GenerationInputMapper.class), catalog, List.of(adapter), mock(GenerationInputService.class),
+                    mock(StorageService.class), billing, mock(VimixProperties.class), pending::add, Clock.systemUTC(), completion);
+            runner.recoverUnknown();
+            assertEquals(1, pending.size());
+            verify(completion, never()).expire(anyLong(), anyLong());
+            if ("EXPIRED".equals(state)) when(completion.expire(2L, 3L)).thenReturn(true);
+            else when(tasks.steps(2L)).thenReturn(List.of(new StepRow(3, 2, 1, "VIDEO", 4L, state,
+                    "model:99", "provider-original", "MEDIA_RECONCILIATION_EXPIRED", "排队期间已结束", null, null)));
+
+            pending.getFirst().run();
+
+            verify(completion).expire(2L, 3L);
+            verify(tasks, never()).find(anyLong());
+            verifyNoInteractions(adapter, catalog, billing);
+            if ("EXPIRED".equals(state)) verify(tasks, never()).steps(anyLong());
+            else verify(tasks).steps(2L);
+        }
     }
 
     private GenerationRunner rejectingRunner(TaskMapper tasks, MediaTaskCompletionService completion) {

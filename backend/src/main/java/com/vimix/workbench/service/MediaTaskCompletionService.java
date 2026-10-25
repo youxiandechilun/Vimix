@@ -73,7 +73,9 @@ public class MediaTaskCompletionService {
         return Boolean.TRUE.equals(transactions.execute(tx -> {
             var state=lock(context);
             if (!open(state) || !"RUNNING".equals(state.step.status())) return false;
-            return tasks.updateStep(stepId,"RUNNING",providerTaskId,null,null,clock.instant())==1;
+            boolean saved=tasks.updateStep(stepId,"RUNNING",providerTaskId,null,null,clock.instant())==1;
+            if (expired(state)) { expireLocked(state); return false; }
+            return saved;
         }));
     }
 
@@ -83,42 +85,67 @@ public class MediaTaskCompletionService {
         transactions.executeWithoutResult(tx -> {
             var state=lock(context);
             if (!open(state)) return;
+            if ("UNKNOWN".equals(status) && expired(state)) { expireLocked(state); return; }
             if ("UNKNOWN".equals(status) && "UNKNOWN".equals(state.step.status())) {
                 tasks.updateUnknownEvidence(stepId,providerTaskId,code,shortText(message));
             } else tasks.updateStep(stepId,status,providerTaskId,code,shortText(message),clock.instant());
             billing.recordMediaUnit(state.authorization.id(),key(state.step),stepId,status);
-            if ("FAILED".equals(status)) billing.releaseConfirmedMediaFailures(state.authorization.id());
+            if ("FAILED".equals(status)) {
+                if (Set.of("CONTENT_REJECTED","PROVIDER_REJECTED","PROVIDER_UNAVAILABLE","PROVIDER_FAILED").contains(code==null ? "" : code)) stopQueued(state);
+                billing.releaseConfirmedMediaFailures(state.authorization.id());
+                finishPhase(state);
+            }
         });
+        releaseInputs(taskId);
     }
 
     /** result对象在事务前落盘；本事务拒绝迟到交付时由调用方清理未引用对象。 */
     public boolean deliver(CandidateRow candidate) {
         var context=context(candidate.taskId(),candidate.stepId());
-        return Boolean.TRUE.equals(transactions.execute(tx -> {
+        boolean accepted=Boolean.TRUE.equals(transactions.execute(tx -> {
             var state=lock(context);
             if (!open(state) || !Set.of("RUNNING","UNKNOWN").contains(state.step.status())) return false;
+            if (expired(state)) { expireLocked(state); return false; }
             billing.recordMediaUnit(state.authorization.id(),key(state.step),state.step.id(),"DELIVERED");
             tasks.insertCandidate(new GeneratedId(),candidate);
             tasks.updateStep(state.step.id(),"SUCCEEDED",null,null,null,clock.instant());
             return true;
         }));
+        if (!accepted) releaseInputs(candidate.taskId());
+        return accepted;
     }
 
     public boolean expire(long taskId, long stepId) {
         var context=context(taskId,stepId);
         boolean changed=Boolean.TRUE.equals(transactions.execute(tx -> {
             var state=lock(context);
-            if (!open(state) || !"UNKNOWN".equals(state.step.status()) || !expired(state)) return false;
-            String message="核实期限内未交付结果，已自动结束并释放该单位积分；上游结果仍未确认";
-            if (!billing.waiveMediaUnit(state.authorization.id(),key(state.step),stepId)) return false;
-            tasks.updateStep(stepId,"FAILED",null,"MEDIA_RECONCILIATION_EXPIRED",message,clock.instant());
-            audit.audit(null,"MEDIA_RECONCILIATION_EXPIRED","task_step",String.valueOf(stepId),message,
-                    "task="+taskId+" authorization="+state.authorization.id()+"; unresolved result waived; no resubmission");
-            finishPhase(state);
-            return true;
+            return open(state) && Set.of("RUNNING","UNKNOWN").contains(state.step.status()) && expired(state) && expireLocked(state);
         }));
         if (changed) releaseInputs(taskId);
         return changed;
+    }
+
+    private boolean expireLocked(Locked state) {
+        String message="等待生成结果已超时，已自动停止并释放该单位积分；上游结果仍未确认";
+        if (!billing.waiveMediaUnit(state.authorization.id(),key(state.step),state.step.id())) return false;
+        tasks.updateStep(state.step.id(),"FAILED",null,"MEDIA_RECONCILIATION_EXPIRED",message,clock.instant());
+        // 当前执行单位超时后停止本阶段尚未发送的单位，避免继续排队使用同一故障模型。
+        if ("RUNNING".equals(state.step.status())) {
+            stopQueued(state);
+            billing.releaseConfirmedMediaFailures(state.authorization.id());
+        }
+        audit.audit(null,"MEDIA_RECONCILIATION_EXPIRED","task_step",String.valueOf(state.step.id()),message,
+                "task="+state.task.id()+" authorization="+state.authorization.id()+"; unresolved result waived; no resubmission");
+        finishPhase(state);
+        return true;
+    }
+
+    private void stopQueued(Locked state) {
+        for (var queued:tasks.lockSteps(state.task.id())) {
+            if (!state.step.stepType().equals(queued.stepType()) || !"QUEUED".equals(queued.status())) continue;
+            tasks.updateStep(queued.id(),"FAILED",null,"MEDIA_NOT_SUBMITTED","该阶段已停止，本单位未提交，未扣积分",clock.instant());
+            billing.recordMediaUnit(state.authorization.id(),key(queued),queued.id(),"FAILED");
+        }
     }
 
     /** 管理员已结束对账的任务不依赖供应商和目录仍然存在。 */
@@ -199,6 +226,7 @@ public class MediaTaskCompletionService {
         String message=unknown ? "正在核实原请求，超过期限未交付将自动释放积分"
                 : expired ? "未交付的结果已自动结束并释放积分" : closed ? "管理员已结束结果核实"
                 : "FAILED".equals(status) ? "生成失败，未交付单位未扣积分" : null;
+        tasks.updateProgress(taskId,steps.size(),steps.size(),clock.instant());
         tasks.updateStatus(taskId,status,code,message,clock.instant());
         var task=tasks.find(taskId).orElseThrow();
         if (task.projectId()!=null) projects.updateStatus(task.projectId(),ok>0 ? "REVIEWING" : "PLAN_READY",clock.instant());
@@ -206,7 +234,7 @@ public class MediaTaskCompletionService {
 
     private boolean expired(Locked state) {
         boolean hasId=state.step.providerTaskId()!=null && !state.step.providerTaskId().isBlank();
-        Instant from=hasId ? state.step.startedAt() : state.step.finishedAt();
+        Instant from=state.step.startedAt();
         if (from==null) from=state.step.finishedAt()==null ? state.task.createdAt() : state.step.finishedAt();
         return !from.plus(Duration.ofMinutes(hasId ? policy.taskDeadlineMinutes() : policy.noTaskIdMinutes())).isAfter(clock.instant());
     }
