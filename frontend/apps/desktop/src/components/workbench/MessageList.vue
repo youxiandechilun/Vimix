@@ -73,7 +73,7 @@ function workId(m: MessageView): number | null {
           <div class="bubble user-bubble">{{ m.content }}</div>
           <time class="time">{{ chatTime(m.createdAt) }}</time>
         </div>
-        <UserAvatar :src="userAvatar" :name="userName" :size="48" />
+        <UserAvatar class="user-avatar" :src="userAvatar" :name="userName" :size="48" />
       </div>
       <div v-else class="row agent" :data-mid="m.id" :class="{ focused: focusMessageId === m.id }">
         <span class="agent-avatar"><BrandMark compact class="mark-only" /></span>
@@ -148,4 +148,26 @@ function workId(m: MessageView): number | null {
 @keyframes blink { 50% { opacity: 1; } }
 .dev-note { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); margin-top: -4px; }
 .work-link { display: flex; align-items: center; gap: 14px; padding: 16px 20px; max-width: 610px; border-radius: 12px; box-shadow: none; text-align: left; font-size: 15px; font-weight: 600; }
+@container conversation (max-width: 640px) {
+  .list { padding-block: 16px 12px; }
+  .message-motion :deep(.content-transition-view) { gap: 16px; }
+  .row { gap: 8px; }
+  .col-end { min-width: 0; max-width: calc(100% - 40px); }
+  .agent-avatar { width: 32px; height: 32px; }
+  .user-avatar { width: 32px !important; height: 32px !important; font-size: 14px !important; }
+  .mark-only :deep(.mark) { width: 22px; height: 22px; }
+  .line { align-items: flex-start; flex-direction: column; gap: 4px; }
+  .bubble { padding: 12px; font-size: 15px; }
+  .agent-bubble { width: 100%; flex: none; }
+  .time { font-size: 12px; }
+  .stream-progress { padding-inline: 12px; }
+  .dev-note { flex-wrap: wrap; line-height: 1.6; }
+  .work-link { flex-wrap: wrap; gap: 8px; padding: 12px; }
+  .work-link .link-btn { flex-basis: 100%; }
+  .col-start :deep(.task .bar) { flex-wrap: wrap; gap: 8px; padding: 12px; }
+  .col-start :deep(.task .bar > .ring) { width: 32px; height: 32px; }
+  .col-start :deep(.task .bar > .grow) { flex-basis: calc(100% - 40px); }
+  .col-start :deep(.task .headline) { flex-wrap: wrap; line-height: 1.6; }
+  .col-start :deep(.task .bar > .link-btn) { margin-inline-start: auto; }
+}
 </style>

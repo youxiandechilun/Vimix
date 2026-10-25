@@ -12,6 +12,7 @@ import CandidateEditDialog from "@/components/workbench/CandidateEditDialog.vue"
 import RepeatConfigDialog from "@/components/workbench/RepeatConfigDialog.vue";
 import ReferenceBrief from "@/components/workbench/ReferenceBrief.vue";
 import ReplaceModeBar from "@/components/workbench/ReplaceModeBar.vue";
+import ProjectElementCanvas from "@/components/canvas/ProjectElementCanvas.vue";
 import { assetApi, workbenchApi } from "@/api/modules";
 import { errorMessage, getToken, newKey } from "@/api/http";
 import { useReturnRefresh } from "@/composables/useReturnRefresh";
@@ -24,7 +25,7 @@ import { useShortfall } from "@/composables/useShortfall";
 import { useLibrary } from "@/stores/library";
 import { useSession } from "@/stores/session";
 import { useToast } from "@/stores/toast";
-import { useUi } from "@/stores/ui";
+import { useUi, type CanvasPlacement } from "@/stores/ui";
 import type { CandidateView, GenerationStage, ProjectMode, ReplaceMode, TaskView } from "@/types/content";
 
 /** UI-03／04／05／07／08：同一工作台内的连续创作；任务与结果都留在原会话，输入常驻。 */
@@ -67,14 +68,48 @@ const confirmShotId = ref<number | null>(null);
 const editCandidate = ref<CandidateView | null>(null);
 const editMode = ref<"modify" | "optimize">("modify");
 const ownerId = computed(() => session.profile?.id ?? null);
+const canvasVisible = computed(() => ui.canvasOpen && projectId.value !== null);
+const canvasMounted = ref(false);
+watch(canvasVisible, visible => { if (visible) canvasMounted.value = true; }, { immediate: true });
+watch(ownerId, () => { ui.setCanvasOpen(false); canvasMounted.value = false; }, { flush: "sync" });
 const { busy: canvasBusy, open: openCanvas } = useWorkbenchCanvasEntry({
   projectId, ownerId, path: computed(() => route.fullPath),
   blocked: computed(() => sending.value || selectionBusy.value || deletingProject.value), token: getToken,
   ensureProject: () => ensureProject(text.value.trim() || undefined),
   openCreatedProject: (id, current) => openCreatedProject(id, route.fullPath, session.profile?.id, current),
   isAtProject: id => router.currentRoute.value.path === `/workbench/${id}`,
-  navigate: id => router.push(`/workbench/${id}/canvas`), onError: cause => toast.error(errorMessage(cause)),
+  navigate: async id => {
+    if (router.currentRoute.value.path === `/workbench/${id}`) {
+      ui.setCanvasOpen(true);
+      referencePickerOpen.value = false;
+      creatorProfileOpen.value = false;
+    }
+  }, onError: cause => toast.error(errorMessage(cause)),
 });
+
+function toggleCanvas(): void {
+  if (canvasVisible.value) ui.setCanvasOpen(false);
+  else void openCanvas();
+}
+
+function chooseCanvasPlacement(placement: CanvasPlacement): void {
+  ui.setCanvasPlacement(placement);
+  if (!canvasVisible.value) void openCanvas();
+}
+
+function showMaterialsPanel(): void {
+  ui.setCanvasOpen(false);
+  if (!ui.sidePanelOpen) ui.toggleSidePanel();
+}
+
+function toggleMaterialsPanel(): void {
+  if (canvasVisible.value) showMaterialsPanel();
+  else ui.toggleSidePanel();
+}
+
+async function canvasGenerated(): Promise<void> {
+  await Promise.allSettled([wb.refreshMessages(), wb.refreshDetail(), wb.refreshEstimate()]);
+}
 const candidateScope = computed(() => `${ownerId.value}:${route.fullPath}`);
 const candidateActions = useCandidateActions(candidateScope, wb.refreshMessages,
   (message, failed) => failed ? toast.error(message) : toast.success(message));
@@ -104,6 +139,7 @@ const ruleVersionId = computed(() => project.value
   ? selections.value.find(s => s.itemType === "RULE")?.itemId ?? project.value.ruleVersionId
   : draftRule.value);
 const referenceVideoId = computed(() => project.value ? project.value.referenceVideoId : draftReference.value);
+const canvasRefreshKey = computed(() => `${mode.value}:${referenceVideoId.value}:${wb.detail.value?.latestPlan?.id ?? ''}:${referenceAnalysisRevision.value}`);
 const { sources: selectedSources } = useWorkbenchContext({ selections, ruleVersionId, creatorId, ownerId, projectId });
 const crumbs = computed(() => [creator.value?.nickname ?? "未选博主", project.value?.title ?? "新建创作"]);
 const focusMessageId = computed(() => {
@@ -294,14 +330,14 @@ function openReferencePicker(): void {
   if (selectionBusy.value || sending.value || deletingProject.value || canvasBusy.value) return;
   creatorProfileOpen.value = false;
   referencePickerOpen.value = true;
-  if (!ui.sidePanelOpen) ui.toggleSidePanel();
+  showMaterialsPanel();
 }
 
 function openCreatorProfile(): void {
   if (!creatorId.value || session.profile === null) return;
   if (!creatorProfileOpen.value) creatorProfileReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   creatorProfileOpen.value = true;
-  if (!ui.sidePanelOpen) ui.toggleSidePanel();
+  showMaterialsPanel();
 }
 
 async function closeCreatorProfile(): Promise<void> {
@@ -434,13 +470,14 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
 </script>
 
 <template>
-  <div class="wb">
-    <section class="center">
-      <ChatHeader :crumbs="crumbs" :plan="wb.detail.value?.latestPlan ?? null" :mode="mode" :panel-open="ui.sidePanelOpen" :has-project="Boolean(project)"
+  <div class="wb" :class="{ 'canvas-open': canvasVisible, 'canvas-center': canvasVisible && ui.canvasPlacement === 'center' }">
+      <ChatHeader class="workbench-header" :crumbs="crumbs" :plan="wb.detail.value?.latestPlan ?? null" :mode="mode" :panel-open="ui.sidePanelOpen && !canvasVisible" :has-project="Boolean(project)"
                   :deleting="deletingProject" :delete-disabled="sending || selectionBusy || modelSaving || canvasBusy"
-                  :busy="selectionBusy || sending || deletingProject || canvasBusy" :canvas-busy="canvasBusy" @open-canvas="openCanvas"
-                  @mode="(m) => changeSetup({ mode: m })" @toggle-panel="ui.toggleSidePanel()" @repeat="repeatOpen = true" @remove="removeProject"
+                  :busy="selectionBusy || sending || deletingProject || canvasBusy" :canvas-busy="canvasBusy" :canvas-open="canvasVisible" :canvas-placement="ui.canvasPlacement"
+                  @open-canvas="toggleCanvas" @canvas-placement="chooseCanvasPlacement"
+                  @mode="(m) => changeSetup({ mode: m })" @toggle-panel="toggleMaterialsPanel" @repeat="repeatOpen = true" @remove="removeProject"
                   @save-script="saveScript" @open-plan="projectId && router.push(`/workbench/${projectId}/plan`)" />
+    <section class="center conversation-pane" aria-label="聊天区域">
       <MessageList :messages="wb.messages.value" :user-name="session.profile?.nickname ?? '我'" :user-avatar="session.profile?.avatarUrl ?? null"
                    :latest-plan-id="wb.detail.value?.latestPlan?.id ?? null" :focus-message-id="focusMessageId" :candidate-busy-ids="candidateActions.busyIds.value" :bottom-clearance="contextHeight"
                    @open-plan="(id) => router.push({ path: `/workbench/${projectId}/plan`, query: { plan: String(id) } })"
@@ -473,11 +510,14 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
                       :models="wb.textPref.value?.options ?? []" :model-id="modelId" :effort="effort"
                       :estimate="wb.estimate.value" @send="send" @remove-asset="(a) => toggleSelection('ASSET', a.id, false)"
                       @remove-source="source => source.itemType === 'RULE' && !project ? chooseRule(null) : toggleSelection(source.itemType, source.itemId, false)"
-                      @pick-assets="!ui.sidePanelOpen && ui.toggleSidePanel()" @upload="uploadAsset"
+                      @pick-assets="showMaterialsPanel" @upload="uploadAsset"
                       @model-change="selectModel" @context-height="contextHeight = $event" />
       </div>
     </section>
-    <SidePanel v-if="ui.sidePanelOpen" :key="ownerId ?? 'anonymous'" :creator="creator" :mode="mode" :selections="selections" :reference-video-id="referenceVideoId"
+    <section v-if="canvasMounted && projectId !== null" v-show="canvasVisible" class="canvas-pane" aria-label="元素画布区域">
+      <ProjectElementCanvas :project-id="projectId" embedded :refresh-key="canvasRefreshKey" @generated="canvasGenerated" />
+    </section>
+    <SidePanel v-if="ui.sidePanelOpen" v-show="!canvasVisible" class="materials-pane" :key="ownerId ?? 'anonymous'" :creator="creator" :mode="mode" :selections="selections" :reference-video-id="referenceVideoId"
                :rule-version-id="ruleVersionId" :selection-busy="selectionBusy || sending || deletingProject || canvasBusy" :picking-reference="referencePickerOpen" :creator-profile-open="creatorProfileOpen"
                :model-id="modelId" :model-supports-images="Boolean(currentTextModel?.acceptsImages && currentTextModel.priceReady)"
                @toggle="toggleSelection" @pick-reference="chooseReference" @change-reference="openReferencePicker" @cancel-reference="closeReferencePicker" @reference-analyzed="referenceAnalysisRevision++"
@@ -491,7 +531,16 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
 </template>
 
 <style scoped>
-.wb { display: flex; height: 100%; }
-.center { --conversation-width: 1016px; --conversation-gutter: 28px; flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.wb { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); height: 100%; min-height: 0; overflow: hidden; reading-flow: grid-rows; }
+.workbench-header { grid-row: 1; grid-column: 1; min-width: 0; }
+.center { --conversation-width: 1016px; --conversation-gutter: 28px; grid-row: 2; grid-column: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; container: conversation / inline-size; }
+.materials-pane { grid-row: 1 / -1; grid-column: 2; }
+.canvas-pane { grid-row: 2; grid-column: 2; min-width: 0; min-height: 0; overflow: hidden; border-inline-start: 1px solid var(--border); }
+.wb.canvas-open { grid-template-columns: minmax(360px, 1.35fr) minmax(360px, 1fr); }
+.canvas-open .workbench-header { grid-column: 1 / -1; }
+.canvas-open .center { --conversation-gutter: 16px; }
+.wb.canvas-center { grid-template-columns: minmax(360px, 1.5fr) minmax(360px, 1fr); }
+.canvas-center .center { grid-column: 2; }
+.canvas-center .canvas-pane { grid-column: 1; border-inline-start: 0; border-inline-end: 1px solid var(--border); }
 .bottom { width: 100%; max-width: var(--conversation-width); margin-inline: auto; padding: 0 var(--conversation-gutter) 24px; display: flex; flex-direction: column; gap: 10px; }
 </style>

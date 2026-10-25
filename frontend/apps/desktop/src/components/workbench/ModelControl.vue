@@ -73,14 +73,20 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onDoc));
   border-radius: 8px; background: transparent; font-size: 14px; color: var(--text); }
 .trigger:hover { background: var(--surface-soft); }
 .menu { position: absolute; right: 0; bottom: calc(100% + 10px); width: 340px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
-  box-shadow: var(--shadow-lg); padding: 12px; z-index: 40; }
+  box-shadow: var(--shadow-lg); padding: 12px; z-index: 40; max-width: calc(100vw - 32px); max-height: min(60dvh, 460px); overflow-y: auto; overscroll-behavior: contain; }
 .head { color: var(--muted); font-size: 13px; padding: 4px 8px 8px; }
 .unavailable { margin: 0 8px 8px; color: var(--text); font-size: 13px; line-height: 1.6; }
-.opt { width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 0; background: none; border-radius: 10px; text-align: left; font-size: 15px; }
+.opt { width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 0; background: none; border-radius: 10px; text-align: left; font-size: 15px; overflow-wrap: anywhere; }
 .opt:hover:not(:disabled) { background: var(--bg-mint); }
 .opt.on { background: var(--primary-soft); color: var(--primary-text); }
 .sep { height: 1px; background: var(--border); margin: 10px 4px; }
 .efforts { display: flex; gap: 8px; padding: 0 4px; }
 .efforts button { flex: 1; height: 40px; border: 0; border-radius: 10px; background: var(--surface-soft); font-size: 15px; }
 .efforts button.on { background: var(--primary-soft); color: var(--primary-text); font-weight: 700; }
+@container conversation (max-width: 640px) {
+  .trigger { padding-inline: 4px; }
+  .menu { right: calc(-1 * var(--model-menu-offset, 40px)); width: min(340px, calc(100cqi - 2 * var(--conversation-gutter, 16px) - 24px)); padding: 8px; }
+  .efforts { flex-wrap: wrap; }
+  .efforts button { flex-basis: 64px; }
+}
 </style>
