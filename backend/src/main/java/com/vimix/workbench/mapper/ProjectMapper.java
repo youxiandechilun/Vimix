@@ -60,10 +60,11 @@ public interface ProjectMapper {
 
     /** 普通一致性读取不获取执行依赖行锁，避免与完成回调的 task → project 锁序互相等待。 */
     @Select("SELECT (EXISTS(SELECT 1 FROM business_task t WHERE t.project_id = #{id} AND t.user_id = #{userId}"
-            + " AND t.status IN ('QUEUED','RUNNING','CANCEL_REQUESTED','UNKNOWN'))"
+            + " AND (t.status IN ('QUEUED','RUNNING','CANCEL_REQUESTED')"
+            + " OR (t.status = 'UNKNOWN' AND t.error_code = 'UNIT_STALE')))"
             + " OR EXISTS(SELECT 1 FROM task_step s JOIN business_task t ON t.id = s.task_id"
             + " WHERE t.project_id = #{id} AND t.user_id = #{userId}"
-            + " AND s.status IN ('QUEUED','RUNNING','CANCEL_REQUESTED','UNKNOWN'))"
+            + " AND s.status IN ('QUEUED','RUNNING','CANCEL_REQUESTED'))"
             + " OR EXISTS(SELECT 1 FROM agent_unit u JOIN business_task t ON t.id = u.task_id"
             + " WHERE t.project_id = #{id} AND t.user_id = #{userId} AND u.status IN ('STARTING','RUNNING'))"
             + " OR EXISTS(SELECT 1 FROM project_message m WHERE m.project_id = #{id}"

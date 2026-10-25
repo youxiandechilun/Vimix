@@ -92,7 +92,7 @@ class ChatDeletionBillingMysqlTest extends SdkBillingMysqlFixture {
     }
 
     private ProjectService projectService(ProjectMapper rows) {
-        return new ProjectService(rows,mock(CreatorService.class),mock(ReferenceService.class),Clock.systemUTC());
+        return new ProjectService(rows,mock(CreatorService.class),mock(ReferenceService.class),Clock.systemUTC(),generationInputs);
     }
 
     private ChatService chat(ProjectRow project,ProjectMapper rows,BillingService billingService,AgentUnitService units) {
