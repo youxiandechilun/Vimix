@@ -1,27 +1,19 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from "vue";
 import type { FormInstance, FormRules } from "element-plus";
-import { errorMessage, isCancelled, run } from "@/api";
+import { run } from "@/api";
 import AdminDialog from "@/components/AdminDialog.vue";
 import type { AdminDialogHandle } from "@/components/admin-dialog";
 import { saveModel } from "./api";
-import { discoverModels } from "./catalog/api";
-import { blankModel, kindLabels, protocols } from "./types";
+import { kindLabels, protocols } from "./types";
 import type { ModelRow, ModelView } from "./types";
-import { createModelDraft, modelDiscoveryInput, modelSaveInput, requiresApiKey, serviceUrlError, splitOptions } from "./model-form";
-import type { ModelCredentials, ModelDraft, ReasoningMode } from "./model-form";
-import { createModelIdDiscovery } from "./model-id-discovery";
-import type { ModelDiscoveryState } from "./model-id-discovery";
+import { modelEditInput, splitOptions } from "./model-form";
+import type { ReasoningMode } from "./model-form";
 import { applyProtocolCapabilities, protocolLabels } from './protocol-capabilities';
 
-const props = defineProps<{ initial: ModelRow; credentials?: ModelCredentials }>();
+const props = defineProps<{ initial: ModelRow }>();
 const emit = defineEmits<{ close: []; saved: [model: ModelView] }>();
-const form = ref<ModelDraft>(createModelDraft(props.initial, props.credentials));
-const catalogProtocol = ref(['anthropic-messages', 'yuanai-video'].includes(props.initial.protocol) ? props.initial.protocol : 'openai-completions');
-const discoveryState = ref<ModelDiscoveryState>({ fetching: false, result: null, error: '' });
-const discovery = createModelIdDiscovery(discoverModels, state => { discoveryState.value = state; },
-  cause => isCancelled(cause) ? null : errorMessage(cause));
-const keyPlaceholder = computed(() => props.initial.id && !requiresApiKey(form.value, props.initial) ? '留空保留当前 API Key' : '填写 API Key');
+const form = ref<ModelRow>({ ...props.initial });
 const reasoningMode = ref<ReasoningMode>(splitOptions(props.initial.reasoningEfforts).length ? 'manual' : 'provider');
 const protocolOptions = computed(() => protocols[form.value.kind].filter(value => form.value.isDev || !value.startsWith('dev-')));
 const reasoning = computed({ get: () => splitOptions(form.value.reasoningEfforts), set: (value: string[]) => { form.value.reasoningEfforts = value.join(",") || null; } });
@@ -32,71 +24,43 @@ const formRef = ref<FormInstance>();
 const dialogRef = ref<AdminDialogHandle>();
 const saving = ref(false);
 const isClosing = ref(false);
-function endForm(): void { isClosing.value = true; discovery.dispose(); form.value.directApiKey = ''; }
+function endForm(): void { isClosing.value = true; }
 async function close(): Promise<void> { if (!saving.value && !isClosing.value) { endForm(); await dialogRef.value?.close(); } }
 onScopeDispose(endForm);
-const rules: FormRules<ModelDraft> = {
+const rules: FormRules<ModelRow> = {
   displayName: [{ required: true, whitespace: true, message: "请填写模型名称", trigger: "blur" }, { max: 64, message: "模型名称不能超过 64 个字", trigger: "blur" }],
-  directBaseUrl: [{ validator: (_rule, value: string, callback) => { const error = form.value.isDev ? null : serviceUrlError(value); callback(error ? new Error(error) : undefined); }, trigger: 'blur' }],
-  directApiKey: [{ validator: (_rule, value: string, callback) => callback(!form.value.isDev && requiresApiKey(form.value, props.initial) && !value.trim() ? new Error(props.initial.id ? '修改 URL 后请重新填写 API Key' : '请填写 API Key') : undefined), trigger: 'blur' }],
   modelId: [{ required: true, whitespace: true, message: "请填写服务商提供的模型 ID", trigger: "blur" }, { max: 200, message: '模型 ID 不能超过 200 个字符', trigger: 'blur' }],
   protocol: [{ required: true, message: '请选择接口协议', trigger: 'change' }],
   contextWindow: [{ validator: (_rule, value, callback) => callback(form.value.kind === 'TEXT' && (!Number.isInteger(value) || value < 512 || value > 10000000) ? new Error('请填写 512—10000000 的上下文窗口') : undefined), trigger: 'blur' }],
   maxOutputTokens: [{ validator: (_rule, value, callback) => callback(form.value.kind === 'TEXT' && (!Number.isInteger(value) || value < 64 || value > 1000000 || value > (form.value.contextWindow ?? 0)) ? new Error('请填写有效的最大输出，且不能超过上下文窗口') : undefined), trigger: 'blur' }],
   maxDurationSeconds: [{ validator: (_rule, value, callback) => callback(form.value.kind === 'TRANSCRIPTION' && (!Number.isInteger(value) || value < 1 || value > 900) ? new Error('请填写 1—900 秒的音频时长上限') : undefined), trigger: 'blur' }],
 };
-watch(() => [form.value.directBaseUrl, form.value.directApiKey, catalogProtocol.value], () => discovery.invalidate(), { flush: 'sync' });
 watch(() => form.value.protocol, () => { form.value = applyProtocolCapabilities(form.value); });
-watch(() => form.value.kind, (kind) => {
-  if (props.initial.id) return;
-  const current = form.value;
-  form.value = { ...blankModel(kind), code: current.code, displayName: current.displayName, connectionId: current.connectionId,
-    provider: current.provider, baseUrl: current.baseUrl, apiKeyEnv: current.apiKeyEnv,
-    directBaseUrl: current.directBaseUrl, directApiKey: current.directApiKey };
-  reasoningMode.value = 'provider';
-});
-async function fetchModelIds(): Promise<void> {
-  if (saving.value || isClosing.value || discoveryState.value.fetching) return;
-  try {
-    await discovery.fetchAfterValidation(async () => {
-      const valid = await formRef.value?.validateField(['directBaseUrl', 'directApiKey']).catch(() => false);
-      return Boolean(valid) && !saving.value && !isClosing.value;
-    }, () => modelDiscoveryInput(form.value, props.initial, catalogProtocol.value));
-  } catch (cause: unknown) {
-    if (!isClosing.value) discoveryState.value = { fetching: false, result: null, error: cause instanceof Error ? cause.message : '请检查 URL 和 API Key' };
-  }
-}
 async function save(): Promise<void> {
   if (saving.value || isClosing.value) return;
   saving.value = true;
   try {
     if (!await formRef.value?.validate().catch(() => false) || isClosing.value) return;
-    const reason = form.value.id ? '管理后台修改模型' : '管理后台新增模型';
-    discovery.invalidate();
-    const { model, connection } = modelSaveInput(form.value, props.initial, reasoningMode.value);
-    const next = await run(() => saveModel(model, reason, connection), "模型已保存");
+    const next = await run(() => saveModel(modelEditInput(form.value, props.initial, reasoningMode.value), '管理后台修改模型'), "模型已保存");
     if (next && !isClosing.value) { endForm(); await dialogRef.value?.close(() => emit("saved", next)); }
   } finally { saving.value = false; }
 }
 </script>
 
 <template>
-  <AdminDialog ref="dialogRef" :title="form.id ? '编辑模型' : '新增模型'" width="min(720px, calc(100vw - 32px))" :before-close="close" :close-on-click-modal="false" @closed="emit('close')">
+  <AdminDialog ref="dialogRef" title="编辑模型" width="min(720px, calc(100vw - 32px))" :before-close="close" :close-on-click-modal="false" @closed="emit('close')">
     <el-form ref="formRef" :model="form" :rules="rules" label-position="top" :disabled="saving || isClosing">
       <section class="form-section">
         <h3>基本信息</h3>
         <div class="form-grid">
           <el-form-item label="模型名称" prop="displayName"><el-input v-model="form.displayName" placeholder="模型名称" maxlength="64" /></el-form-item>
-          <el-form-item label="内容类型"><el-select v-model="form.kind" :disabled="form.id !== 0"><el-option v-for="(label, value) in kindLabels" :key="value" :value="value" :label="label" /></el-select></el-form-item>
+          <el-form-item label="内容类型"><el-input :model-value="kindLabels[form.kind]" readonly /></el-form-item>
           <template v-if="!form.isDev">
-            <el-form-item label="服务 URL" prop="directBaseUrl"><el-input v-model="form.directBaseUrl" placeholder="https://api.example.com/v1" maxlength="500" /></el-form-item>
-            <el-form-item label="API Key" prop="directApiKey"><el-input v-model="form.directApiKey" type="password" show-password autocomplete="new-password" maxlength="4096" :placeholder="keyPlaceholder" /></el-form-item>
-            <el-form-item label="模型列表接口"><el-select v-model="catalogProtocol"><el-option value="openai-completions" label="OpenAI 兼容" /><el-option value="anthropic-messages" label="Anthropic" /><el-option value="yuanai-video" label="YuanAI 中转" /></el-select></el-form-item>
-            <el-form-item label="获取模型"><el-button :loading="discoveryState.fetching" @click="fetchModelIds">获取模型 ID</el-button></el-form-item>
-            <el-alert v-if="discoveryState.error" :title="discoveryState.error" type="error" :closable="false" show-icon class="form-field-wide" />
-            <p v-if="discoveryState.result" class="form-field-wide model-id-status" role="status">{{ discoveryState.result.models.length ? `已获取 ${discoveryState.result.models.length} 个模型 ID，请选择要配置的模型。` : '服务未返回模型 ID，可手动填写。' }}{{ discoveryState.result.truncated ? ' 目录未全部读取，也可手动填写其他模型 ID。' : '' }}</p>
+            <el-form-item label="所属供应商"><el-input :model-value="form.provider" readonly /></el-form-item>
+            <el-form-item label="服务 URL"><el-input :model-value="form.baseUrl ?? ''" readonly /></el-form-item>
+            <p class="form-field-wide form-hint">服务地址和 API Key 由所属供应商统一管理。模型的调用协议、能力、价格和启停状态分别配置。</p>
           </template>
-          <el-form-item label="模型 ID" prop="modelId"><el-select v-model="form.modelId" filterable allow-create default-first-option placeholder="选择或输入模型 ID" :disabled="form.isDev"><el-option v-for="model in discoveryState.result?.models ?? []" :key="model.modelId" :value="model.modelId" :label="model.modelId" /></el-select></el-form-item>
+          <el-form-item label="模型 ID" prop="modelId"><el-input v-model="form.modelId" maxlength="200" placeholder="填写服务商提供的模型 ID" :disabled="form.isDev" /></el-form-item>
           <el-form-item label="接口协议" prop="protocol"><el-select v-model="form.protocol" :disabled="form.isDev"><el-option v-for="value in protocolOptions" :key="value" :value="value" :label="protocolLabels[value] ?? value" /></el-select></el-form-item>
         </div>
       </section>
@@ -127,7 +91,3 @@ async function save(): Promise<void> {
     <template #footer><el-button :disabled="saving || isClosing" @click="close">取消</el-button><el-button type="primary" :disabled="isClosing" :loading="saving" @click="save">保存模型</el-button></template>
   </AdminDialog>
 </template>
-
-<style scoped>
-.model-id-status { margin: 0; color: var(--el-text-color-secondary); font-size: 14px; }
-</style>

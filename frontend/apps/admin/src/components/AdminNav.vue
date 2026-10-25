@@ -8,11 +8,12 @@ import { useAdmin } from "@/session";
 defineEmits<{ select: [] }>();
 const admin = useAdmin();
 const route = useRoute();
+const navigationPath = computed(() => typeof route.meta.navigationPath === 'string' ? route.meta.navigationPath : route.path);
 const menu = ref<MenuInstance>();
 const groups = computed(() => navigation.map((group) => ({
   ...group, items: group.items.filter((item) => admin.can(item.permission)),
 })).filter((group) => group.items.length > 0));
-const activeGroup = computed(() => groups.value.find((group) => !group.standalone && group.items.some((item) => item.path === route.path))?.key);
+const activeGroup = computed(() => groups.value.find((group) => !group.standalone && group.items.some((item) => item.path === navigationPath.value))?.key);
 watch(activeGroup, async (group) => {
   await nextTick();
   if (group) menu.value?.open(group);
@@ -21,7 +22,7 @@ watch(activeGroup, async (group) => {
 
 <template>
   <nav aria-label="后台导航">
-    <el-menu ref="menu" :default-active="route.path"
+    <el-menu ref="menu" :default-active="navigationPath"
       router class="admin-menu" @select="$emit('select')">
       <template v-for="group in groups" :key="group.key">
       <el-menu-item v-if="group.standalone && group.items[0]" :index="group.items[0].path" class="standalone-menu">

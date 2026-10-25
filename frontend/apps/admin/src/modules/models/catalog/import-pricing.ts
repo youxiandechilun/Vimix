@@ -1,10 +1,11 @@
-import type { ModelKind, ModelRow, PriceInput } from '../types';
+import type { ModelKind, ModelRow, ModelView, PriceInput } from '../types';
 
 export interface ImportPriceDraft {
   configured: boolean;
   rateUncachedInput: number | null; rateOutput: number | null;
   rateCacheRead: number | null; rateCacheWrite: number | null;
   unitPrice: number | null; costEvidence: string;
+  retainedFor?: { modelId: string; kind: ModelKind; protocol: string };
 }
 export interface ImportPrice { modelId: string; kind: ModelKind; protocol: string; price: PriceInput }
 export const catalogSaveReason = '管理后台批量保存模型独立配置';
@@ -14,8 +15,21 @@ export function blankImportPrice(): ImportPriceDraft {
     rateCacheWrite: null, unitPrice: null, costEvidence: '' };
 }
 
+export function retainedImportPrice(view: ModelView, now = Date.now()): ImportPriceDraft {
+  const current = view.prices.find(row => row.enabled && Date.parse(row.effectiveAt) <= now);
+  if (!current) return blankImportPrice();
+  return { configured: false, rateUncachedInput: current.rateUncachedInput, rateOutput: current.rateOutput,
+    rateCacheRead: current.rateCacheRead, rateCacheWrite: current.rateCacheWrite,
+    unitPrice: current.unitPriceMicro === null ? null : Number(current.unitPriceMicro) / 1_000_000, costEvidence: current.costEvidence,
+    retainedFor: { modelId: view.model.modelId, kind: view.model.kind, protocol: view.model.protocol } };
+}
+export function hasRetainedPrice(model: ModelRow, price: ImportPriceDraft | undefined): boolean {
+  return Boolean(price?.retainedFor && price.retainedFor.modelId === model.modelId
+    && price.retainedFor.kind === model.kind && price.retainedFor.protocol === model.protocol);
+}
+
 export function importPriceIssue(model: ModelRow, price: ImportPriceDraft | undefined): string | null {
-  if (!price?.configured) return model.enabled ? '启用前请填写这个模型的独立价格与成本说明' : null;
+  if (!price?.configured) return model.enabled && !hasRetainedPrice(model, price) ? '启用前请填写这个模型的独立价格与成本说明' : null;
   if (!price.costEvidence.trim() || price.costEvidence.trim().length > 500) return '请填写 1—500 个字的成本说明';
   if (model.kind === 'TEXT') {
     if ([price.rateUncachedInput, price.rateOutput, price.rateCacheRead, price.rateCacheWrite]

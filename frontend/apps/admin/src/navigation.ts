@@ -1,5 +1,6 @@
 import type { RouteComponent } from "vue-router";
 import type { Component } from "vue";
+import type { ModelKind } from "./modules/models/types";
 import { House, UserFilled, User, Tickets, Coin, ShoppingCart, Wallet, Connection, Key, Message, MessageBox, CreditCard, Setting, Notebook } from "@element-plus/icons-vue";
 
 interface NavigationItem {
@@ -8,6 +9,7 @@ interface NavigationItem {
   permission: string;
   icon: Component;
   component: () => Promise<RouteComponent>;
+  modelKind?: ModelKind;
 }
 interface NavigationGroup { key: string; title: string; icon: Component; standalone?: boolean; items: NavigationItem[] }
 
@@ -26,7 +28,11 @@ export const navigation: NavigationGroup[] = [
     { path: "/usage-records", title: "使用记录", permission: "credits", icon: Notebook, component: () => import("./pages/UsageRecordsPage.vue") },
   ] },
   { key: "models", title: "模型管理", icon: Connection, items: [
-    { path: "/models", title: "模型与价格", permission: "models", icon: Connection, component: () => import("./pages/ModelsPage.vue") },
+    { path: "/model-providers", title: "供应商", permission: "models", icon: Connection, component: () => import("./pages/ProvidersPage.vue") },
+    { path: "/models/text", title: "文本模型", permission: "models", icon: Connection, modelKind: "TEXT", component: () => import("./pages/ModelsPage.vue") },
+    { path: "/models/image", title: "图片模型", permission: "models", icon: Connection, modelKind: "IMAGE", component: () => import("./pages/ModelsPage.vue") },
+    { path: "/models/video", title: "视频模型", permission: "models", icon: Connection, modelKind: "VIDEO", component: () => import("./pages/ModelsPage.vue") },
+    { path: "/models/transcription", title: "语音转文字", permission: "models", icon: Connection, modelKind: "TRANSCRIPTION", component: () => import("./pages/ModelsPage.vue") },
   ] },
   { key: "channels", title: "登录与通道", icon: Key, items: [
     { path: "/access", title: "登录注册方式", permission: "channels", icon: Key, component: () => import("./pages/AccessPage.vue") },

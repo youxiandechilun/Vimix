@@ -116,20 +116,21 @@ public class ModelCatalogImportService {
 
     /** 未改变连接时仅持有锁，不刷新模型版本，保留未选模型的报价与转写缓存。 */
     private ConnectionView resolveConnection(AdminPrincipal admin, ConnectionInput input, String reason) {
-        if (input.id() < 0) throw bad("服务连接无效");
+        if (input.id() < 0) throw bad("供应商无效");
         if (input.id() > 0) {
             ConnectionRow stored = connectionMapper.lock(input.id()).orElseThrow(BusinessException::notFound);
-            if (!ModelConnectionService.validateUrl(input.baseUrl()).equals(ModelConnectionService.validateUrl(stored.baseUrl()))) {
-                throw bad("批量导入不能修改已有服务地址，请选择原服务或新建连接");
-            }
             String name = input.displayName() == null ? "" : input.displayName().strip();
+            String url = input.baseUrl() == null ? "" : input.baseUrl().strip();
             String key = input.apiKey() == null ? "" : input.apiKey().strip();
-            if (stored.displayName().equals(name) && (key.isEmpty() || sameKey(stored, key))) {
-                boolean configured = stored.secretCiphertext() != null && !stored.secretCiphertext().isBlank()
-                        || secrets.isLegacyKeyConfigured(stored.apiKeyEnv());
-                return new ConnectionView(stored.id(), stored.displayName(), stored.baseUrl(), configured,
-                        connectionMapper.modelCount(stored.id()), stored.updatedAt());
+            if (!name.isEmpty() && !stored.displayName().equals(name)
+                    || !url.isEmpty() && !ModelConnectionService.validateUrl(url).equals(ModelConnectionService.validateUrl(stored.baseUrl()))
+                    || !key.isEmpty() && !sameKey(stored, key)) {
+                throw bad("添加模型不能修改供应商名称、URL 或 API Key，请先在供应商管理中修改");
             }
+            boolean configured = stored.secretCiphertext() != null && !stored.secretCiphertext().isBlank()
+                    || secrets.isLegacyKeyConfigured(stored.apiKeyEnv());
+            return new ConnectionView(stored.id(), stored.displayName(), stored.baseUrl(), configured,
+                    connectionMapper.modelCount(stored.id()), stored.updatedAt());
         }
         return connections.save(admin, new ConnectionInput(input.id(), input.displayName(), input.baseUrl(), input.apiKey(), reason));
     }

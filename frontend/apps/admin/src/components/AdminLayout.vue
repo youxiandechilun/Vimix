@@ -23,7 +23,7 @@ let disposed = false;
 onScopeDispose(() => { disposed = true; });
 const session = useResource(async (signal) => { await admin.load({ signal }); return true; });
 const { loading, error, reload } = session;
-const currentGroup = computed(() => navigation.find((group) => group.items.some((item) => item.path === route.path)));
+const currentGroup = computed(() => navigation.find((group) => group.items.some((item) => item.path === (route.meta.navigationPath ?? route.path))));
 const forbidden = computed(() => typeof route.meta.permission === "string" && !admin.can(route.meta.permission));
 watch(() => [route.path, admin.me] as const, () => {
   mobileOpen.value = false;
