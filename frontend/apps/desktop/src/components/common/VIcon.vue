@@ -27,6 +27,8 @@ const ICONS: Record<string, string> = {
   search: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3",
   link: "M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7",
   more: "M5 12h.01M12 12h.01M19 12h.01",
+  archive: "M3 3h18v5H3zM5 8v13h14V8M9 12h6",
+  branch: "M6 3v12a5 5 0 0 0 5 5h7M14 16l4 4-4 4M6 10h5a5 5 0 0 0 5-5V3",
   send: "M12 19V5M5 12l7-7 7 7",
   check: "M5 12.5 10 17 19 7",
   "check-circle": "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8 12.5l2.8 2.5L16 9.5",

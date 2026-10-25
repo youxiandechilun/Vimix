@@ -349,6 +349,21 @@ export interface Notification {
 export type ProjectMode = "SAME_STYLE" | "REFERENCE";
 export type ReplaceMode = "NONE" | "PERSON" | "PRODUCT" | "BOTH";
 
+export interface ArchivedChat {
+  id: number;
+  title: string;
+  creatorId: number | null;
+  mode: ProjectMode;
+  updatedAt: IsoTime;
+  archivedAt: IsoTime;
+}
+
+export interface ChatArchiveResult {
+  id: number;
+  archived: boolean;
+  archivedAt: IsoTime | null;
+}
+
 export interface Project {
   id: number;
   creatorId: number | null;

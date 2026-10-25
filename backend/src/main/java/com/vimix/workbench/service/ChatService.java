@@ -131,6 +131,8 @@ public class ChatService implements CompletionHandler {
         record Created(long agentMessageId, TaskRow task) {
         }
         Created created = transactions.execute(status -> {
+            // 分叉持有相同项目锁：只能复制完整已结束轮次，不能在检查后插入半轮对话。
+            projectMapper.lock(projectId).filter(p -> p.userId() == userId).orElseThrow(BusinessException::notFound);
             GeneratedId userMessage = new GeneratedId();
             projectMapper.insertMessage(userMessage, projectId, "USER", "TEXT", text, null, req.clientMessageId(), "DONE", now);
             GeneratedId agentMessage = new GeneratedId();

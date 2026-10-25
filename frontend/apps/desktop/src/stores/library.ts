@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { creatorApi, workApi, workbenchApi } from "@/api/modules";
+import { getToken } from "@/api/http";
 import type { Creator, Project, WorkGroup } from "@/types/content";
 
 /** 左侧导航所需的博主与创作会话列表（服务端资源的轻量缓存，变更后刷新）。 */
@@ -9,9 +10,13 @@ export const useLibrary = defineStore("library", () => {
   const projects = ref<Project[]>([]);
   const loaded = ref(false);
   const workGroups = ref<WorkGroup[]>([]);
+  let refreshVersion = 0;
 
   async function refresh(): Promise<void> {
+    const version = ++refreshVersion;
+    const token = getToken();
     const [c, p] = await Promise.all([creatorApi.list(), workbenchApi.projects()]);
+    if (version !== refreshVersion || token !== getToken()) return;
     creators.value = c;
     projects.value = p;
     loaded.value = true;

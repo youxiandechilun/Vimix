@@ -6,8 +6,11 @@ import MemberBadge from "@/components/common/MemberBadge.vue";
 import UserAvatar from "@/components/common/UserAvatar.vue";
 import VIcon from "@/components/common/VIcon.vue";
 import CreatorVisibilityDialog from "@/components/workbench/CreatorVisibilityDialog.vue";
+import ChatSessionItem from "@/components/workbench/ChatSessionItem.vue";
+import { useChatActions } from "@/composables/use-chat-actions";
 import { useLibrary } from "@/stores/library";
 import { useSession } from "@/stores/session";
+import { useToast } from "@/stores/toast";
 import { NAV_GROUPS, SETTINGS_NAV_GROUP, worksChildren, type NavChild, type NavGroup } from "./navConfig";
 
 /** 固定左侧导航：博主会话仅在工作台显示，折叠与显示名单按当前账号保存在本机。 */
@@ -31,6 +34,15 @@ const visibleCreators = computed(() => {
 const openGroups = ref<Set<string>>(new Set());
 const openCreators = ref<Set<number | "none">>(new Set());
 const currentProjectId = computed(() => Number(route.params.projectId ?? 0));
+const toast = useToast();
+const chatActions = useChatActions({
+  ownerId: computed(() => session.profile?.id ?? null),
+  routePath: computed(() => route.fullPath),
+  currentProjectId,
+  refresh: library.refresh,
+  navigate: path => router.push(path),
+  notify: (message, failed) => failed ? toast.error(message) : toast.success(message),
+});
 const currentProject = computed(() => library.projects.find((p) => p.id === currentProjectId.value));
 const unassigned = computed(() => library.projectsOf(null));
 
@@ -168,10 +180,8 @@ function newCreation(creatorId: number | null): void {
             <div v-if="openCreators.has(c.id)" class="sessions">
               <button type="button" class="session" :class="{ active: route.path === '/workbench/new' && route.query.creator === String(c.id) }"
                       @click="newCreation(c.id)"><VIcon name="plus-circle" :size="17" /><span>新建创作</span></button>
-              <RouterLink v-for="p in library.projectsOf(c.id)" :key="p.id" :to="`/workbench/${p.id}`" class="session"
-                          :class="{ active: currentProjectId === p.id }">
-                <VIcon name="text" :size="17" /><span class="ellipsis">{{ p.title }}</span>
-              </RouterLink>
+              <ChatSessionItem v-for="p in library.projectsOf(c.id)" :key="p.id" :project="p" :active="currentProjectId === p.id"
+                               :busy="chatActions.busyIds.value.includes(p.id)" @fork="chatActions.fork(p.id)" @archive="chatActions.archive(p.id)" />
             </div>
           </div>
           <div v-if="!library.loaded" class="creator-empty muted" role="status">正在加载博主…</div>
@@ -188,9 +198,8 @@ function newCreation(creatorId: number | null): void {
             <div v-if="openCreators.has('none')" class="sessions">
               <button type="button" class="session" :class="{ active: route.path === '/workbench/new' && !route.query.creator }"
                       @click="newCreation(null)"><VIcon name="plus-circle" :size="17" /><span>新建创作</span></button>
-              <RouterLink v-for="p in unassigned" :key="p.id" :to="`/workbench/${p.id}`" class="session" :class="{ active: currentProjectId === p.id }">
-                <VIcon name="text" :size="17" /><span class="ellipsis">{{ p.title }}</span>
-              </RouterLink>
+              <ChatSessionItem v-for="p in unassigned" :key="p.id" :project="p" :active="currentProjectId === p.id"
+                               :busy="chatActions.busyIds.value.includes(p.id)" @fork="chatActions.fork(p.id)" @archive="chatActions.archive(p.id)" />
             </div>
           </div>
         </div>

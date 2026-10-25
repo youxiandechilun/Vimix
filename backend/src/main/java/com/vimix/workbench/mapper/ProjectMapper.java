@@ -29,7 +29,9 @@ public interface ProjectMapper {
     @Select("SELECT " + COLUMNS + " FROM project WHERE id = #{id} FOR UPDATE")
     Optional<ProjectRow> lock(@Param("id") long id);
 
-    @Select("SELECT " + COLUMNS + " FROM project WHERE user_id = #{userId} ORDER BY updated_at DESC, id DESC LIMIT 200")
+    @Select("SELECT " + COLUMNS + " FROM project WHERE user_id = #{userId}"
+            + " AND NOT EXISTS(SELECT 1 FROM project_archive a WHERE a.project_id = project.id)"
+            + " ORDER BY updated_at DESC, id DESC LIMIT 200")
     List<ProjectRow> list(@Param("userId") long userId);
 
     @Insert("INSERT INTO project (user_id, creator_id, mode, replace_mode, title, status, reference_video_id,"

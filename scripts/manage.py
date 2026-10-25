@@ -196,7 +196,7 @@ def main(argv: list[str]) -> int:
         if rest == ["frontend"]:
             return run_steps([
                 ("后台回归测试", ["node", "--test"], ROOT / "frontend" / "apps" / "admin"),
-                ("客户端回归测试", ["node", "--test"], ROOT / "frontend" / "apps" / "desktop"),
+                ("客户端回归测试", ["node", "--test", "--test-concurrency=2"], ROOT / "frontend" / "apps" / "desktop"),
                 ("前端类型检查", [tool("pnpm"), "-r", "typecheck"], ROOT / "frontend"),
                 ("前端构建", [tool("pnpm"), "-r", "build"], ROOT / "frontend"),
             ])
@@ -208,7 +208,8 @@ def main(argv: list[str]) -> int:
             ])
         if rest == ["desktop"]:
             return run_steps([
-                ("客户端回归测试", ["node", "--test"], ROOT / "frontend" / "apps" / "desktop"),
+                # Vue组件用例会各启一个esbuild进程，限制并发以避免Windows原生子进程启动失败。
+                ("客户端回归测试", ["node", "--test", "--test-concurrency=2"], ROOT / "frontend" / "apps" / "desktop"),
                 ("客户端类型检查", [tool("pnpm"), "--filter", "@vimix/desktop", "typecheck"], ROOT / "frontend"),
                 ("客户端构建", [tool("pnpm"), "--filter", "@vimix/desktop", "build"], ROOT / "frontend"),
             ])

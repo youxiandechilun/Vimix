@@ -81,6 +81,7 @@ export const SETTINGS_NAV_GROUP: NavGroup = {
     { key: "general", label: "通用", icon: "settings", to: "/settings/general", match: (p) => p === "/settings/general" },
     { key: "security", label: "账号安全", icon: "shield", to: "/settings/security", match: (p) => p === "/settings/security" },
     { key: "models", label: "生成模型", icon: "box", to: "/settings/models", match: (p) => p === "/settings/models" },
+    { key: "archived", label: "已归档聊天", icon: "archive", to: "/settings/archived", match: (p) => p === "/settings/archived" },
   ],
 };
 

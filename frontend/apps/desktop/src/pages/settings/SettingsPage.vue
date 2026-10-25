@@ -8,6 +8,7 @@ import AccountSection from "@/components/settings/AccountSection.vue";
 import GeneralSection from "@/components/settings/GeneralSection.vue";
 import SecuritySection from "@/components/settings/SecuritySection.vue";
 import ModelsSection from "@/components/settings/ModelsSection.vue";
+import ArchivedChatsSection from "@/components/settings/ArchivedChatsSection.vue";
 import { useLibrary } from "@/stores/library";
 import { SETTINGS_NAV_GROUP } from "@/layouts/navConfig";
 
@@ -34,7 +35,8 @@ function back(): void {
               <AccountSection v-if="section === 'account'" class="settings-section" />
               <GeneralSection v-else-if="section === 'general'" class="settings-section" />
               <SecuritySection v-else-if="section === 'security'" class="settings-section" />
-              <ModelsSection v-else class="settings-section" />
+              <ModelsSection v-else-if="section === 'models'" class="settings-section" />
+              <ArchivedChatsSection v-else class="settings-section" />
             </KeepAlive>
           </PageTransition>
       </section>

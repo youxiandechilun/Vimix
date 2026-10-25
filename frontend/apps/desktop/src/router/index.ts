@@ -44,7 +44,7 @@ const routes: RouteRecordRaw[] = [
       { path: "credits", component: () => import("@/pages/billing/CreditLedgerPage.vue"), meta: { nav: "billing", sub: "credits" } },
       { path: "settings/membership", redirect: "/membership" },
       { path: "settings/source-accounts", redirect: "/source-accounts" },
-      { path: "settings/:section(account|general|security|models)", component: () => import("@/pages/settings/SettingsPage.vue"), meta: { nav: "settings", viewKey: "settings" } },
+      { path: "settings/:section(account|general|security|models|archived)", component: () => import("@/pages/settings/SettingsPage.vue"), meta: { nav: "settings", viewKey: "settings" } },
       { path: "settings", redirect: "/settings/account" },
     ],
   },

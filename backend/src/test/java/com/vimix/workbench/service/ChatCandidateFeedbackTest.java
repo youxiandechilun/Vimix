@@ -79,6 +79,7 @@ class ChatCandidateFeedbackTest {
                 Clock.systemUTC(), audio, executor, taskCreation, streams, feedback);
         when(projects.get(7, 3)).thenReturn(new ProjectRow(3, 7, null, "STYLE", "NONE", "项目", "PLAN_READY", null,
                 null, null, 1L, null, Instant.EPOCH, Instant.EPOCH));
+        when(messages.lock(3)).thenAnswer(ignored -> Optional.of(projects.get(7, 3)));
         when(messages.messageByClientId(3, "feedback-key")).thenReturn(Optional.empty());
         AtomicLong ids = new AtomicLong(100);
         when(messages.insertMessage(any(), eq(3L), anyString(), anyString(), anyString(), nullable(String.class),
