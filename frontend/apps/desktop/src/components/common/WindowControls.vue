@@ -29,7 +29,7 @@ function close(): void {
 </template>
 
 <style scoped>
-.controls { position: fixed; top: 0; right: 0; display: flex; z-index: 50; }
+.controls { position: fixed; top: 0; right: 0; display: flex; z-index: 50; background: var(--bg); }
 button { width: 52px; height: 38px; border: 0; background: transparent; color: var(--text-2); display: grid; place-items: center; }
 button:hover { background: var(--surface-muted); }
 .close:hover { background: #e5484d; color: #fff; }
