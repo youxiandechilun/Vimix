@@ -12,9 +12,9 @@ const emit = defineEmits<{ open: []; confirm: [] }>();
   <div class="plan card">
     <VIcon name="file" :size="26" />
     <div class="grow">
-      <div class="title">文案与分镜 · {{ plan.shotCount }} 个镜头 <span class="muted v">v{{ plan.versionNo }}</span>
+      <div class="title">{{ plan.outputKind === 'POSTER' ? '海报设计' : plan.outputKind === 'PRODUCT_IMAGE' ? '商品宣传图设计' : `文案与分镜 · ${plan.shotCount} 个镜头` }} <span class="muted v">v{{ plan.versionNo }}</span>
         <span v-if="plan.isDev" class="tag dev">开发模拟</span></div>
-      <div class="muted sub">包含文案、分镜和拍摄建议 · 总时长 {{ duration(plan.totalDurationMs) }}</div>
+      <div class="muted sub">{{ plan.outputKind === 'POSTER' || plan.outputKind === 'PRODUCT_IMAGE' ? plan.title : `包含文案、分镜和拍摄建议 · 总时长 ${duration(plan.totalDurationMs)}` }}</div>
     </div>
     <div class="plan-actions">
       <button type="button" class="link-btn" @click="emit('open')">查看方案 <VIcon name="arrow-right" :size="16" /></button>

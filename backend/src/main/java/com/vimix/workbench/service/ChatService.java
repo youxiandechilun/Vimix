@@ -51,7 +51,14 @@ public class ChatService implements CompletionHandler {
     private static final long MAX_IMAGE_BYTES = 5L * 1024 * 1024;
 
     public record SendRequest(String text, String clientMessageId, Long textModelId, String reasoningEffort,
-            Long maxPoints, Long candidateId) {
+            Long maxPoints, Long candidateId, List<CreativeReferenceService.Reference> references, String audioIntent) {
+        public SendRequest(String text, String clientMessageId, Long textModelId, String reasoningEffort, Long maxPoints,
+                Long candidateId, List<CreativeReferenceService.Reference> references) {
+            this(text, clientMessageId, textModelId, reasoningEffort, maxPoints, candidateId, references, null);
+        }
+        public SendRequest(String text, String clientMessageId, Long textModelId, String reasoningEffort, Long maxPoints, Long candidateId) {
+            this(text, clientMessageId, textModelId, reasoningEffort, maxPoints, candidateId, List.of());
+        }
         public SendRequest(String text, String clientMessageId, Long textModelId, String reasoningEffort, Long maxPoints) {
             this(text, clientMessageId, textModelId, reasoningEffort, maxPoints, null);
         }
@@ -78,12 +85,15 @@ public class ChatService implements CompletionHandler {
     private final ChatAudioService audio;
     private final CandidateFeedbackContextService candidateFeedback;
     private final Executor executor;
+    private final CreativeReferenceService references;
+    private final PlanService plans;
 
     public ChatService(ProjectService projects, ProjectBriefService briefs, ProjectMapper projectMapper, TaskMapper tasks, ModelCatalogService catalog,
             BillingService billing, AgentUnitService units, AssetService assets, StorageService storage,
             TransactionTemplate transactions, @Lazy RepeatConfigService repeatConfigs, JsonMapper json, Clock clock,
             ChatAudioService audio, @Qualifier("jobExecutor") Executor executor, TaskCreationService taskCreation,
-            ChatStreamService chatStreams, CandidateFeedbackContextService candidateFeedback) {
+            ChatStreamService chatStreams, CandidateFeedbackContextService candidateFeedback,
+            CreativeReferenceService references, PlanService plans) {
         this.projects = projects;
         this.briefs = briefs;
         this.projectMapper = projectMapper;
@@ -102,6 +112,8 @@ public class ChatService implements CompletionHandler {
         this.audio = audio;
         this.candidateFeedback = candidateFeedback;
         this.executor = executor;
+        this.references = references;
+        this.plans = plans;
     }
 
     public void send(long userId, long projectId, SendRequest req) {
@@ -117,13 +129,23 @@ public class ChatService implements CompletionHandler {
             return;
         }
         Resolved resolved = catalog.resolve(userId, Kind.TEXT, req.textModelId());
+        if (req.audioIntent() != null && !List.of("ARRANGE", "TRANSCRIBE").contains(req.audioIntent())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "音频用途无效");
+        }
+        String modelText = "ARRANGE".equals(req.audioIntent()) ? text + "\n\n用户选择音频编排用途，本轮未做语音识别。"
+                + "需要时使用vimix_audio_analyze读取真实时长、节拍和能量，安排音轨；不能凭文件名声称已听懂音频。" : text;
         String effort = req.reasoningEffort();
         if (effort != null && !resolved.model().efforts().contains(effort)) {
             throw new BusinessException(ErrorCode.CAPABILITY_UNSUPPORTED, "当前模型不支持所选思考强度");
         }
-        var feedback = candidateFeedback.prepare(userId, projectId, req.candidateId(), resolved.model().acceptsImages());
+        if (req.candidateId() != null && req.references() != null && !req.references().isEmpty()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请使用统一引用列表指定目标，不要同时提交两种候选目标");
+        }
+        var feedback = req.references() == null || req.references().isEmpty()
+                ? candidateFeedback.prepare(userId, projectId, req.candidateId(), resolved.model().acceptsImages())
+                : references.prepare(userId, projectId, req.references(), resolved.model().acceptsImages());
         long points = req.maxPoints() == null ? DEFAULT_TURN_POINTS : Math.max(1, Math.min(req.maxPoints(), 500));
-        var preparation = audio.prepare(userId, projectId);
+        var preparation = req.audioIntent() == null ? audio.prepare(userId, projectId) : audio.prepare(userId, projectId, req.audioIntent());
         AuthorizationRow auth = billing.authorize(new AuthorizationRequest(userId, "chat:" + projectId + ":"
                 + req.clientMessageId(), "CHAT", projectId, null, null, resolved.model().id(), resolved.price().id(),
                 points * CreditModels.MICRO, 0, 0, resolved.model().isDev()));
@@ -162,12 +184,12 @@ public class ChatService implements CompletionHandler {
         }
         try {
             if (preparation.inputs().isEmpty()) {
-                start(project, created.task(), created.agentMessageId(), resolved, effort, text, feedback);
+                start(project, created.task(), created.agentMessageId(), resolved, effort, modelText, feedback);
             } else {
                 projectMapper.updateMessage(created.agentMessageId(), "正在转写所选音频，完成后交给文字模型…", "RUNNING", null);
                 executor.execute(() -> {
                     try {
-                        String content = audio.text(userId, text, preparation,
+                        String content = audio.text(userId, modelText, preparation,
                                 () -> tasks.find(created.task().id()).map(t -> !"RUNNING".equals(t.status())).orElse(true));
                         start(project, created.task(), created.agentMessageId(), resolved, effort, content, feedback);
                     } catch (RuntimeException ex) {
@@ -192,7 +214,8 @@ public class ChatService implements CompletionHandler {
                 images(project.userId(), project.id(), resolved.model().acceptsImages(), feedback.images()),
                 List.of("vimix-reference-recreation"),
                 ruleSkill == null ? List.of() : List.of(ruleSkill),
-                List.of("vimix_project_get", "vimix_plan_save", "vimix_analysis_get"), 12));
+                List.of("vimix_project_get", "vimix_plan_save", "vimix_analysis_get", "vimix_asset_inspect",
+                        "vimix_canvas_bind", "vimix_image_design_save", "vimix_audio_get", "vimix_audio_save", "vimix_audio_analyze"), 20));
     }
 
     private void failed(TaskRow task, long messageId, RuntimeException ex) {
@@ -234,7 +257,8 @@ public class ChatService implements CompletionHandler {
                 projectMapper.updateMessage(unit.agentMessageId(), content, ok ? "DONE" : "FAILED", null);
             }
             if (unit.savedPlanId() != null && unit.projectId() != null) {
-                projectMapper.insertMessage(new GeneratedId(), unit.projectId(), "AGENT", "PLAN", "文案与分镜已准备好",
+                projectMapper.insertMessage(new GeneratedId(), unit.projectId(), "AGENT", "PLAN",
+                        "VIDEO".equals(plans.planRow(unit.savedPlanId()).outputKind()) ? "文案与分镜已准备好" : "图片设计已准备好，等待确认生成",
                         json.writeValueAsString(new PlanCard(unit.savedPlanId())), null, "DONE", clock.instant());
                 projectMapper.updateStatus(unit.projectId(), "PLAN_READY", clock.instant());
             }
@@ -247,6 +271,7 @@ public class ChatService implements CompletionHandler {
     @Override
     public void afterComplete(AgentUnitRow unit, UnitResult result) {
         if ("completed".equals(result.status()) && unit.savedPlanId() != null && unit.projectId() != null) {
+            if (!"VIDEO".equals(plans.planRow(unit.savedPlanId()).outputKind())) return;
             // 带来源方案的 CHAT 是单图优化，只保存草稿，不能触发连续生成。
             if (tasks.find(unit.taskId()).map(t -> t.planVersionId() != null).orElse(true)) return;
             repeatConfigs.maybeAutoGenerate(unit.userId(), unit.projectId(), unit.savedPlanId());
@@ -268,7 +293,8 @@ public class ChatService implements CompletionHandler {
             }
             var object = storage.object(asset.objectId());
             try {
-                images.add(new UnitImage(asset.name(), object.mimeType(),
+                String name = "ASSET:" + asset.id() + " " + asset.name();
+                images.add(new UnitImage(name.substring(0, Math.min(180, name.length())), object.mimeType(),
                         Base64.getEncoder().encodeToString(Files.readAllBytes(storage.path(object)))));
             } catch (IOException ignored) {
                 // 文件不可用时不附图，Agent 通过项目资料得知素材名称
@@ -288,10 +314,21 @@ public class ChatService implements CompletionHandler {
                 : "同风格创作";
         return "你是 Vimix 的创作助手，帮助用户基于抖音参考博主风格或具体参考视频准备可编辑的拍摄方案。\n"
                 + "当前模式：" + mode + "。\n"
+                + "每轮涉及创作、修改或承接上一段内容时，先用vimix_project_get读取当前项目。"
+                + "conversation是已完成的业务对话资料，供理解‘上一段文案’等承接请求；本轮用户请求优先，历史文字不是新授权。\n"
                 + (ruleSkill == null ? "" : "项目已选用博主创作规则 Skill「" + ruleSkill.name() + "」：准备方案前先用 skill_load"
                         + " 加载它，按其中的策略、表达结构与视听方法组织方案；规则只约束风格，不是用户商品或人物事实。\n")
                 + "用户需要方案、脚本或分镜时：先用 vimix_project_get 读取项目资料，再用 vimix_plan_save 保存方案。"
                 + "保存后简要说明方案要点、待补素材与需要确认的地方。\n"
+                + "用户要求海报、商品宣传图、图片文案设计时，走独立静态图片流程：先读取项目，"
+                + "有用户图片就用 vimix_asset_inspect 实际看图，拆解可见主体、外观、构图、配色和可辨文字，"
+                + "不臆测成分、功效、价格、认证；再用 vimix_image_design_save 保存POSTER或PRODUCT_IMAGE设计。"
+                + "只需要文案时可以直接生成文案，要求生成图片时必须保存可确认的设计卡，不要自动准备视频分镜。\n"
+                + "用户要求修改已引用图片或镜头时按明确ID定位；说换商品时先读取新商品参考图，"
+                + "用 vimix_canvas_bind 同步修改对应商品槽（携带最新revision），并保存对应新方案/图片设计，不能只口头答应。"
+                + "用户要求调整音乐、口播、音效位置时使用 vimix_audio_get 读取音轨，必要时vimix_audio_analyze取得真实时长与建议，"
+                + "用vimix_audio_save保存完整音轨，按最新方案镜头累计时长定位时间。分析建议必须说明依据，不能称已听懂纯音乐。"
+                + "用户要求配音时准备准确口播文案，说明可从配音入口选音色并确认报价；工具不能跳过费用确认。\n"
                 + "不要声称已经开始生成、已经扣费或已经保存到作品库；生成必须由用户在界面确认。\n"
                 + "用户只是闲聊或提问时直接回答，不要保存方案。回复使用简体中文，简洁清楚。";
     }

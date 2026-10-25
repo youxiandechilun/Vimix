@@ -62,7 +62,8 @@ public class GenerationInputService {
         for (Long id : json.readValue(row.referenceObjectIds(), Long[].class)) {
             references.add(storage.path(ownedObject(userId, id)));
         }
-        return new Input(model, kind, row.prompt(), row.durationMs(), image, video, references, "9:16", workDir);
+        return new Input(model, kind, row.prompt(), row.durationMs(), image, video, references,
+                mapper.designAspectRatio(row.stepId()).orElse("9:16"), workDir);
     }
 
     /** 活动任务引用解除后，补清理执行期间已过期或丢弃的输入；仍被作品/候选使用的对象会保留。 */

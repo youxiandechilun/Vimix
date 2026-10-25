@@ -1,4 +1,5 @@
 import type { IsoTime, MicroString } from "./api";
+import type { CreativeState, CreationOutputKind } from "./creative";
 
 /** 博主库、参考视频、评论、分析、素材、作品与工作台的接口类型。 */
 
@@ -238,6 +239,8 @@ export interface CanvasShot {
 }
 
 export interface CanvasView {
+  revision: string;
+  creativeState: CreativeState;
   projectId: number;
   projectTitle: string;
   source: "REFERENCE" | "CREATION";
@@ -320,7 +323,7 @@ export interface ProfileView {
 
 export interface Work {
   id: number;
-  workType: "IMAGE" | "VIDEO" | "TEXT";
+  workType: "IMAGE" | "VIDEO" | "TEXT" | "AUDIO";
   title: string;
   previewUrl: string | null;
   textContent: string | null;
@@ -341,6 +344,7 @@ export interface Work {
 }
 
 export interface WorkGroup {
+  audioCount: number;
   sourceGroupKey: string;
   sourceGroupName: string;
   sourceCreatorId: number | null;
@@ -410,6 +414,7 @@ export interface Selection {
 }
 
 export interface PlanSummary {
+  outputKind?: CreationOutputKind;
   id: number;
   versionNo: number;
   title: string;
@@ -439,7 +444,7 @@ export interface ProjectDetail {
 
 export interface CandidateView {
   id: number;
-  kind: "IMAGE" | "VIDEO" | "TEXT";
+  kind: "IMAGE" | "VIDEO" | "TEXT" | "AUDIO";
   title: string;
   shotNo: number | null;
   url: string | null;
@@ -455,6 +460,7 @@ export interface CandidateView {
 }
 
 export interface TaskView {
+  outputKind?: CreationOutputKind;
   id: number;
   taskType: string;
   planVersionId: number | null;
@@ -497,7 +503,7 @@ export interface Shot {
 }
 
 export interface PlanDetail {
-  plan: { id: number; projectId: number; versionNo: number; status: "DRAFT" | "CONFIRMED" | "SUPERSEDED"; title: string;
+  plan: { id: number; projectId: number; outputKind?: CreationOutputKind; versionNo: number; status: "DRAFT" | "CONFIRMED" | "SUPERSEDED"; title: string;
     topic: string | null; scriptText: string; voicePlan: string | null; subtitlePlan: string | null; keepNotes: string | null;
     changeNotes: string | null; author: string; isDev: boolean; createdAt: IsoTime; confirmedAt: IsoTime | null };
   shots: Shot[];

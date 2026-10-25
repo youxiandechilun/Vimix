@@ -25,7 +25,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class WorkbenchViewService {
 
     public record PlanSummary(long id, int versionNo, String title, String status, int shotCount, int totalDurationMs,
-            boolean isDev) {
+            boolean isDev, String outputKind) {
     }
 
     public record StepView(int stepNo, String stepType, Integer shotNo, String status, String errorMessage) {
@@ -38,7 +38,7 @@ public class WorkbenchViewService {
 
     public record TaskView(long id, String taskType, String status, Integer progressDone, Integer progressTotal,
             String errorMessage, String progressText, List<StepView> steps, List<CandidateView> candidates, boolean isDev,
-            Long planVersionId, String generationStage) {
+            Long planVersionId, String generationStage, String outputKind) {
     }
 
     public record MessageView(long id, String role, String kind, String content, String status, Instant createdAt,
@@ -75,7 +75,7 @@ public class WorkbenchViewService {
     public PlanSummary planSummary(PlanRow plan) {
         List<ShotRow> shots = plans.detail(plan).shots();
         return new PlanSummary(plan.id(), plan.versionNo(), plan.title(), plan.status(), shots.size(),
-                shots.stream().mapToInt(ShotRow::durationMs).sum(), plan.isDev());
+                shots.stream().mapToInt(ShotRow::durationMs).sum(), plan.isDev(), plan.outputKind());
     }
 
     public TaskView task(TaskRow t) {
@@ -88,7 +88,8 @@ public class WorkbenchViewService {
         if ("CHAT".equals(t.taskType())) progress = ChatProgressText.safe(progress);
         return new TaskView(t.id(), t.taskType(), t.status(), t.progressDone(), t.progressTotal(), t.errorMessage(),
                 progress, steps.stream().map(s -> new StepView(s.stepNo(), s.stepType(), shotNos.get(s.id()), s.status(),
-                        s.errorMessage())).toList(), candidates, t.isDev(), t.planVersionId(), generationStage(steps));
+                        s.errorMessage())).toList(), candidates, t.isDev(), t.planVersionId(), generationStage(steps),
+                t.planVersionId() == null ? null : plans.planRow(t.planVersionId()).outputKind());
     }
 
     private MessageView view(MessageRow m, TaskRow chatTask) {

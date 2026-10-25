@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, ref, watch, type Ref } from "vue";
 import { assetApi, canvasApi, modelApi, workbenchApi } from "@/api/modules";
-import { errorMessage, newKey } from "@/api/http";
+import { ApiError, errorMessage, newKey } from "@/api/http";
 import { useToast } from "@/stores/toast";
 import { ACTION_LABEL, type DragSource } from "@/components/canvas/elementTypes";
 import type { Asset, CanvasElementView, CanvasView, ElementAction, ProfileView } from "@/types/content";
@@ -102,14 +102,15 @@ export function useProjectElementCanvas(options: CanvasOptions) {
     readSequence++; refreshing.value = false; refreshError.value = "";
     busy.value = true;
     try {
-      const result = body.action === "KEEP"
-        ? await canvasApi.reset(pid, view.element.id)
-        : await canvasApi.bind(pid, view.element.id, body);
+      const result = await canvasApi.bind(pid, view.element.id, { ...body, expectedRevision: canvas.value?.revision });
       if (!current(version)) return;
       canvas.value = result;
       toast.success(`${view.element.name}：${body.action === "KEEP" ? (isCreation.value ? "已清除设置" : "恢复原样") : actionLabel(body.action)}`);
     } catch (cause) {
-      if (current(version)) toast.error(errorMessage(cause));
+      if (current(version)) {
+        if (cause instanceof ApiError && cause.code === "VERSION_CONFLICT") refreshError.value = "画布已经在对话或其他窗口中更新，请刷新后再保存。未保存文字仍会保留。";
+        toast.error(errorMessage(cause));
+      }
     } finally {
       if (current(version)) {
         busy.value = false;

@@ -16,7 +16,7 @@ import type { Work } from "@/types/content";
 import { dateOnly, dateTime, duration } from "@/utils/format";
 
 /** UI-28：恢复区。浏览和下载不续期；恢复或移入素材库前检查当前权益与容量；最终清理后不可恢复。 */
-type WorkType = "IMAGE" | "VIDEO" | "TEXT";
+type WorkType = Work["workType"];
 const route = useRoute();
 const router = useRouter();
 const library = useLibrary();
@@ -38,7 +38,7 @@ const resolved = ref(false);
 const loading = ref(false);
 let loadSequence = 0;
 const busy = ref<number | null>(null);
-const TYPES: { key: WorkType; label: string }[] = [{ key: "IMAGE", label: "图片" }, { key: "VIDEO", label: "视频" }, { key: "TEXT", label: "文案" }];
+const TYPES: { key: WorkType; label: string }[] = [{ key: "IMAGE", label: "图片" }, { key: "VIDEO", label: "视频" }, { key: "AUDIO", label: "音频" }, { key: "TEXT", label: "文案" }];
 
 async function load(): Promise<void> {
   const request = ++loadSequence;
@@ -111,7 +111,7 @@ async function act(w: Work, kind: "recover" | "move"): Promise<void> {
       <div v-else-if="!works.length" class="empty muted">恢复区暂无{{ TYPES.find((t) => t.key === displayedType)?.label }}作品</div>
       <div v-for="w in works" :key="w.id" class="tr">
         <div class="wk"><span class="thumb"><video v-if="w.workType === 'VIDEO' && w.previewUrl" :src="w.previewUrl + '#t=0.5'" preload="metadata" muted />
-          <img v-else-if="w.workType === 'IMAGE' && w.previewUrl" :src="w.previewUrl" :alt="w.title" /><small v-else class="tx">{{ w.textContent }}</small>
+          <img v-else-if="w.workType === 'IMAGE' && w.previewUrl" :src="w.previewUrl" :alt="w.title" /><span v-else-if="w.workType === 'AUDIO'" class="audio-mark"><VIcon name="volume" :size="30" />音频</span><small v-else class="tx">{{ w.textContent }}</small>
           <span v-if="w.durationMs" class="dur">{{ duration(w.durationMs) }}</span></span>
           <div><strong>{{ w.title }}</strong><div class="muted">来自：{{ w.sourceGroupName }}</div><div class="muted">首次保存 {{ dateOnly(w.savedAt) }}</div></div></div>
         <div><div>{{ dateTime(w.expiresAt) }}</div><span class="left"><VIcon name="clock" :size="16" />剩余 {{ daysLeft(w) }} 天</span></div>
@@ -155,6 +155,7 @@ async function act(w: Work, kind: "recover" | "move"): Promise<void> {
 .wk .muted { line-height: 1.7; }
 .thumb { position: relative; width: 196px; height: 102px; border-radius: 8px; overflow: hidden; background: var(--surface-muted); flex: none; }
 .thumb video, .thumb img { width: 100%; height: 100%; object-fit: cover; }
+.audio-mark { display: flex; width: 100%; height: 100%; align-items: center; justify-content: center; gap: 10px; color: var(--text-2); }
 .tx { display: block; padding: 8px; font-size: 12px; color: var(--text-2); }
 .dur { position: absolute; right: 6px; bottom: 6px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 12.5px; padding: 1px 7px; border-radius: 5px; }
 .left { display: inline-flex; gap: 6px; align-items: center; margin-top: 12px; padding: 4px 12px; border-radius: 6px; background: var(--primary-soft); color: var(--primary-text); font-size: 14px; }

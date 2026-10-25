@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { Document, Microphone, Picture, VideoCamera } from "@element-plus/icons-vue";
+import { Document, Headset, Microphone, Picture, VideoCamera } from "@element-plus/icons-vue";
 import { kindLabels } from "./types";
 import type { ModelKind } from "./types";
 
 withDefaults(defineProps<{ kind: ModelKind; withIcon?: boolean; label?: string }>(), { withIcon: false });
 
-const kindIcons = { TEXT: Document, IMAGE: Picture, VIDEO: VideoCamera, TRANSCRIPTION: Microphone };
+const kindIcons = { TEXT: Document, IMAGE: Picture, VIDEO: VideoCamera, TRANSCRIPTION: Microphone, SPEECH: Headset };
 </script>
 
 <template>
@@ -24,4 +24,5 @@ const kindIcons = { TEXT: Document, IMAGE: Picture, VIDEO: VideoCamera, TRANSCRI
 .model-kind--image { --el-tag-text-color: #6d28d9; --el-tag-bg-color: #f5f3ff; --el-tag-border-color: #ddd6fe; }
 .model-kind--video { --el-tag-text-color: #9a3412; --el-tag-bg-color: #fff7ed; --el-tag-border-color: #fed7aa; }
 .model-kind--transcription { --el-tag-text-color: #0e7490; --el-tag-bg-color: #ecfeff; --el-tag-border-color: #a5f3fc; }
+.model-kind--speech { --el-tag-text-color: #9d174d; --el-tag-bg-color: #fdf2f8; --el-tag-border-color: #fbcfe8; }
 </style>

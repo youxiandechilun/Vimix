@@ -94,6 +94,7 @@ public class ArkMediaAdapter implements MediaAdapter {
     }
 
     private Submission submitImage(Input input) {
+        MediaReferencePolicy.validateImage(input);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", input.model().modelId());
         body.put("prompt", input.prompt());
@@ -108,6 +109,7 @@ public class ArkMediaAdapter implements MediaAdapter {
     }
 
     private Submission submitVideo(Input input) {
+        MediaReferencePolicy.validateVideo(input);
         int seconds = Math.max(1, (int) Math.ceil(input.durationMs() / 1000.0));
         Integer max = input.model().maxDurationSeconds();
         int tier = seconds <= 5 ? 5 : 10;

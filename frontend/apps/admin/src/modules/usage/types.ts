@@ -1,6 +1,6 @@
 import type { DateFilters } from "../../http/date-filters";
 
-export type ContentType = "TEXT" | "IMAGE" | "VIDEO" | "TRANSCRIPTION" | "OTHER";
+export type ContentType = "TEXT" | "IMAGE" | "VIDEO" | "TRANSCRIPTION" | "SPEECH" | "OTHER";
 export type UsageStatus = "RESERVED" | "RUNNING" | "AWAITING_USAGE" | "PARTIALLY_SETTLED" | "RECONCILING" | "SETTLED" | "RELEASED";
 export interface UsageFilters extends DateFilters { type: ContentType | ""; keyword: string; status: UsageStatus | ""; page: number; pageSize: number }
 export interface UsageSummary {

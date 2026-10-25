@@ -2,16 +2,19 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import ModalDialog from "@/components/common/ModalDialog.vue";
 import VIcon from "@/components/common/VIcon.vue";
-import { workbenchApi } from "@/api/modules";
+import { modelApi, workbenchApi } from "@/api/modules";
 import { ApiError, errorMessage, getToken, newKey } from "@/api/http";
 import type { CandidateView, GenerationStage, ImageSelection, PlanDetail, Quote } from "@/types/content";
 import { duration, points } from "@/utils/format";
+import type { ModelOption } from "@/types/api";
 
 /** 先确认细节图片，再由用户明确确认已选图片与视频报价；提交失败保留本次操作。 */
 const props = withDefaults(defineProps<{ open: boolean; planId: number | null; shotId?: number | null; stage?: GenerationStage }>(), { stage: "IMAGES" });
 const emit = defineEmits<{ close: []; confirmed: [] }>();
 const quote = ref<Quote | null>(null);
 const detail = ref<PlanDetail | null>(null);
+const models = ref<ModelOption[]>([]);
+const selectedModelId = ref<number | null>(null);
 const images = ref<CandidateView[]>([]);
 const error = ref<string | null>(null);
 const previewError = ref<string | null>(null);
@@ -26,7 +29,8 @@ let pending: { scope: string; key: string; quote: Quote; selections: ImageSelect
   models: { imageModelId?: number; videoModelId?: number } } | null = null;
 const scope = computed(() => `${props.planId}:${props.shotId ?? "all"}:${props.stage}`);
 const visibleShots = computed(() => detail.value?.shots.filter(s => !props.shotId || s.id === props.shotId) ?? []);
-const title = computed(() => props.stage === "VIDEOS" ? props.shotId ? "确认图片并生成本镜视频" : "确认图片并生成视频" : props.shotId ? "重做本镜头图片" : "确认方案并生成细节图片");
+const isDesign = computed(() => detail.value?.plan.outputKind === "POSTER" || detail.value?.plan.outputKind === "PRODUCT_IMAGE");
+const title = computed(() => isDesign.value ? "确认设计并生成图片" : props.stage === "VIDEOS" ? props.shotId ? "确认图片并生成本镜视频" : "确认图片并生成视频" : props.shotId ? "重做本镜头图片" : "确认方案并生成细节图片");
 const shortfall = computed(() => quote.value !== null && Number(quote.value.shortfallMicro) > 0);
 const canConfirm = computed(() => !!quote.value && !!detail.value && !loading.value && !busy.value && !shortfall.value && quote.value.blockers.length === 0 && quote.value.units.length > 0);
 const inputId = (shotId: number): number | null => quote.value?.units.find(u => u.shotId === shotId)?.inputCandidateId ?? null;
@@ -47,13 +51,17 @@ async function load(): Promise<void> {
   loading.value = true;
   const current = (): boolean => version === revision && !signal.aborted && token === getToken();
   try {
-    const [estimate, plan] = await Promise.all([
+    const [estimate, plan, preferences] = await Promise.all([
       props.shotId ? workbenchApi.shotQuote(props.shotId, props.stage, signal) : workbenchApi.quote(props.planId, props.stage, signal),
       workbenchApi.plan(props.planId, signal),
+      modelApi.preferences(signal),
     ]);
     if (!current()) return;
     quote.value = pending?.quote ?? estimate;
     detail.value = plan;
+    const preference = preferences.find(item => item.kind === (props.stage === "VIDEOS" ? "VIDEO" : "IMAGE"));
+    models.value = preference?.options ?? [];
+    selectedModelId.value = preference?.selectedModelId ?? null;
     if (props.stage === "VIDEOS" && quote.value.units.some(u => u.inputCandidateId !== null)) {
       try {
         const messages = await workbenchApi.messages(plan.plan.projectId, signal);
@@ -67,6 +75,13 @@ async function load(): Promise<void> {
   } finally {
     if (version === revision) loading.value = false;
   }
+}
+async function changeModel(event: Event): Promise<void> {
+  const id = Number((event.target as HTMLSelectElement).value); if (busy.value || !Number.isSafeInteger(id) || id <= 0) return;
+  const expected = revision; busy.value = true; error.value = null;
+  try { await modelApi.update(props.stage === "VIDEOS" ? "VIDEO" : "IMAGE", id, null); if (expected === revision) { pending = null; uncertain.value = false; await load(); } }
+  catch (cause) { if (expected === revision) error.value = errorMessage(cause); }
+  finally { busy.value = false; }
 }
 watch(() => [props.open, props.planId, props.shotId, props.stage], () => { void load(); }, { immediate: true });
 onBeforeUnmount(() => { revision++; controller?.abort(); });
@@ -104,11 +119,12 @@ async function confirm(): Promise<void> {
     <div v-if="uncertain" class="note" role="status">上次提交结果尚未确认，重试会核对同一次提交。</div>
     <button v-if="error && !uncertain && !busy" type="button" class="btn refresh" @click="load">刷新方案与报价</button>
     <template v-if="quote && detail && !loading">
-      <div class="stage-note">{{ stage === 'IMAGES' ? '本次只生成细节图片。逐张查看、修改或优化并确认后，再生成视频。' : '请核对本次镜头和已选图片。确认后只提交下方列出的视频任务。' }}</div>
+      <div class="stage-note">{{ isDesign ? '本次仅生成已确认设计的宣传图片，生成结果会同时出现在对话与画布中。' : stage === 'IMAGES' ? '本次只生成细节图片。逐张查看、修改或优化并确认后，再生成视频。' : '请核对本次镜头和已选图片。确认后只提交下方列出的视频任务。' }}</div>
+      <label class="model-select">{{ stage === 'VIDEOS' ? '视频模型' : '图片模型' }}<select :value="selectedModelId ?? ''" :disabled="busy || uncertain" @change="changeModel"><option value="" disabled>请选择可用模型</option><option v-for="model in models" :key="model.id" :value="model.id" :disabled="!model.priceReady">{{ model.displayName }}{{ model.priceReady ? '' : '（不可用）' }}</option></select></label>
       <section class="plan-review">
         <h3>{{ detail.plan.title }} <span class="muted">v{{ detail.plan.versionNo }}</span></h3>
         <p v-if="detail.plan.topic" class="topic">{{ detail.plan.topic }}</p>
-        <details><summary>查看完整方案文案与声音安排</summary>
+        <details><summary>{{ isDesign ? '查看完整图片设计' : '查看完整方案文案与声音安排' }}</summary>
           <p class="preserve">{{ detail.plan.scriptText }}</p>
           <p v-if="detail.plan.voicePlan"><strong>配音：</strong>{{ detail.plan.voicePlan }}</p>
           <p v-if="detail.plan.subtitlePlan"><strong>字幕：</strong>{{ detail.plan.subtitlePlan }}</p>
@@ -118,7 +134,7 @@ async function confirm(): Promise<void> {
       </section>
       <ol class="shots">
         <li v-for="shot in visibleShots" :key="shot.id" class="shot-review">
-          <div class="shot-heading"><strong>镜头 {{ shot.shotNo }}</strong><span class="muted">{{ duration(shot.durationMs) }}</span></div>
+          <div class="shot-heading"><strong>{{ isDesign ? '宣传画面' : `镜头 ${shot.shotNo}` }}</strong><span v-if="!isDesign" class="muted">{{ duration(shot.durationMs) }}</span></div>
           <p class="preserve">{{ shot.visual }}</p>
           <p v-if="shot.copyText"><strong>文案：</strong>{{ shot.copyText }}</p>
           <p v-if="shot.subtitle"><strong>字幕：</strong>{{ shot.subtitle }}</p>
@@ -160,12 +176,13 @@ async function confirm(): Promise<void> {
     </template>
     <template #footer>
       <button type="button" class="btn" :disabled="busy" @click="close">返回修改</button>
-      <button type="button" class="btn primary" :disabled="!canConfirm" @click="confirm"><VIcon name="play-fill" :size="14" />{{ busy ? '正在提交…' : stage === 'VIDEOS' ? shotId ? '确认图片并生成本镜视频' : '确认图片并生成视频' : '确认并生成细节图片' }}</button>
+      <button type="button" class="btn primary" :disabled="!canConfirm" @click="confirm"><VIcon name="play-fill" :size="14" />{{ busy ? '正在提交…' : isDesign ? '确认费用并生成图片' : stage === 'VIDEOS' ? shotId ? '确认图片并生成本镜视频' : '确认图片并生成视频' : '确认并生成细节图片' }}</button>
     </template>
   </ModalDialog>
 </template>
 
 <style scoped>
+.model-select { display: flex; align-items: center; gap: 12px; font-size: 14px; margin-block: 12px; }.model-select select { flex: 1; min-width: 0; padding: 9px; border: 1px solid var(--border); border-radius: 7px; color: var(--text); background: var(--surface); }
 .stage-note { padding: 12px 14px; background: var(--info-soft); color: var(--info); border-radius: 10px; line-height: 1.7; margin-block: 12px; }
 .plan-review { border-bottom: 1px solid var(--border); padding-bottom: 14px; }
 h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin: 8px 0; font-size: 17px; }

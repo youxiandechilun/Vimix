@@ -79,6 +79,6 @@ public interface ProjectConversationMapper {
             + " AND id > #{afterId} ORDER BY id LIMIT 200")
     List<MessageRow> messagesToFork(@Param("id") long id, @Param("afterId") long afterId);
 
-    @Update("UPDATE plan_version SET status = 'SUPERSEDED' WHERE project_id = #{id} AND version_no < #{latestVersion}")
+    @Update("UPDATE plan_version SET status = 'SUPERSEDED' WHERE project_id = #{id} AND output_kind='VIDEO' AND version_no < #{latestVersion}")
     int supersedeForkHistory(@Param("id") long id, @Param("latestVersion") int latestVersion);
 }

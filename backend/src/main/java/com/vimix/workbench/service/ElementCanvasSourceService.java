@@ -67,8 +67,10 @@ public class ElementCanvasSourceService {
                                 .filter(s -> !s.isBlank()).reduce((a, b) -> a + " · " + b).orElse(""), null));
             }
         }
+        var plan = plans.latest(project.id());
         return new Source("REFERENCE", ref.id(), ref.title(), ref.durationMs(), latest == null ? null : latest.row(),
-                report, null, null, shots, report == null || report.elements() == null ? List.of() : report.elements());
+                report, plan == null ? null : plan.id(), plan == null ? null : plan.versionNo(), shots,
+                report == null || report.elements() == null ? List.of() : report.elements());
     }
 
     private Source creation(long userId, ProjectRow project) {

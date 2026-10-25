@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import ModalDialog from "@/components/common/ModalDialog.vue";
+import ReferenceImagePicker from "@/components/creation/ReferenceImagePicker.vue";
 import { workbenchApi } from "@/api/modules";
-import { errorMessage, newKey } from "@/api/http";
+import { errorMessage, getToken, newKey } from "@/api/http";
 import { points } from "@/utils/format";
 import type { ModelOption } from "@/types/api";
 import type { CandidateView, Quote } from "@/types/content";
@@ -12,6 +13,7 @@ const props = defineProps<{ open: boolean; candidate: CandidateView | null; mode
 const emit = defineEmits<{ close: []; submitted: [] }>();
 const prompt = ref("");
 const feedback = ref("");
+const referenceAssetIds = ref<number[]>([]);
 const quote = ref<Quote | null>(null);
 const loading = ref(false);
 const busy = ref(false);
@@ -19,26 +21,28 @@ const error = ref("");
 const attempts = new Map<string, string>();
 let generation = 0;
 let controller: AbortController | null = null;
+let loadedToken: string | null = null;
 const optimizing = computed(() => props.mode === "optimize");
 const modelError = computed(() => !optimizing.value ? "" : !props.textModel?.priceReady ? "请先选择一个可用的文字模型"
   : !props.textModel.acceptsImages ? "当前文字模型不支持看图，请在输入框选择支持图片的文字模型后优化。" : "");
-const valid = computed(() => Boolean(prompt.value.trim()) && prompt.value.length <= 4000 && (!optimizing.value || Boolean(feedback.value.trim())));
+const valid = computed(() => Boolean(prompt.value.trim()) && prompt.value.length <= 4000 && referenceAssetIds.value.length <= 3 && (!optimizing.value || Boolean(feedback.value.trim())));
 
 watch(() => [props.open, props.candidate?.id, props.mode, props.projectId, props.ownerId], async () => {
   const version = ++generation;
+  const token = getToken(); loadedToken = token;
   controller?.abort();
   quote.value = null; error.value = ""; busy.value = false; loading.value = false;
   if (!props.open || !props.candidate) return;
-  prompt.value = ""; feedback.value = "";
+  prompt.value = ""; feedback.value = ""; referenceAssetIds.value = [];
   const abort = new AbortController(); controller = abort;
   loading.value = true;
   try {
     const context = await workbenchApi.imageEditContext(props.candidate.id, abort.signal);
-    if (version === generation) prompt.value = context.prompt;
+    if (version === generation && token === getToken()) prompt.value = context.prompt;
   } catch (cause) { if (version === generation && !abort.signal.aborted) error.value = errorMessage(cause); }
   finally { if (version === generation) loading.value = false; }
 }, { immediate: true });
-watch([prompt, feedback], () => { quote.value = null; error.value = ""; });
+watch([prompt, feedback, referenceAssetIds], () => { quote.value = null; error.value = ""; });
 onBeforeUnmount(() => { generation++; controller?.abort(); });
 
 function close(): void { if (!busy.value) emit("close"); }
@@ -52,8 +56,9 @@ async function submit(): Promise<void> {
   const candidate = props.candidate;
   const pid = props.projectId;
   if (!candidate || !pid || busy.value || loading.value || !valid.value || modelError.value) return;
+  if (loadedToken !== getToken()) { quote.value = null; error.value = "登录身份已变化，请重新打开图片修改窗口"; return; }
   const version = generation;
-  const current = () => version === generation;
+  const current = () => version === generation && loadedToken === getToken();
   const content = prompt.value.trim();
   busy.value = true; error.value = "";
   try {
@@ -65,12 +70,12 @@ async function submit(): Promise<void> {
       if (!current()) return;
       attempts.delete(identity); emit("submitted"); emit("close");
     } else if (!quote.value) {
-      const result = await workbenchApi.imageQuote(candidate.id, content);
+      const result = await workbenchApi.imageQuote(candidate.id, content, referenceAssetIds.value);
       if (current()) quote.value = result;
     } else {
       const imageModelId = quote.value.lines.find(line => line.kind === "IMAGE")?.modelId;
-      const identity = JSON.stringify([props.ownerId, pid, "modify", candidate.id, content, quote.value.totalMicro, imageModelId]);
-      await workbenchApi.imageRedo(candidate.id, content, keyFor(identity), quote.value.totalMicro, imageModelId);
+      const identity = JSON.stringify([props.ownerId, pid, "modify", candidate.id, content, quote.value.totalMicro, imageModelId, referenceAssetIds.value]);
+      await workbenchApi.imageRedo(candidate.id, content, keyFor(identity), quote.value.totalMicro, imageModelId, referenceAssetIds.value);
       if (!current()) return;
       attempts.delete(identity); emit("submitted"); emit("close");
     }
@@ -89,6 +94,7 @@ async function submit(): Promise<void> {
     <p v-if="loading" role="status">正在读取这张图片的画面描述…</p>
     <template v-else>
       <label class="field"><span>画面描述</span><textarea v-model="prompt" rows="6" maxlength="4000" :disabled="busy" /></label>
+      <ReferenceImagePicker v-if="!optimizing" v-model="referenceAssetIds" :disabled="busy" :max="3" hint="原图和这些参考图一起交给图片模型，总共最多 4 张。" />
       <label v-if="optimizing" class="field"><span>希望优化什么</span><textarea v-model="feedback" rows="3" maxlength="1200" :disabled="busy" placeholder="例如：人物保持不变，把背景换成明亮的室内，调整构图。" /></label>
       <p v-if="optimizing" class="muted">{{ textModel?.displayName ?? '未选择文字模型' }} · 仅优化方案；新图片和视频仍需确认后生成。</p>
     </template>

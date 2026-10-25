@@ -18,6 +18,7 @@ export const providerProtocols = [
   { value: 'openai-image', label: 'OpenAI 图片接口', kind: 'IMAGE' },
   { value: 'openai-video', label: 'OpenAI 视频接口', kind: 'VIDEO' },
   { value: 'openai-transcription', label: 'OpenAI 语音转写', kind: 'TRANSCRIPTION' },
+  { value: 'openai-speech', label: 'OpenAI 兼容口播配音', kind: 'SPEECH' },
   { value: 'ark-image', label: '火山方舟图片', kind: 'IMAGE' },
   { value: 'ark-video', label: '火山方舟视频', kind: 'VIDEO' },
 ] as const;

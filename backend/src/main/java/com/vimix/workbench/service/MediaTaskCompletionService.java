@@ -166,7 +166,7 @@ public class MediaTaskCompletionService {
         var task=tasks.find(taskId).orElse(null);
         if (task==null || !ACTIVE.contains(task.status())) return;
         for (var source:tasks.steps(taskId)) {
-            if (!Set.of("IMAGE","VIDEO").contains(source.stepType()) || !ACTIVE.contains(source.status())) continue;
+            if (!Set.of("IMAGE","VIDEO","SPEECH").contains(source.stepType()) || !ACTIVE.contains(source.status())) continue;
             var context=context(taskId,source.id());
             transactions.executeWithoutResult(tx -> {
                 var state=lock(context);
@@ -184,7 +184,7 @@ public class MediaTaskCompletionService {
 
     /** 只在本阶段所有步骤已尝试结束后终结授权；排队中的单位仍保有预算。 */
     public void complete(long taskId) {
-        for (String kind:List.of("IMAGE","VIDEO")) {
+        for (String kind:List.of("IMAGE","VIDEO","SPEECH")) {
             Long id=tasks.taskAuthorization(taskId,kind).orElse(null);
             if (id==null) continue;
             transactions.executeWithoutResult(tx -> {

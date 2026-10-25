@@ -18,14 +18,14 @@ import type { Work } from "@/types/content";
 import { dateOnly, duration } from "@/utils/format";
 
 /** UI-18：作品库只保存用户选定的最终结果，按来源分组再按类型浏览；期限按保存时会员权益计算。 */
-type WorkType = "IMAGE" | "VIDEO" | "TEXT";
+type WorkType = Work["workType"];
 const route = useRoute();
 const router = useRouter();
 const library = useLibrary();
 const toast = useToast();
 const actions = useWorkActions();
 const group = ref<string | null>(route.query.group ? String(route.query.group) : null);
-const type = ref<WorkType>(["IMAGE", "VIDEO", "TEXT"].includes(String(route.query.type)) ? (route.query.type as WorkType) : "VIDEO");
+const type = ref<WorkType>(["IMAGE", "VIDEO", "AUDIO", "TEXT"].includes(String(route.query.type)) ? (route.query.type as WorkType) : "VIDEO");
 const keyword = ref("");
 const retention = ref("ALL");
 const sort = ref("SAVED");
@@ -42,12 +42,12 @@ const menuFor = ref<number | null>(null);
 const removing = ref<Work | null>(null);
 const preview = ref<Work | null>(null);
 const plan = ref<PlanVersion | null>(null);
-const TYPES: { key: WorkType; label: string }[] = [{ key: "IMAGE", label: "图片" }, { key: "VIDEO", label: "视频" }, { key: "TEXT", label: "文案" }];
+const TYPES: { key: WorkType; label: string }[] = [{ key: "IMAGE", label: "图片" }, { key: "VIDEO", label: "视频" }, { key: "AUDIO", label: "音频" }, { key: "TEXT", label: "文案" }];
 // 缓存页保留自身来源；从作品详情返回时才接收对应分组和类型。
 watch([() => route.path, () => route.query.group, () => route.query.type], ([path, value, kind]) => {
   if (path !== "/works") return;
   group.value = value ? String(value) : null;
-  if (kind === "IMAGE" || kind === "VIDEO" || kind === "TEXT") type.value = kind;
+  if (kind === "IMAGE" || kind === "VIDEO" || kind === "AUDIO" || kind === "TEXT") type.value = kind;
 });
 
 const title = computed(() => {
@@ -148,6 +148,7 @@ function recoveryLink(): void {
         <div class="thumb" @click="router.push(`/works/${w.id}`)">
           <video v-if="w.workType === 'VIDEO' && w.previewUrl" :src="w.previewUrl + '#t=0.5'" preload="metadata" muted />
           <img v-else-if="w.workType === 'IMAGE' && w.previewUrl" :src="w.previewUrl" :alt="w.title" />
+          <div v-else-if="w.workType === 'AUDIO'" class="audio-preview" @click.stop><VIcon name="volume" :size="32" /><audio v-if="w.previewUrl" :src="w.previewUrl" :aria-label="`试听 ${w.title}`" controls preload="none" /><span v-else class="muted">音频暂不可用</span></div>
           <p v-else class="txt">{{ w.textContent }}</p>
           <span v-if="w.durationMs" class="dur">{{ duration(w.durationMs) }}</span>
           <span v-if="w.isDev" class="dev">开发模拟</span>
@@ -207,6 +208,8 @@ function recoveryLink(): void {
 .work { padding: 14px; box-shadow: none; }
 .thumb { position: relative; height: 172px; border-radius: 10px; overflow: hidden; background: var(--surface-muted); cursor: pointer; }
 .thumb video, .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.audio-preview { display: flex; flex-direction: column; gap: 16px; align-items: center; justify-content: center; width: 100%; height: 100%; padding: 16px; color: var(--text-2); }
+.audio-preview audio { width: 100%; max-width: 320px; height: 40px; }
 .txt { margin: 0; padding: 14px; font-size: 13px; line-height: 1.6; color: var(--text-2); white-space: pre-wrap; }
 .dur { position: absolute; right: 8px; bottom: 8px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 12.5px; padding: 1px 7px; border-radius: 5px; }
 .dev { position: absolute; left: 8px; top: 8px; background: var(--surface-overlay); font-size: 12px; padding: 1px 7px; border-radius: 5px; color: var(--warning); }

@@ -146,7 +146,7 @@ public class AdminModelService {
         if (m.code() == null || !m.code().matches("^[a-z0-9][a-z0-9._-]{1,63}$")) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "模型代码需为小写字母、数字、点、下划线或连字符");
         }
-        if (!Set.of("TEXT", "IMAGE", "VIDEO", "TRANSCRIPTION").contains(m.kind())) {
+        if (!Set.of("TEXT", "IMAGE", "VIDEO", "TRANSCRIPTION", "SPEECH").contains(m.kind())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "模型类型无效");
         }
         if ("TEXT".equals(m.kind()) && !TEXT_PROTOCOLS.contains(m.protocol())) {
@@ -154,7 +154,8 @@ public class AdminModelService {
         }
         if ("IMAGE".equals(m.kind()) && !Set.of("openai-image", "ark-image", "dev-image").contains(m.protocol())
                 || "VIDEO".equals(m.kind()) && !Set.of("openai-video", "yuanai-video", "ark-video", "dev-video").contains(m.protocol())
-                || "TRANSCRIPTION".equals(m.kind()) && !"openai-transcription".equals(m.protocol())) {
+                || "TRANSCRIPTION".equals(m.kind()) && !"openai-transcription".equals(m.protocol())
+                || "SPEECH".equals(m.kind()) && (!"openai-speech".equals(m.protocol()) || m.isDev())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "模型类型与接口协议不匹配");
         }
         if ("yuanai-video".equals(m.protocol()) && (m.isDev() || m.maxDurationSeconds() == null

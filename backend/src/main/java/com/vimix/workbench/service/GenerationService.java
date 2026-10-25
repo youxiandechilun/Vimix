@@ -207,6 +207,7 @@ public class GenerationService {
                 GeneratedId message = new GeneratedId();
                 projectMapper.insertMessage(message, plan.projectId(), "AGENT", "TASK",
                         "VIDEOS".equals(quote.stage()) ? "已按确认的图片开始生成视频。"
+                                : !"VIDEO".equals(plan.outputKind()) ? "图片设计已提交生成，完成后可查看、修改或保存宣传图。"
                                 : "图片生成已开始，完成后请检查并反馈，确认图片后再生成视频。",
                         json.writeValueAsString(new TaskCard(taskId.value())), null, "DONE", now);
                 tasks.link(taskId.value(), message.value(), null, null, null, now);

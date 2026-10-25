@@ -79,10 +79,11 @@ async function save(): Promise<void> {
           </tr></tbody>
         </table>
         <div v-else class="unit-price-row">
-          <label for="model-unit-price">{{ model.model.kind === 'IMAGE' ? '每成功生成一张图片' : model.model.kind === 'VIDEO' ? '每成功生成一条视频' : '每成功转写一次' }}</label>
+          <label for="model-unit-price">{{ model.model.kind === 'IMAGE' ? '每成功生成一张图片' : model.model.kind === 'VIDEO' ? '每成功生成一条视频' : model.model.kind === 'SPEECH' ? '每成功生成一段配音' : '每成功转写一次' }}</label>
           <el-form-item prop="unitPrice"><el-input-number id="model-unit-price" v-model="form.unitPrice" :min="0.000001" :controls="false" /></el-form-item>
         </div>
         <p v-if="model.model.kind === 'TRANSCRIPTION'" class="price-note">音频时长受模型配置限制；转写后的文本分析另按文本模型用量计费。</p>
+        <p v-else-if="model.model.kind === 'SPEECH'" class="price-note">单段最多 4096 字；成功交付音频后结算，未交付时释放预占积分。</p>
       </section>
     </el-form>
     <section class="price-section price-history" aria-labelledby="price-history-heading">

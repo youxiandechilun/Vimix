@@ -6,18 +6,23 @@ import UserAvatar from "@/components/common/UserAvatar.vue";
 import VIcon from "@/components/common/VIcon.vue";
 import PlanCard from "./PlanCard.vue";
 import TaskCard from "./TaskCard.vue";
+import ImageDesignCard from "@/components/creation/ImageDesignCard.vue";
+import type { ImageDesign } from "@/types/creative";
 import type { CandidateView, MessageView, TaskView } from "@/types/content";
 import { chatTime } from "@/utils/format";
 
 /** 用户消息靠右、Agent 回复靠左；执行状态与错误不冒充已完成回复。 */
 const props = defineProps<{ messages: MessageView[]; userName: string; userAvatar: string | null; latestPlanId: number | null;
-  focusMessageId: number | null; candidateBusyIds?: number[]; bottomClearance?: number }>();
+  focusMessageId: number | null; candidateBusyIds?: number[]; bottomClearance?: number; designs?: ImageDesign[] }>();
 const emit = defineEmits<{
   openPlan: [planId: number]; confirmPlan: [planId: number]; cancelTask: [task: TaskView];
   save: [c: CandidateView]; discard: [c: CandidateView]; select: [c: CandidateView, selected: boolean];
   discardRest: [task: TaskView]; compose: []; adjust: []; openWork: [workId: number];
   restore: [c: CandidateView]; restoreAll: [cs: CandidateView[]]; modify: [c: CandidateView]; optimize: [c: CandidateView];
   chooseImage: [c: CandidateView]; continueVideo: [task: TaskView];
+  reference: [c: CandidateView]; addAudio: [c: CandidateView]; referenceText: [message: MessageView];
+  editDesign: [design: ImageDesign];
+  referenceDesign: [design: ImageDesign];
 }>();
 const scroller = ref<HTMLElement | null>(null);
 const content = ref<HTMLElement | null>(null);
@@ -60,6 +65,7 @@ function workId(m: MessageView): number | null {
   const match = /作品ID：(\d+)/.exec(m.content);
   return match ? Number(match[1]) : null;
 }
+function designFor(planId: number): ImageDesign | undefined { return props.designs?.find(design => design.planVersionId === planId); }
 </script>
 
 <template>
@@ -95,14 +101,16 @@ function workId(m: MessageView): number | null {
           </div>
           <div v-if="m.kind === 'TEXT' && m.status === 'RUNNING' && m.content" class="stream-progress" role="status"><span class="typing" aria-hidden="true"><i /><i /><i /></span>{{ m.chatTask?.progressText || "正在生成回复…" }}</div>
           <div v-if="m.kind === 'TEXT' && m.chatTask?.isDev && m.status !== 'RUNNING'" class="dev-note"><span class="tag dev">开发模拟模型</span>非真实模型回复</div>
-          <PlanCard v-if="m.kind === 'PLAN' && m.plan" :plan="m.plan" :latest="m.plan.id === latestPlanId"
-                    @open="emit('openPlan', m.plan.id)" @confirm="emit('confirmPlan', m.plan.id)" />
+          <button v-if="m.kind === 'TEXT' && m.status !== 'RUNNING' && m.status !== 'FAILED' && m.content" type="button" class="message-reference link-btn" @click="emit('referenceText', m)"><VIcon name="message" :size="14" />引用这段文案</button>
+          <ImageDesignCard v-if="m.kind === 'PLAN' && m.plan && designFor(m.plan.id)" :design="designFor(m.plan.id)!" @edit="emit('editDesign', designFor(m.plan.id)!)" @generate="emit('confirmPlan', m.plan.id)" @reference="emit('referenceDesign', designFor(m.plan.id)!)" />
+          <PlanCard v-else-if="m.kind === 'PLAN' && m.plan" :plan="m.plan" :latest="m.plan.id === latestPlanId || m.plan.outputKind === 'POSTER' || m.plan.outputKind === 'PRODUCT_IMAGE'"
+                    @open="m.plan.outputKind === 'POSTER' || m.plan.outputKind === 'PRODUCT_IMAGE' ? emit('confirmPlan', m.plan.id) : emit('openPlan', m.plan.id)" @confirm="emit('confirmPlan', m.plan.id)" />
           <TaskCard v-if="m.kind === 'TASK' && m.task" :task="m.task" :candidate-busy-ids="candidateBusyIds" @cancel="emit('cancelTask', m.task)"
                     @save="(c) => emit('save', c)" @discard="(c) => emit('discard', c)" @select="(c, v) => emit('select', c, v)"
                     @discard-rest="emit('discardRest', m.task)" @compose="emit('compose')" @adjust="emit('adjust')"
                     @restore="c => emit('restore', c)" @restore-all="cs => emit('restoreAll', cs)"
                     @modify="c => emit('modify', c)" @optimize="c => emit('optimize', c)"
-                    @choose-image="c => emit('chooseImage', c)" @continue-video="emit('continueVideo', m.task)" />
+                    @choose-image="c => emit('chooseImage', c)" @continue-video="emit('continueVideo', m.task)" @reference="c => emit('reference', c)" @add-audio="c => emit('addAudio', c)" />
           <button v-if="m.kind === 'NOTICE' && workId(m)" type="button" class="work-link card" @click="emit('openWork', workId(m)!)">
             <VIcon name="play" :size="22" /><span class="grow">{{ m.content.split("（")[0] }}</span>
             <span class="link-btn">查看作品库 <VIcon name="arrow-right" :size="16" /></span>
@@ -147,6 +155,7 @@ function workId(m: MessageView): number | null {
 .typing i:nth-child(3) { animation-delay: .4s; }
 @keyframes blink { 50% { opacity: 1; } }
 .dev-note { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); margin-top: -4px; }
+.message-reference { align-self: flex-start; font-size: 12px; color: var(--muted); }
 .work-link { display: flex; align-items: center; gap: 14px; padding: 16px 20px; max-width: 610px; border-radius: 12px; box-shadow: none; text-align: left; font-size: 15px; font-weight: 600; }
 @container conversation (max-width: 640px) {
   .list { padding-block: 16px 12px; }

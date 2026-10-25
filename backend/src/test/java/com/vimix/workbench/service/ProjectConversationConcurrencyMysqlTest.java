@@ -90,7 +90,7 @@ class ProjectConversationConcurrencyMysqlTest extends ProjectConversationMysqlFi
         var assets = mock(AssetService.class); when(assets.byIds(anyLong(), anyList())).thenReturn(List.of());
         return new ChatService(projectService, mock(ProjectBriefService.class), projectRows, tasks, catalog, billing, units,
                 assets, mock(StorageService.class), transaction(), mock(RepeatConfigService.class), json, clock, audio, Runnable::run,
-                new TaskCreationService(tasks, userTasks, projectRows, transaction()), mock(ChatStreamService.class), feedback);
+                new TaskCreationService(tasks, userTasks, projectRows, transaction()), mock(ChatStreamService.class), feedback, mock(CreativeReferenceService.class), mock(PlanService.class));
     }
 
     private static void await(CountDownLatch latch) {

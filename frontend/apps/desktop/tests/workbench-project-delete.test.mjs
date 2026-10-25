@@ -54,22 +54,25 @@ async function mount(context, options = {}) {
   context.mock.method(toast, 'error', value => errors.push(value));
   context.mock.method(toast, 'success', value => successes.push(value));
   const view = await mountComponent(context, WorkbenchPage, {}, { plugins: [pinia, router] });
-  window.confirm = value => { calls.confirm.push(value); return options.confirm !== false; };
+  window.confirm = () => { throw new Error('不允许原生确认框'); };
   await flush();
-  return { view, router, session, calls, errors, successes, storage };
+  return { view, router, session, calls, errors, successes, storage, confirm: options.confirm };
 }
 
 async function remove(state) {
   await click(labeled(state.view, '更多操作'));
   await click(button(state.view, '删除本会话'));
+  const dialog = state.view.nodes().find(node => node.props.role === 'dialog' && node.props['aria-label'] === '删除本会话');
+  state.calls.confirm.push(textOf(dialog));
+  await click(button(state.view, state.confirm === false ? '取消' : '确认删除'));
   await flush();
 }
 
-test('工作台取消删除不请求，确认文案明确永久删除和已保存内容保留', async context => {
+test('工作台应用内弹窗取消删除不请求，确认文案明确删除和已保存内容保留', async context => {
   const state = await mount(context, { confirm: false });
   await remove(state);
   assert.deepEqual(state.calls.remove, []);
-  assert.match(state.calls.confirm[0], /永久删除本会话、聊天记录和创作方案/);
+  assert.match(state.calls.confirm[0], /确认删除本会话、聊天记录和创作方案/);
   assert.match(state.calls.confirm[0], /已保存作品、任务和账单保留/);
   assert.equal(state.router.currentRoute.value.path, '/workbench/8');
 });

@@ -86,7 +86,7 @@ class ModelProviderMysqlTest {
         try (Connection connection = source.getConnection()) {
             ScriptRunner runner = new ScriptRunner(connection); runner.setLogWriter(null); runner.setStopOnError(true);
             Path root = Files.isDirectory(Path.of("database")) ? Path.of("database") : Path.of("..", "database");
-            for (String script : new String[] { "schema/001_account_billing.sql", "schema/002_content_workbench.sql",
+            for (String script : new String[] { "schema/001_account_billing.sql", "schema/002_content_workbench.sql", "upgrade/024_audio_timeline_speech.sql", "upgrade/023_unified_creative_state.sql",
                     "upgrade/011_model_connections.sql", "upgrade/012_sdk_billing.sql",
                     "upgrade/013_model_catalog_deletion.sql", "upgrade/014_audio_transcription.sql" }) {
                 try (Reader reader = Files.newBufferedReader(root.resolve(script))) { runner.runScript(reader); }

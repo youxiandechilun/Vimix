@@ -26,6 +26,12 @@ public interface GenerationInputMapper {
             + " source_candidate_id, reference_object_ids, created_at FROM task_media_input WHERE step_id = #{stepId}")
     Optional<InputRow> find(@Param("stepId") long stepId);
 
+    /** 设计稿本身不可变；每次编辑生成新plan，按步骤关联读取既定画幅。 */
+    @Select("SELECT JSON_UNQUOTE(JSON_EXTRACT(d.design_json,'$.aspectRatio')) FROM task_step s"
+            + " JOIN plan_shot p ON p.id=s.shot_id JOIN image_design d ON d.plan_version_id=p.plan_version_id"
+            + " WHERE s.id=#{stepId}")
+    Optional<String> designAspectRatio(@Param("stepId") long stepId);
+
     record LegacyRecoveryInput(long stepId, String stage, Long modelId, String prompt, Integer durationMs,
             Integer shotNo) {}
 
@@ -55,7 +61,7 @@ public interface GenerationInputMapper {
             + " JOIN billing_authorization b ON b.id = a.authorization_id"
             + " JOIN business_task t ON t.id = s.task_id"
             + " WHERE (s.status = 'UNKNOWN' OR (s.status = 'QUEUED' AND t.status = 'UNKNOWN'))"
-            + " AND s.step_type IN ('IMAGE','VIDEO')"
+            + " AND s.step_type IN ('IMAGE','VIDEO','SPEECH')"
             + " AND b.status IN ('SETTLED','RELEASED') ORDER BY s.id LIMIT #{limit}")
     List<StepRow> closedUnknownSteps(@Param("limit") int limit);
 

@@ -3,6 +3,7 @@ package com.vimix.workbench.mapper;
 import com.vimix.workbench.model.WorkbenchRows.ElementBindingRow;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
@@ -11,6 +12,9 @@ import org.apache.ibatis.annotations.Select;
 
 @Mapper
 public interface ElementBindingMapper {
+
+    @Select("SELECT id FROM project WHERE id=#{projectId} AND user_id=#{userId} FOR UPDATE")
+    Optional<Long> lockProject(@Param("userId") long userId, @Param("projectId") long projectId);
 
     @Select("SELECT project_id, element_id, analysis_id, element_type, action, asset_id, profile_id, text_value, updated_at"
             + " FROM project_element_binding WHERE project_id = #{projectId} ORDER BY element_id")

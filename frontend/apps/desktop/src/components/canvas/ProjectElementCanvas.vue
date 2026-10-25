@@ -10,14 +10,21 @@ import "@vue-flow/controls/dist/style.css";
 import VIcon from "@/components/common/VIcon.vue";
 import ElementNode from "@/components/canvas/ElementNode.vue";
 import ShotNode from "@/components/canvas/ShotNode.vue";
+import CreativeResourceNode from "@/components/canvas/CreativeResourceNode.vue";
+import CandidateImagePreview from "@/components/workbench/CandidateImagePreview.vue";
+import ImageDesignDialog from "@/components/creation/ImageDesignDialog.vue";
+import CreativeHistoryDialog from "@/components/creation/CreativeHistoryDialog.vue";
+import { useCandidateActions } from "@/composables/use-candidate-actions";
+import { useToast } from "@/stores/toast";
 import { DRAG_MIME, TYPE_META, type DragSource } from "@/components/canvas/elementTypes";
 import { useProjectElementCanvas } from "@/composables/use-project-element-canvas";
 import { useElementCanvasGraph } from "@/composables/use-element-canvas-graph";
 import { useSession } from "@/stores/session";
-import type { CanvasElementView } from "@/types/content";
+import type { CandidateView, CanvasElementView } from "@/types/content";
+import type { ComposerReference, ImageDesign, ImageDesignReanalysis } from "@/types/creative";
 
 const props = withDefaults(defineProps<{ projectId: number; embedded?: boolean; refreshKey?: string | number }>(), { embedded: false });
-const emit = defineEmits<{ generated: []; back: [] }>();
+const emit = defineEmits<{ generated: []; back: []; reference: [reference: ComposerReference]; candidate: [candidate: CandidateView]; modify: [candidate: CandidateView]; copy: [value: { content: string }]; audio: []; addAudio: [candidate: CandidateView]; generateDesign: [planId: number]; reanalyze: [request: ImageDesignReanalysis]; referenceDesign: [design: ImageDesign] }>();
 const session = useSession();
 const state = useProjectElementCanvas({ projectId: computed(() => props.projectId), ownerId: computed(() => session.profile?.id ?? null),
   token: computed(() => session.token), refreshKey: computed(() => props.refreshKey), onGenerated: () => emit("generated") });
@@ -30,7 +37,17 @@ const tab = ref<"detail" | "library">("library");
 const sideOpen = ref(!props.embedded);
 const libraryTab = ref<"PROFILE" | "IMAGE" | "AUDIO">("PROFILE");
 const graphId = `project-element-canvas-${useId()}`;
-const { nodes, edges, onDragStop } = useElementCanvasGraph({ id: graphId, canvas, graphKey, selectedId, dropOn });
+const preview = ref<CandidateView | null>(null);
+const editDesign = ref<ImageDesign | null>(null);
+const historyOpen = ref(false);
+const historyDialog = ref<InstanceType<typeof CreativeHistoryDialog> | null>(null);
+const toast = useToast();
+const candidateActions = useCandidateActions(computed(() => `${session.profile?.id}:${session.token}:${props.projectId}`), async () => { await load(); historyDialog.value?.reload(); emit("generated"); },
+  (message, failed) => failed ? toast.error(message) : toast.success(message));
+const { nodes, edges, onDragStop, focusResources } = useElementCanvasGraph({ id: graphId, canvas, graphKey, selectedId, dropOn,
+  resources: { candidate: candidate => emit("candidate", candidate), modify: candidate => emit("modify", candidate), preview: candidate => { preview.value = candidate; },
+    copy: value => emit("copy", value), design: design => { editDesign.value = design; }, designReference: design => emit("referenceDesign", design), generate: id => emit("generateDesign", id) } });
+const resourceCount = computed(() => (canvas.value?.creativeState?.candidates.length ?? 0) + (canvas.value?.creativeState?.copyBlocks.length ?? 0) + (canvas.value?.creativeState?.designs.length ?? 0));
 const replacedCount = computed(() => views.value.filter(view => view.action !== "KEEP").length);
 const meta = computed(() => selected.value ? TYPE_META[selected.value.element.type] : null);
 const matchingProfiles = computed(() => profiles.value.filter(profile => meta.value?.profile === profile.profile.profileType));
@@ -45,6 +62,18 @@ watch(graphKey, () => { selectedId.value = null; draftText.value = ""; tab.value
 watch(selected, value => { if (!value && tab.value === "detail") tab.value = "library"; });
 
 function onNodeClick(event: { node: Node }): void {
+  if (event.node.type === "shot") {
+    const current = canvas.value;
+    const sourceShot = current?.shots[Number(event.node.id.slice(5)) - 1];
+    if (!current || !sourceShot) return;
+    if (current.source === "REFERENCE") {
+      emit("copy", { content: `针对参考视频「${current.referenceTitle || '未命名参考视频'}」${current.analysis ? `分析 v${current.analysis.versionNo}` : ''}的原片镜头 ${sourceShot.no}（${sourceShot.startSec}—${sourceShot.endSec} 秒）：\n${sourceShot.caption || '该镜头未提供文字观察，请先核对参考画面。'}\n这是参考原片的观察，请据此调整创作要求，不要把它直接当作当前创作方案中的同号镜头。` });
+      return;
+    }
+    const shot = current.creativeState?.latestPlan?.shots.find(item => item.shotNo === sourceShot.no);
+    if (shot) emit("reference", { type: "SHOT", id: shot.id, label: `镜头 ${sourceShot.no}`, previewUrl: null });
+    return;
+  }
   if (event.node.type !== "element") return;
   selectedId.value = event.node.id.slice(3);
   tab.value = "detail";
@@ -84,6 +113,9 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
       </div>
       <span v-if="!embedded" class="muted small">共 {{ views.length }} 个{{ isCreation ? "创作要素" : "元素" }}，已{{ isCreation ? "设置" : "处理" }} {{ replacedCount }} 个</span>
       <div class="toolbar-actions">
+        <button v-if="resourceCount" type="button" class="btn ghost sm" @click="focusResources()">创作结果 {{ resourceCount }}</button>
+        <button type="button" class="btn ghost sm" @click="historyOpen = true">全部记录</button>
+        <button type="button" class="btn ghost sm" @click="emit('audio')"><VIcon name="audio" :size="15" />声音</button>
         <button type="button" class="btn ghost sm" :aria-expanded="sideOpen" :aria-controls="`${graphId}-side`" @click="sideOpen = !sideOpen"><VIcon name="panel" :size="15" />素材与详情</button>
         <button type="button" class="btn primary sm" :disabled="!writable || !views.length || generating || busy" @click="generate"><VIcon name="wand" :size="16" />{{ generating ? "提交中…" : isCreation ? "生成创作方案" : "生成复刻方案" }}</button>
       </div>
@@ -108,6 +140,7 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
           <Controls :show-interactive="false" />
           <template #node-element="p"><ElementNode :data="p.data" /></template>
           <template #node-shot="p"><ShotNode :data="p.data" /></template>
+          <template #node-resource="p"><CreativeResourceNode :data="p.data" /></template>
           <template #node-lane="p"><div class="lane"><strong>{{ p.data.label }}</strong><span>{{ p.data.count }}</span></div></template>
         </VueFlow>
         <p class="hint"><VIcon name="info" :size="14" />{{ embedded ? "点卡片设置，或展开素材后拖入。" : isCreation ? "先设置创作要素，再生成方案。已有方案的分镜显示在上方；点卡片配置，或拖入素材。" : "把素材拖到元素卡片上即可替换；点卡片查看详情、改写文字或去掉。" }}</p>
@@ -126,6 +159,7 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
             <span class="tag" :class="selected.action === 'KEEP' ? 'gray' : ''">{{ actionLabel(selected.action) }}</span>
           </div>
           <h3>{{ selected.element.name }}</h3>
+          <button type="button" class="btn ghost sm" @click="emit('copy', { content: `请调整画布元素「${selected.element.name}」：\n${selected.replacement?.text || selected.element.description}` })">引用到对话调整</button>
           <p class="desc">{{ selected.element.description }}</p>
           <p v-if="!isCreation" class="muted small">出现在镜头 {{ (selected.element.shots ?? []).join("、") || "—" }}<template v-if="selected.element.evidence"> · 依据 {{ selected.element.evidence }}</template></p>
           <div v-if="voiceLines.length" class="lines">
@@ -202,6 +236,9 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
         </section>
       </aside>
     </div>
+    <CandidateImagePreview v-if="preview" :open="true" :candidate="preview" @close="preview = null" />
+    <ImageDesignDialog :design="editDesign" @close="editDesign = null" @saved="load(); emit('generated')" @reanalyze="emit('reanalyze', $event)" />
+    <CreativeHistoryDialog ref="historyDialog" :open="historyOpen" :project-id="projectId" :busy-ids="candidateActions.busyIds.value" @close="historyOpen = false" @candidate="emit('candidate', $event); historyOpen = false" @copy="emit('copy', $event); historyOpen = false" @modify="emit('modify', $event); historyOpen = false" @design="editDesign = $event; historyOpen = false" @generate="emit('generateDesign', $event); historyOpen = false" @save="candidateActions.run('save', [$event])" @discard="candidateActions.run('discard', [$event])" @add-audio="emit('addAudio', $event); historyOpen = false" @reference-design="emit('referenceDesign', $event); historyOpen = false" />
   </div>
 </template>
 
@@ -210,7 +247,7 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
 .canvas-page.embedded { padding: 12px; gap: 8px; }
 .bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 12px; flex: none; }
 .embedded .bar { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
-.toolbar-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.toolbar-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .toolbar-actions > button { flex-shrink: 0; white-space: nowrap; }
 .refresh-error { display: flex; align-items: center; gap: 8px; color: var(--danger); font-size: 12px; flex: none; }
 .bar > .small { max-width: 264px; line-height: 1.5; }

@@ -75,6 +75,9 @@ public class GenerationReviewService {
         var task = tasks.find(candidate.taskId()).orElseThrow(BusinessException::notFound);
         if (task.planVersionId() == null) throw new BusinessException(ErrorCode.BAD_REQUEST, "该图片没有关联方案");
         var detail = plans.detail(userId, task.planVersionId());
+        if (selected && !"VIDEO".equals(detail.plan().outputKind())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "海报和商品宣传图不能直接选作视频首帧，请先保存为图片素材再加入视频方案");
+        }
         var step = tasks.steps(task.id()).stream().filter(s -> s.id() == candidate.stepId()).findFirst()
                 .orElseThrow(BusinessException::notFound);
         if (step.shotId() == null || !"IMAGE".equals(candidate.kind())) {

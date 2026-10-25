@@ -93,7 +93,7 @@ class AdminUserDeletionMysqlTest {
         var source = new UnpooledDataSource("com.mysql.cj.jdbc.Driver", testUrl, username, password);
         try (Connection connection = source.getConnection()) {
             Path root = Files.isDirectory(Path.of("database/schema")) ? Path.of("database") : Path.of("../database");
-            for (String file : new String[] { "schema/001_account_billing.sql", "schema/002_content_workbench.sql",
+            for (String file : new String[] { "schema/001_account_billing.sql", "schema/002_content_workbench.sql", "upgrade/024_audio_timeline_speech.sql", "upgrade/023_unified_creative_state.sql",
                     "upgrade/005_source_accounts.sql", "upgrade/020_generation_review.sql" }) {
                 ScriptUtils.executeSqlScript(connection,
                         new EncodedResource(new FileSystemResource(root.resolve(file)), StandardCharsets.UTF_8));

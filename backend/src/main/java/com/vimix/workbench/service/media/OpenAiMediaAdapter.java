@@ -34,9 +34,9 @@ import tools.jackson.databind.json.JsonMapper;
 public class OpenAiMediaAdapter implements MediaAdapter {
 
     /** /images/edits 一次最多带的输入图（主图 + 参考图）。 */
-    static final int MAX_EDIT_IMAGES = 4;
+    static final int MAX_EDIT_IMAGES = MediaReferencePolicy.imageInputs("openai-image");
     /** /videos 的 reference_images 上限（中转站文档：最多 7 张，接受 data URI）。 */
-    static final int MAX_VIDEO_REFERENCES = 7;
+    static final int MAX_VIDEO_REFERENCES = MediaReferencePolicy.videoReferences("openai-video");
 
     private final MediaHttp http;
 
@@ -55,6 +55,7 @@ public class OpenAiMediaAdapter implements MediaAdapter {
     }
 
     private Submission submitImage(Input input) {
+        MediaReferencePolicy.validateImage(input);
         String size = imageSize(input.aspectRatio());
         JsonNode result;
         if (input.inputImage() != null) {
@@ -65,7 +66,7 @@ public class OpenAiMediaAdapter implements MediaAdapter {
             fields.put("n", "1");
             List<Map.Entry<String, Path>> images = new ArrayList<>();
             images.add(Map.entry("image[]", input.inputImage()));
-            input.referenceImages().stream().filter(r -> !r.equals(input.inputImage())).limit(MAX_EDIT_IMAGES - 1)
+            input.referenceImages().stream().filter(r -> !r.equals(input.inputImage())).distinct()
                     .forEach(r -> images.add(Map.entry("image[]", r)));
             result = http.postMultipart(input.model(), "/images/edits", fields, images);
         } else {
@@ -81,6 +82,7 @@ public class OpenAiMediaAdapter implements MediaAdapter {
     }
 
     private Submission submitVideo(Input input) {
+        MediaReferencePolicy.validateVideo(input);
         if (input.inputVideo() != null) {
             throw new IllegalStateException("当前视频模型不支持视频输入，请改用图生视频或文生视频");
         }
@@ -97,7 +99,7 @@ public class OpenAiMediaAdapter implements MediaAdapter {
             body.put("input_reference", Map.of("image_url", dataUri(input.inputImage())));
         }
         List<String> references = input.referenceImages().stream().filter(r -> !r.equals(input.inputImage()))
-                .limit(MAX_VIDEO_REFERENCES).map(MediaHttp::dataUri).toList();
+                .distinct().map(MediaHttp::dataUri).toList();
         if (!references.isEmpty()) {
             body.put("reference_images", references);
         }

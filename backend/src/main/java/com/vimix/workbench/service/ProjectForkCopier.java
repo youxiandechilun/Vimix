@@ -6,6 +6,8 @@ import com.vimix.common.web.GeneratedId;
 import com.vimix.workbench.mapper.PlanMapper;
 import com.vimix.workbench.mapper.ProjectConversationMapper;
 import com.vimix.workbench.mapper.ProjectMapper;
+import com.vimix.workbench.mapper.ImageDesignMapper;
+import com.vimix.audio.service.AudioTimelineService;
 import com.vimix.workbench.model.WorkbenchRows.MessageRow;
 import com.vimix.workbench.model.WorkbenchRows.PlanRow;
 import com.vimix.workbench.model.WorkbenchRows.ShotRow;
@@ -24,20 +26,25 @@ public class ProjectForkCopier {
     private final ProjectMapper projects;
     private final PlanMapper plans;
     private final JsonMapper json;
+    private final ImageDesignMapper designs;
+    private final AudioTimelineService audio;
 
     public ProjectForkCopier(ProjectConversationMapper conversations, ProjectMapper projects, PlanMapper plans,
-            JsonMapper json) {
+            JsonMapper json, ImageDesignMapper designs, AudioTimelineService audio) {
         this.conversations = conversations;
         this.projects = projects;
         this.plans = plans;
         this.json = json;
+        this.designs = designs;
+        this.audio = audio;
     }
 
-    public boolean hasPlans(long sourceId) { return plans.latest(sourceId).isPresent(); }
+    public boolean hasPlans(long sourceId) { return !plans.allVersions(sourceId).isEmpty(); }
 
     public void copy(long sourceId, long targetId, Instant now) {
         conversations.copySelections(sourceId, targetId, now);
         conversations.copyElementBindings(sourceId, targetId, now);
+        audio.copyAssetTracks(sourceId, targetId, now);
         Map<Long, Long> planIds = copyPlans(sourceId, targetId, now);
         long afterId = 0;
         while (true) {
@@ -51,16 +58,19 @@ public class ProjectForkCopier {
     private Map<Long, Long> copyPlans(long sourceId, long targetId, Instant now) {
         Map<Long, Long> ids = new HashMap<>();
         int latestVersion = 0;
-        for (PlanRow source : plans.versions(sourceId)) {
-            latestVersion = Math.max(latestVersion, source.versionNo());
+        for (PlanRow source : plans.allVersions(sourceId)) {
+            if ("VIDEO".equals(source.outputKind())) latestVersion = Math.max(latestVersion, source.versionNo());
             GeneratedId target = new GeneratedId();
             plans.insert(target, new PlanRow(0, targetId, source.versionNo(), "DRAFT", source.title(), source.topic(),
                     source.scriptText(), source.voicePlan(), source.subtitlePlan(), source.keepNotes(), source.changeNotes(),
-                    source.author(), source.isDev(), now, null), now);
+                    source.author(), source.isDev(), now, null, source.outputKind()), now);
             ids.put(source.id(), target.value());
             copyShots(source.id(), target.value());
+            if (!"VIDEO".equals(source.outputKind())) designs.copyForPlan(source.id(), target.value(), targetId, now);
         }
         conversations.supersedeForkHistory(targetId, latestVersion);
+        designs.copyReplacementLinks(sourceId, targetId);
+        designs.supersedeCopiedHistory(targetId);
         return ids;
     }
 

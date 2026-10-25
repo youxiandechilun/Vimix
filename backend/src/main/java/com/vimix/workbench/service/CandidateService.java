@@ -152,6 +152,7 @@ public class CandidateService {
         String type = switch (work.workType()) {
             case "IMAGE" -> "图片";
             case "VIDEO" -> "视频";
+            case "AUDIO" -> "音频";
             default -> "文案";
         };
         projectMapper.insertMessage(new GeneratedId(), projectId, "AGENT", "NOTICE",

@@ -60,7 +60,10 @@ public class CandidateFeedbackContextService {
         PlanDetail detail = plans.detail(userId, source.planVersionId());
         if (detail.plan().projectId() != projectId) throw BusinessException.notFound();
         var latest = plans.latest(projectId);
-        if (latest == null || latest.id() != detail.plan().id()) {
+        if (!"VIDEO".equals(detail.plan().outputKind()) && !plans.currentImageDesign(detail.plan().id())) {
+            throw new BusinessException(ErrorCode.VERSION_CONFLICT, "这张图片来自旧图片设计，请选择当前设计的图片优化");
+        }
+        if ("VIDEO".equals(detail.plan().outputKind()) && (latest == null || latest.id() != detail.plan().id())) {
             throw new BusinessException(ErrorCode.VERSION_CONFLICT, "这张图片来自旧方案，请基于最新方案的图片优化");
         }
         ShotRow shot = detail.shots().stream().filter(s -> s.id() == source.shotId()
@@ -91,7 +94,10 @@ public class CandidateFeedbackContextService {
                 + json.writeValueAsString(new Target(candidate.id(), detail.plan().id(), shot.id(), shot.shotNo(),
                         shot.prompt(), detail))
                 + "\n只调整目标镜头的画面描述、提示词及必要的对应文案，保留其余所有镜头、素材绑定和方案内容。"
-                + "需要保存时使用 vimix_plan_save 保存完整的新 DRAFT 方案，说明改动并等待用户反馈。"
+                + ("VIDEO".equals(detail.plan().outputKind())
+                        ? "需要保存时使用 vimix_plan_save 保存完整的新 DRAFT 方案，说明改动并等待用户反馈。"
+                        : "这是独立静态图片设计，不是视频方案。通过 vimix_project_get 读取对应designs稿件，"
+                                + "使用 vimix_image_design_save 保存新的静态图片设计，不要使用 vimix_plan_save。")
                 + "本轮不生成图片或视频，不确认方案、不启动生成、不声称媒体已修改；用户需随后在界面确认图片报价。";
         return new Context(text, List.of(new UnitImage("待优化图片-镜头" + shot.shotNo(), object.mimeType(),
                 Base64.getEncoder().encodeToString(bytes))), detail.plan().id());

@@ -9,6 +9,8 @@ import com.vimix.asset.service.ProfileService;
 import com.vimix.asset.service.StorageService;
 import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
+import com.vimix.common.auth.Tokens;
+import com.vimix.workbench.model.CreativeStateModels.State;
 import com.vimix.creator.model.CreatorRows.ReferenceRow;
 import com.vimix.creator.service.ReferenceService;
 import com.vimix.workbench.mapper.ElementBindingMapper;
@@ -39,7 +41,8 @@ public class ElementCanvasService {
 
     public static final Set<String> TYPES = Set.of("CHARACTER", "PRODUCT", "SCENE", "PLOT", "VOICE", "MUSIC", "SFX");
 
-    public record BindRequest(String action, Long assetId, Long profileId, String text) {
+    public record BindRequest(String action, Long assetId, Long profileId, String text, String expectedRevision) {
+        public BindRequest(String action, Long assetId, Long profileId, String text) { this(action, assetId, profileId, text, null); }
     }
 
     /** 替换来源的展示信息：kind 为 ASSET / PROFILE / TEXT；previewUrl 为图片缩略或音频地址。 */
@@ -55,7 +58,7 @@ public class ElementCanvasService {
 
     public record CanvasView(long projectId, String projectTitle, String source, String projectMode, Long referenceId,
             String referenceTitle, Long durationMs, AnalysisRow analysis, VideoAnalysisReport report, Long planId,
-            Integer planVersionNo, List<CanvasShot> shots, List<ElementView> elements) {
+            Integer planVersionNo, List<CanvasShot> shots, List<ElementView> elements, String revision, State creativeState) {
     }
 
     private final ElementBindingMapper mapper;
@@ -66,10 +69,11 @@ public class ElementCanvasService {
     private final ProfileService profiles;
     private final StorageService storage;
     private final Clock clock;
+    private final CreativeStateService creativeState;
 
     public ElementCanvasService(ElementBindingMapper mapper, ProjectService projects, ReferenceService references,
             ElementCanvasSourceService sources, AssetService assets, ProfileService profiles, StorageService storage,
-            Clock clock) {
+            Clock clock, CreativeStateService creativeState) {
         this.mapper = mapper;
         this.projects = projects;
         this.references = references;
@@ -78,6 +82,7 @@ public class ElementCanvasService {
         this.profiles = profiles;
         this.storage = storage;
         this.clock = clock;
+        this.creativeState = creativeState;
     }
 
     /** 打开参考视频的画布：沿用该视频最近的复刻项目，没有就新建一个（不选博主时也可以）。 */
@@ -94,6 +99,7 @@ public class ElementCanvasService {
         return project.id();
     }
 
+    @Transactional(readOnly = true)
     public CanvasView view(long userId, long projectId) {
         ProjectRow project = projects.get(userId, projectId);
         var source = sources.load(userId, project);
@@ -107,11 +113,27 @@ public class ElementCanvasService {
         }
         return new CanvasView(projectId, project.title(), source.source(), project.mode(), source.referenceId(),
                 source.referenceTitle(), source.durationMs(), source.analysis(), source.report(), source.planId(),
-                source.planVersionNo(), source.shots(), views);
+                source.planVersionNo(), source.shots(), views, revision(source, bound), creativeState.get(userId, projectId));
+    }
+
+    public String revision(long userId, long projectId) {
+        var project = projects.get(userId, projectId);
+        return revision(sources.load(userId, project), bindings(projectId));
+    }
+
+    private static String revision(ElementCanvasSourceService.Source source, Map<String, ElementBindingRow> bindings) {
+        String values = bindings.values().stream().sorted(java.util.Comparator.comparing(ElementBindingRow::elementId))
+                .map(Object::toString).collect(Collectors.joining("|"));
+        return Tokens.sha256(source.source() + ":" + source.referenceId() + ":" + source.analysisId() + ":"
+                + source.planId() + ":" + values);
     }
 
     @Transactional
     public CanvasView bind(long userId, long projectId, String elementId, BindRequest request) {
+        mapper.lockProject(userId, projectId).orElseThrow(BusinessException::notFound);
+        if (request.expectedRevision() != null && !request.expectedRevision().equals(revision(userId, projectId))) {
+            throw new BusinessException(ErrorCode.VERSION_CONFLICT, "画布已更新，请刷新后再保存");
+        }
         ProjectRow project = projects.get(userId, projectId);
         var source = sources.load(userId, project);
         VideoElement element = source.elements().stream().filter(e -> e.id().equals(elementId)).findFirst().orElse(null);
@@ -174,7 +196,10 @@ public class ElementCanvasService {
      * 没有画布选择的项目返回 null，不改变原有方案流程。
      */
     public Map<String, Object> brief(long userId, long projectId) {
-        CanvasView canvas = view(userId, projectId);
+        return brief(view(userId, projectId));
+    }
+
+    public Map<String, Object> brief(CanvasView canvas) {
         if (canvas.elements().stream().anyMatch(ElementView::stale)) {
             throw new BusinessException(ErrorCode.VERSION_CONFLICT, "参考分析已更新，请在元素画布重新确认旧版本设置后再生成方案");
         }

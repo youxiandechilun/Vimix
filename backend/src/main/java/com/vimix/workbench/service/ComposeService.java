@@ -1,6 +1,9 @@
 package com.vimix.workbench.service;
 
 import com.vimix.asset.model.StorageRows.ObjectRow;
+import com.vimix.audio.service.AudioTimelineService;
+import com.vimix.audio.model.AudioModels.Mix;
+import com.vimix.audio.model.AudioModels.MixTrack;
 import com.vimix.asset.model.StorageRows.Scope;
 import com.vimix.asset.service.StorageService;
 import com.vimix.common.config.VimixProperties;
@@ -34,6 +37,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -61,11 +65,15 @@ public class ComposeService {
     private final Clock clock;
     private final ElementCanvasService canvas;
     private final AssetService assets;
+    private final AudioTimelineService audio;
+    private final TransactionTemplate transactions;
+    private record Prepared(TaskRow task,List<CandidateRow> ordered,List<ShotRow> shots,boolean isDev,Mix mix) { }
 
     public ComposeService(PlanService plans, CandidateService candidates, TaskMapper tasks, ProjectMapper projectMapper,
             StorageService storage, VimixProperties properties, @Qualifier("jobExecutor") Executor executor,
             JsonMapper json, Clock clock, ElementCanvasService canvas, AssetService assets,
-            TaskCreationService taskCreation) {
+            TaskCreationService taskCreation, AudioTimelineService audio, TransactionTemplate transactions) {
+        this.audio=audio; this.transactions=transactions;
         this.canvas = canvas;
         this.assets = assets;
         this.plans = plans;
@@ -81,10 +89,23 @@ public class ComposeService {
     }
 
     public TaskRow compose(long userId, long projectId, String idempotencyKey) {
+        Prepared prepared=transactions.execute(tx -> prepare(userId,projectId,idempotencyKey));
+        if (prepared.ordered()!=null) {
+            try { executor.execute(() -> run(userId,projectId,prepared.task().id(),prepared.ordered(),prepared.shots(),prepared.isDev(),prepared.mix())); }
+            catch (RuntimeException ex) {
+                tasks.updateStatus(prepared.task().id(),"FAILED","COMPOSE_FAILED","合成未能进入队列，请重新提交",clock.instant());
+                audio.release(prepared.task().id());
+            }
+        }
+        return tasks.find(prepared.task().id()).orElseThrow();
+    }
+
+    private Prepared prepare(long userId,long projectId,String idempotencyKey) {
+        projectMapper.lock(projectId).filter(p -> p.userId()==userId).orElseThrow(BusinessException::notFound);
         String key = "compose:" + projectId + ":" + idempotencyKey;
         var existing = tasks.findByKey(userId, key);
         if (existing.isPresent()) {
-            return existing.get();
+            return new Prepared(existing.get(),null,null,false,null);
         }
         PlanRow plan = plans.versions(userId, projectId).stream().filter(p -> "CONFIRMED".equals(p.status())).findFirst()
                 .orElseThrow(() -> new BusinessException(ErrorCode.BAD_REQUEST, "还没有已确认的方案"));
@@ -105,13 +126,15 @@ public class ComposeService {
         projectMapper.insertMessage(message, projectId, "AGENT", "TASK", "正在合成成片（不调用模型、不扣积分）。",
                 json.writeValueAsString(new TaskCard(taskId.value())), null, "DONE", now);
         tasks.link(taskId.value(), message.value(), null, null, null, now);
-        executor.execute(() -> run(userId, projectId, taskId.value(), ordered, shots, isDev));
-        return tasks.find(taskId.value()).orElseThrow();
+        Mix mix=audio.configured(projectId) ? audio.snapshot(userId,projectId,taskId.value()) : soundtrack(userId,projectId,taskId.value(),shots);
+        for (var candidate:ordered) audio.pin(taskId.value(),candidate.objectId());
+        return new Prepared(tasks.find(taskId.value()).orElseThrow(),ordered,shots,isDev,mix);
     }
 
     private void run(long userId, long projectId, long taskId, List<CandidateRow> ordered, List<ShotRow> shots,
-            boolean isDev) {
+            boolean isDev, Mix mix) {
         Path dir = properties.dataPath().resolve("temporary").resolve("compose").resolve(String.valueOf(taskId));
+        Process process=null;
         try {
             Files.createDirectories(dir);
             List<ComposeCommand.Clip> clips = new ArrayList<>();
@@ -119,17 +142,20 @@ public class ComposeService {
                 Path file = storage.path(storage.object(ordered.get(i).objectId()));
                 ShotRow shot = shots.get(i);
                 String subtitle = ComposeCommand.subtitleText(shot.subtitle(), shot.copyText());
-                clips.add(new ComposeCommand.Clip(file, duration(file, shot.durationMs() / 1000.0), hasAudio(file), subtitle));
+                // 所有音轨按方案的项目时间定位；短片补末帧，长片裁切，防止各镜小误差累计导致口播错位。
+                double seconds=shot.durationMs()>0 ? shot.durationMs()/1000.0 : duration(file,1);
+                clips.add(new ComposeCommand.Clip(file,seconds,hasAudio(file),subtitle));
             }
-            if (ComposeCommand.hasSubtitles(clips)) {
-                Files.writeString(dir.resolve(ComposeCommand.SUBTITLE_FILE), ComposeCommand.ass(clips), StandardCharsets.UTF_8);
+            if (ComposeCommand.hasSubtitles(clips) || !mix.subtitles().isEmpty()) {
+                Files.writeString(dir.resolve(ComposeCommand.SUBTITLE_FILE), ComposeCommand.ass(clips,mix), StandardCharsets.UTF_8);
             }
             Path out = dir.resolve("composed.mp4");
-            List<String> cmd = ComposeCommand.build(properties.ffmpegTool("ffmpeg"), clips, soundtrack(userId, projectId), out);
-            Process process = new ProcessBuilder(cmd).directory(dir.toFile()).redirectErrorStream(true).start();
-            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            List<String> cmd = ComposeCommand.build(properties.ffmpegTool("ffmpeg"), clips, mix, out);
+            Path error=dir.resolve("ffmpeg.log");
+            process = new ProcessBuilder(cmd).directory(dir.toFile()).redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .redirectError(error.toFile()).start();
             if (!process.waitFor(600, TimeUnit.SECONDS) || process.exitValue() != 0) {
-                throw new IOException("FFmpeg 合成失败 " + output.substring(0, Math.min(output.length(), 300)));
+                throw new IOException("FFmpeg 合成失败或超时");
             }
             ObjectRow object;
             try (InputStream in = Files.newInputStream(out)) {
@@ -145,6 +171,9 @@ public class ComposeService {
             Thread.currentThread().interrupt();
             tasks.updateStatus(taskId, "FAILED", "COMPOSE_FAILED", "合成被中断", clock.instant());
         } finally {
+            if (process!=null && process.isAlive()) process.destroyForcibly();
+            try { audio.release(taskId); }
+            catch (RuntimeException ex) { log.warn("合成输入清理暂未完成 task={}",taskId); }
             try (var walk = Files.walk(dir)) {
                 walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
             } catch (IOException ignored) {
@@ -155,36 +184,28 @@ public class ComposeService {
 
     /**
      * 画布里的声音替换：口播／背景音乐用音频素材替换时混入成片；替换或去掉原音乐、换口播时，各镜原声压低为环境声。
-     * 素材已删除时忽略该项。
+     * 素材已删除时明确提示重新选择，不输出缺失音轨的成片。
      */
-    private ComposeCommand.Soundtrack soundtrack(long userId, long projectId) {
-        Path voice = null;
-        Path music = null;
-        boolean musicRemoved = false;
-        for (ElementBindingRow b : canvas.effectiveBindings(userId, projectId)) {
-            if ("REMOVE".equals(b.action()) && "MUSIC".equals(b.elementType())) {
-                musicRemoved = true;
-            }
-            if (!"REPLACE".equals(b.action()) || b.assetId() == null) {
-                continue;
-            }
-            try {
-                var asset = assets.get(userId, b.assetId());
-                if (!"AUDIO".equals(asset.assetType()) || asset.objectId() == null) {
-                    continue;
-                }
-                Path file = storage.path(storage.object(asset.objectId()));
-                if ("VOICE".equals(b.elementType()) && voice == null) {
-                    voice = file;
-                } else if ("MUSIC".equals(b.elementType()) && music == null) {
-                    music = file;
-                }
-            } catch (RuntimeException ex) {
-                log.warn("画布音频素材不可用 project={} element={}", projectId, b.elementId());
-            }
+    private Mix soundtrack(long userId,long projectId,long taskId,List<ShotRow> shots) {
+        List<MixTrack> tracks=new ArrayList<>();
+        boolean musicRemoved=false;
+        long total=shots.stream().mapToLong(ShotRow::durationMs).sum();
+        for (ElementBindingRow binding:canvas.effectiveBindings(userId,projectId)) {
+            if ("REMOVE".equals(binding.action()) && "MUSIC".equals(binding.elementType())) musicRemoved=true;
+            if (!"REPLACE".equals(binding.action()) || binding.assetId()==null
+                    || !java.util.Set.of("VOICE","MUSIC","SFX").contains(binding.elementType())) continue;
+            var asset=assets.get(userId,binding.assetId());
+            if (!"AUDIO".equals(asset.assetType()) || asset.objectId()==null) throw new BusinessException(ErrorCode.BAD_REQUEST,"画布声音素材不是有效音频");
+            var object=storage.object(asset.objectId());
+            if (object.durationMs()==null || object.durationMs()<=0 || !storage.exists(object)) throw new BusinessException(ErrorCode.BAD_REQUEST,"画布声音素材已不可用，请重新选择");
+            String kind=binding.elementType(); boolean music="MUSIC".equals(kind);
+            long length=music ? total : Math.min(total,object.durationMs());
+            tracks.add(new MixTrack(storage.path(object),kind,0,object.durationMs(),0,length,
+                    music ? .25 : 1,music,0,0));
+            audio.pin(taskId,object.id());
         }
-        double clipVolume = voice != null || music != null ? 0.25 : musicRemoved ? 0.15 : 1.0;
-        return new ComposeCommand.Soundtrack(voice, music, clipVolume);
+        double original=tracks.isEmpty() ? musicRemoved ? .15 : 1 : .25;
+        return new Mix(original,List.copyOf(tracks),List.of());
     }
 
     private double duration(Path file, double fallback) {
@@ -205,15 +226,21 @@ public class ComposeService {
         List<String> cmd = new ArrayList<>(List.of(properties.ffmpegTool("ffprobe"), "-v", "error"));
         cmd.addAll(args);
         cmd.addAll(List.of("-of", "csv=p=0", file.toString()));
+        Process process=null; Path output=null;
         try {
-            Process process = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-            String out = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            return process.waitFor(30, TimeUnit.SECONDS) ? out : "";
+            Path folder=properties.dataPath().resolve("temporary").resolve("compose-probe"); Files.createDirectories(folder);
+            output=Files.createTempFile(folder,"probe-",".txt");
+            process = new ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.DISCARD).redirectOutput(output.toFile()).start();
+            if (!process.waitFor(30, TimeUnit.SECONDS) || process.exitValue()!=0 || Files.size(output)>1024*1024) return "";
+            return Files.readString(output,StandardCharsets.UTF_8);
         } catch (IOException ex) {
             return "";
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             return "";
+        } finally {
+            if (process!=null && process.isAlive()) process.destroyForcibly();
+            if (output!=null) try { Files.deleteIfExists(output); } catch (IOException ignored) { }
         }
     }
 }

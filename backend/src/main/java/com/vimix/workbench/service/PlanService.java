@@ -99,7 +99,7 @@ public class PlanService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "方案需包含 1—20 个镜头");
         }
         List<ShotRow> previous = basedOnPlanId == null ? List.of() : mapper.shots(basedOnPlanId);
-        int version = latest == null ? 1 : latest.versionNo() + 1;
+        int version = mapper.maxVersion(projectId) + 1;
         GeneratedId key = new GeneratedId();
         Instant now = clock.instant();
         mapper.insert(key, new PlanRow(0, projectId, version, "DRAFT", clip(draft.title(), 100, "未命名方案"),
@@ -156,6 +156,8 @@ public class PlanService {
     public PlanRow latest(long projectId) {
         return mapper.latest(projectId).orElse(null);
     }
+
+    public boolean currentImageDesign(long planId) { return mapper.currentImageDesign(planId); }
 
     public ShotRow shot(long shotId) {
         return mapper.shot(shotId).orElseThrow(BusinessException::notFound);

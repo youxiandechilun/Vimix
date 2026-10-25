@@ -37,14 +37,18 @@ class CandidateFeedbackToolTest {
     private final ProjectBriefService briefs = mock(ProjectBriefService.class);
     private final PlanService plans = mock(PlanService.class);
     private final JsonMapper json = JsonMapper.builder().build();
+    private final AgentAudioToolService audio = mock(AgentAudioToolService.class);
+    private final com.vimix.workbench.service.ProjectAgentContextService contexts = mock(com.vimix.workbench.service.ProjectAgentContextService.class);
     private final AgentToolService service = new AgentToolService(tasks, briefs, plans, mock(AnalysisService.class),
             mock(RuleService.class), mock(ReferenceService.class), mock(MediaEvidenceService.class),
             mock(CommentService.class), mock(StorageService.class), mock(ModelCatalogService.class), json,
-            mock(TranscriptService.class), mock(ElementCanvasService.class), mock(AgentTranscriptMapper.class));
+            mock(TranscriptService.class), mock(ElementCanvasService.class), mock(AgentTranscriptMapper.class), mock(AgentCreativeToolService.class), audio, contexts);
 
     @BeforeEach
     void prepare() {
-        when(tasks.find(300)).thenReturn(Optional.of(new TaskRow(300, 7, 3L, 102L, "CHAT", "RUNNING", "key", 30L,
+        when(audio.handle(any(), eq("vimix_audio_get"), any())).thenReturn(com.vimix.agent.model.AgentModels.ToolReply.ok("{}"));
+        when(plans.planRow(30)).thenReturn(plan(30));
+        when(tasks.find(300)).thenReturn(Optional.of(new TaskRow(300, 7, 3L, 102L, "CHAT", "RUNNING", "chat:3:current-request", 30L,
                 null, 40L, 1L, 2L, null, null, "unit", "run", null, null, false, Instant.EPOCH, Instant.EPOCH)));
         when(briefs.brief(7, 3)).thenReturn(new Brief(3, "STYLE", "NONE", "项目", null, null, null, null,
                 List.of(), null, null, List.of(), List.of(), "方案标题", 1, "CONFIRMED", "事实约束", List.of(), false));
@@ -55,12 +59,15 @@ class CandidateFeedbackToolTest {
         var latest = plan(30);
         when(plans.latest(3)).thenReturn(latest);
         when(plans.detail(7, 30)).thenReturn(detail(latest));
+        var context = json.createObjectNode(); context.set("latestPlanDetail", json.valueToTree(detail(latest)));
+        when(contexts.context(7, 3, "current-request")).thenReturn(context);
         var reply = service.handle(unit(null), "vimix_project_get", json.createObjectNode());
         assertFalse(reply.isError());
         var data = json.readTree(reply.content().getFirst().text());
         assertEquals("完整脚本文字", data.path("latestPlanDetail").path("plan").path("scriptText").asText());
         assertEquals("必须保留的第二镜头", data.path("latestPlanDetail").path("shots").get(1).path("prompt").asText());
         assertEquals(200, data.path("latestPlanDetail").path("shotAssets").path("302").get(0).asLong());
+        verify(contexts).context(7, 3, "current-request");
     }
 
     @Test

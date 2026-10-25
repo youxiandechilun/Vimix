@@ -11,7 +11,7 @@ after(() => server.close());
 const { default: ConfirmGenerateDialog } = await server.ssrLoadModule("/src/components/workbench/ConfirmGenerateDialog.vue");
 const { default: RepeatConfigDialog } = await server.ssrLoadModule("/src/components/workbench/RepeatConfigDialog.vue");
 const { default: PlanEditorPage } = await server.ssrLoadModule("/src/pages/workbench/PlanEditorPage.vue");
-const { workbenchApi, assetApi } = await server.ssrLoadModule("/src/api/modules.ts");
+const { workbenchApi, assetApi, modelApi } = await server.ssrLoadModule("/src/api/modules.ts");
 const { ApiError } = await server.ssrLoadModule("/src/api/http.ts");
 const plan = (id = 6, status = "DRAFT") => ({
   plan: { id, projectId: 8, versionNo: 1, status, title: `方案 ${id}`, topic: "拍摄产品细节", scriptText: "完整口播文案",
@@ -24,6 +24,7 @@ const quote = (stage = "IMAGES", overrides = {}) => ({ planVersionId: 6, stage, 
   units: [{ stepNo: 1, stepType: stage === "IMAGES" ? "IMAGE" : "VIDEO", shotNo: 1, shotId: 50, method: "IMAGE_TO_VIDEO", inputCandidateId: stage === "VIDEOS" ? 77 : null }], ...overrides });
 const button = (view, label) => view.nodes().find(node => node.tag === "button" && textOf(node).trim() === label);
 const mockReads = (context, overrides = {}) => {
+  context.mock.method(modelApi, "preferences", async () => [{ kind: "IMAGE", selectedModelId: 10, options: [{ id: 10, displayName: "本次选择模型", priceReady: true }] }, { kind: "VIDEO", selectedModelId: 10, options: [{ id: 10, displayName: "本次选择模型", priceReady: true }] }]);
   context.mock.method(workbenchApi, "plan", async id => plan(id));
   context.mock.method(workbenchApi, "quote", async (_id, stage) => quote(stage, overrides));
   context.mock.method(workbenchApi, "shotQuote", async (_id, stage) => quote(stage, overrides));

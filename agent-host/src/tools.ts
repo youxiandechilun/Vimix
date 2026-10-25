@@ -1,17 +1,13 @@
 import type { KernelIntegration, ToolDefinition, ToolResult } from "@local/agent-foundation";
 import type { BackendClient } from "./backend-client.js";
+import type { ToolSpec } from "./tool-spec.js";
+import { CREATIVE_TOOL_SPECS } from "./creative-tools.js";
+import { AUDIO_TOOL_SPECS } from "./audio-tools.js";
 
 /**
  * Vimix 业务工具：经 SDK 公开 KernelIntegration 注册，由 SDK 负责调度、Schema 校验与执行记录；
  * 执行体只把参数转给 Spring Boot，由后端按单元令牌绑定的用户、项目和授权校验。
  */
-interface ToolSpec {
-  readonly name: string;
-  readonly description: string;
-  readonly parameters: Record<string, unknown>;
-  readonly risk: "read" | "write";
-}
-
 const shotSchema = {
   type: "object",
   properties: {
@@ -35,6 +31,8 @@ const shotSchema = {
 };
 
 export const TOOL_SPECS: readonly ToolSpec[] = [
+  ...CREATIVE_TOOL_SPECS,
+  ...AUDIO_TOOL_SPECS,
   {
     name: "vimix_project_get",
     description: "读取当前创作项目：模式、所选博主、参考视频、规则版本、已选素材与人物商品资料、最新方案。",

@@ -57,7 +57,9 @@ class AgentTranscriptionEvidenceTest {
         var service = new AgentToolService(tasks, mock(ProjectBriefService.class), mock(PlanService.class), analyses,
                 mock(RuleService.class), mock(ReferenceService.class), mock(MediaEvidenceService.class),
                 mock(CommentService.class), mock(StorageService.class), mock(ModelCatalogService.class), json,
-                mock(TranscriptService.class), mock(ElementCanvasService.class), evidence);
+                mock(TranscriptService.class), mock(ElementCanvasService.class), evidence,
+                mock(com.vimix.agent.service.AgentCreativeToolService.class), mock(com.vimix.agent.service.AgentAudioToolService.class),
+                mock(com.vimix.workbench.service.ProjectAgentContextService.class));
         var reply = service.handle(unit, "vimix_analysis_save", json.readTree(
                 "{\"referenceId\":8,\"summary\":\"摘要\",\"coverage\":\"模型声称已听取\","
                 + "\"transcript\":[{\"startSec\":0,\"endSec\":1,\"text\":\"模型编造的内容\",\"source\":\"ASR\"}]}"));

@@ -26,7 +26,7 @@ public interface AdminUsageMapper {
     record TaskRow(long id, String taskType, String status, String errorCode, String errorMessage,
             Instant createdAt, Instant updatedAt) { }
 
-    String CONTENT_TYPE = "CASE WHEN COALESCE(m.kind,h.kind) IN ('TEXT','IMAGE','VIDEO','TRANSCRIPTION')"
+    String CONTENT_TYPE = "CASE WHEN COALESCE(m.kind,h.kind) IN ('TEXT','IMAGE','VIDEO','TRANSCRIPTION','SPEECH')"
             + " THEN COALESCE(m.kind,h.kind) ELSE 'OTHER' END";
     String FROM = " FROM billing_authorization a JOIN user_account u ON u.id = a.user_id"
             + " LEFT JOIN model_config m ON m.id = a.model_config_id"
