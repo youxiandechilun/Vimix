@@ -46,6 +46,11 @@ public final class AnalysisModels {
             boolean isDev, Instant createdAt) {
     }
 
+    /** 博主最新报告或精确选中报告的只读查询投影；正文由服务从保存的报告中提取。 */
+    public record CreatorTranscriptRow(long referenceVideoId, long analysisId, String title, int versionNo,
+            String reportJson) {
+    }
+
     /** confidence: PRELIMINARY（样本少，初步）/ STABLE */
     public record CreatorRuleBody(String strategy, String structure, String audiovisual, String variables,
             String evidence, String counterExamples, String examples, String checklist, String confidence) {

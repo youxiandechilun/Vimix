@@ -7,7 +7,7 @@ import { creatorApi } from "@/api/modules";
 import type { Creator, RuleView } from "@/types/content";
 
 /** UI-03：新建创作的空状态；切换博主与规则只改变来源，不分析、不生成、不扣积分。 */
-const props = defineProps<{ creators: Creator[]; creatorId: number | null; ruleVersionId: number | null; mode: "SAME_STYLE" | "REFERENCE" }>();
+const props = defineProps<{ creators: Creator[]; creatorId: number | null; ruleVersionId: number | null; mode: "SAME_STYLE" | "REFERENCE"; disabled?: boolean }>();
 const emit = defineEmits<{ creator: [id: number | null]; rule: [versionId: number | null]; suggest: [] }>();
 const router = useRouter();
 const rules = ref<RuleView[]>([]);
@@ -53,7 +53,7 @@ watch(() => props.mode, () => { open.value = null; });
     <div class="options mode-layers">
     <div class="pickers mode-layer" :class="{ 'is-active': mode === 'SAME_STYLE' }" :aria-hidden="mode !== 'SAME_STYLE'" :inert="mode !== 'SAME_STYLE'">
       <div class="picker card">
-        <button type="button" class="pick" :aria-expanded="open === 'creator'" @click="open = open === 'creator' ? null : 'creator'">
+        <button type="button" class="pick" :disabled="disabled" :aria-expanded="open === 'creator'" @click="open = open === 'creator' ? null : 'creator'">
           <UserAvatar v-if="creator" :src="creator.avatarUrl" :name="creator.nickname" :size="36" />
           <span v-else class="ph"><VIcon name="creator" /></span>
           <span class="grow"><small>当前博主</small><strong>{{ creator?.nickname ?? "未选择博主" }}</strong></span>
@@ -66,7 +66,7 @@ watch(() => props.mode, () => { open.value = null; });
         </div>
       </div>
       <div class="picker card">
-        <button type="button" class="pick" :disabled="!creator || rulesLoading" :aria-expanded="open === 'rule'" @click="open = open === 'rule' ? null : 'rule'">
+        <button type="button" class="pick" :disabled="disabled || !creator || rulesLoading" :aria-expanded="open === 'rule'" @click="open = open === 'rule' ? null : 'rule'">
           <span class="ph"><VIcon name="text" /></span>
           <span class="grow"><small>系列与规则</small><strong>{{ rule?.rule.seriesName ?? (creator ? (rulesLoading ? "正在加载规则…" : rules.some(r => r.current) ? "未选用规则" : "暂无已采用规则") : "先选择博主") }}</strong></span>
           <VIcon name="chevron-down" />

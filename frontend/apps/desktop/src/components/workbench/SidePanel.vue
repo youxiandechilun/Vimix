@@ -7,10 +7,9 @@ import UserAvatar from "@/components/common/UserAvatar.vue";
 import VIcon from "@/components/common/VIcon.vue";
 import ReferenceSection from "./ReferenceSection.vue";
 import AssetGrid from "./AssetGrid.vue";
-import { creatorApi, referenceApi } from "@/api/modules";
-import { errorMessage } from "@/api/http";
-import { useToast } from "@/stores/toast";
-import type { Creator, ReferenceVideo, RuleView, Selection } from "@/types/content";
+import TranscriptList from './TranscriptList.vue';
+import { useCreatorMaterials } from './use-creator-materials';
+import type { Creator, Selection } from "@/types/content";
 import { dateOnly, duration } from "@/utils/format";
 
 /**
@@ -18,14 +17,11 @@ import { dateOnly, duration } from "@/utils/format";
  * 明确“加入”才进入当前创作，不整库注入；选择不分析、不生成、不扣积分。上下可拖动调整高度。
  */
 const props = defineProps<{ creator: Creator | null; mode: "SAME_STYLE" | "REFERENCE"; selections: Selection[];
-  referenceVideoId: number | null; ruleVersionId: number | null }>();
+  referenceVideoId: number | null; ruleVersionId: number | null; selectionBusy?: boolean }>();
 const emit = defineEmits<{ toggle: [type: string, id: number, selected: boolean]; pickReference: [id: number] }>();
 const router = useRouter();
-const toast = useToast();
 const tab = ref<"videos" | "copy" | "rules">("videos");
-const videos = ref<ReferenceVideo[]>([]);
-const rules = ref<RuleView[]>([]);
-const loading = ref(false);
+const { videos, transcripts, rules, loading, errors, load } = useCreatorMaterials(computed(() => props.creator?.id ?? null));
 function readSplit(): number {
   try {
     const value = Number(localStorage.getItem("vimix.split") ?? "0.56");
@@ -38,29 +34,14 @@ const split = ref(readSplit());
 const panel = ref<HTMLElement | null>(null);
 
 const isSelected = (type: string, id: number) => props.selections.some((s) => s.itemType === type && s.itemId === id);
-const selectedRule = computed(() => rules.value.find((r) => r.current && (r.current.id === props.ruleVersionId || isSelected("RULE", r.current.id))));
-
-watch(() => props.creator?.id, async (id, _previous, onCleanup) => {
-  let current = true;
-  onCleanup(() => { current = false; });
-  videos.value = [];
-  rules.value = [];
-  loading.value = Boolean(id);
-  if (!id) return;
-  try {
-    const [refs, rs] = await Promise.all([referenceApi.list({ creatorId: id, pageSize: 30, sort: "time" }), creatorApi.rules(id)]);
-    if (!current) return;
-    videos.value = refs.list;
-    rules.value = rs;
-  } catch (error) {
-    if (current) toast.error(errorMessage(error));
-  } finally {
-    if (current) loading.value = false;
-  }
-}, { immediate: true });
+const isRuleSelected = (id: number): boolean => props.ruleVersionId === id || isSelected('RULE', id);
+function toggle(type: string, id: number, selected: boolean): void {
+  if (!props.selectionBusy) emit('toggle', type, id, selected);
+}
+function pickReference(id: number): void { if (!props.selectionBusy) emit('pickReference', id); }
+watch(() => props.creator?.id, () => { tab.value = 'videos'; });
 
 const analyzed = computed(() => videos.value.filter((v) => v.analysisStatus === "DONE"));
-const withCopy = computed(() => videos.value.filter((v) => v.description));
 
 function startDrag(event: PointerEvent): void {
   const rect = panel.value?.getBoundingClientRect();
@@ -92,7 +73,7 @@ function onKeyResize(event: KeyboardEvent): void {
       <PageTransition>
       <div :key="`${mode}:${creator?.id ?? 'none'}`" class="top-content">
       <ReferenceSection v-if="mode === 'REFERENCE'" :reference-video-id="referenceVideoId" :creator="creator"
-                        @pick="(id) => emit('pickReference', id)" />
+                        :selection-busy="selectionBusy" @pick="pickReference" />
       <template v-else-if="creator">
         <div class="head"><h2 class="section-title">博主资料</h2><VIcon name="search" class="muted" /></div>
         <div class="creator">
@@ -104,12 +85,13 @@ function onKeyResize(event: KeyboardEvent): void {
           <button type="button" class="link-btn small" @click="router.push(`/creators/${creator.id}`)">查看博主资料 <VIcon name="arrow-right" :size="15" /></button>
         </div>
         <div class="tabs" role="tablist">
-          <button v-for="t in ([['videos', '已分析视频'], ['copy', '文案'], ['rules', '创作规则']] as const)" :key="t[0]" type="button" role="tab"
+          <button v-for="t in ([['videos', '已分析视频'], ['copy', '视频文案'], ['rules', '创作规则']] as const)" :key="t[0]" type="button" role="tab"
                   :aria-selected="tab === t[0]" :class="{ on: tab === t[0] }" @click="tab = t[0]">{{ t[1] }}</button>
         </div>
         <div class="scroll">
           <ContentTransition :view-key="tab" :pending="loading">
             <div v-if="loading" class="skeleton" style="height: 220px" />
+          <div v-else-if="errors[tab]" class="empty small-empty"><p>{{ errors[tab] }}</p><button type="button" class="link-btn" @click="load">重新加载</button></div>
           <template v-else-if="tab === 'videos'">
             <div v-if="!analyzed.length" class="empty small-empty">该博主还没有已分析的视频<br /><button type="button" class="link-btn" @click="router.push(`/creators/${creator.id}`)">去选择作品分析</button></div>
             <div v-for="v in analyzed" :key="v.id" class="item">
@@ -119,18 +101,13 @@ function onKeyResize(event: KeyboardEvent): void {
                 <div class="muted small">{{ dateOnly(v.publishedAt) }}</div>
                 <div class="ok small"><VIcon name="check-circle" :size="13" />已分析</div>
               </div>
-              <button type="button" class="add" :class="{ on: isSelected('REFERENCE', v.id) }" @click="emit('toggle', 'REFERENCE', v.id, !isSelected('REFERENCE', v.id))">
-                <VIcon :name="isSelected('REFERENCE', v.id) ? 'check' : 'plus'" :size="15" />{{ isSelected("REFERENCE", v.id) ? "已加入" : "加入" }}
+              <button type="button" class="add" :class="{ on: isSelected('REFERENCE', v.id) }" :disabled="selectionBusy" :aria-pressed="isSelected('REFERENCE', v.id)" @click="toggle('REFERENCE', v.id, !isSelected('REFERENCE', v.id))">
+                <VIcon :name="isSelected('REFERENCE', v.id) ? 'check' : 'plus'" :size="15" />{{ isSelected("REFERENCE", v.id) ? "移除" : "加入" }}
               </button>
             </div>
           </template>
           <template v-else-if="tab === 'copy'">
-            <div v-if="!withCopy.length" class="empty small-empty">暂无已获取的发布文案</div>
-            <div v-for="v in withCopy" :key="v.id" class="copy">
-              <p>{{ v.description }}</p>
-              <button type="button" class="add" :class="{ on: isSelected('REFERENCE', v.id) }" @click="emit('toggle', 'REFERENCE', v.id, !isSelected('REFERENCE', v.id))">
-                {{ isSelected("REFERENCE", v.id) ? "已加入" : "加入" }}</button>
-            </div>
+            <TranscriptList :transcripts="transcripts" :selections="selections" :busy="selectionBusy" @toggle="(id, selected) => toggle('ANALYSIS', id, selected)" />
           </template>
           <template v-else>
             <div v-if="!rules.length" class="empty small-empty">还没有创作规则<br /><button type="button" class="link-btn" @click="router.push(`/creators/${creator.id}?tab=rules`)">去提炼规则</button></div>
@@ -138,17 +115,16 @@ function onKeyResize(event: KeyboardEvent): void {
               <VIcon name="text" :size="20" />
               <div class="grow"><div class="t">{{ r.rule.seriesName }}</div>
                 <div class="muted small">{{ r.current ? `已采用 v${r.current.versionNo} · 样本 ${r.current.sampleCount}` : "仅有草案，需在规则页确认采用" }}</div></div>
-              <button v-if="r.current" type="button" class="add" :class="{ on: isSelected('RULE', r.current.id) }"
-                      @click="emit('toggle', 'RULE', r.current.id, !isSelected('RULE', r.current.id))">
-                {{ isSelected("RULE", r.current.id) ? "已选用" : "选用" }}</button>
+              <button v-if="r.current" type="button" class="add" :class="{ on: isRuleSelected(r.current.id) }" :disabled="selectionBusy" :aria-pressed="isRuleSelected(r.current.id)"
+                      @click="toggle('RULE', r.current.id, !isRuleSelected(r.current.id))">
+                {{ isRuleSelected(r.current.id) ? "取消选用" : "选用" }}</button>
             </div>
           </template>
           </ContentTransition>
         </div>
-        <div class="picked"><VIcon name="text" :size="17" />已选规则：{{ selectedRule ? selectedRule.rule.seriesName : "未选择" }}</div>
       </template>
       <div v-else class="empty">
-        <VIcon name="creator" :size="30" />左上选择博主后，这里展示其已分析视频、文案与创作规则
+        <VIcon name="creator" :size="30" />左上选择博主后，这里展示其已分析视频、视频文案与创作规则
       </div>
       </div>
       </PageTransition>
@@ -157,7 +133,7 @@ function onKeyResize(event: KeyboardEvent): void {
     <div class="handle" role="separator" aria-orientation="horizontal" aria-label="调整上下分区高度" tabindex="0"
          @pointerdown="startDrag" @keydown="onKeyResize"><span /></div>
     <section class="bottom card">
-      <AssetGrid :selections="selections" @toggle="(id, v) => emit('toggle', 'ASSET', id, v)" />
+      <AssetGrid :selections="selections" :selection-busy="selectionBusy" @toggle="(id, v) => toggle('ASSET', id, v)" />
     </section>
   </aside>
 </template>
@@ -187,10 +163,7 @@ function onKeyResize(event: KeyboardEvent): void {
 .ok { color: var(--primary-text); display: inline-flex; align-items: center; gap: 3px; }
 .add { display: inline-flex; align-items: center; gap: 4px; height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); font-size: 13.5px; white-space: nowrap; }
 .add.on { background: var(--primary-soft); border-color: var(--primary-soft); color: var(--primary-text); font-weight: 600; }
-.copy { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-bottom: 1px dashed var(--border); }
-.copy p { margin: 0; flex: 1; font-size: 13.5px; line-height: 1.6; color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .rule :deep(svg) { color: var(--primary-text); }
-.picked { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 10px 14px; border-radius: 10px; background: var(--primary-soft); color: var(--text-2); font-size: 14px; }
 .handle { height: 14px; display: grid; place-items: center; cursor: row-resize; }
 .handle span { width: 30px; height: 3px; border-radius: 3px; background: var(--border-strong); }
 .small-empty { padding: 24px 8px; font-size: 13.5px; }

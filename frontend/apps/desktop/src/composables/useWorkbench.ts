@@ -2,7 +2,7 @@ import { computed, onScopeDispose, ref, watch, type Ref } from "vue";
 import { assetApi, modelApi, workbenchApi } from "@/api/modules";
 import { useSession } from "@/stores/session";
 import type { KindPreference } from "@/types/api";
-import type { Asset, ContextEstimate, MessageView, ProjectDetail } from "@/types/content";
+import type { Asset, ContextEstimate, MessageView, ProjectDetail, Selection } from "@/types/content";
 import { useWorkbenchStream } from "./use-workbench-stream";
 
 /** 会话快照与临时流分离，账号/项目/页面切换后取消读取并忽略旧响应。 */
@@ -83,6 +83,16 @@ export function useWorkbench(projectId: Ref<number | null>, ownerId?: Ref<number
     await refreshSelectedAssets();
   }
 
+  async function applySelections(id: number, selections: Selection[]): Promise<void> {
+    if (id !== projectId.value || !detail.value || identity.value === null) return;
+    detailVersion++;
+    detail.value = { ...detail.value, selections,
+      project: { ...detail.value.project, ruleVersionId: selections.find(row => row.itemType === "RULE")?.itemId ?? null,
+        referenceVideoId: selections.some(row => row.itemType === "REFERENCE" && row.itemId === detail.value?.project.referenceVideoId)
+          ? detail.value.project.referenceVideoId : null } };
+    await refreshSelectedAssets();
+  }
+
   async function refreshEstimate(): Promise<void> {
     const id = projectId.value;
     if (id === null || identity.value === null || !active) { estimate.value = null; return; }
@@ -118,5 +128,5 @@ export function useWorkbench(projectId: Ref<number | null>, ownerId?: Ref<number
   });
 
   return { detail, messages, estimate, textPref, selectedAssets, loading, running, load, refreshDetail, refreshMessages,
-    refreshEstimate, refreshSelectedAssets, selectTextModel };
+    refreshEstimate, refreshSelectedAssets, selectTextModel, applySelections };
 }

@@ -72,6 +72,28 @@ public interface ProjectMapper {
     @Delete("DELETE FROM project_selection WHERE project_id = #{projectId} AND item_type = #{type} AND item_id = #{itemId}")
     int removeSelection(@Param("projectId") long projectId, @Param("type") String type, @Param("itemId") long itemId);
 
+    @Delete("DELETE FROM project_selection WHERE project_id = #{projectId} AND item_type = 'RULE'")
+    int clearRuleSelections(@Param("projectId") long projectId);
+
+    @Update("UPDATE project SET rule_version_id = #{versionId}, updated_at = #{now} WHERE id = #{projectId}")
+    int updateRuleSelection(@Param("projectId") long projectId, @Param("versionId") Long versionId, @Param("now") Instant now);
+
+    @Update("UPDATE project SET reference_video_id = #{referenceId}, updated_at = #{now} WHERE id = #{projectId}")
+    int updateReferenceSelection(@Param("projectId") long projectId, @Param("referenceId") Long referenceId, @Param("now") Instant now);
+
+    record RuleSelectionTarget(long creatorId, String status) { }
+
+    @Select("SELECT r.creator_id, v.status FROM creator_rule_version v JOIN creator_rule r ON r.id = v.rule_id"
+            + " WHERE v.id = #{versionId} AND r.user_id = #{userId}")
+    Optional<RuleSelectionTarget> ruleSelectionTarget(@Param("userId") long userId, @Param("versionId") long versionId);
+
+    record AnalysisSelectionTarget(long referenceVideoId, Long creatorId) { }
+
+    @Select("SELECT a.reference_video_id, r.creator_id FROM video_analysis a"
+            + " JOIN reference_video r ON r.id = a.reference_video_id"
+            + " WHERE a.id = #{analysisId} AND a.user_id = #{userId} AND r.user_id = #{userId}")
+    Optional<AnalysisSelectionTarget> analysisSelectionTarget(@Param("userId") long userId, @Param("analysisId") long analysisId);
+
     @Select("SELECT " + MESSAGE_COLUMNS + " FROM project_message WHERE project_id = #{projectId} ORDER BY id DESC LIMIT #{limit}")
     List<MessageRow> recentMessages(@Param("projectId") long projectId, @Param("limit") int limit);
 

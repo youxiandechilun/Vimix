@@ -47,7 +47,7 @@ class CandidateFeedbackToolTest {
         when(tasks.find(300)).thenReturn(Optional.of(new TaskRow(300, 7, 3L, 102L, "CHAT", "RUNNING", "key", 30L,
                 null, 40L, 1L, 2L, null, null, "unit", "run", null, null, false, Instant.EPOCH, Instant.EPOCH)));
         when(briefs.brief(7, 3)).thenReturn(new Brief(3, "STYLE", "NONE", "项目", null, null, null, null,
-                List.of(), null, null, List.of(), List.of(), "方案标题", 1, "CONFIRMED", "事实约束"));
+                List.of(), null, null, List.of(), List.of(), "方案标题", 1, "CONFIRMED", "事实约束", List.of(), false));
     }
 
     @Test

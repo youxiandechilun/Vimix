@@ -1,6 +1,7 @@
 package com.vimix.analysis.mapper;
 
 import com.vimix.analysis.model.AnalysisModels.AnalysisRow;
+import com.vimix.analysis.model.AnalysisModels.CreatorTranscriptRow;
 import com.vimix.analysis.model.AnalysisModels.RuleRow;
 import com.vimix.analysis.model.AnalysisModels.RuleVersionRow;
 import com.vimix.common.web.GeneratedId;
@@ -20,6 +21,7 @@ public interface AnalysisMapper {
     String COLUMNS = "id, reference_video_id, user_id, version_no, status, content_type, summary, report_json, model_code,"
             + " task_id, edited_by_user, is_dev, created_at";
     String VERSION_COLUMNS = "id, rule_id, version_no, status, body_json, skill_markdown, sample_count, author, is_dev, created_at";
+    String TRANSCRIPT_COLUMNS = "a.reference_video_id, a.id AS analysis_id, r.title, a.version_no, a.report_json";
 
     @Select("SELECT " + COLUMNS + " FROM video_analysis WHERE id = #{id} AND user_id = #{userId}")
     Optional<AnalysisRow> find(@Param("userId") long userId, @Param("id") long id);
@@ -34,6 +36,25 @@ public interface AnalysisMapper {
             + " AND a.version_no = (SELECT MAX(x.version_no) FROM video_analysis x WHERE x.reference_video_id = a.reference_video_id)"
             + " ORDER BY a.id DESC</script>")
     List<AnalysisRow> latestByCreator(@Param("userId") long userId, @Param("creatorId") long creatorId);
+
+    /** 按最新报告ID做有界游标读取；真实ASR证据由业务层统一提取，不在数据库执行JSON解析。 */
+    @Select("<script>SELECT " + TRANSCRIPT_COLUMNS
+            + " FROM video_analysis a JOIN reference_video r ON r.id = a.reference_video_id"
+            + " WHERE a.user_id = #{userId} AND r.user_id = #{userId} AND r.creator_id = #{creatorId}"
+            + " AND a.version_no = (SELECT MAX(x.version_no) FROM video_analysis x"
+            + " WHERE x.reference_video_id = a.reference_video_id AND x.user_id = #{userId})"
+            + " AND a.status IN ('COMPLETE', 'PARTIAL')"
+            + " <if test='beforeId != null'>AND a.id &lt; #{beforeId}</if>"
+            + " ORDER BY a.id DESC LIMIT #{limit}</script>")
+    List<CreatorTranscriptRow> latestTranscriptCandidates(@Param("userId") long userId,
+            @Param("creatorId") long creatorId, @Param("beforeId") Long beforeId, @Param("limit") int limit);
+
+    @Select("<script>SELECT " + TRANSCRIPT_COLUMNS
+            + " FROM video_analysis a JOIN reference_video r ON r.id = a.reference_video_id"
+            + " WHERE a.user_id = #{userId} AND r.user_id = #{userId} AND a.id IN"
+            + " <foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach>"
+            + " ORDER BY a.id</script>")
+    List<CreatorTranscriptRow> selectedTranscripts(@Param("userId") long userId, @Param("ids") List<Long> ids);
 
     @Select("SELECT COALESCE(MAX(version_no), 0) FROM video_analysis WHERE reference_video_id = #{videoId}")
     int maxVersion(@Param("videoId") long referenceVideoId);

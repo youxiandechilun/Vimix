@@ -1,0 +1,200 @@
+import assert from 'node:assert/strict';
+import { after, test } from 'node:test';
+import { resolve } from 'node:path';
+import { createPinia, setActivePinia } from 'pinia';
+import { createMemoryHistory, createRouter } from 'vue-router';
+import { componentServer, mountComponent, click, textOf, settle } from './helpers/component-host.mjs';
+
+const server = await componentServer(resolve(import.meta.dirname, '..'), { hoistStatic: false });
+after(() => server.close());
+const { default: WorkbenchPage } = await server.ssrLoadModule('/src/pages/workbench/WorkbenchPage.vue');
+const { creatorApi, referenceApi, assetApi, modelApi, workbenchApi } = await server.ssrLoadModule('/src/api/modules.ts');
+const { useSession } = await server.ssrLoadModule('/src/stores/session.ts');
+const { useLibrary } = await server.ssrLoadModule('/src/stores/library.ts');
+const { useUi } = await server.ssrLoadModule('/src/stores/ui.ts');
+const { useToast } = await server.ssrLoadModule('/src/stores/toast.ts');
+const deferred = () => { let resolve; let reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
+const button = (view, label) => view.nodes().find(node => node.tag === 'button' && textOf(node).trim() === label);
+const labeled = (view, label) => view.nodes().find(node => node.props['aria-label'] === label);
+const rules = [71, 72].map((id, index) => ({ rule: { id: index + 1, creatorId: 3, seriesName: index ? '规则乙' : '规则甲' },
+  current: { id, versionNo: 2, sampleCount: 4 }, versions: [{ id, versionNo: 2 }] }));
+const creators = [{ id: 3, nickname: '博主甲', tags: [], avatarUrl: null }, { id: 4, nickname: '博主乙', tags: [], avatarUrl: null }];
+const video = { id: 11, title: '视频甲', coverUrl: null, description: '发布描述', analysisStatus: 'DONE', durationMs: 6000 };
+const uploaded = { asset: { id: 91, assetType: 'IMAGE', name: '上传图片', url: null } };
+const choice = (type, itemId, projectId = 8) => ({ projectId, itemType: type, itemId });
+function detail(id = 8, changes = {}) {
+  const { selections, ...projectChanges } = changes;
+  return { project: { id, creatorId: 3, mode: 'SAME_STYLE', replaceMode: 'NONE', title: `项目 ${id}`, status: 'ACTIVE',
+    referenceVideoId: null, ruleVersionId: 71, draftText: '', textModelId: 41, reasoningEffort: null, ...projectChanges },
+    selections: selections ?? [choice('RULE', 71, id)], latestPlan: null };
+}
+let ownerSequence = 800;
+
+async function mount(context, options = {}) {
+  // 仅补轻量宿主缺少的浏览器布局API，实际页面和所有交互组件仍使用正式源码。
+  const descriptors = new Map();
+  const storage = new Map([['vimix.token', 'isolated-workbench-test']]);
+  const globals = { localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
+    ResizeObserver: class { constructor() { globalThis.HTMLElement.prototype.scrollTo = function () {}; globalThis.HTMLElement.prototype.scrollIntoView = function () {}; } observe() {} disconnect() {} },
+    cancelAnimationFrame: handle => clearImmediate(handle) };
+  for (const [key, value] of Object.entries(globals)) { descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key)); Object.defineProperty(globalThis, key, { configurable: true, writable: true, value }); }
+  context.after(() => { for (const [key, previous] of descriptors) { if (previous) Object.defineProperty(globalThis, key, previous); else delete globalThis[key]; } });
+  context.mock.method(globalThis, 'fetch', async () => { throw new Error('Unexpected external request'); });
+  const calls = { create: [], select: [], setup: [], send: [], upload: [], get: [], draft: [] };
+  const successes = [], errors = [];
+  const snapshots = new Map([[8, options.initial ?? detail(8)], [9, detail(9, { ruleVersionId: null, selections: [] })]]);
+  context.mock.method(modelApi, 'preferences', async () => [{ kind: 'TEXT', selectedModelId: 41, reasoningEffort: null,
+    options: [{ id: 41, displayName: '可用文本模型', priceReady: true, reasoningEfforts: [], acceptsImages: false }] }]);
+  context.mock.method(creatorApi, 'list', async () => creators);
+  context.mock.method(creatorApi, 'rules', async () => rules);
+  context.mock.method(creatorApi, 'transcripts', async () => []);
+  context.mock.method(referenceApi, 'list', async () => ({ list: [video], total: 1 }));
+  context.mock.method(referenceApi, 'get', async () => video);
+  context.mock.method(referenceApi, 'analyses', async () => ({ versions: [], latestTask: null }));
+  context.mock.method(assetApi, 'list', async () => ({ list: [], total: 0 }));
+  context.mock.method(assetApi, 'get', async () => uploaded);
+  context.mock.method(workbenchApi, 'projects', async () => [...snapshots.values()].map(row => row.project));
+  context.mock.method(workbenchApi, 'get', async id => { calls.get.push(id); return structuredClone(snapshots.get(id)); });
+  context.mock.method(workbenchApi, 'messages', async () => []);
+  context.mock.method(workbenchApi, 'context', async () => null);
+  context.mock.method(workbenchApi, 'draft', async (id, value) => { calls.draft.push([id, value]); return null; });
+  context.mock.method(workbenchApi, 'send', async (...args) => { calls.send.push(args); return []; });
+  context.mock.method(workbenchApi, 'select', async (...args) => { calls.select.push(args); return options.select ? options.select(...args) : []; });
+  context.mock.method(workbenchApi, 'setup', async (...args) => { calls.setup.push(args); return options.setup ? options.setup(...args) : snapshots.get(args[0]); });
+  context.mock.method(workbenchApi, 'create', async (...args) => {
+    calls.create.push(args);
+    const created = options.created ?? detail(55, { ruleVersionId: 72, selections: [choice('RULE', 72, 55)] });
+    snapshots.set(created.project.id, created);
+    return structuredClone(created);
+  });
+  context.mock.method(assetApi, 'upload', async (...args) => { calls.upload.push(args); return options.upload ? options.upload(...args) : uploaded; });
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/workbench/new', component: { render: () => null } },
+    { path: '/workbench/:projectId(\\d+)', component: { render: () => null } }] });
+  await router.push(options.path ?? '/workbench/8');
+  const pinia = createPinia(); setActivePinia(pinia);
+  const session = useSession(pinia); session.profile = { id: ++ownerSequence, nickname: '隔离测试用户', avatarUrl: null };
+  const library = useLibrary(pinia); library.creators = creators; library.loaded = true;
+  const ui = useUi(pinia); ui.sidePanelOpen = true;
+  const toast = useToast(pinia);
+  context.mock.method(toast, 'success', text => successes.push(text));
+  context.mock.method(toast, 'error', text => errors.push(text));
+  const view = await mountComponent(context, WorkbenchPage, {}, { plugins: [pinia, router] });
+  await settle(); await settle();
+  return { view, router, session, calls, successes, errors, snapshots, storage };
+}
+async function type(view, value) { labeled(view, '对话输入').props.onInput({ target: { value } }); await settle(); }
+async function upload(view) {
+  const input = view.nodes().find(node => node.tag === 'input' && node.props.type === 'file');
+  input.props.onChange({ target: { files: [new File(['fixture'], 'image.png', { type: 'image/png' })], value: 'image.png' } });
+  await settle();
+}
+
+test('真实页面setup延迟期间，取消资料、发送及再次切换来源均不发写请求，输入继续保留', async context => {
+  const pending = deferred();
+  const state = await mount(context, { setup: () => pending.promise });
+  await type(state.view, '来源修改期间保留这段输入');
+  await click(button(state.view, '参考视频复刻'));
+  assert.equal(state.calls.setup.length, 1);
+  const remove = labeled(state.view, '移除创作规则 规则甲 · v2');
+  assert.equal(remove.props.disabled, true);
+  assert.equal(labeled(state.view, '发送').props.disabled, true);
+  await click(remove);
+  // 同时验证页面写入互斥，即使子组件事件被程序触发也不能绕过。
+  remove.props.onClick(); labeled(state.view, '发送').props.onClick();
+  await click(button(state.view, '同风格创作'));
+  await settle();
+  assert.deepEqual(state.calls.select, []);
+  assert.deepEqual(state.calls.send, []);
+  assert.equal(state.calls.setup.length, 1);
+  assert.equal(labeled(state.view, '对话输入').props.value, '来源修改期间保留这段输入');
+  pending.resolve(detail(8)); await settle(); await settle();
+});
+test('延迟setup在换项目后返回不会刷新或覆盖原项目资料', async context => {
+  const pending = deferred();
+  const state = await mount(context, { setup: () => pending.promise });
+  await click(button(state.view, '参考视频复刻'));
+  await state.router.push('/workbench/9'); await settle(); await settle();
+  const oldReads = state.calls.get.filter(id => id === 8).length;
+  pending.resolve(detail(8, { mode: 'REFERENCE' })); await settle(); await settle();
+  assert.equal(state.router.currentRoute.value.path, '/workbench/9');
+  assert.equal(state.calls.get.filter(id => id === 8).length, oldReads);
+  assert.deepEqual(state.successes, []);
+});
+for (const transition of ['换项目', '换账号']) test(`上传开始就互斥；上传延迟返回在${transition}后不选用、不提示成功`, async context => {
+  const pending = deferred();
+  const state = await mount(context, { upload: () => pending.promise });
+  await type(state.view, '上传期间的输入');
+  await upload(state.view);
+  assert.equal(state.calls.upload.length, 1);
+  assert.equal(labeled(state.view, '发送').props.disabled, true);
+  assert.equal(labeled(state.view, '移除创作规则 规则甲 · v2').props.disabled, true);
+  if (transition === '换项目') await state.router.push('/workbench/9');
+  else state.session.profile = { ...state.session.profile, id: ++ownerSequence };
+  await settle(); await settle();
+  pending.resolve(uploaded); await settle(); await settle();
+  assert.deepEqual(state.calls.select, []);
+  assert.deepEqual(state.calls.create, []);
+  assert.deepEqual(state.successes, []);
+  assert.deepEqual(state.errors, []);
+});
+test('上传已完成但加入资料失败时不提示已加入，保留输入和实际选择', async context => {
+  const state = await mount(context, { select: async () => { throw new Error('上传完成，但资料加入失败'); } });
+  await type(state.view, '上传加入失败仍保留输入');
+  await upload(state.view); await settle();
+  assert.deepEqual(state.calls.select, [[8, 'ASSET', 91, true]]);
+  assert.deepEqual(state.successes, []);
+  assert.deepEqual(state.errors, ['上传完成，但资料加入失败']);
+  assert.ok(labeled(state.view, '移除创作规则 规则甲 · v2'));
+  assert.equal(labeled(state.view, '对话输入').props.value, '上传加入失败仍保留输入');
+});
+test('新建成功但选资料失败后导航真实项目，输入迁移保留，再操作不会使用旧新建缓存', async context => {
+  let fail = true;
+  const state = await mount(context, { path: '/workbench/new?creator=3', select: async () => { if (fail) throw new Error('资料选择失败'); return []; } });
+  await type(state.view, '创建成功而资料失败时不能丢的草稿');
+  const picker = state.view.nodes().find(node => node.tag === 'button' && String(node.props.class ?? '').includes('pick') && textOf(node).includes('系列与规则'));
+  await click(picker); await click(button(state.view, '规则乙 v2'));
+  await click(button(state.view, '加入'));
+  for (let tick = 0; tick < 6; tick++) await settle();
+  assert.equal(state.calls.create.length, 1);
+  assert.equal(state.calls.create[0][0].ruleVersionId, 72);
+  assert.deepEqual(state.calls.select, [[55, 'REFERENCE', 11, true]]);
+  assert.equal(state.router.currentRoute.value.path, '/workbench/55');
+  assert.equal(labeled(state.view, '对话输入').props.value, '创建成功而资料失败时不能丢的草稿');
+  assert.equal(state.storage.get(`vimix.workbench.draft.v1.${state.session.profile.id}.project.55`), '创建成功而资料失败时不能丢的草稿');
+  assert.deepEqual(state.errors, ['资料选择失败']);
+  assert.deepEqual(state.successes, []);
+  fail = false;
+  await click(labeled(state.view, '移除创作规则 规则乙 · v2'));
+  await settle();
+  assert.equal(state.calls.create.length, 1);
+  assert.deepEqual(state.calls.select.at(-1), [55, 'RULE', 72, false]);
+  assert.equal(labeled(state.view, '对话输入').props.value, '创建成功而资料失败时不能丢的草稿');
+});
+test('真实侧栏切换规则只提交一次RULE原子选择，中央标签和取消操作使用实际版本ID', async context => {
+  let removing = false;
+  const state = await mount(context, { select: async () => removing ? [] : [choice('RULE', 72)] });
+  await type(state.view, '切换规则不改输入');
+  await click(button(state.view, '创作规则'));
+  await click(button(state.view, '选用'));
+  assert.deepEqual(state.calls.select, [[8, 'RULE', 72, true]]);
+  assert.deepEqual(state.calls.setup, []);
+  assert.deepEqual(state.calls.create, []);
+  assert.ok(labeled(state.view, '移除创作规则 规则乙 · v2'));
+  assert.equal(labeled(state.view, '移除创作规则 规则甲 · v2'), undefined);
+  assert.equal(labeled(state.view, '对话输入').props.value, '切换规则不改输入');
+  removing = true;
+  const picker = state.view.nodes().find(node => node.tag === 'button' && String(node.props.class ?? '').includes('pick') && textOf(node).includes('系列与规则'));
+  await click(picker); await click(button(state.view, '不选用规则'));
+  assert.deepEqual(state.calls.select.at(-1), [8, 'RULE', 72, false]);
+});
+test('移除主参考后页面同步清除主参考显示，保留其他资料与输入', async context => {
+  const initial = detail(8, { mode: 'REFERENCE', referenceVideoId: 11, selections: [choice('REFERENCE', 11), choice('RULE', 71)] });
+  const state = await mount(context, { initial, select: async () => [choice('RULE', 71)] });
+  await type(state.view, '移除主参考保留输入');
+  await click(labeled(state.view, '移除参考视频 视频甲'));
+  assert.deepEqual(state.calls.select, [[8, 'REFERENCE', 11, false]]);
+  assert.equal(labeled(state.view, '移除参考视频 视频甲'), undefined);
+  assert.ok(labeled(state.view, '移除创作规则 规则甲 · v2'));
+  assert.match(textOf(state.view.host), /尚未选择参考视频/);
+  assert.equal(labeled(state.view, '对话输入').props.value, '移除主参考保留输入');
+});

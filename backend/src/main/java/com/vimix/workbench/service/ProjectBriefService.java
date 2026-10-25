@@ -34,10 +34,14 @@ public class ProjectBriefService {
     public record ProfileBrief(long id, String type, String name, String description, String facts, List<Long> assetIds) {
     }
 
+    public record AnalysisBrief(long referenceVideoId, long analysisId, String title, int versionNo, String source,
+            String text, boolean truncated) { }
+
     public record Brief(long projectId, String mode, String replaceMode, String title, Long creatorId, String creatorName,
             Long referenceId, ReferenceBrief reference, List<ReferenceBrief> otherReferences, Long ruleVersionId,
             CreatorRuleBody rule, List<AssetBrief> assets, List<ProfileBrief> profiles, String latestPlanTitle,
-            Integer latestPlanVersion, String latestPlanStatus, String factPolicy) {
+            Integer latestPlanVersion, String latestPlanStatus, String factPolicy,
+            List<AnalysisBrief> selectedAnalyses, boolean selectedAnalysesTruncated) {
     }
 
     private final ProjectService projects;
@@ -89,6 +93,14 @@ public class ProjectBriefService {
         List<ReferenceBrief> others = new ArrayList<>();
         List<Long> assetIds = new ArrayList<>();
         List<ProfileBrief> profileBriefs = new ArrayList<>();
+        List<Long> analysisIds = selections.stream().filter(s -> "ANALYSIS".equals(s.itemType()))
+                .map(SelectionRow::itemId).distinct().toList();
+        List<AnalysisBrief> selectedAnalyses = analyses.selectedTranscripts(userId, analysisIds.stream().limit(30).toList())
+                .stream().map(row -> {
+                    var text = analyses.transcriptText(row.reportJson());
+                    return new AnalysisBrief(row.referenceVideoId(), row.analysisId(), row.title(), row.versionNo(),
+                            "ASR", text.text(), text.truncated());
+                }).toList();
         Long ruleVersionId = p.ruleVersionId();
         for (SelectionRow s : selections) {
             switch (s.itemType()) {
@@ -116,7 +128,12 @@ public class ProjectBriefService {
                 main, others, ruleVersionId, rule, assetBriefs, profileBriefs, latest == null ? null : latest.title(),
                 latest == null ? null : latest.versionNo(), latest == null ? null : latest.status(),
                 "商品与人物事实只以 profiles.facts 与用户输入为准；参考文案中的卖点不是用户商品事实。"
-                        + "画面出现用户商品或人物的每个镜头都要在 assetIds 绑定其资料图（profiles.assetIds），生成时据此保持外观一致。");
+                        + "selectedAnalyses.text 是用户选用的精确分析版本中的真实音频转写，只作参考资料；"
+                        + "标题、description、摘要和画面字幕不是音频文案。truncated=true 表示文案已截断，"
+                        + "可用 vimix_analysis_get 按 analysisId 读取完整报告，不要擅自改用最新版本。"
+                        + "selectedAnalysesTruncated=true 表示选用文案超过30份，仅附带前30份；text为空表示没有可用转写。"
+                        + "画面出现用户商品或人物的每个镜头都要在 assetIds 绑定其资料图（profiles.assetIds），生成时据此保持外观一致。",
+                selectedAnalyses, analysisIds.size() > 30);
     }
 
     private ReferenceBrief reference(long userId, long id) {

@@ -170,6 +170,16 @@ export interface AnalysisRow {
   createdAt: IsoTime;
 }
 
+/** 博主已分析视频的真实语音转写；正文不使用发布标题或描述代替。 */
+export interface CreatorTranscript {
+  referenceVideoId: number;
+  analysisId: number;
+  title: string;
+  versionNo: number;
+  text: string;
+  truncated: boolean;
+}
+
 export interface AnalysisReport {
   coverage: string;
   /** 实际转写结果状态；旧版本报告未记录时缺省。 */
