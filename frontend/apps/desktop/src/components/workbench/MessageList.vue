@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ContentTransition from "@/components/common/ContentTransition.vue";
-import { nextTick, ref, watch } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import BrandMark from "@/components/common/BrandMark.vue";
 import UserAvatar from "@/components/common/UserAvatar.vue";
 import VIcon from "@/components/common/VIcon.vue";
@@ -18,16 +18,40 @@ const emit = defineEmits<{
   discardRest: [task: TaskView]; compose: []; adjust: []; openWork: [workId: number];
 }>();
 const scroller = ref<HTMLElement | null>(null);
-let lastCount = 0;
+const content = ref<HTMLElement | null>(null);
+let following = true;
+let focusedId: number | null = null;
+let frame: number | null = null;
+let observer: ResizeObserver | null = null;
+let active = true;
 
-watch(() => props.messages.length, async (count) => {
-  if (count === lastCount) return;
-  lastCount = count;
-  await nextTick();
-  const focus = props.focusMessageId ? scroller.value?.querySelector(`[data-mid="${props.focusMessageId}"]`) : null;
-  if (focus) focus.scrollIntoView({ block: "center" });
-  else scroller.value?.scrollTo({ top: scroller.value.scrollHeight, behavior: "smooth" });
-}, { immediate: true });
+function onScroll(): void {
+  const element = scroller.value;
+  if (element) following = element.scrollHeight - element.scrollTop - element.clientHeight <= 96;
+}
+
+function follow(): void {
+  if (!active || frame !== null) return;
+  frame = requestAnimationFrame(() => {
+    frame = null;
+    const element = scroller.value;
+    if (!element) return;
+    if (props.focusMessageId !== null && props.focusMessageId !== focusedId) {
+      const target = element.querySelector(`[data-mid="${props.focusMessageId}"]`);
+      if (target) { focusedId = props.focusMessageId; following = false; target.scrollIntoView({ block: "center" }); return; }
+    }
+    if (following) element.scrollTo({ top: element.scrollHeight, behavior: "auto" });
+  });
+}
+
+watch(() => props.messages[0]?.id, () => { following = true; focusedId = null; }, { flush: "sync" });
+watch([() => props.messages, () => props.focusMessageId], async () => { await nextTick(); follow(); }, { immediate: true, flush: "post" });
+onMounted(() => {
+  observer = new ResizeObserver(follow);
+  if (content.value) observer.observe(content.value);
+  follow();
+});
+onBeforeUnmount(() => { active = false; observer?.disconnect(); if (frame !== null) cancelAnimationFrame(frame); });
 
 function workId(m: MessageView): number | null {
   const match = /作品ID：(\d+)/.exec(m.content);
@@ -36,7 +60,8 @@ function workId(m: MessageView): number | null {
 </script>
 
 <template>
-  <div ref="scroller" class="list" role="log" aria-live="polite" aria-label="创作对话">
+  <div ref="scroller" class="list" role="log" aria-live="polite" aria-label="创作对话" @scroll.passive="onScroll">
+    <div ref="content" class="message-shell">
     <ContentTransition :view-key="messages.length ? 'thread' : 'empty'" fill class="message-motion">
     <slot name="top" />
     <template v-for="m in messages" :key="m.id">
@@ -52,9 +77,9 @@ function workId(m: MessageView): number | null {
         <div class="col-start">
           <div class="line">
             <div v-if="m.kind === 'TEXT'" class="bubble agent-bubble" :class="{ failed: m.status === 'FAILED' }">
-              <template v-if="m.status === 'RUNNING'">
-                <span class="typing"><i /><i /><i /></span>
-                <span class="muted">{{ m.chatTask?.progressText ?? "正在思考…" }}</span>
+              <template v-if="m.status === 'RUNNING' && !m.content">
+                <span class="running-state"><span class="typing" aria-hidden="true"><i /><i /><i /></span>
+                  <span class="muted">{{ m.chatTask?.progressText || "正在思考…" }}</span></span>
               </template>
               <template v-else>{{ m.content }}</template>
             </div>
@@ -65,6 +90,7 @@ function workId(m: MessageView): number | null {
             <div v-else class="bubble agent-bubble">{{ m.content }}</div>
             <time class="time">{{ chatTime(m.createdAt) }}</time>
           </div>
+          <div v-if="m.kind === 'TEXT' && m.status === 'RUNNING' && m.content" class="stream-progress" role="status"><span class="typing" aria-hidden="true"><i /><i /><i /></span>{{ m.chatTask?.progressText || "正在生成回复…" }}</div>
           <div v-if="m.kind === 'TEXT' && m.chatTask?.isDev && m.status !== 'RUNNING'" class="dev-note"><span class="tag dev">开发模拟模型</span>非真实模型回复</div>
           <PlanCard v-if="m.kind === 'PLAN' && m.plan" :plan="m.plan" :latest="m.plan.id === latestPlanId"
                     @open="emit('openPlan', m.plan.id)" @confirm="emit('confirmPlan', m.plan.id)" />
@@ -80,20 +106,23 @@ function workId(m: MessageView): number | null {
     </template>
     <slot name="empty" v-if="!messages.length" />
     </ContentTransition>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.list { flex: 1; overflow: auto; scrollbar-gutter: stable; padding: 24px 28px 16px; display: flex; flex-direction: column; gap: 22px; }
+.list { flex: 1; min-height: 0; overflow: auto; padding-block: 24px 16px; display: flex; flex-direction: column; }
+.message-shell { width: 100%; max-width: var(--conversation-width, 1016px); margin-inline: auto; padding-inline: var(--conversation-gutter, 28px); display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.message-motion { width: 100%; }
 .message-motion :deep(.content-transition-view) { gap: 22px; }
 .row { display: flex; gap: 14px; }
 .row.user { justify-content: flex-end; }
 .col-end { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: 70%; }
 .col-start { display: flex; flex-direction: column; gap: 10px; flex: 1; min-width: 0; }
-.line { display: flex; align-items: flex-end; gap: 12px; }
+.line { display: flex; align-items: flex-end; gap: 12px; min-width: 0; }
 .bubble { padding: 14px 18px; border-radius: 12px; font-size: 16px; line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
 .user-bubble { background: var(--primary-soft); }
-.agent-bubble { background: var(--surface-muted); max-width: 680px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.agent-bubble { background: var(--surface-muted); min-width: 0; flex: 1; }
 .agent-bubble.failed { background: var(--danger-soft); color: var(--danger); }
 .notice { background: var(--surface-muted); }
 .time { font-size: 13px; color: var(--faint); white-space: nowrap; }
@@ -102,6 +131,8 @@ function workId(m: MessageView): number | null {
 .mark-only :deep(.mark) { width: 28px; height: 28px; }
 .focused .agent-bubble { box-shadow: 0 0 0 2px var(--accent); }
 .typing { display: inline-flex; gap: 4px; }
+.running-state, .stream-progress { display: inline-flex; align-items: center; gap: 8px; }
+.stream-progress { font-size: 12px; color: var(--muted); padding-inline: 18px; }
 .typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--primary); opacity: .4; animation: blink 1.2s infinite; }
 .typing i:nth-child(2) { animation-delay: .2s; }
 .typing i:nth-child(3) { animation-delay: .4s; }

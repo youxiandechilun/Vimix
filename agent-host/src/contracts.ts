@@ -50,6 +50,12 @@ export interface UnitRequest {
 
 export type UnitStatus = "completed" | "failed" | "cancelled" | "interrupted";
 
+export interface ChatStreamSnapshot {
+  readonly sequence: number;
+  readonly messages: readonly { readonly sdkMessageId: string; readonly text: string }[];
+  readonly progressText: string | null;
+}
+
 export interface UnitResult {
   readonly unitId: string;
   readonly status: UnitStatus;

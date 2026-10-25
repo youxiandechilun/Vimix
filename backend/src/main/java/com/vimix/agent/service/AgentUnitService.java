@@ -15,6 +15,8 @@ import com.vimix.modelcfg.model.ModelRows.ModelRow;
 import com.vimix.workbench.mapper.TaskMapper;
 import com.vimix.workbench.model.WorkbenchRows.AgentUnitRow;
 import com.vimix.workbench.model.WorkbenchRows.TaskRow;
+import com.vimix.workbench.service.ChatProgressText;
+import com.vimix.workbench.service.ChatStreamService;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
@@ -71,16 +73,18 @@ public class AgentUnitService {
     private final Clock clock;
     private final SecretResolver secrets;
     private final TransactionTemplate transactions;
+    private final ChatStreamService chatStreams;
 
     public AgentUnitService(AgentHostClient host, TaskMapper tasks, BillingService billing,
             @Lazy List<CompletionHandler> handlers, Clock clock, SecretResolver secrets,
-            PlatformTransactionManager transactionManager) {
+            PlatformTransactionManager transactionManager, ChatStreamService chatStreams) {
         this.host = host;
         this.tasks = tasks;
         this.billing = billing;
         this.handlers = handlers;
         this.clock = clock;
         this.secrets = secrets;
+        this.chatStreams = chatStreams;
         this.transactions = new TransactionTemplate(transactionManager);
         this.transactions.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
@@ -131,7 +135,8 @@ public class AgentUnitService {
     }
 
     public void progress(AgentUnitRow unit, String text) {
-        tasks.unitProgress(unit.unitId(), text == null ? null : text.substring(0, Math.min(text.length(), 200)));
+        String controlled = "CHAT".equals(unit.purpose()) ? ChatProgressText.safe(text) : text;
+        tasks.unitProgress(unit.unitId(), controlled == null ? null : controlled.substring(0, Math.min(controlled.length(), 200)));
     }
 
     /** 单元终态、结算与业务发布在同一事务；发布失败回滚，宿主可以重试同一结果。 */
@@ -142,6 +147,7 @@ public class AgentUnitService {
         }
         transactions.executeWithoutResult(ignored -> finishAndPublish(unit, result));
         AgentUnitRow refreshed = tasks.unit(unit.unitId()).orElseThrow();
+        chatStreams.finished(tasks.find(unit.taskId()).orElseThrow());
         for (CompletionHandler handler : handlers) {
             if (handler.supports(unit.purpose())) handler.afterComplete(refreshed, result);
         }
@@ -194,6 +200,7 @@ public class AgentUnitService {
             return new Cancellation(true, unit.unitId());
         });
         if (result == null) throw new IllegalStateException("取消事务未返回结果");
+        if (result.accepted()) chatStreams.finished(tasks.find(taskId).orElseThrow());
         if (result.unitId() != null) host.cancel(result.unitId());
         return result.accepted();
     }
@@ -214,6 +221,7 @@ public class AgentUnitService {
                     log.warn("单元超时未回传 unit={}", unit.unitId());
                 }
             });
+            tasks.find(unit.taskId()).ifPresent(chatStreams::finished);
         }
     }
 

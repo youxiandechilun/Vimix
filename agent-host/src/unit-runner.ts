@@ -9,6 +9,7 @@ import type { StreamGuard } from "./stream-guard.js";
 import { businessIntegration } from "./tools.js";
 import { createReceipt, readReceipt, removeUnitContent, saveReceipt, unitDirectory, type UnitReceipt } from "./unit-receipt.js";
 import { followRecoveryProgress, recoveryProgressText } from "./unit-recovery-progress.js";
+import { followChatStream, type UnitChatStream } from "./unit-chat-stream.js";
 
 /**
  * 一次有界交互对应独立 SDK；原生费用确认后清理正文，结果回执确认后回收目录。
@@ -16,6 +17,7 @@ import { followRecoveryProgress, recoveryProgressText } from "./unit-recovery-pr
 export class UnitRunner {
   private readonly active = new Map<string, { kernel: Kernel | null; runId: string | null }>();
   private recovering = false;
+  private readonly streams = new Map<string, UnitChatStream>();
 
   constructor(
     private readonly config: HostConfig,
@@ -35,6 +37,7 @@ export class UnitRunner {
   cancel(unitId: string): boolean {
     const entry = this.active.get(unitId);
     if (!entry?.runId || !entry.kernel) return false;
+    this.streams.get(unitId)?.cancel();
     entry.kernel.cancel(entry.runId);
     return true;
   }
@@ -64,7 +67,8 @@ export class UnitRunner {
     try {
       await mkdir(path.join(dir, "workspace"), { recursive: true });
       kernel = new Kernel(this.kernelConfig(req, dir, guarded?.baseUrl ?? req.route.baseUrl), {
-        integrations: [businessIntegration(this.backend, req.unitId, req.unitToken, req.tools)],
+        integrations: [businessIntegration(this.backend, req.unitId, req.unitToken, req.tools,
+          { reportProgress: req.purpose !== "CHAT" })],
         billing: this.billing(receipt, () => kernel),
         billingDelivery: { timeoutMs: 10_000, shutdownTimeoutMs: 10_000 },
       });
@@ -108,9 +112,13 @@ export class UnitRunner {
       const submitted = await kernel.submit(session.id, { text: req.text, assetIds, clientMessageId: req.unitId });
       sdkRunId = submitted.runId;
       this.active.set(req.unitId, { kernel, runId: sdkRunId });
-      const recovery = followRecoveryProgress(kernel.store, sdkRunId,
+      const stream = req.purpose === "CHAT" ? followChatStream(kernel.store, sdkRunId,
+        (snapshot, signal) => this.backend.chatStream(req.unitId, req.unitToken, snapshot, signal),
+        { secrets: [req.route.apiKey ?? "", req.unitToken, this.config.internalToken] }) : null;
+      if (stream) this.streams.set(req.unitId, stream);
+      const progress = stream ?? followRecoveryProgress(kernel.store, sdkRunId,
         (text, signal) => this.backend.progress(req.unitId, req.unitToken, text, signal));
-      const run = await kernel.wait(sdkRunId).finally(() => recovery.stop());
+      const run = await kernel.wait(sdkRunId).finally(() => progress.stop());
       status = normalizeStatus(run.status);
       error = run.error ?? null;
       let trace: string;
@@ -125,6 +133,7 @@ export class UnitRunner {
       if (status === "failed" && guarded?.failureCode) error = guarded.failureCode;
       guarded?.release();
       this.active.set(req.unitId, { kernel, runId: null });
+      this.streams.delete(req.unitId);
     }
     try {
       receipt.result = { unitId: req.unitId, status, finalText, error: sanitize(error, req.route.apiKey), sdkRunId, cleaned: false };

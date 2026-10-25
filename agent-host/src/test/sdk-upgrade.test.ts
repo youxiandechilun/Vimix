@@ -66,9 +66,11 @@ test("原生计费覆盖 Anthropic Skill、业务工具及三次真实请求，�
   assert.deepEqual(billing.recorded.map(({ outcome }) => ({ status: outcome.status, revision: outcome.revision, tokens: outcome.tokens })),
     [1, 2, 3].map(step => ({ status: "settled", revision: 1,
       tokens: { input: step * 100, output: step * 7, cacheRead: step * 10, cacheWrite: step * 3 } })));
-  assert.deepEqual(fixture.callbacks.filter(callback => !callback.pathname.includes("/billing/")).map(callback => callback.pathname), [
-    `/internal/agent/units/${unitId}/events`, `/internal/agent/units/${unitId}/tools/vimix_project_get`, `/internal/agent/units/${unitId}/result`,
+  assert.deepEqual(fixture.callbacks.filter(callback => !callback.pathname.includes("/billing/")
+    && !callback.pathname.endsWith("/chat-stream")).map(callback => callback.pathname), [
+    `/internal/agent/units/${unitId}/tools/vimix_project_get`, `/internal/agent/units/${unitId}/result`,
   ]);
+  assert.ok(fixture.callbacks.some(callback => callback.pathname.endsWith("/chat-stream")));
   assert.equal(fixture.traces.length, 1);
   assert.ok(fixture.traces[0]?.includes(`skill_load(${skillName})`));
   assert.ok(fixture.traces[0]?.includes("vimix_project_get"));
@@ -105,6 +107,7 @@ test("Responses 缺失 usage 时通过原生计费投递 unknown，最终结果�
   assert.equal(billing.recorded[0]?.outcome.status, "unknown");
   assert.equal(billing.recorded[0]?.outcome.revision, 1);
   assert.equal(billing.recorded[0]?.outcome.tokens, undefined);
-  assert.deepEqual(fixture.callbacks.filter(callback => !callback.pathname.includes("/billing/")).map(callback => callback.pathname),
+  assert.deepEqual(fixture.callbacks.filter(callback => !callback.pathname.includes("/billing/")
+    && !callback.pathname.endsWith("/chat-stream")).map(callback => callback.pathname),
     [`/internal/agent/units/${unitId}/result`]);
 });

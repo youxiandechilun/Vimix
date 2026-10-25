@@ -47,6 +47,35 @@ export function onUnauthorized(handler: () => void): void {
   unauthorizedHandler = handler;
 }
 
+/** 长连接由调用方管理取消和空闲时限；凭据仍使用统一请求头。 */
+export async function openEventStream(path: string, signal: AbortSignal): Promise<Response> {
+  const token = getToken();
+  const headers: Record<string, string> = { Accept: "text/event-stream" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let response: Response;
+  try { response = await fetch(apiBase + path, { method: "GET", headers, signal }); }
+  catch {
+    if (signal.aborted) throw new ApiError("ABORTED", "请求已取消", 0, null, "");
+    throw new ApiError("NETWORK", "无法连接 Vimix 服务，请确认本机服务已启动", 0, null, "");
+  }
+  if (!response.ok) {
+    let value: unknown = null;
+    try { value = await response.json(); } catch { /* 由稳定HTTP错误代替无效响应。 */ }
+    if (signal.aborted) throw new ApiError("ABORTED", "请求已取消", 0, null, "");
+    const code = value && typeof value === "object" && "code" in value && typeof value.code === "string" ? value.code
+      : response.status === 401 ? "UNAUTHENTICATED" : "HTTP_ERROR";
+    const message = value && typeof value === "object" && "message" in value && typeof value.message === "string"
+      ? value.message : "对话连接暂时不可用";
+    if ((code === "UNAUTHENTICATED" || response.status === 401) && token === getToken()) unauthorizedHandler?.();
+    throw new ApiError(code, message, response.status, null, "");
+  }
+  if (!response.headers.get("content-type")?.toLowerCase().includes("text/event-stream") || !response.body) {
+    await response.body?.cancel();
+    throw new ApiError("BAD_RESPONSE", "对话连接返回格式不正确", response.status, null, "");
+  }
+  return response;
+}
+
 interface RequestOptions {
   method?: "GET" | "POST" | "PUT" | "DELETE";
   body?: unknown;
@@ -83,11 +112,12 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   } catch {
     parsed = null;
   }
+  if (options.signal?.aborted) throw new ApiError("ABORTED", "请求已取消", 0, null, "");
   if (!parsed || typeof parsed.code !== "string") {
     throw new ApiError("BAD_RESPONSE", "服务返回了无法识别的响应", response.status, null, "");
   }
   if (parsed.code !== "OK") {
-    if (parsed.code === "UNAUTHENTICATED") unauthorizedHandler?.();
+    if (parsed.code === "UNAUTHENTICATED" && token === getToken()) unauthorizedHandler?.();
     throw new ApiError(parsed.code, parsed.message, response.status, parsed.data, parsed.traceId);
   }
   return parsed.data;

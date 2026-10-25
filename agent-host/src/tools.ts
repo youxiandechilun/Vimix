@@ -171,6 +171,7 @@ export function businessIntegration(
   unitId: string,
   unitToken: string,
   allowed: readonly string[],
+  options: { reportProgress?: boolean } = {},
 ): KernelIntegration {
   const specs = TOOL_SPECS.filter((spec) => allowed.includes(spec.name));
   return {
@@ -185,7 +186,7 @@ export function businessIntegration(
         capabilities: ["network"],
         scheduling: { parallelSafe: spec.risk === "read" },
         execute: async (_callId, params, signal): Promise<ToolResult> => {
-          await backend.progress(unitId, unitToken, `正在执行：${spec.name}`);
+          if (options.reportProgress !== false) await backend.progress(unitId, unitToken, `正在执行：${spec.name}`);
           try {
             const reply = await backend.callTool(unitId, unitToken, spec.name, params, signal);
             return { content: reply.content, isError: reply.isError };

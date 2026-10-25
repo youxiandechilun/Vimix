@@ -84,6 +84,7 @@ public class WorkbenchViewService {
         Instant now = clock.instant();
         List<CandidateView> candidates = tasks.candidatesByTask(t.id()).stream().map(c -> candidate(c, now)).toList();
         String progress = tasks.unitByTask(t.id()).map(u -> u.progressText()).orElse(null);
+        if ("CHAT".equals(t.taskType())) progress = ChatProgressText.safe(progress);
         return new TaskView(t.id(), t.taskType(), t.status(), t.progressDone(), t.progressTotal(), t.errorMessage(),
                 progress, steps.stream().map(s -> new StepView(s.stepNo(), s.stepType(), shotNos.get(s.id()), s.status(),
                         s.errorMessage())).toList(), candidates, t.isDev());

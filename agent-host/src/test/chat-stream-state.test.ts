@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
+import { test } from "node:test";
+import type { FoundationEvent } from "@local/agent-foundation";
+import { ChatStreamState, CHAT_SEGMENT_LIMIT, CHAT_TOTAL_LIMIT } from "../chat-stream-state.js";
+import { followChatStream } from "../unit-chat-stream.js";
+import type { ChatStreamSnapshot } from "../contracts.js";
+
+function event(type: string, data: Record<string, unknown>, seq: number | null = null): FoundationEvent {
+  return { type, data, seq, schemaVersion: 1, id: "ev-test", runId: "run-test", sessionId: "session-test", timestamp: "2026-10-25T00:00:00Z" };
+}
+
+function committed(id: string, text: string): FoundationEvent {
+  return event("assistant.message.committed", { messageId: id,
+    message: { role: "assistant", content: [{ type: "thinking", text: "private-thought" }, { type: "text", text }] } });
+}
+
+test("只转发正文，完整消息覆盖草稿；恢复discard移除原片段而不是拼接新尝试", () => {
+  const state = new ChatStreamState();
+  state.apply(event("assistant.message.started", { messageId: "message-first" }));
+  state.apply(event("assistant.message.delta", { messageId: "message-first", text: "失败草稿" }));
+  for (const type of ["assistant.reasoning.delta", "tool.arguments.delta", "tool.requested", "private.event"]) {
+    assert.equal(state.apply(event(type, { messageId: "message-first", text: "private-arguments" })), false);
+  }
+  assert.equal(JSON.stringify(state.snapshot(1)).includes("private-arguments"), false);
+  state.apply(event("assistant.message.discarded", { messageId: "message-first" }));
+  assert.deepEqual(state.snapshot(2).messages, []);
+  state.apply(event("assistant.message.started", { messageId: "message-second" }));
+  state.apply(event("assistant.message.delta", { messageId: "message-second", text: "成功草稿" }));
+  state.apply(committed("message-second", "完整成功消息"));
+  assert.deepEqual(state.snapshot(3).messages, [{ sdkMessageId: "message-second", text: "完整成功消息" }]);
+  assert.equal(JSON.stringify(state.snapshot(3)).includes("private-thought"), false);
+});
+
+test("工具阶段只接受中文白名单，结束后更新阶段，不带出参数或工具结果", () => {
+  const state = new ChatStreamState();
+  state.apply(event("tool.started", { name: "vimix_project_get", args: "private-args" }));
+  assert.equal(state.snapshot(1).progressText, "正在读取项目信息…");
+  state.apply(event("tool.settled", { name: "vimix_project_get", result: "private-result" }));
+  assert.equal(state.snapshot(2).progressText, "工具执行完成，正在整理结果…");
+  state.apply(event("assistant.message.started", { messageId: "message-next" }));
+  assert.equal(state.snapshot(3).progressText, "正在生成回复…");
+  assert.equal(state.apply(event("tool.started", { name: "private-tool-name" })), false);
+  assert.equal(JSON.stringify(state.snapshot(4)).includes("private"), false);
+});
+
+test("长度与段数有界，完整消息保留最近正文；凭据跨增量拆分也不发布", () => {
+  const state = new ChatStreamState(["sdk-fixture-secret"]);
+  state.apply(event("assistant.message.delta", { messageId: "secret", text: "正文 sdk-fixture-" }));
+  assert.equal(state.snapshot(1).messages[0]?.text, "正文 ");
+  state.apply(event("assistant.message.delta", { messageId: "secret", text: "secret 结尾" }));
+  assert.equal(state.snapshot(2).messages[0]?.text, "正文 [已隐藏] 结尾");
+  state.apply(committed("long", "长".repeat(CHAT_SEGMENT_LIMIT + 1000)));
+  assert.equal(state.snapshot(3).messages.at(-1)?.text.length, CHAT_SEGMENT_LIMIT);
+  for (let index = 0; index < 70; index++) state.apply(committed(`message-${index}`, "字".repeat(4096)));
+  const snapshot = state.snapshot(4);
+  assert.equal(snapshot.messages.length, 64);
+  assert.equal(snapshot.messages.reduce((total, message) => total + message.text.length, 0), CHAT_TOTAL_LIMIT);
+  assert.equal(snapshot.messages[0]?.sdkMessageId, "message-6");
+});
+
+test("公开事件订阅捕获瞬态delta，慢上报只保留最新完整状态，停止后卸载且无晚到请求", async () => {
+  const events = new EventEmitter();
+  const source = { events, eventCursor: () => 1, replay: () => [event("assistant.message.started", { messageId: "message-live" }, 1)] };
+  const seen: ChatStreamSnapshot[] = [];
+  let release: (() => void) | undefined;
+  let active = 0, maximum = 0;
+  const stream = followChatStream(source, "run-test", async snapshot => {
+    active++; maximum = Math.max(maximum, active); seen.push(snapshot);
+    if (seen.length === 1) await new Promise<void>(resolve => { release = resolve; });
+    active--;
+  }, { mergeMs: 1 });
+  await delay(10);
+  for (let index = 0; index < 100; index++) events.emit("run-test", event("assistant.message.delta", { messageId: "message-live", text: "字" }));
+  assert.equal(seen.length, 1);
+  release?.();
+  await stream.stop();
+  assert.equal(maximum, 1);
+  assert.equal(seen.length, 2);
+  assert.equal(seen[1]?.messages[0]?.text, "字".repeat(100));
+  assert.deepEqual(seen.map(snapshot => snapshot.sequence), [1, 2]);
+  assert.equal(events.listenerCount("run-test"), 0);
+  events.emit("run-test", event("assistant.message.delta", { messageId: "message-live", text: "晚到" }));
+  await delay(5);
+  assert.equal(seen.length, 2);
+});
+
+test("上报异常、永不响应与取消保持有界，不向SDK事件发布栈抛错", async () => {
+  const events = new EventEmitter();
+  const source = { events, eventCursor: () => 0, replay: () => [] };
+  const signals: AbortSignal[] = [];
+  const stream = followChatStream(source, "run-test", async (_snapshot, signal) => {
+    signals.push(signal);
+    await new Promise<void>(() => undefined);
+  }, { mergeMs: 1, reportTimeoutMs: 20, stopTimeoutMs: 30 });
+  assert.doesNotThrow(() => events.emit("run-test", event("assistant.message.delta", { messageId: "message-live", text: "正文" })));
+  await delay(5);
+  stream.cancel();
+  await stream.stop();
+  assert.equal(signals[0]?.aborted, true);
+  assert.equal(events.listenerCount("run-test"), 0);
+  const hungSignals: AbortSignal[] = [];
+  const hung = followChatStream(source, "run-test", async (_snapshot, signal) => {
+    hungSignals.push(signal); await new Promise<void>(() => undefined);
+  }, { reportTimeoutMs: 10, stopTimeoutMs: 20 });
+  events.emit("run-test", committed("message-timeout", "有界等待"));
+  await hung.stop();
+  assert.equal(hungSignals[0]?.aborted, true);
+  assert.equal(events.listenerCount("run-test"), 0);
+  const throwing = followChatStream(source, "run-test", async () => { throw new Error("private transport error"); });
+  events.emit("run-test", committed("message-final", "完整"));
+  await throwing.stop();
+  assert.equal(events.listenerCount("run-test"), 0);
+});
