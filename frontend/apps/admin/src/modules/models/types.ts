@@ -27,7 +27,7 @@ export const unitPriceLabels: Record<Exclude<ModelKind, "TEXT">, string> = {
   IMAGE: "每成功生成一张图片的积分", VIDEO: "每成功生成一条视频的积分", TRANSCRIPTION: "每成功转写一次的积分",
 };
 export const protocols: Record<ModelKind, string[]> = {
-  TEXT: ["openai-completions", "openai-responses", "anthropic-messages"], IMAGE: ["openai-image", "ark-image", "dev-image"], VIDEO: ["openai-video", "ark-video", "dev-video"],
+  TEXT: ["openai-completions", "openai-responses", "anthropic-messages"], IMAGE: ["openai-image", "ark-image", "dev-image"], VIDEO: ["openai-video", "yuanai-video", "ark-video", "dev-video"],
   TRANSCRIPTION: ["openai-transcription"],
 };
 export function blankModel(kind: ModelKind): ModelRow {

@@ -11,7 +11,7 @@ import ModelFormDialog from "@/modules/models/ModelFormDialog.vue";
 import ModelKindTag from "@/modules/models/ModelKindTag.vue";
 import PriceFormDialog from "@/modules/models/PriceFormDialog.vue";
 import CatalogImportDialog from "@/modules/models/catalog/CatalogImportDialog.vue";
-import { blankModel, kindLabels, modelPriceUnits } from "@/modules/models/types";
+import { kindLabels, modelPriceUnits } from "@/modules/models/types";
 import { providerLabel } from "@/modules/models/model-form";
 import type { ModelKind, ModelRow, ModelView } from "@/modules/models/types";
 
@@ -21,12 +21,11 @@ const filters = ref<Filters>(emptyFilters());
 const applied = ref<Filters>(emptyFilters());
 const { data, loading, error, reload } = useResource(getModels);
 const editing = ref<ModelRow | null>(null);
-const manualCredentials = ref<{ baseUrl: string; apiKey: string } | null>(null);
 const importing = ref(false);
 const pricing = ref<ModelView | null>(null);
 const pending = ref<string | null>(null);
 const editController = new AbortController();
-onScopeDispose(() => { editController.abort(); clearCredentials(); });
+onScopeDispose(() => { editController.abort(); });
 const shown = computed(() => (data.value ?? []).filter(({ model }) => {
   const keyword = applied.value.keyword.toLowerCase();
   return (!applied.value.kind || model.kind === applied.value.kind)
@@ -34,24 +33,14 @@ const shown = computed(() => (data.value ?? []).filter(({ model }) => {
     && (!keyword || `${model.code} ${model.displayName} ${model.provider} ${model.modelId}`.toLowerCase().includes(keyword));
 }));
 onMounted(reload);
-function clearCredentials(): void {
-  if (manualCredentials.value) manualCredentials.value.apiKey = '';
-  manualCredentials.value = null;
-}
 function closeEditing(): void {
-  clearCredentials();
   editing.value = null;
 }
 function search(): void { applied.value = { ...filters.value, keyword: filters.value.keyword.trim() }; }
 function reset(): void { filters.value = emptyFilters(); search(); }
 function create(): void { importing.value = true; }
-function manualCreate(credentials: { baseUrl: string; apiKey: string }): void {
-  importing.value = false;
-  clearCredentials();
-  manualCredentials.value = { ...credentials };
-  editing.value = blankModel(applied.value.kind || "TEXT");
-}
 async function imported(): Promise<void> { importing.value = false; await reload(); }
+async function closeImport(): Promise<void> { importing.value = false; await reload(); }
 
 async function edit(row: ModelView, price = false): Promise<void> {
   if (pending.value !== null) return;
@@ -64,7 +53,7 @@ async function edit(row: ModelView, price = false): Promise<void> {
     const current = latest.find((item) => item.model.id === row.model.id);
     if (!current) { ElMessage.warning("模型已不存在，请刷新后重试"); return; }
     if (price) pricing.value = current;
-    else { clearCredentials(); editing.value = { ...current.model }; }
+    else editing.value = { ...current.model };
   } finally { pending.value = null; }
 }
 
@@ -82,7 +71,6 @@ function saved(next: ModelView): void {
   const index = rows.findIndex((item) => item.model.id === next.model.id);
   data.value = index < 0 ? [...rows, next] : rows.map((item) => item.model.id === next.model.id ? next : item);
   editing.value = null; pricing.value = null;
-  clearCredentials();
 }
 async function removeModel(row: ModelView): Promise<void> {
   if (pending.value !== null) return;
@@ -116,8 +104,8 @@ const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableS
         <el-table-column label="操作" width="270" fixed="right"><template #default="{ row }"><el-button link type="primary" :loading="pending === `edit:${row.model.id}`" :disabled="pending !== null" @click="edit(row)">编辑</el-button><el-button link type="primary" :loading="pending === `price:${row.model.id}`" :disabled="pending !== null" @click="edit(row, true)">价格</el-button><el-button link :type="row.model.enabled ? 'danger' : 'success'" :loading="pending === `status:${row.model.id}`" :disabled="pending !== null" @click="change(row)">{{ row.model.enabled ? "停用" : "启用" }}</el-button><el-button link type="danger" :loading="pending === `delete:${row.model.id}`" :aria-label="`删除模型${row.model.displayName}`" :disabled="pending !== null || loading" @click="removeModel(row)">删除</el-button></template></el-table-column>
       </el-table>
     </PageState>
-    <ModelFormDialog v-if="editing" :initial="editing" :credentials="manualCredentials ?? undefined" @close="closeEditing" @saved="saved" />
-    <CatalogImportDialog v-if="importing" :kind="applied.kind || 'TEXT'" @close="importing = false" @saved="imported" @manual="manualCreate" />
+    <ModelFormDialog v-if="editing" :initial="editing" @close="closeEditing" @saved="saved" />
+    <CatalogImportDialog v-if="importing" :kind="applied.kind || 'TEXT'" @close="closeImport" @saved="imported" />
     <PriceFormDialog v-if="pricing" :model="pricing" @close="pricing = null" @saved="saved" />
   </div>
 </template>

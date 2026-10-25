@@ -1,0 +1,335 @@
+package com.vimix.workbench.service.media;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import com.vimix.common.config.SecretResolver;
+import com.vimix.common.config.VimixProperties;
+import com.vimix.modelcfg.model.ModelRows.ModelRow;
+import com.vimix.workbench.service.media.MediaAdapter.Input;
+import com.vimix.workbench.service.media.MediaAdapter.Kind;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import javax.imageio.ImageIO;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/** 真实本地 HTTP 契约；请求形状来自用户提供的 YuanAI 2026-10-22 文档，不调用收费上游。 */
+class YuanAiVideoAdapterTest {
+
+    @TempDir Path dir;
+    private HttpServer api;
+    private HttpServer media;
+    private String base;
+    private String mediaUrl;
+    private byte[] png;
+    private byte[] mp4;
+    private byte[] submitted;
+    private String submitType;
+    private String submitAuth;
+    private int submitStatus = 200;
+    private String submitReply = "{\"id\":\"task_original\",\"task_id\":\"task_original\",\"status\":\"queued\"}";
+    private String queryStatus = "completed";
+    private int queryHttpStatus = 200;
+    private boolean nested;
+    private int contentStatus = 200;
+    private String contentRedirect;
+    private boolean invalidContent;
+    private final AtomicInteger submits = new AtomicInteger();
+    private final AtomicInteger mediaReads = new AtomicInteger();
+    private final List<String> paths = new CopyOnWriteArrayList<>();
+    private final List<String> contentAuth = new CopyOnWriteArrayList<>();
+    private final List<String> mediaAuth = new CopyOnWriteArrayList<>();
+
+    @BeforeEach void start() throws Exception {
+        ByteArrayOutputStream image = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB), "png", image);
+        png = image.toByteArray();
+        Path video = dir.resolve("fixture.mp4");
+        Process encoding = new ProcessBuilder("ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                "color=c=blue:s=32x32:d=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", video.toString())
+                .redirectErrorStream(true).start();
+        encoding.getInputStream().readAllBytes();
+        assertEquals(0, encoding.waitFor(), "本地 MP4 fixture 创建失败");
+        mp4 = Files.readAllBytes(video);
+        media = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        media.createContext("/result.mp4", ex -> {
+            mediaReads.incrementAndGet();
+            mediaAuth.add(String.valueOf(ex.getRequestHeaders().getFirst("Authorization")));
+            binary(ex);
+        });
+        media.start();
+        mediaUrl = "http://127.0.0.1:" + media.getAddress().getPort() + "/result.mp4";
+        api = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        api.createContext("/v1/videos", this::serveApi);
+        api.createContext("/same-origin.mp4", ex -> {
+            contentAuth.add(String.valueOf(ex.getRequestHeaders().getFirst("Authorization")));
+            binary(ex);
+        });
+        api.start();
+        base = "http://127.0.0.1:" + api.getAddress().getPort();
+        Files.createDirectories(dir.resolve("secrets"));
+        Files.writeString(dir.resolve("secrets/backend.env"), "YUAN_TEST_KEY=fixture-api-key\n");
+    }
+
+    @AfterEach void stop() {
+        if (api != null) api.stop(0);
+        if (media != null) media.stop(0);
+    }
+
+    @Test void onlyExplicitYuanAiProtocolSupportsBothModelAliases() {
+        assertTrue(adapter().supports(model("grok-imagine-video-6s", "yuanai-video", "/v1", 6)));
+        assertTrue(adapter().supports(model("grok-imagine-video-1.5-6s", "yuanai-video", "/v1", 6)));
+        assertFalse(adapter().supports(model("grok-imagine-video-6s", "openai-video", "/v1", 6)));
+    }
+
+    @Test void textSubmissionUsesExplicitStringSecondsResolutionAndAspect() {
+        var result = adapter().submit(input(3000, null));
+        assertEquals("task_original", result.providerTaskId());
+        assertNull(result.resultFile());
+        JsonNode body = JsonMapper.builder().build().readTree(submitted);
+        assertEquals("grok-imagine-video-1.5-6s", body.path("model").asString());
+        assertTrue(body.path("seconds").isString());
+        assertEquals("3", body.path("seconds").asString());
+        assertEquals("480p", body.path("resolution").asString());
+        assertEquals("16:9", body.path("aspect_ratio").asString());
+        assertTrue(body.path("size").isMissingNode());
+        assertTrue(body.path("input_reference").isMissingNode());
+        assertEquals("Bearer fixture-api-key", submitAuth);
+    }
+
+    @Test void imageSubmissionIsRealMultipartFileWithNoImageUrlObject() throws Exception {
+        Path first = dir.resolve("approved.png");
+        Files.write(first, png);
+        adapter().submit(input(6000, first));
+        String multipart = new String(submitted, StandardCharsets.ISO_8859_1);
+        assertTrue(submitType.startsWith("multipart/form-data; boundary="), submitType);
+        assertTrue(multipart.contains("name=\"input_reference\"; filename=\"approved.png\"\r\nContent-Type: image/png"));
+        assertTrue(multipart.contains("name=\"seconds\"\r\n\r\n6\r\n"));
+        assertTrue(multipart.contains("name=\"resolution\"\r\n\r\n480p\r\n"));
+        assertTrue(multipart.contains(new String(png, StandardCharsets.ISO_8859_1)));
+        assertFalse(multipart.contains("image_url"));
+        assertFalse(multipart.contains("data:image"));
+    }
+
+    @Test void originAndVersionedBaseBothUseOneV1Segment() {
+        adapter().submit(withModel(input(3000, null), model("grok-imagine-video-6s", "yuanai-video", "", 6)));
+        adapter().submit(withModel(input(3000, null), model("grok-imagine-video-6s", "yuanai-video", "/v1/", 6)));
+        assertEquals(List.of("POST /v1/videos", "POST /v1/videos"), paths);
+    }
+
+    @Test void completedFlatReplyKeepsOriginalIdForBinaryContent() throws Exception {
+        var submission = adapter().submit(input(3000, null));
+        var result = adapter().poll(input(3000, null), submission.providerTaskId());
+        assertEquals("SUCCEEDED", result.status(), result.error());
+        assertNotNull(result.resultFile());
+        assertTrue(Files.size(result.resultFile()) > 32);
+        assertTrue(paths.contains("GET /v1/videos/task_original/content"));
+        assertFalse(paths.stream().anyMatch(path -> path.contains("video_changed")));
+        assertEquals(List.of("Bearer fixture-api-key"), contentAuth);
+        assertEquals(0, mediaReads.get(), "已验证 content 端点优先于第三方媒体 URL");
+    }
+
+    @Test void completedDataDataReplyAlsoDownloadsBinary() {
+        nested = true;
+        assertEquals("SUCCEEDED", adapter().poll(input(3000, null), "task_original").status());
+        assertTrue(paths.contains("GET /v1/videos/task_original/content"));
+    }
+
+    @Test void progress99IsStillRunningAndDoesNotDownload() {
+        queryStatus = "in_progress";
+        assertEquals("RUNNING", adapter().poll(input(3000, null), "task_original").status());
+        assertTrue(contentAuth.isEmpty());
+    }
+
+    @Test void explicitFailureIncludesProviderError() {
+        queryStatus = "failed";
+        var failure = adapter().poll(input(3000, null), "task_original");
+        assertEquals("FAILED", failure.status());
+        assertTrue(failure.error().contains("bad_image"));
+        assertTrue(contentAuth.isEmpty());
+    }
+
+    @Test void transientQueriesRetryOnlyExistingTask() {
+        for (int code : List.of(429, 502)) {
+            queryHttpStatus = code;
+            assertEquals("RUNNING", adapter().poll(input(3000, null), "task_original").status());
+        }
+        queryHttpStatus = 200;
+        queryStatus = "in_progress";
+        assertEquals("RUNNING", adapter().poll(input(3000, null), "task_original").status());
+        assertEquals(0, submits.get());
+    }
+
+    @Test void missingTaskIsUnknownNotResubmitted() {
+        queryHttpStatus = 404;
+        assertEquals("UNKNOWN", adapter().poll(input(3000, null), "task_original").status());
+        assertEquals(0, submits.get());
+    }
+
+    @Test void failedDownloadRetriesContentWithOriginalIdWithoutPostingAgain() {
+        contentStatus = 503;
+        assertEquals("RUNNING", adapter().poll(input(3000, null), "task_original").status());
+        contentStatus = 200;
+        assertEquals("SUCCEEDED", adapter().poll(input(3000, null), "task_original").status());
+        assertEquals(0, submits.get());
+        assertEquals(2, contentAuth.size());
+    }
+
+    @Test void contentAuthorizationFailurePreservesUnknownResultInsteadOfPretendingFailure() {
+        contentStatus = 401;
+        assertEquals("UNKNOWN", adapter().poll(input(3000, null), "task_original").status());
+        assertEquals(0, submits.get());
+        assertEquals(0, mediaReads.get());
+    }
+
+    @Test void jsonErrorWithHttp200IsNeverDeliveredAsVideo() {
+        invalidContent = true;
+        assertEquals("UNKNOWN", adapter().poll(input(3000, null), "task_original").status());
+        assertFalse(Files.exists(dir.resolve("yuanai-task_original.mp4")));
+        assertEquals(0, submits.get());
+    }
+
+    @Test void unavailableContentMayUseDocumentedMediaUrlWithoutKey() {
+        contentStatus = 404;
+        assertEquals("SUCCEEDED", adapter().poll(input(3000, null), "task_original").status());
+        assertEquals(List.of("null"), mediaAuth);
+    }
+
+    @Test void contentRedirectToMediaOriginStripsKey() {
+        contentRedirect = mediaUrl;
+        assertEquals("SUCCEEDED", adapter().poll(input(3000, null), "task_original").status());
+        assertEquals(List.of("Bearer fixture-api-key"), contentAuth);
+        assertEquals(List.of("null"), mediaAuth);
+    }
+
+    @Test void contentRedirectWithinApiOriginKeepsKey() {
+        contentRedirect = "/same-origin.mp4";
+        assertEquals("SUCCEEDED", adapter().poll(input(3000, null), "task_original").status());
+        assertEquals(List.of("Bearer fixture-api-key", "Bearer fixture-api-key"), contentAuth);
+    }
+
+    @Test void submit502IsUnknownAndNeverAutomaticallyRetried() {
+        submitStatus = 502;
+        assertThrows(MediaAdapter.UnknownResultException.class, () -> adapter().submit(input(3000, null)));
+        assertEquals(1, submits.get());
+    }
+
+    @Test void submitRedirectIsUnknownAndNeverRepostedAtTarget() {
+        submitStatus = 307;
+        assertThrows(MediaAdapter.UnknownResultException.class, () -> adapter().submit(input(3000, null)));
+        assertEquals(1, submits.get());
+        assertEquals(0, mediaReads.get());
+    }
+
+    @Test void missingTaskIdAfterAcceptanceIsUnknown() {
+        submitReply = "{\"status\":\"queued\"}";
+        assertThrows(MediaAdapter.UnknownResultException.class, () -> adapter().submit(input(3000, null)));
+        assertEquals(1, submits.get());
+    }
+
+    @Test void idOnlyCreationStillRetainsOriginalTaskId() {
+        submitReply = "{\"id\":\"task_only_id\",\"status\":\"queued\"}";
+        assertEquals("task_only_id", adapter().submit(input(3000, null)).providerTaskId());
+    }
+
+    @Test void rejectedCreationIsDefinitiveAndNotRetried() {
+        submitStatus = 400;
+        assertThrows(IllegalStateException.class, () -> adapter().submit(input(3000, null)));
+        assertEquals(1, submits.get());
+    }
+
+    @Test void invalidOriginalTaskIdCannotChangePollingPath() {
+        assertEquals("UNKNOWN", adapter().poll(input(3000, null), "../other/task").status());
+        assertTrue(paths.isEmpty());
+    }
+
+    @Test void unsupportedVideoLongDurationAndAdditionalReferencesFailBeforeSubmit() {
+        Input plain = input(3000, null);
+        Input video = new Input(plain.model(), Kind.VIDEO, "p", 3000, null, dir.resolve("source.mp4"), "16:9", dir);
+        Input refs = new Input(plain.model(), Kind.VIDEO, "p", 3000, null, null, List.of(dir.resolve("ref.png")), "16:9", dir);
+        List<Input> invalid = new ArrayList<>(List.of(video, refs, input(6001, null), input(0, null)));
+        invalid.add(withModel(input(4000, null), model("alias", "yuanai-video", "/v1", 3)));
+        for (Input i : invalid) assertThrows(IllegalStateException.class, () -> adapter().submit(i));
+        assertEquals(0, submits.get());
+    }
+
+    private void serveApi(HttpExchange ex) throws IOException {
+        String path = ex.getRequestURI().getPath();
+        paths.add(ex.getRequestMethod() + " " + path);
+        if ("POST".equals(ex.getRequestMethod())) {
+            submits.incrementAndGet();
+            submitted = ex.getRequestBody().readAllBytes();
+            submitType = ex.getRequestHeaders().getFirst("Content-Type");
+            submitAuth = ex.getRequestHeaders().getFirst("Authorization");
+            if (submitStatus == 307) ex.getResponseHeaders().add("Location", mediaUrl);
+            json(ex, submitStatus, submitReply);
+        } else if (path.equals("/v1/videos/task_original/content")) {
+            contentAuth.add(String.valueOf(ex.getRequestHeaders().getFirst("Authorization")));
+            if (contentRedirect != null) {
+                ex.getResponseHeaders().add("Location", contentRedirect);
+                json(ex, 302, "{}");
+            } else if (contentStatus == 200 && invalidContent) json(ex, 200, "{\"error\":\"temporary failure\"}");
+            else if (contentStatus == 200) binary(ex);
+            else json(ex, contentStatus, "{}");
+        } else if (path.equals("/v1/videos/task_original")) {
+            String result = "{\"id\":\"video_changed\",\"task_id\":\"video_changed\",\"status\":\"" + queryStatus
+                    + "\",\"progress\":99,\"video_url\":\"" + mediaUrl + "\",\"error\":{\"code\":\"bad_image\",\"message\":\"图片不可用\"}}";
+            json(ex, queryHttpStatus, nested ? "{\"data\":{\"data\":" + result + "}}" : result);
+        } else json(ex, 404, "{}");
+    }
+
+    private void binary(HttpExchange ex) throws IOException {
+        ex.getResponseHeaders().add("Content-Type", "video/mp4");
+        ex.sendResponseHeaders(200, mp4.length);
+        ex.getResponseBody().write(mp4);
+        ex.close();
+    }
+
+    private static void json(HttpExchange ex, int status, String body) throws IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        ex.getResponseHeaders().add("Content-Type", "application/json");
+        ex.sendResponseHeaders(status, bytes.length);
+        ex.getResponseBody().write(bytes);
+        ex.close();
+    }
+
+    private YuanAiVideoAdapter adapter() {
+        VimixProperties properties = new VimixProperties("local", dir.toString(), 24, 24, "t", "k", "p", "http://h", "http://s", "http://b", null, 0);
+        return new YuanAiVideoAdapter(JsonMapper.builder().build(), new SecretResolver(properties), properties);
+    }
+
+    private ModelRow model(String modelId, String protocol, String suffix, Integer max) {
+        return new ModelRow(1, "yuan-test", "YuanAI 测试", "VIDEO", protocol, "YuanAI", base + suffix,
+                "YUAN_TEST_KEY", modelId, false, null, null, null, "text,image", max, false, null, true, false, false, null, null);
+    }
+
+    private Input input(int duration, Path image) {
+        return new Input(model("grok-imagine-video-1.5-6s", "yuanai-video", "/v1", 6), Kind.VIDEO, "测试画面", duration,
+                image, null, "16:9", dir);
+    }
+
+    private Input withModel(Input input, ModelRow model) {
+        return new Input(model, input.kind(), input.prompt(), input.durationMs(), input.inputImage(), input.inputVideo(),
+                input.referenceImages(), input.aspectRatio(), input.workDir());
+    }
+}

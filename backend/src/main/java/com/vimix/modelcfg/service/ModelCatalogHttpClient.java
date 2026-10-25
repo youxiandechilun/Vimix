@@ -52,8 +52,10 @@ public class ModelCatalogHttpClient {
         long deadline = System.nanoTime() + timeout.toNanos();
         String cursor = null;
         boolean anthropic = "anthropic-messages".equals(protocol);
+        String catalogBase = baseUrl.replaceAll("/+$", "");
+        if ("yuanai-video".equals(protocol) && !catalogBase.endsWith("/v1")) catalogBase += "/v1";
         for (int page = 0; page < MAX_PAGES; page++) {
-            String address = baseUrl + "/models" + (anthropic ? "?limit=100" : "");
+            String address = catalogBase + "/models" + (anthropic ? "?limit=100" : "");
             if (cursor != null) address += (anthropic ? "&" : "?") + "after_id=" + URLEncoder.encode(cursor, StandardCharsets.UTF_8);
             JsonNode root = readPage(address, key, anthropic, deadline);
             JsonNode data = root.path("data");

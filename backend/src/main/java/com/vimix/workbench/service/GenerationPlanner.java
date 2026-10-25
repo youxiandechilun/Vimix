@@ -161,6 +161,21 @@ public class GenerationPlanner {
         }
         List<String> inputs = resolved.model().inputs();
         if (kind == Kind.VIDEO) {
+            Integer maxDuration = resolved.model().maxDurationSeconds();
+            boolean yuanAi = "yuanai-video".equals(resolved.model().protocol());
+            if (yuanAi) {
+                maxDuration = maxDuration == null ? 6 : Math.min(maxDuration, 6);
+                // 此协议的已验证输入为一张审核首帧；商品多角度图已在图片阶段合入首帧。
+                // 不把自动附加的本地资料图发送成未经验证的 reference_images 形状。
+                units.replaceAll(u -> "VIDEO".equals(u.stepType()) ? new UnitPlan(u.stepNo(), u.stepType(), u.shotId(),
+                        u.shotNo(), u.method(), u.inputAssetId(), u.fromPreviousImage(), u.prompt(), u.durationMs(),
+                        List.of(), u.inputCandidateId()) : u);
+            }
+            if (maxDuration != null) {
+                int limit = maxDuration;
+                units.stream().filter(u -> "VIDEO".equals(u.stepType()) && u.durationMs() > (long) limit * 1000)
+                        .forEach(u -> blockers.add("镜头 " + u.shotNo() + " 超过所选视频模型的 " + limit + " 秒上限，请先调整方案"));
+            }
             boolean needsImage = units.stream().anyMatch(u -> "VIDEO".equals(u.stepType())
                     && (u.inputCandidateId() != null || u.fromPreviousImage()
                     || (u.inputAssetId() != null && assetMap.get(u.inputAssetId()) != null

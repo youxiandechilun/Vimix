@@ -93,7 +93,8 @@ body { font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; fon
 .el-drawer-fade-enter-active .el-drawer, .el-drawer-fade-leave-active .el-drawer { transform: none !important; transition-property: opacity !important; }
 .fade-in-linear-enter-active .el-message-box, .fade-in-linear-leave-active .el-message-box { transform: none !important; }
 .fade-in-linear-enter-active .el-overlay-message-box, .fade-in-linear-leave-active .el-overlay-message-box { animation: none !important; transform: none !important; }
-:focus-visible { outline: 2px solid var(--vx-primary); outline-offset: 3px; }
+/* 组件内部输入由外层 wrapper 提供焦点描边，避免可搜索选择框出现第二层蓝框。 */
+:focus-visible:not(.el-select__input):not(.el-input__inner):not(.el-textarea__inner):not(.el-checkbox__original):not(.el-radio__original) { outline: 2px solid var(--vx-primary); outline-offset: 3px; }
 @media (max-width: 960px) {
   :root { --vx-page-gap: 16px; }
   .page { padding: 20px; min-height: calc(100dvh - 92px); }
