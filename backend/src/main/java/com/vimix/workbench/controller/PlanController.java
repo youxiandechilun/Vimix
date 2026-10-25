@@ -52,8 +52,8 @@ public class PlanController {
 
     @GetMapping("/plans/{id}/quote")
     public ApiResponse<Quote> quote(CurrentUser user, @PathVariable long id, @RequestParam(required = false) Long imageModelId,
-            @RequestParam(required = false) Long videoModelId) {
-        return ApiResponse.ok(generation.quote(user.userId(), id, imageModelId, videoModelId));
+            @RequestParam(required = false) Long videoModelId, @RequestParam(required = false) String stage) {
+        return ApiResponse.ok(generation.quote(user.userId(), id, imageModelId, videoModelId, stage));
     }
 
     @PostMapping("/plans/{id}/confirm")
@@ -63,8 +63,9 @@ public class PlanController {
 
     @GetMapping("/shots/{id}/quote")
     public ApiResponse<Quote> shotQuote(CurrentUser user, @PathVariable long id,
-            @RequestParam(required = false) Long imageModelId, @RequestParam(required = false) Long videoModelId) {
-        return ApiResponse.ok(generation.quoteShot(user.userId(), id, imageModelId, videoModelId));
+            @RequestParam(required = false) Long imageModelId, @RequestParam(required = false) Long videoModelId,
+            @RequestParam(required = false) String stage) {
+        return ApiResponse.ok(generation.quoteShot(user.userId(), id, imageModelId, videoModelId, stage));
     }
 
     @PostMapping("/shots/{id}/redo")

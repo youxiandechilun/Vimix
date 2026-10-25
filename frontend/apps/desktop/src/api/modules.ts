@@ -8,6 +8,7 @@ import type {
   CreatorDetail, CreatorPreview, MessageView, Notification, PlanDetail, ProfileView, ProjectDetail, Project, Quote,
   ReferenceVideo, RepeatConfig, RuleBody, RuleSkill, RuleVersion, RuleView, Selection, SyncJob, Tag, TaskRow, Work, WorkEvent,
   WorkGroup, SourceAccount, SourceAccountPool, SourceAccountPolicy, ReferencePlayback, CanvasView, ElementAction,
+  CandidateView, GenerationStage, ImageSelection,
 } from "@/types/content";
 
 /** 各业务模块接口；页面只调用这里，不拼接地址。 */
@@ -183,18 +184,23 @@ export const workbenchApi = {
   remove: (id: number) => http.del<null>(`/api/v1/projects/${id}`),
   messages: (id: number, signal?: AbortSignal) => http.get<MessageView[]>(`/api/v1/projects/${id}/messages`, signal),
   stream: (id: number, signal: AbortSignal) => openEventStream(`/api/v1/projects/${id}/messages/stream`, signal),
-  send: (id: number, body: { text: string; clientMessageId: string; textModelId: number | null; reasoningEffort: string | null; maxPoints: number }) =>
+  send: (id: number, body: { text: string; clientMessageId: string; textModelId: number | null; reasoningEffort: string | null; maxPoints: number; candidateId?: number | null }) =>
     http.post<MessageView[]>(`/api/v1/projects/${id}/messages`, body),
   context: (id: number, signal?: AbortSignal) => http.get<ContextEstimate>(`/api/v1/projects/${id}/context`, signal),
-  plan: (id: number) => http.get<PlanDetail>(`/api/v1/plans/${id}`),
+  plan: (id: number, signal?: AbortSignal) => http.get<PlanDetail>(`/api/v1/plans/${id}`, signal),
   editPlan: (id: number, draft: unknown) => http.put<PlanDetail>(`/api/v1/plans/${id}`, draft),
-  quote: (id: number) => http.get<Quote>(`/api/v1/plans/${id}/quote`),
-  confirm: (id: number, idempotencyKey: string, expectedTotalMicro: string) =>
-    http.post<TaskRow>(`/api/v1/plans/${id}/confirm`, { idempotencyKey, expectedTotalMicro: Number(expectedTotalMicro) }),
-  shotQuote: (shotId: number) => http.get<Quote>(`/api/v1/shots/${shotId}/quote`),
-  redo: (shotId: number, idempotencyKey: string, expectedTotalMicro: string) =>
-    http.post<TaskRow>(`/api/v1/shots/${shotId}/redo`, { idempotencyKey, expectedTotalMicro: Number(expectedTotalMicro) }),
-  discard: (candidateId: number) => http.post<null>(`/api/v1/candidates/${candidateId}/discard`),
+  quote: (id: number, stage: GenerationStage = "IMAGES", signal?: AbortSignal) => http.get<Quote>(`/api/v1/plans/${id}/quote?stage=${stage}`, signal),
+  confirm: (id: number, idempotencyKey: string, expectedTotalMicro: string, stage: GenerationStage = "IMAGES", imageSelections: ImageSelection[] = [], models: { imageModelId?: number; videoModelId?: number } = {}) =>
+    http.post<TaskRow>(`/api/v1/plans/${id}/confirm`, { idempotencyKey, expectedTotalMicro: Number(expectedTotalMicro), stage, imageSelections, ...models }),
+  shotQuote: (shotId: number, stage: GenerationStage = "IMAGES", signal?: AbortSignal) => http.get<Quote>(`/api/v1/shots/${shotId}/quote?stage=${stage}`, signal),
+  redo: (shotId: number, idempotencyKey: string, expectedTotalMicro: string, stage: GenerationStage = "IMAGES", imageSelections: ImageSelection[] = [], models: { imageModelId?: number; videoModelId?: number } = {}) =>
+    http.post<TaskRow>(`/api/v1/shots/${shotId}/redo`, { idempotencyKey, expectedTotalMicro: Number(expectedTotalMicro), stage, imageSelections, ...models }),
+  discard: (candidateId: number) => http.post<CandidateView>(`/api/v1/candidates/${candidateId}/discard`),
+  restore: (candidateId: number) => http.post<CandidateView>(`/api/v1/candidates/${candidateId}/restore`),
+  selectImage: (candidateId: number, selected: boolean) => http.post<null>(`/api/v1/candidates/${candidateId}/select-image`, { selected }),
+  imageEditContext: (candidateId: number, signal?: AbortSignal) => http.get<{ candidateId: number; planVersionId: number; shotId: number; prompt: string }>(`/api/v1/candidates/${candidateId}/image-edit`, signal),
+  imageQuote: (candidateId: number, prompt: string) => http.post<Quote>(`/api/v1/candidates/${candidateId}/image-quote`, { prompt }),
+  imageRedo: (candidateId: number, prompt: string, idempotencyKey: string, expectedTotalMicro: string, imageModelId?: number) => http.post<TaskRow>(`/api/v1/candidates/${candidateId}/image-redo`, { prompt, idempotencyKey, expectedTotalMicro: Number(expectedTotalMicro), imageModelId }),
   selectCandidate: (candidateId: number, selected: boolean) => http.post<null>(`/api/v1/candidates/${candidateId}/select`, { selected }),
   saveCandidate: (candidateId: number) => http.post<Work>(`/api/v1/candidates/${candidateId}/save`),
   saveScript: (planId: number) => http.post<Work>(`/api/v1/plans/${planId}/save-script`),

@@ -7,6 +7,10 @@ import com.vimix.agent.service.AgentHostClient;
 import com.vimix.agent.service.AgentUnitService;
 import com.vimix.agent.mapper.AgentTranscriptMapper;
 import com.vimix.analysis.mapper.AnalysisSubmissionMapper;
+import com.vimix.asset.mapper.StorageMapper;
+import com.vimix.work.mapper.WorkMapper;
+import com.vimix.workbench.mapper.GenerationReviewMapper;
+import com.vimix.workbench.mapper.GenerationInputMapper;
 import com.vimix.creator.mapper.ReferenceMapper;
 import com.vimix.common.config.SecretResolver;
 import com.vimix.credit.mapper.BillingMapper;
@@ -44,6 +48,7 @@ import org.mybatis.spring.SqlSessionTemplate;
 import org.mybatis.spring.transaction.SpringManagedTransactionFactory;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DataSourceUtils;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -69,6 +74,10 @@ abstract class SdkBillingMysqlFixture {
     protected ModelCatalogService catalog;
     protected ChatStreamHub chatStreamHub;
     protected ChatStreamService chatStreams;
+    protected StorageMapper storageObjects;
+    protected WorkMapper workRows;
+    protected GenerationReviewMapper generationReviews;
+    protected GenerationInputMapper generationInputs;
 
     @BeforeAll
     void fixture() throws Exception {
@@ -88,8 +97,10 @@ abstract class SdkBillingMysqlFixture {
             ScriptRunner runner = new ScriptRunner(c); runner.setLogWriter(null); runner.setStopOnError(true);
             Path root = Files.isDirectory(Path.of("database")) ? Path.of("database") : Path.of("..", "database");
             for (String script : List.of("schema/001_account_billing.sql", "schema/002_content_workbench.sql",
+                    "upgrade/004_comment_avatar.sql",
                     "upgrade/011_model_connections.sql", "upgrade/012_sdk_billing.sql", "upgrade/013_model_catalog_deletion.sql",
-                    "upgrade/015_agent_transcription_evidence.sql", "upgrade/019_user_task_entries.sql")) {
+                    "upgrade/015_agent_transcription_evidence.sql", "upgrade/019_user_task_entries.sql",
+                    "upgrade/020_generation_review.sql")) {
                 try (Reader reader = Files.newBufferedReader(root.resolve(script))) { runner.runScript(reader); }
             }
         }
@@ -98,7 +109,8 @@ abstract class SdkBillingMysqlFixture {
         config.setMapUnderscoreToCamelCase(true); config.setArgNameBasedConstructorAutoMapping(true);
         for (Class<?> mapper : List.of(BillingMapper.class, CreditMapper.class, SdkBillingMapper.class, TaskMapper.class,
                 ProjectMapper.class, AgentTranscriptMapper.class, AnalysisSubmissionMapper.class,
-                ReferenceMapper.class, UserTaskMapper.class)) {
+                ReferenceMapper.class, UserTaskMapper.class, StorageMapper.class, WorkMapper.class,
+                GenerationReviewMapper.class, GenerationInputMapper.class)) {
             config.addMapper(mapper);
         }
         var session = new SqlSessionTemplate(new SqlSessionFactoryBuilder().build(config));
@@ -109,6 +121,10 @@ abstract class SdkBillingMysqlFixture {
         analysisSubmissions = session.getMapper(AnalysisSubmissionMapper.class);
         references = session.getMapper(ReferenceMapper.class);
         userTasks = session.getMapper(UserTaskMapper.class);
+        storageObjects = session.getMapper(StorageMapper.class);
+        workRows = session.getMapper(WorkMapper.class);
+        generationReviews = session.getMapper(GenerationReviewMapper.class);
+        generationInputs = session.getMapper(GenerationInputMapper.class);
         chatStreamHub = new ChatStreamHub(Clock.systemUTC());
         chatStreams = new ChatStreamService(projects, tasks, chatStreamHub);
         manager = new DataSourceTransactionManager(source);
@@ -147,7 +163,12 @@ abstract class SdkBillingMysqlFixture {
     }
 
     protected AgentUnitRow unit(long max) {
-        long id = ids.incrementAndGet();
+        // 本夹具同时允许真实业务创建自增任务/授权；下个样本ID须避开这些行。
+        long highest = scalar("SELECT GREATEST(COALESCE((SELECT MAX(id) FROM user_account),0),"
+                + "COALESCE((SELECT MAX(id) FROM business_task),0),"
+                + "COALESCE((SELECT MAX(id) FROM billing_authorization),0),"
+                + "COALESCE((SELECT MAX(id) FROM credit_batch),0))");
+        long id = ids.updateAndGet(previous -> Math.max(previous + 1, highest + 1));
         sql("INSERT INTO user_account(id,nickname,created_at,updated_at) VALUES (" + id + ",'测试',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
         sql("INSERT INTO credit_account(user_id,balance_micro,reserved_micro,updated_at) VALUES (" + id + ",1000000," + max + ",UTC_TIMESTAMP(3))");
         sql("INSERT INTO credit_batch(id,user_id,source_type,source_ref,total_micro,reserved_micro,credited_at) VALUES ("
@@ -174,14 +195,18 @@ abstract class SdkBillingMysqlFixture {
     }
 
     protected void sql(String statement) {
-        try (Connection c = source.getConnection(); Statement s = c.createStatement()) { s.execute(statement); }
+        Connection c = DataSourceUtils.getConnection(source);
+        try (Statement s = c.createStatement()) { s.execute(statement); }
         catch (Exception ex) { throw new IllegalStateException(ex); }
+        finally { DataSourceUtils.releaseConnection(c, source); }
     }
 
     protected long scalar(String statement) {
-        try (Connection c = source.getConnection(); Statement s = c.createStatement(); var rows = s.executeQuery(statement)) {
+        Connection c = DataSourceUtils.getConnection(source);
+        try (Statement s = c.createStatement(); var rows = s.executeQuery(statement)) {
             assertTrue(rows.next()); return rows.getLong(1);
         } catch (Exception ex) { throw new IllegalStateException(ex); }
+        finally { DataSourceUtils.releaseConnection(c, source); }
     }
 
     protected void script(String script) throws Exception {

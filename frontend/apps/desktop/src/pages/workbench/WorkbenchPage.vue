@@ -8,6 +8,7 @@ import MessageList from "@/components/workbench/MessageList.vue";
 import NewCreationHero from "@/components/workbench/NewCreationHero.vue";
 import SidePanel from "@/components/workbench/SidePanel.vue";
 import ConfirmGenerateDialog from "@/components/workbench/ConfirmGenerateDialog.vue";
+import CandidateEditDialog from "@/components/workbench/CandidateEditDialog.vue";
 import RepeatConfigDialog from "@/components/workbench/RepeatConfigDialog.vue";
 import ReferenceBrief from "@/components/workbench/ReferenceBrief.vue";
 import ReplaceModeBar from "@/components/workbench/ReplaceModeBar.vue";
@@ -16,12 +17,13 @@ import { errorMessage, newKey } from "@/api/http";
 import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useWorkbench } from "@/composables/useWorkbench";
 import { useWorkbenchDraft } from "@/composables/use-workbench-draft";
+import { useCandidateActions } from "@/composables/use-candidate-actions";
 import { useShortfall } from "@/composables/useShortfall";
 import { useLibrary } from "@/stores/library";
 import { useSession } from "@/stores/session";
 import { useToast } from "@/stores/toast";
 import { useUi } from "@/stores/ui";
-import type { CandidateView, ProjectMode, Quote, ReplaceMode, TaskView } from "@/types/content";
+import type { CandidateView, GenerationStage, ProjectMode, ReplaceMode, TaskView } from "@/types/content";
 
 /** UI-03／04／05／07／08：同一工作台内的连续创作；任务与结果都留在原会话，输入常驻。 */
 const route = useRoute();
@@ -54,6 +56,16 @@ const draftReference = ref<number | null>(null);
 const modelId = ref<number | null>(null);
 const effort = ref<string | null>(null);
 const confirmPlanId = ref<number | null>(null);
+const confirmStage = ref<GenerationStage>("IMAGES");
+const confirmShotId = ref<number | null>(null);
+const editCandidate = ref<CandidateView | null>(null);
+const editMode = ref<"modify" | "optimize">("modify");
+const ownerId = computed(() => session.profile?.id ?? null);
+const candidateScope = computed(() => `${ownerId.value}:${route.fullPath}`);
+const candidateActions = useCandidateActions(candidateScope, wb.refreshMessages,
+  (message, failed) => failed ? toast.error(message) : toast.success(message));
+const currentTextModel = computed(() => wb.textPref.value?.options.find(m => m.id === modelId.value) ?? null);
+watch(candidateScope, () => { editCandidate.value = null; confirmPlanId.value = null; }, { flush: "sync" });
 const repeatOpen = ref(false);
 let pageActive = true;
 onBeforeUnmount(() => { pageActive = false; });
@@ -219,30 +231,32 @@ async function changeSetup(next: { mode?: ProjectMode; replaceMode?: ReplaceMode
   }
 }
 
-async function confirmGenerate(quote: Quote): Promise<void> {
-  const planId = confirmPlanId.value;
-  confirmPlanId.value = null;
-  if (!planId) return;
-  try {
-    await workbenchApi.confirm(planId, newKey(), quote.totalMicro);
-    await wb.refreshDetail();
-    await wb.refreshMessages();
-  } catch (error) {
-    if (!handleShortfall(error, route.fullPath, () => { confirmPlanId.value = planId; })) toast.error(errorMessage(error));
-  }
+function openConfirmation(planId: number, stage: GenerationStage = "IMAGES", shotId: number | null = null): void {
+  confirmStage.value = stage;
+  confirmShotId.value = shotId;
+  confirmPlanId.value = planId;
 }
 
-async function candidateAction(action: "save" | "discard" | "select", c: CandidateView, selected = false): Promise<void> {
-  try {
-    if (action === "save") {
-      await workbenchApi.saveCandidate(c.id);
-      toast.success("已保存到作品库");
-    } else if (action === "discard") await workbenchApi.discard(c.id);
-    else await workbenchApi.selectCandidate(c.id, selected);
-    await wb.refreshMessages();
-  } catch (error) {
-    toast.error(errorMessage(error));
-  }
+function continueVideo(task: TaskView): void {
+  if (!task.planVersionId) return;
+  const shotIds = [...new Set(task.candidates.filter(c => c.kind === "IMAGE" && c.shotId !== null).map(c => c.shotId!))];
+  openConfirmation(task.planVersionId, "VIDEOS", task.taskType === "REDO_SHOT" && shotIds.length === 1 ? shotIds[0]! : null);
+}
+
+async function generated(): Promise<void> {
+  confirmPlanId.value = null;
+  await Promise.all([wb.refreshDetail(), wb.refreshMessages()]);
+}
+
+function openCandidate(candidate: CandidateView, mode: "modify" | "optimize"): void {
+  if (candidateActions.busyIds.value.includes(candidate.id)) return;
+  editMode.value = mode;
+  editCandidate.value = candidate;
+}
+
+async function candidateSubmitted(): Promise<void> {
+  await wb.refreshMessages();
+  void wb.refreshEstimate();
 }
 
 async function cancelTask(task: { id: number }): Promise<void> {
@@ -251,8 +265,7 @@ async function cancelTask(task: { id: number }): Promise<void> {
 }
 
 async function discardRest(task: TaskView): Promise<void> {
-  for (const c of task.candidates.filter((x) => x.status === "AVAILABLE" && !x.selectedForCompose)) await workbenchApi.discard(c.id).catch(() => undefined);
-  await wb.refreshMessages();
+  await candidateActions.run("discard", task.candidates.filter(c => c.status === "AVAILABLE" && !c.selectedForCompose && !c.selectedForVideo));
 }
 
 async function compose(): Promise<void> {
@@ -308,10 +321,13 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
                   @mode="(m) => changeSetup({ mode: m })" @toggle-panel="ui.toggleSidePanel()" @repeat="repeatOpen = true" @remove="removeProject"
                   @save-script="saveScript" @open-plan="projectId && router.push(`/workbench/${projectId}/plan`)" />
       <MessageList :messages="wb.messages.value" :user-name="session.profile?.nickname ?? '我'" :user-avatar="session.profile?.avatarUrl ?? null"
-                   :latest-plan-id="wb.detail.value?.latestPlan?.id ?? null" :focus-message-id="focusMessageId"
+                   :latest-plan-id="wb.detail.value?.latestPlan?.id ?? null" :focus-message-id="focusMessageId" :candidate-busy-ids="candidateActions.busyIds.value"
                    @open-plan="(id) => router.push({ path: `/workbench/${projectId}/plan`, query: { plan: String(id) } })"
-                   @confirm-plan="(id) => (confirmPlanId = id)" @cancel-task="cancelTask"
-                   @save="(c) => candidateAction('save', c)" @discard="(c) => candidateAction('discard', c)" @select="(c, v) => candidateAction('select', c, v)"
+                   @confirm-plan="id => openConfirmation(id)" @cancel-task="cancelTask"
+                   @save="c => candidateActions.run('save', [c])" @discard="c => candidateActions.run('discard', [c])" @select="(c, v) => candidateActions.run('select', [c], v)"
+                   @restore="c => candidateActions.run('restore', [c])" @restore-all="cs => candidateActions.run('restore', cs)"
+                   @modify="c => openCandidate(c, 'modify')" @optimize="c => openCandidate(c, 'optimize')" @choose-image="c => candidateActions.run('chooseImage', [c])"
+                   @continue-video="continueVideo"
                    @discard-rest="discardRest" @compose="compose" @adjust="text = text || '这一版需要调整：'" @open-work="(id) => router.push(`/works/${id}`)">
         <template v-if="mode === 'REFERENCE' && project" #top>
           <ReferenceBrief :reference-video-id="referenceVideoId" :replace-mode="project.replaceMode" @replace="(r) => changeSetup({ replaceMode: r })"
@@ -340,9 +356,11 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
     </section>
     <SidePanel v-if="ui.sidePanelOpen" :creator="creator" :mode="mode" :selections="selections" :reference-video-id="referenceVideoId"
                :rule-version-id="ruleVersionId" @toggle="toggleSelection" @pick-reference="(id) => changeSetup({ referenceVideoId: id })" />
-    <ConfirmGenerateDialog :open="confirmPlanId !== null" :plan-id="confirmPlanId" @close="confirmPlanId = null" @confirm="confirmGenerate" />
+    <ConfirmGenerateDialog :open="confirmPlanId !== null" :plan-id="confirmPlanId" :shot-id="confirmShotId" :stage="confirmStage" @close="confirmPlanId = null" @confirmed="generated" />
+    <CandidateEditDialog :open="editCandidate !== null" :candidate="editCandidate" :mode="editMode" :project-id="projectId" :owner-id="ownerId"
+                         :text-model="currentTextModel" :effort="effort" @close="editCandidate = null" @submitted="candidateSubmitted" />
     <RepeatConfigDialog :open="repeatOpen" :project="project" :creator="creator" :rule-name="null" :asset-names="assetNames"
-                        @close="repeatOpen = false" @saved="wb.refreshDetail()" />
+                        @close="repeatOpen = false" />
   </div>
 </template>
 

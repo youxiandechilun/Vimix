@@ -11,7 +11,7 @@ import { useShortfall } from "@/composables/useShortfall";
 import { useLibrary } from "@/stores/library";
 import { useToast } from "@/stores/toast";
 import { useUi } from "@/stores/ui";
-import type { PlanDetail, Quote, Shot } from "@/types/content";
+import type { PlanDetail, Shot } from "@/types/content";
 import { duration } from "@/utils/format";
 
 /** UI-06：用户主动打开的文案与分镜编辑；直接编辑保存为新版本，已确认版本只读，返回原会话保留上下文。 */
@@ -49,6 +49,9 @@ async function load(): Promise<void> {
   if (!planId) planId = (await workbenchApi.get(projectId.value)).latestPlan?.id ?? 0;
   if (!planId) { detail.value = null; return; }
   const d = await workbenchApi.plan(planId);
+  applyDetail(d);
+}
+function applyDetail(d: PlanDetail): void {
   detail.value = d;
   script.value = d.plan.scriptText;
   voicePlan.value = d.plan.voicePlan ?? "";
@@ -113,7 +116,7 @@ async function save(): Promise<boolean> {
     const saved = await workbenchApi.editPlan(detail.value.plan.id, { title: detail.value.plan.title, topic: detail.value.plan.topic,
       scriptText: script.value, voicePlan: voicePlan.value, subtitlePlan: subtitlePlan.value, keepNotes: detail.value.plan.keepNotes,
       changeNotes: changeNotes.value, shots: shots.value.map(({ shotId: _id, ...s }) => s) });
-    dirty.value = false;
+    applyDetail(saved);
     toast.success(`已保存为方案 v${saved.plan.versionNo}`);
     await router.replace({ query: { plan: String(saved.plan.id) } });
     return true;
@@ -130,17 +133,10 @@ async function confirm(): Promise<void> {
   confirmOpen.value = true;
 }
 
-async function doConfirm(quote: Quote): Promise<void> {
+function generated(): void {
   confirmOpen.value = false;
-  const shotId = redoShotId.value;
   redoShotId.value = null;
-  try {
-    if (shotId) await workbenchApi.redo(shotId, newKey(), quote.totalMicro);
-    else if (detail.value) await workbenchApi.confirm(detail.value.plan.id, newKey(), quote.totalMicro);
-    void router.push(`/workbench/${projectId.value}`);
-  } catch (e) {
-    if (!handleShortfall(e, route.fullPath)) toast.error(errorMessage(e));
-  }
+  void router.push(`/workbench/${projectId.value}`);
 }
 </script>
 
@@ -149,7 +145,7 @@ async function doConfirm(quote: Quote): Promise<void> {
     <PageHeader title="文案与分镜" description="按镜头整理文案、画面与生成方式。">
       <button type="button" class="btn" @click="router.push(`/workbench/${projectId}`)"><VIcon name="arrow-left" :size="16" />返回对话</button>
       <button v-if="!readonly" type="button" class="btn" :disabled="!dirty || saving" @click="save">保存修改</button>
-      <button v-if="!readonly" type="button" class="btn primary" @click="confirm"><VIcon name="play-fill" :size="15" />确认方案</button>
+      <button v-if="!readonly" type="button" class="btn primary" :disabled="saving" @click="confirm"><VIcon name="play-fill" :size="15" />确认并生成细节图片</button>
     </PageHeader>
     <div class="crumbs plan-context"><VIcon name="panel" class="muted" :size="16" /><strong>{{ creatorName }}</strong><span class="slash">/</span><strong>{{ project?.title ?? '创作' }}</strong><span v-if="detail" class="status"><i :class="{ ok: detail.plan.status === 'CONFIRMED' }" />{{ detail.plan.status === 'CONFIRMED' ? '已确认' : dirty ? '未保存' : '草稿' }} · v{{ detail.plan.versionNo }}</span></div>
     <div v-if="!detail" class="empty">还没有方案。回到对话让 Agent 准备，或描述你的拍摄想法。</div>
@@ -196,11 +192,11 @@ async function doConfirm(quote: Quote): Promise<void> {
                      @input="shot.durationMs = Math.round(Number(($event.target as HTMLInputElement).value) * 1000); touch()" /></div>
           </div>
           <label class="lbl"><VIcon name="folder" />使用素材</label>
-          <div class="muted small">{{ shot.assetIds.length ? `已绑定素材 ${shot.assetIds.length} 个（在对话中选用素材后由方案引用）` : "未绑定素材：图生视频将先生成关键帧图片（单独计费）" }}</div>
+          <div class="muted small">{{ shot.assetIds.length ? `已绑定素材 ${shot.assetIds.length} 个（在对话中选用素材后由方案引用）` : "未绑定素材：先生成细节图片，逐张确认后再生成视频" }}</div>
           <div class="shot-actions">
             <button v-if="!readonly" type="button" class="btn danger sm" :disabled="shots.length <= 1" @click="removeShot(current)"><VIcon name="trash" :size="15" />删除镜头</button>
             <button v-if="detail.plan.status === 'CONFIRMED' && shot.shotId" type="button" class="btn sm" @click="redoShotId = shot.shotId; confirmOpen = true">
-              <VIcon name="refresh" :size="15" />单独重做本镜头</button>
+              <VIcon name="refresh" :size="15" />重做本镜头图片</button>
           </div>
           </ContentTransition>
         </section>
@@ -221,7 +217,7 @@ async function doConfirm(quote: Quote): Promise<void> {
                 @keydown.enter.exact.prevent="sendAsk" />
       <button type="button" class="send" :disabled="!ask.trim() || asking" aria-label="发送到对话" @click="sendAsk"><VIcon name="send" :size="20" /></button>
     </div>
-    <ConfirmGenerateDialog :open="confirmOpen" :plan-id="detail?.plan.id ?? null" :shot-id="redoShotId" @close="confirmOpen = false; redoShotId = null" @confirm="doConfirm" />
+    <ConfirmGenerateDialog :open="confirmOpen" :plan-id="detail?.plan.id ?? null" :shot-id="redoShotId" stage="IMAGES" @close="confirmOpen = false; redoShotId = null" @confirmed="generated" />
   </div>
 </template>
 

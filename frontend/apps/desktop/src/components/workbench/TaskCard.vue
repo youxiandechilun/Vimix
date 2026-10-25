@@ -2,16 +2,18 @@
 import { computed, ref } from "vue";
 import VIcon from "@/components/common/VIcon.vue";
 import CandidateTile from "./CandidateTile.vue";
+import DiscardedCandidates from "./DiscardedCandidates.vue";
 import type { CandidateView, TaskView } from "@/types/content";
 
 /** 原会话中的任务卡：真实步骤与状态；只有可靠计数时显示“已完成 n / m”，不编造百分比或时间。 */
-const props = defineProps<{ task: TaskView }>();
+const props = withDefaults(defineProps<{ task: TaskView; candidateBusyIds?: number[] }>(), { candidateBusyIds: () => [] });
 const emit = defineEmits<{ cancel: []; save: [c: CandidateView]; discard: [c: CandidateView]; select: [c: CandidateView, selected: boolean];
-  discardRest: []; compose: []; adjust: [] }>();
+  restore: [c: CandidateView]; restoreAll: [candidates: CandidateView[]]; modify: [c: CandidateView]; optimize: [c: CandidateView]; chooseImage: [c: CandidateView];
+  discardRest: []; compose: []; adjust: []; continueVideo: [] }>();
 const expanded = ref(false);
 
 const running = computed(() => ["QUEUED", "RUNNING", "CANCEL_REQUESTED"].includes(props.task.status));
-const title = computed(() => props.task.taskType === "COMPOSE" ? "合成成片" : props.task.taskType === "REDO_SHOT" ? "重做镜头" : "生成镜头");
+const title = computed(() => props.task.taskType === "COMPOSE" ? "合成成片" : props.task.generationStage === "IMAGES" ? "生成图片" : props.task.generationStage === "VIDEOS" ? "生成视频" : props.task.taskType === "REDO_SHOT" ? "重做镜头" : "生成镜头");
 const statusText = computed(() => ({
   QUEUED: "排队中", RUNNING: "进行中", SUCCEEDED: "已完成", PARTIAL: "部分完成", FAILED: "失败", UNKNOWN: "结果待核实",
   CANCEL_REQUESTED: "取消请求中", CANCELLED: "已取消",
@@ -29,8 +31,12 @@ const summary = computed(() => {
   return parts.join("，");
 });
 const visible = computed(() => props.task.candidates.filter((c) => c.status !== "DISCARDED"));
+const discarded = computed(() => props.task.candidates.filter((c) => c.status === "DISCARDED"));
 const hasLive = computed(() => props.task.candidates.some((c) => c.status === "AVAILABLE"));
 const hasSelected = computed(() => props.task.candidates.some((c) => c.selectedForCompose && c.status === "AVAILABLE"));
+const reviewImages = computed(() => props.task.generationStage === "IMAGES" && !running.value && ["SUCCEEDED", "PARTIAL"].includes(props.task.status) &&
+  props.task.candidates.some((c) => c.kind === "IMAGE" && c.url && (c.status === "SAVED" || (c.status === "AVAILABLE" && new Date(c.expiresAt).getTime() > Date.now()))));
+const selectedImages = computed(() => props.task.candidates.filter((c) => c.kind === "IMAGE" && c.selectedForVideo).length);
 const stepStatus: Record<string, string> = { QUEUED: "等待", RUNNING: "处理中", SUCCEEDED: "完成", FAILED: "失败", UNKNOWN: "待核实", CANCELLED: "已取消" };
 </script>
 
@@ -63,8 +69,13 @@ const stepStatus: Record<string, string> = { QUEUED: "等待", RUNNING: "处理�
       </li>
     </ol>
     <div v-if="visible.length" class="tiles">
-      <CandidateTile v-for="c in visible" :key="c.id" :candidate="c" @save="emit('save', c)" @discard="emit('discard', c)"
-                     @select="(v) => emit('select', c, v)" />
+      <CandidateTile v-for="c in visible" :key="c.id" :candidate="c" :busy="candidateBusyIds.includes(c.id)" @save="emit('save', c)" @discard="emit('discard', c)"
+                     @select="(v) => emit('select', c, v)" @modify="emit('modify', c)" @optimize="emit('optimize', c)" @choose-image="emit('chooseImage', c)" />
+    </div>
+    <DiscardedCandidates :candidates="discarded" :busy-ids="candidateBusyIds" @restore="(c) => emit('restore', c)" @restore-all="(candidates) => emit('restoreAll', candidates)" />
+    <div v-if="reviewImages" class="image-review">
+      <div class="review-copy"><strong>确认图片后再生成视频</strong><span class="muted">{{ selectedImages ? `已选 ${selectedImages} 张视频首帧` : '逐张选择视频首帧；需要调整时可先修改或优化。' }}</span></div>
+      <button type="button" class="btn soft" :disabled="candidateBusyIds.length > 0" @click="emit('continueVideo')"><VIcon name="video" :size="16" />{{ task.taskType === 'REDO_SHOT' ? '确认图片并生成本镜视频' : '确认图片并生成视频' }}</button>
     </div>
     <div v-if="hasLive && !running" class="actions">
       <span class="muted small"><VIcon name="info" :size="15" /> 未保存的候选最多保留 24 小时；只有你选定保存的结果会进入作品库</span>
@@ -78,7 +89,7 @@ const stepStatus: Record<string, string> = { QUEUED: "等待", RUNNING: "处理�
 </template>
 
 <style scoped>
-.task { display: flex; flex-direction: column; gap: 10px; max-width: 760px; }
+.task { display: flex; flex-direction: column; gap: 10px; width: 100%; min-width: 0; }
 .bar { display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-radius: 12px; box-shadow: none; }
 .ring { width: 40px; height: 40px; transform: rotate(-90deg); flex: none; }
 .bg { fill: none; stroke: var(--border); stroke-width: 4; }
@@ -93,6 +104,17 @@ const stepStatus: Record<string, string> = { QUEUED: "等待", RUNNING: "处理�
 .err { flex-basis: 100%; margin-left: 32px; }
 .tiles { display: flex; flex-wrap: wrap; gap: 12px; }
 .actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.image-review { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 12px; border-top: 1px solid var(--border); flex-wrap: wrap; }
+.review-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 13px; }
+.review-copy strong { color: var(--text); font-size: 14px; }
+.review-copy span { overflow-wrap: anywhere; }
 .done { display: flex; align-items: center; gap: 12px; padding: 16px 20px; border-radius: 12px; background: var(--primary-soft); color: var(--text); font-weight: 600; }
 .done :deep(svg) { color: var(--primary-text); }
+@media (max-width: 640px) {
+  .bar { flex-wrap: wrap; gap: 10px; padding: 14px; }
+  .bar > .grow { flex-basis: calc(100% - 54px); min-width: 0; }
+  .headline { flex-wrap: wrap; line-height: 1.6; }
+  .bar > .link-btn { margin-inline-start: auto; }
+  .ring { width: 34px; height: 34px; }
+}
 </style>

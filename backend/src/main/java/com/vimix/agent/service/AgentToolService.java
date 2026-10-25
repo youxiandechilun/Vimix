@@ -125,6 +125,10 @@ public class AgentToolService {
             return ToolReply.error("当前单元没有关联创作项目");
         }
         JsonNode brief = json.valueToTree(briefs.brief(unit.userId(), unit.projectId()));
+        var latest = plans.latest(unit.projectId());
+        if (latest != null && brief instanceof ObjectNode node) {
+            node.set("latestPlanDetail", json.valueToTree(plans.detail(unit.userId(), latest.id())));
+        }
         // 元素画布上的替换选择（没有时不附加）：逐镜方案按它绑定素材、改写剧情与口播
         var elementCanvas = canvas.brief(unit.userId(), unit.projectId());
         if (elementCanvas != null && brief instanceof ObjectNode node) {
@@ -142,9 +146,13 @@ public class AgentToolService {
                 s.visual(), s.copy(), s.subtitle(), s.audioNote(), s.method(), s.prompt(), s.sourceRange(),
                 s.assetIds())).toList();
         var latest = plans.latest(unit.projectId());
+        if (task.planVersionId() != null && (latest == null || (latest.id() != task.planVersionId()
+                && (unit.savedPlanId() == null || latest.id() != unit.savedPlanId())))) {
+            return ToolReply.error("方案已在本轮优化期间更新，请基于最新方案重新发起图片优化；本轮未保存旧方案。");
+        }
         var saved = plans.save(unit.userId(), unit.projectId(), new PlanDraft(args.title(), args.topic(), args.script(),
                 args.voicePlan(), args.subtitlePlan(), args.keepNotes(), args.changeNotes(), shots), "AGENT",
-                latest == null ? null : latest.id(), task.isDev());
+                latest == null ? null : latest.id(), task.isDev(), task.planVersionId() == null ? null : latest.id());
         tasks.unitSaved(unit.unitId(), saved.plan().id(), null, null);
         return ToolReply.ok("已保存方案版本 v" + saved.plan().versionNo() + "（" + saved.shots().size()
                 + " 个镜头，总时长约 " + saved.totalDurationMs() / 1000 + " 秒）。生成需用户确认，尚未开始。");

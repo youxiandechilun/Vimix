@@ -32,7 +32,7 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-/** 单位拆分：资料图镜头“先编辑出首帧、再图生视频”，参考图贯穿两步并单独计费。 */
+/** 图片与视频独立计费，并要求视频明确绑定审核图。 */
 class GenerationPlannerTest {
 
     private static final long USER = 7;
@@ -64,35 +64,31 @@ class GenerationPlannerTest {
                     null, Instant.EPOCH, true, Instant.EPOCH);
             return new Resolved(model, price, "DEFAULT");
         });
-        planner = new GenerationPlanner(catalog, assets, credits, profiles);
+        planner = new GenerationPlanner(catalog, assets, credits, profiles, mock(GenerationReviewService.class));
     }
 
     @Test
-    void profileImageShotIsEditedIntoFirstFrameThenAnimatedWithReferences() {
+    void profileImageShotOnlyGeneratesImageBeforeReview() {
         Quote quote = quote(List.of(shot(1, "IMAGE_TO_VIDEO")), Map.of(1L, List.of(11L)));
         assertTrue(quote.blockers().isEmpty(), quote.blockers().toString());
         List<UnitPlan> units = quote.units();
-        assertEquals(2, units.size());
+        assertEquals(1, units.size());
         UnitPlan edit = units.get(0);
         assertEquals("IMAGE", edit.stepType());
         assertEquals(11L, edit.inputAssetId());
         assertEquals(List.of(12L, 13L), edit.referenceAssetIds(), "编辑输入除主图外附带资料其他角度");
         assertTrue(edit.prompt().startsWith(GenerationPlanner.EDIT_PROMPT_PREFIX));
-        UnitPlan video = units.get(1);
-        assertEquals("VIDEO", video.stepType());
-        assertTrue(video.fromPreviousImage(), "视频以编辑出的首帧为输入");
-        assertNull(video.inputAssetId());
-        assertEquals(List.of(11L, 12L, 13L), video.referenceAssetIds());
-        assertEquals("画面1", video.prompt());
+        assertFalse(edit.fromPreviousImage());
         assertEquals(1, line(quote, "IMAGE").units(), "编辑图单独按图片计费");
-        assertEquals(1, line(quote, "VIDEO").units());
+        assertEquals(1, quote.lines().size());
+        assertEquals("IMAGES", quote.stage());
     }
 
     @Test
-    void singlePlainImageIsUsedDirectlyAsFirstFrame() {
+    void plainImageStillGeneratesInspectableFrameBeforeVideo() {
         List<UnitPlan> units = quote(List.of(shot(1, "IMAGE_TO_VIDEO")), Map.of(1L, List.of(20L))).units();
         assertEquals(1, units.size());
-        assertEquals("VIDEO", units.get(0).stepType());
+        assertEquals("IMAGE", units.get(0).stepType());
         assertEquals(20L, units.get(0).inputAssetId());
         assertFalse(units.get(0).fromPreviousImage());
     }
@@ -100,9 +96,8 @@ class GenerationPlannerTest {
     @Test
     void severalBoundImagesAreComposedByEditFirst() {
         List<UnitPlan> units = quote(List.of(shot(1, "IMAGE_TO_VIDEO")), Map.of(1L, List.of(20L, 21L))).units();
-        assertEquals(List.of("IMAGE", "VIDEO"), units.stream().map(UnitPlan::stepType).toList());
+        assertEquals(List.of("IMAGE"), units.stream().map(UnitPlan::stepType).toList());
         assertEquals(List.of(21L), units.get(0).referenceAssetIds());
-        assertEquals(List.of(20L, 21L), units.get(1).referenceAssetIds());
     }
 
     @Test
@@ -110,20 +105,53 @@ class GenerationPlannerTest {
         Quote quote = quote(List.of(shot(1, "TEXT_TO_VIDEO"), shot(2, "TEXT_TO_VIDEO"), shot(3, "IMAGE_TO_VIDEO")),
                 Map.of(1L, List.of(13L)));
         List<UnitPlan> units = quote.units();
-        assertEquals(List.of(13L, 11L, 12L), units.get(0).referenceAssetIds());
+        assertEquals(List.of(11L, 12L), units.get(0).referenceAssetIds());
         assertTrue(units.get(1).referenceAssetIds().isEmpty());
-        assertEquals(List.of("IMAGE", "VIDEO"), units.subList(2, 4).stream().map(UnitPlan::stepType).toList());
+        assertEquals(List.of("IMAGE"), units.subList(2, 3).stream().map(UnitPlan::stepType).toList());
         assertNull(units.get(2).inputAssetId(), "未绑定素材的图生视频仍先文生首帧");
-        assertEquals(1, line(quote, "IMAGE").units());
-        assertEquals(3, line(quote, "VIDEO").units());
+        assertEquals(3, line(quote, "IMAGE").units());
+        assertEquals(1, quote.lines().size());
     }
 
     @Test
     void referencesAreCappedAtSeven() {
         when(profiles.imageGroups(USER)).thenReturn(Map.of(30L, List.of(30L, 31L, 32L, 33L, 34L, 35L, 36L, 37L, 38L)));
         List<UnitPlan> units = quote(List.of(shot(1, "TEXT_TO_VIDEO")), Map.of(1L, List.of(30L))).units();
-        assertEquals(GenerationPlanner.MAX_REFERENCES, units.get(0).referenceAssetIds().size());
-        assertEquals(30L, units.get(0).referenceAssetIds().get(0));
+        assertEquals(GenerationPlanner.MAX_REFERENCES - 1, units.get(0).referenceAssetIds().size());
+        assertEquals(31L, units.get(0).referenceAssetIds().get(0));
+    }
+
+    @Test
+    void videoQuoteOnlyHasVideoUnitsWithExplicitCandidateInputs() {
+        var shots = List.of(shot(1, "TEXT_TO_VIDEO"), shot(2, "IMAGE_TO_VIDEO"));
+        Quote quote = planner.quote(USER, detail(shots, Map.of()), shots, null, null, "VIDEOS", Map.of(1L, 51L, 2L, 52L));
+        assertTrue(quote.blockers().isEmpty());
+        assertEquals("VIDEOS", quote.stage());
+        assertEquals(List.of("VIDEO", "VIDEO"), quote.units().stream().map(UnitPlan::stepType).toList());
+        assertEquals(List.of(51L, 52L), quote.units().stream().map(UnitPlan::inputCandidateId).toList());
+        assertEquals(1, quote.lines().size());
+        assertEquals("VIDEO", quote.lines().get(0).kind());
+        assertTrue(quote.units().stream().noneMatch(UnitPlan::fromPreviousImage));
+    }
+
+    @Test
+    void videosWithoutEveryImageOrWithVideoConversionAreBlocked() {
+        var shots = List.of(shot(1, "VIDEO_TO_VIDEO"), shot(2, "TEXT_TO_VIDEO"));
+        Quote quote = planner.quote(USER, detail(shots, Map.of()), shots, null, null, "VIDEOS", Map.of(1L, 51L));
+        assertTrue(quote.blockers().stream().anyMatch(s -> s.contains("视频转换")));
+        assertTrue(quote.blockers().stream().anyMatch(s -> s.contains("镜头 2")));
+        assertEquals(List.of("IMAGE", "IMAGE"), quote(shots, Map.of()).units().stream().map(UnitPlan::stepType).toList());
+    }
+
+    @Test
+    void editingOneImageCreatesOnlyOneImageUnitUsingThatCandidate() {
+        ShotRow shot = shot(2, "IMAGE_TO_VIDEO");
+        Quote quote = planner.imageEditQuote(USER, detail(List.of(shot), Map.of()), shot, 89, "只把背景换成白色", null);
+        assertEquals(1, quote.units().size());
+        assertEquals("IMAGE", quote.units().get(0).stepType());
+        assertEquals(89L, quote.units().get(0).inputCandidateId());
+        assertEquals("只把背景换成白色", quote.units().get(0).prompt());
+        assertEquals(List.of("IMAGE"), quote.lines().stream().map(GenerationPlanner.QuoteLine::kind).toList());
     }
 
     private Quote quote(List<ShotRow> shots, Map<Long, List<Long>> shotAssets) {

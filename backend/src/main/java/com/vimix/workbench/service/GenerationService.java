@@ -8,6 +8,8 @@ import com.vimix.credit.service.BillingService;
 import com.vimix.credit.service.BillingService.AuthorizationRequest;
 import com.vimix.workbench.mapper.ProjectMapper;
 import com.vimix.workbench.mapper.TaskMapper;
+import com.vimix.workbench.mapper.GenerationInputMapper;
+import com.vimix.workbench.mapper.GenerationReviewMapper;
 import com.vimix.workbench.model.WorkbenchRows.PlanRow;
 import com.vimix.workbench.model.WorkbenchRows.ShotRow;
 import com.vimix.workbench.model.WorkbenchRows.TaskRow;
@@ -15,6 +17,7 @@ import com.vimix.workbench.service.GenerationPlanner.Quote;
 import com.vimix.workbench.service.GenerationPlanner.QuoteLine;
 import com.vimix.workbench.service.GenerationPlanner.UnitPlan;
 import com.vimix.workbench.service.PlanService.PlanDetail;
+import com.vimix.workbench.service.GenerationReviewService.ImageSelection;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -30,7 +33,8 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 public class GenerationService {
 
-    public record ConfirmRequest(String idempotencyKey, Long imageModelId, Long videoModelId, Long expectedTotalMicro) {
+    public record ConfirmRequest(String idempotencyKey, Long imageModelId, Long videoModelId, Long expectedTotalMicro,
+            String stage, List<ImageSelection> imageSelections) {
     }
 
     public record TaskCard(long taskId) {
@@ -46,10 +50,15 @@ public class GenerationService {
     private final TransactionTemplate transactions;
     private final JsonMapper json;
     private final Clock clock;
+    private final GenerationReviewService review;
+    private final GenerationReviewMapper reviewMapper;
+    private final GenerationInputMapper inputMapper;
+    private final GenerationInputService inputs;
 
     public GenerationService(PlanService plans, GenerationPlanner planner, BillingService billing, TaskMapper tasks,
             ProjectMapper projectMapper, GenerationRunner runner, TransactionTemplate transactions, JsonMapper json,
-            Clock clock, TaskCreationService taskCreation) {
+            Clock clock, TaskCreationService taskCreation, GenerationReviewService review,
+            GenerationReviewMapper reviewMapper, GenerationInputMapper inputMapper, GenerationInputService inputs) {
         this.plans = plans;
         this.planner = planner;
         this.billing = billing;
@@ -60,51 +69,86 @@ public class GenerationService {
         this.transactions = transactions;
         this.json = json;
         this.clock = clock;
+        this.review = review; this.reviewMapper = reviewMapper; this.inputMapper = inputMapper; this.inputs = inputs;
     }
 
     public Quote quote(long userId, long planId, Long imageModelId, Long videoModelId) {
+        return quote(userId, planId, imageModelId, videoModelId, null);
+    }
+
+    public Quote quote(long userId, long planId, Long imageModelId, Long videoModelId, String requestedStage) {
         PlanDetail detail = plans.detail(userId, planId);
-        return planner.quote(userId, detail, detail.shots(), imageModelId, videoModelId);
+        String stage = GenerationPlanner.stage(requestedStage);
+        return planner.quote(userId, detail, detail.shots(), imageModelId, videoModelId, stage,
+                "VIDEOS".equals(stage) ? review.selected(planId) : java.util.Map.of());
     }
 
     public Quote quoteShot(long userId, long shotId, Long imageModelId, Long videoModelId) {
+        return quoteShot(userId, shotId, imageModelId, videoModelId, null);
+    }
+
+    public Quote quoteShot(long userId, long shotId, Long imageModelId, Long videoModelId, String requestedStage) {
         ShotRow shot = plans.shot(shotId);
         PlanDetail detail = plans.detail(userId, shot.planVersionId());
-        return planner.quote(userId, detail, List.of(shot), imageModelId, videoModelId);
+        String stage = GenerationPlanner.stage(requestedStage);
+        return planner.quote(userId, detail, List.of(shot), imageModelId, videoModelId, stage,
+                "VIDEOS".equals(stage) ? review.selected(detail.plan().id()) : java.util.Map.of());
     }
 
     public TaskRow confirm(long userId, long planId, ConfirmRequest req) {
-        TaskRow existing = submission(userId, planId, req.idempotencyKey());
+        String stage = GenerationPlanner.stage(req.stage());
+        TaskRow existing = submission(userId, planId, req.idempotencyKey(), stage);
         if (existing != null) return existing;
         PlanDetail detail = plans.detail(userId, planId);
-        if ("CONFIRMED".equals(detail.plan().status())) {
+        if ("IMAGES".equals(stage) && "CONFIRMED".equals(detail.plan().status())) {
             throw new BusinessException(ErrorCode.TASK_ALREADY_SUBMITTED);
         }
-        Quote quote = planner.quote(userId, detail, detail.shots(), req.imageModelId(), req.videoModelId());
-        return submit(userId, detail.plan(), quote, req, "GENERATE", true);
+        Quote quote = planner.quote(userId, detail, detail.shots(), req.imageModelId(), req.videoModelId(), stage,
+                "VIDEOS".equals(stage) ? review.explicitSelections(detail.shots(), req.imageSelections()) : java.util.Map.of());
+        return submit(userId, detail.plan(), quote, req, "GENERATE", "IMAGES".equals(stage));
     }
 
     /** 结果回传重试时复用已提交的同一自动出片任务，查询先于方案终态校验。 */
     public TaskRow submission(long userId, long planId, String idempotencyKey) {
+        return submission(userId, planId, idempotencyKey, "IMAGES");
+    }
+
+    private TaskRow submission(long userId, long planId, String idempotencyKey, String stage) {
         if (idempotencyKey == null || idempotencyKey.isBlank()) return null;
-        return tasks.findByKey(userId, "generate:" + planId + ":" + idempotencyKey).orElse(null);
+        return tasks.findByKey(userId, taskKey("GENERATE", planId, stage, idempotencyKey)).orElse(null);
     }
 
     public TaskRow redoShot(long userId, long shotId, ConfirmRequest req) {
         ShotRow shot = plans.shot(shotId);
         PlanDetail detail = plans.detail(userId, shot.planVersionId());
+        String stage = GenerationPlanner.stage(req.stage());
+        if (req.idempotencyKey() != null && !req.idempotencyKey().isBlank()) {
+            TaskRow existing = tasks.findByKey(userId, taskKey("REDO_SHOT", detail.plan().id(), stage, req.idempotencyKey())).orElse(null);
+            if (existing != null) return existing;
+        }
         if (!"CONFIRMED".equals(detail.plan().status())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "请先确认方案后再单独重做镜头");
         }
-        Quote quote = planner.quote(userId, detail, List.of(shot), req.imageModelId(), req.videoModelId());
+        Quote quote = planner.quote(userId, detail, List.of(shot), req.imageModelId(), req.videoModelId(), stage,
+                "VIDEOS".equals(stage) ? review.explicitSelections(List.of(shot), req.imageSelections()) : java.util.Map.of());
         return submit(userId, detail.plan(), quote, req, "REDO_SHOT", false);
+    }
+
+    TaskRow submitImageEdit(long userId, PlanRow plan, Quote quote, ConfirmRequest req) {
+        return submit(userId, plan, quote, req, "REDO_SHOT", false);
+    }
+
+    TaskRow imageEditSubmission(long userId, long planId, String key) {
+        return tasks.findByKey(userId, taskKey("REDO_SHOT", planId, "IMAGES", key)).orElse(null);
     }
 
     private TaskRow submit(long userId, PlanRow plan, Quote quote, ConfirmRequest req, String taskType, boolean confirmPlan) {
         if (req.idempotencyKey() == null || req.idempotencyKey().isBlank()) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "缺少提交幂等标识");
         }
-        String taskKey = taskType.toLowerCase() + ":" + plan.id() + ":" + req.idempotencyKey();
+        if (req.idempotencyKey().length() > 80) throw new BusinessException(ErrorCode.BAD_REQUEST, "提交标识过长");
+        String taskKey = taskKey(taskType, plan.id(), quote.stage(), req.idempotencyKey());
+        if (taskKey.length() > 94) throw new BusinessException(ErrorCode.BAD_REQUEST, "提交标识过长");
         var existing = tasks.findByKey(userId, taskKey);
         if (existing.isPresent()) {
             return existing.get();
@@ -135,6 +179,13 @@ public class GenerationService {
         TaskRow task;
         try {
             task = transactions.execute(status -> {
+                projectMapper.lock(plan.projectId()).filter(p -> p.userId() == userId).orElseThrow(BusinessException::notFound);
+                reviewMapper.lockPlan(plan.id()).orElseThrow(BusinessException::notFound);
+                TaskRow duplicate = tasks.findByKey(userId, taskKey).orElse(null);
+                if (duplicate != null) return duplicate;
+                if ("GENERATE".equals(taskType) && inputMapper.stageSubmitted(plan.id(), quote.stage())) {
+                    throw new BusinessException(ErrorCode.TASK_ALREADY_SUBMITTED, "该阶段已提交，请对需要修改的镜头单独重做");
+                }
                 if (confirmPlan) {
                     plans.confirm(userId, plan.id());
                 }
@@ -145,12 +196,18 @@ public class GenerationService {
                     tasks.insertTaskAuthorization(taskId.value(), quote.lines().get(i).kind(), auths.get(i).id());
                 }
                 for (UnitPlan unit : quote.units()) {
-                    tasks.insertStep(new GeneratedId(), taskId.value(), unit.stepNo(), unit.stepType(), unit.shotId(),
+                    GeneratedId stepId = new GeneratedId();
+                    tasks.insertStep(stepId, taskId.value(), unit.stepNo(), unit.stepType(), unit.shotId(),
                             unit.stepType().equals("IMAGE") ? lineModel(quote, "IMAGE") : lineModel(quote, "VIDEO"));
+                    long modelId = quote.lines().stream().filter(l -> l.kind().equals(unit.stepType()))
+                            .findFirst().orElseThrow().modelId();
+                    if (unit.inputCandidateId() != null) review.validate(userId, plan.id(), unit.shotId(), unit.inputCandidateId());
+                    inputs.freeze(userId, stepId.value(), quote.stage(), modelId, unit);
                 }
                 GeneratedId message = new GeneratedId();
                 projectMapper.insertMessage(message, plan.projectId(), "AGENT", "TASK",
-                        "REDO_SHOT".equals(taskType) ? "已开始重做镜头，进度会在这里更新。" : "任务已开始，进度会在这里更新，你可以继续发消息。",
+                        "VIDEOS".equals(quote.stage()) ? "已按确认的图片开始生成视频。"
+                                : "图片生成已开始，完成后请检查并反馈，确认图片后再生成视频。",
                         json.writeValueAsString(new TaskCard(taskId.value())), null, "DONE", now);
                 tasks.link(taskId.value(), message.value(), null, null, null, now);
                 projectMapper.updateStatus(plan.projectId(), "GENERATING", now);
@@ -160,12 +217,16 @@ public class GenerationService {
             auths.forEach(a -> billing.releaseUnused(a.id()));
             throw ex;
         }
-        runner.start(task.id());
+        if ("QUEUED".equals(task.status())) runner.start(task.id());
         return task;
     }
 
     private static String lineModel(Quote quote, String kind) {
         return quote.lines().stream().filter(l -> l.kind().equals(kind)).map(l -> "model:" + l.modelId()).findFirst()
                 .orElse(null);
+    }
+
+    private static String taskKey(String type, long planId, String stage, String key) {
+        return type.toLowerCase() + ":" + planId + ":" + ("VIDEOS".equals(stage) ? "videos:" : "") + key;
     }
 }
