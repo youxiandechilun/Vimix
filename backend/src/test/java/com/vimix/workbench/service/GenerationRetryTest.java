@@ -24,15 +24,15 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** 仅模拟适配器边界，实际经过 runner.start 和有界重试，不调用真实供应商。 */
+/** 仅模拟适配器边界，实际经过 runner.start；失败立即结束，不自动重发创建请求。 */
 class GenerationRetryTest {
     @TempDir Path dataDir;
 
-    @Test void retryablePreAdmissionRejectionStopsAfterThreeSubmissions() {
+    @Test void retryablePreAdmissionRejectionImmediatelyFailsWithoutReposting() {
         var f = fixture();
         when(f.adapter.submit(f.input)).thenThrow(new MediaAdapter.RejectedException("PROVIDER_UNAVAILABLE", "账号暂不可用", true));
         f.runner.start(2L);
-        verify(f.adapter, times(3)).submit(f.input);
+        verify(f.adapter).submit(f.input);
         verify(f.adapter, never()).poll(any(), any());
         verify(f.completion).finish(2L, 3L, "FAILED", null, "PROVIDER_UNAVAILABLE", "账号暂不可用");
         verify(f.completion).complete(2L);
@@ -41,22 +41,20 @@ class GenerationRetryTest {
 
     @Test void permanentPolicyRejectionHasNoAutomaticRetry() {
         var f = fixture();
-        when(f.adapter.submit(f.input)).thenThrow(new MediaAdapter.RejectedException("MEDIA_POLICY_REJECTED", "供应商内容审核拒绝"));
+        when(f.adapter.submit(f.input)).thenThrow(new MediaAdapter.RejectedException("CONTENT_REJECTED", "供应商内容审核拒绝"));
         f.runner.start(2L);
         verify(f.adapter).submit(f.input);
         verify(f.adapter, never()).poll(any(), any());
-        verify(f.completion).finish(2L, 3L, "FAILED", null, "MEDIA_POLICY_REJECTED", "供应商内容审核拒绝");
+        verify(f.completion).finish(2L, 3L, "FAILED", null, "CONTENT_REJECTED", "供应商内容审核拒绝");
         verify(f.completion).complete(2L);
     }
 
-    @Test void twoRejectedAdmissionsCanRecoverOnThirdAttemptAndOnlyPollAcceptedTask() {
+    @Test void acceptedSubmissionIsSentOnceAndOnlyItsOriginalTaskIsPolled() {
         var f = fixture();
-        var rejected = new MediaAdapter.RejectedException("PROVIDER_UNAVAILABLE", "暂时没有账号", true);
-        when(f.adapter.submit(f.input)).thenThrow(rejected).thenThrow(rejected)
-                .thenReturn(new MediaAdapter.Submission("accepted-original", null));
+        when(f.adapter.submit(f.input)).thenReturn(new MediaAdapter.Submission("accepted-original", null));
         when(f.adapter.poll(f.input, "accepted-original")).thenReturn(new MediaAdapter.Poll("FAILED", null, "供应商确认生成失败"));
         f.runner.start(2L);
-        verify(f.adapter, times(3)).submit(f.input);
+        verify(f.adapter).submit(f.input);
         verify(f.adapter).poll(f.input, "accepted-original");
         verify(f.completion).submitted(2L, 3L, "accepted-original");
         verify(f.completion).finish(2L, 3L, "FAILED", "accepted-original", "PROVIDER_FAILED", "供应商确认生成失败");
@@ -92,6 +90,7 @@ class GenerationRetryTest {
         var completion = mock(MediaTaskCompletionService.class); var adapter = mock(MediaAdapter.class);
         var task = mock(TaskRow.class); var authorization = mock(AuthorizationRow.class); var model = mock(ModelRow.class);
         var step = new StepRow(3, 2, 1, "VIDEO", 4L, "QUEUED", "model:99", null, null, null, null, null);
+        var running = new StepRow(3, 2, 1, "VIDEO", 4L, "RUNNING", "model:99", null, null, null, Instant.now(), null);
         var frozen = new InputRow(3, "VIDEOS", 99, "用户已确认的输入", 3000, 1,
                 null, null, null, "[]", Instant.now());
         Path workDir = dataDir.resolve("temporary").resolve("generation").resolve("2");
@@ -99,7 +98,8 @@ class GenerationRetryTest {
                 null, null, "9:16", workDir);
         when(tasks.find(2)).thenReturn(Optional.of(task));
         when(task.id()).thenReturn(2L); when(task.userId()).thenReturn(7L); when(task.status()).thenReturn("QUEUED");
-        when(tasks.claimQueued(eq(2L), any())).thenReturn(1); when(tasks.steps(2)).thenReturn(List.of(step));
+        when(tasks.claimQueued(eq(2L), any())).thenReturn(1);
+        when(tasks.steps(2)).thenReturn(List.of(step), List.of(running));
         when(tasks.taskAuthorization(2, "VIDEO")).thenReturn(Optional.of(9L));
         when(mapper.find(3)).thenReturn(Optional.of(frozen)); when(billing.authorization(9)).thenReturn(authorization);
         when(authorization.modelConfigId()).thenReturn(99L); when(catalog.model(99)).thenReturn(model);

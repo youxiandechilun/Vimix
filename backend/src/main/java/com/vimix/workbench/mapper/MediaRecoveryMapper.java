@@ -13,8 +13,8 @@ public interface MediaRecoveryMapper {
     @Select("SELECT s.id,s.task_id,s.step_no,s.step_type,s.shot_id,s.status,s.provider_code,s.provider_task_id,"
             + "s.error_code,s.error_message,s.started_at,s.finished_at FROM task_step s"
             + " JOIN business_task t ON t.id=s.task_id WHERE t.task_type IN ('GENERATE','REDO_SHOT')"
-            + " AND s.status='UNKNOWN' AND s.step_type IN ('IMAGE','VIDEO') AND ("
-            + " (NULLIF(TRIM(s.provider_task_id),'') IS NULL AND COALESCE(s.finished_at,s.started_at,t.created_at) <= #{noIdBefore})"
+            + " AND s.status IN ('RUNNING','UNKNOWN') AND s.step_type IN ('IMAGE','VIDEO') AND ("
+            + " (NULLIF(TRIM(s.provider_task_id),'') IS NULL AND COALESCE(s.started_at,s.finished_at,t.created_at) <= #{noIdBefore})"
             + " OR (NULLIF(TRIM(s.provider_task_id),'') IS NOT NULL AND COALESCE(s.started_at,s.finished_at,t.created_at) <= #{withIdBefore}))"
             + " ORDER BY s.id LIMIT #{limit}")
     List<StepRow> expired(@Param("noIdBefore") Instant noIdBefore, @Param("withIdBefore") Instant withIdBefore,

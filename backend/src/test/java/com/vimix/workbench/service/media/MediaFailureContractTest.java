@@ -110,16 +110,68 @@ class MediaFailureContractTest {
     }
 
     @ParameterizedTest @ValueSource(strings = {"openai-video", "ark-video", "yuanai-video"})
-    void knownPreAdmissionRateLimitExposesBoundedRetryOnlyToRunner(String protocol) {
+    void knownPreAdmissionRateLimitStopsWithoutRetry(String protocol) {
         submitStatus = 429;
         submitReply = "{\"error\":{\"code\":\"rate_limit_exceeded\"}}";
         RejectedException rejected = assertThrows(RejectedException.class, () -> adapter(protocol).submit(input(protocol, 1000)));
-        assertTrue(rejected.retryable());
-        assertEquals(1, posts.get(), "适配器本身不重 POST，由执行器约束次数");
+        assertFalse(rejected.retryable());
+        assertEquals(1, posts.get(), "明确拒绝直接结束，不自动重 POST");
         submitReply = "{\"task_id\":\"task_known\",\"error\":{\"code\":\"rate_limit_exceeded\"}}";
         UnknownResultException unknown = assertThrows(UnknownResultException.class, () -> adapter(protocol).submit(input(protocol, 1000)));
         assertEquals("task_known", unknown.providerTaskId());
         assertEquals(2, posts.get());
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"openai-video", "ark-video", "yuanai-video", "openai-image", "ark-image"})
+    void knownBusinessCodesAndPreciseMessagesStopAllWireProtocolsWithoutRetry(String protocol) {
+        record RejectionCase(int status, String body, String code) { }
+        MediaAdapter adapter = adapter(protocol);
+        for (var example : List.of(
+                new RejectionCase(503, "{\"error\":{\"code\":\"overloaded_error\"}}", "PROVIDER_UNAVAILABLE"),
+                new RejectionCase(200, "{\"status\":\"error\",\"error\":{\"type\":\"no_available_account\"}}", "PROVIDER_UNAVAILABLE"),
+                new RejectionCase(500, "{\"code\":\"no_available_group\",\"message\":\"no group\"}", "PROVIDER_UNAVAILABLE"),
+                new RejectionCase(503, "{\"error\":{\"message\":\"No eligible Grok media accounts\"}}", "PROVIDER_UNAVAILABLE"),
+                new RejectionCase(502, "{\"error\":\"Insufficient balance.\"}", "PROVIDER_REJECTED"),
+                new RejectionCase(200, "{\"error\":{\"message\":\"账户余额不足\"}}", "PROVIDER_REJECTED"),
+                new RejectionCase(200, "{\"message\":\"模型过载\"}", "PROVIDER_UNAVAILABLE"),
+                new RejectionCase(200, "{\"error\":{\"message\":\"内容审核失败\"}}", "CONTENT_REJECTED"),
+                new RejectionCase(503, "{\"error\":{\"message\":\"当前分组 [default] 下对于模型 [grok-imagine-video-6s] 无可用渠道\"}}", "PROVIDER_UNAVAILABLE"),
+                new RejectionCase(400, "{\"error\":{\"message\":\"No available channel for model 'grok-1.5'\"}}", "PROVIDER_UNAVAILABLE"))) {
+            submitStatus = example.status();
+            submitReply = example.body();
+            int before = posts.get();
+            RejectedException rejected = assertThrows(RejectedException.class, () -> adapter.submit(input(protocol, 1000)), example.body());
+            assertEquals(example.code(), rejected.errorCode(), example.body());
+            assertFalse(rejected.retryable(), "用户要求明确拒绝直接停止");
+            assertEquals(before + 1, posts.get(), "不自动重 POST");
+        }
+        assertEquals(0, queries.get());
+        assertEquals(0, downloads.get());
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"openai-video", "ark-video", "yuanai-video", "openai-image", "ark-image"})
+    void businessRejectionCannotOverrideAcceptedTaskOrGeneratedResult(String protocol) {
+        submitStatus = 503;
+        MediaAdapter adapter = adapter(protocol);
+        for (String evidence : List.of("\"task_id\":\"task_known\"", "\"status\":\"in_progress\"",
+                "\"data\":[{\"url\":\"https://example.invalid/result.png\"}]", "\"data\":{\"data\":{\"id\":\"task_known\"}}")) {
+            submitReply = "{\"error\":{\"code\":\"insufficient_balance\"}," + evidence + "}";
+            UnknownResultException unknown = assertThrows(UnknownResultException.class, () -> adapter.submit(input(protocol, 1000)));
+            if (evidence.contains("task_known")) assertEquals("task_known", unknown.providerTaskId());
+        }
+        assertEquals(4, posts.get());
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"openai-video", "ark-video", "yuanai-video"})
+    void unrecognizedGatewayErrorsAndSubstringMatchesRemainUnknown(String protocol) {
+        submitStatus = 503;
+        MediaAdapter adapter = adapter(protocol);
+        for (String message : List.of("temporarily unavailable", "No eligible Grok media accounts; retry", "The old model was overloaded yesterday",
+                "账户余额不足的说明文档", "当前分组 [default] 下对于模型 [grok] 无可用渠道，但是任务已经受理")) {
+            submitReply = "{\"error\":{\"code\":\"server_error\",\"message\":\"" + message + "\"}}";
+            assertThrows(UnknownResultException.class, () -> adapter.submit(input(protocol, 1000)), message);
+        }
+        assertEquals(5, posts.get());
     }
 
     @ParameterizedTest @ValueSource(strings = {"openai-video", "ark-video", "yuanai-video", "openai-image", "ark-image"})

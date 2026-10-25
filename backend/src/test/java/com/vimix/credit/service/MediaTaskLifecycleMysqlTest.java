@@ -35,35 +35,54 @@ import org.springframework.transaction.support.TransactionTemplate;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class MediaTaskLifecycleMysqlTest extends SdkBillingMysqlFixture {
     private static final long PRICE = 1_000;
-    private static final MediaRecoveryProperties POLICY = new MediaRecoveryProperties(10, 30);
+    private static final MediaRecoveryProperties POLICY = new MediaRecoveryProperties(5, 5);
 
-    @Test void confirmedFailureImmediatelyReleasesOnlyItsShareWhileOtherUnitsRemainQueued() {
+    @Test void localKeyframeFailureImmediatelyReleasesOnlyItsShareWhileOtherUnitsRemainQueued() {
         for (String kind : List.of("IMAGE", "VIDEO")) {
             var f = media(kind, 3);
             assertTrue(f.completion.begin(f.task, f.steps.getFirst()));
-            f.completion.finish(f.task, f.steps.getFirst(), "FAILED", null, "PROVIDER_REJECTED", "上游明确未受理");
+            f.completion.finish(f.task, f.steps.getFirst(), "FAILED", null, "KEYFRAME_FAILED", "本单位关键帧失败");
             assertEquals(2 * PRICE, credits.account(f.owner).orElseThrow().reservedMicro());
             assertEquals(1_000_000, credits.account(f.owner).orElseThrow().balanceMicro());
             assertEquals(PRICE, released(f));
             assertEquals("FAILED", step(f, 0).status());
             assertEquals("QUEUED", step(f, 1).status());
             long ledger = credits.ledgerCount(f.owner, null);
-            f.completion.finish(f.task, f.steps.getFirst(), "FAILED", null, "PROVIDER_REJECTED", "重复通知");
+            f.completion.finish(f.task, f.steps.getFirst(), "FAILED", null, "KEYFRAME_FAILED", "重复通知");
             assertEquals(ledger, credits.ledgerCount(f.owner, null));
             assertEquals(2 * PRICE, credits.account(f.owner).orElseThrow().reservedMicro());
         }
     }
 
-    @Test void firstUnknownWithoutTaskIdExpiresAtTenMinutesEvenAfterRepeatedEvidence() {
+    @Test void definitiveProviderFailureStopsQueuedUnitsAndReleasesEntireUnsubmittedPhase() {
+        for (String code : List.of("CONTENT_REJECTED", "PROVIDER_REJECTED", "PROVIDER_UNAVAILABLE", "PROVIDER_FAILED")) {
+            var f = media("VIDEO", 3); assertTrue(f.completion.begin(f.task, f.steps.getFirst()));
+            f.completion.finish(f.task, f.steps.getFirst(), "FAILED", null, code, "供应商明确失败");
+            assertEquals("FAILED", tasks.find(f.task).orElseThrow().status());
+            assertEquals("RELEASED", billing.authorization(f.authorization).status());
+            assertEquals(0, credits.account(f.owner).orElseThrow().reservedMicro());
+            assertEquals(1_000_000, credits.account(f.owner).orElseThrow().balanceMicro());
+            assertEquals(3 * PRICE, released(f));
+            assertUnsubmitted(f, 1); assertUnsubmitted(f, 2);
+            assertTrue(billing.mediaUnits(f.authorization).stream().allMatch(u -> "FAILED".equals(u.status())));
+            assertTrue(tasks.candidatesByTask(f.task).isEmpty());
+        }
+    }
+
+    @Test void unknownWithoutTaskIdExpiresFiveMinutesAfterFirstStartDespiteRepeatedEvidence() {
         for (String kind : List.of("IMAGE", "VIDEO")) {
-            var f = media(kind, 1); unknown(f, 0, null);
+            var f = media(kind, 1);
+            assertTrue(f.completion.begin(f.task, f.steps.getFirst()));
+            f.time.advance(Duration.ofMinutes(2));
+            f.completion.finish(f.task, f.steps.getFirst(), "UNKNOWN", null, "RESULT_UNKNOWN", "上游受理未确认");
+            f.completion.complete(f.task);
             Instant first = step(f, 0).finishedAt();
-            f.time.advance(Duration.ofMinutes(9));
+            f.time.advance(Duration.ofMillis(179_999));
             f.completion.finish(f.task, f.steps.getFirst(), "UNKNOWN", null, "RESULT_UNKNOWN", "再次核实仍无任务号");
             assertEquals(first, step(f, 0).finishedAt());
             assertFalse(f.completion.expire(f.task, f.steps.getFirst()));
             assertFalse(expiredIds(f).contains(f.steps.getFirst()));
-            f.time.advance(Duration.ofMinutes(1));
+            f.time.advance(Duration.ofMillis(1));
             assertTrue(expiredIds(f).contains(f.steps.getFirst()));
             assertTrue(f.completion.expire(f.task, f.steps.getFirst()));
             assertWaived(f, 0);
@@ -79,19 +98,98 @@ class MediaTaskLifecycleMysqlTest extends SdkBillingMysqlFixture {
         var f = media("VIDEO", 1);
         assertTrue(f.completion.begin(f.task, f.steps.getFirst()));
         Instant start = step(f, 0).startedAt();
-        f.time.advance(Duration.ofMinutes(20));
+        f.time.advance(Duration.ofMinutes(2));
         assertTrue(f.completion.submitted(f.task, f.steps.getFirst(), "provider-original"));
         f.completion.finish(f.task, f.steps.getFirst(), "UNKNOWN", "provider-original", "RESULT_UNKNOWN", "查询暂不可用");
         f.completion.complete(f.task);
-        f.time.advance(Duration.ofMinutes(9));
+        f.time.advance(Duration.ofMillis(179_999));
         f.completion.finish(f.task, f.steps.getFirst(), "UNKNOWN", "provider-original", "RESULT_UNKNOWN", "仍在核实");
         assertEquals(start, step(f, 0).startedAt());
         assertFalse(f.completion.expire(f.task, f.steps.getFirst()));
-        f.time.advance(Duration.ofMinutes(1));
+        f.time.advance(Duration.ofMillis(1));
         assertTrue(expiredIds(f).contains(f.steps.getFirst()));
         assertTrue(f.completion.expire(f.task, f.steps.getFirst()));
         assertWaived(f, 0);
         assertEquals("provider-original", step(f, 0).providerTaskId());
+    }
+
+    @Test void runningImagesAndVideosExpireAtFiveMinutesWithOrWithoutProviderId() {
+        for (String kind : List.of("IMAGE", "VIDEO")) {
+            for (boolean hasId : List.of(false, true)) {
+                var f = media(kind, 3); assertTrue(f.completion.begin(f.task, f.steps.getFirst()));
+                if (hasId) assertTrue(f.completion.submitted(f.task, f.steps.getFirst(), "running-original"));
+                f.time.advance(Duration.ofMillis(299_999));
+                assertFalse(f.completion.expire(f.task, f.steps.getFirst()));
+                assertFalse(expiredIds(f).contains(f.steps.getFirst()));
+                assertEquals("RUNNING", step(f, 0).status());
+                f.time.advance(Duration.ofMillis(1));
+                assertTrue(expiredIds(f).contains(f.steps.getFirst()));
+                assertTrue(f.completion.expire(f.task, f.steps.getFirst()));
+                assertWaived(f, 0);
+                assertEquals(hasId ? "running-original" : null, step(f, 0).providerTaskId());
+                assertEquals("FAILED", tasks.find(f.task).orElseThrow().status());
+                assertEquals(0, credits.account(f.owner).orElseThrow().reservedMicro());
+                assertEquals(3 * PRICE, released(f));
+                assertEquals("RELEASED", billing.authorization(f.authorization).status());
+                assertUnsubmitted(f, 1); assertUnsubmitted(f, 2);
+            }
+        }
+    }
+
+    @Test void queuedUnitHasNoExecutionDeadlineUntilItActuallyStarts() {
+        var f = media("VIDEO", 1); f.time.advance(Duration.ofMinutes(10));
+        assertFalse(expiredIds(f).contains(f.steps.getFirst()));
+        assertFalse(f.completion.expire(f.task, f.steps.getFirst()));
+        assertEquals("QUEUED", step(f, 0).status());
+        assertEquals(PRICE, credits.account(f.owner).orElseThrow().reservedMicro());
+        assertTrue(f.completion.begin(f.task, f.steps.getFirst()));
+        assertFalse(f.completion.expire(f.task, f.steps.getFirst()));
+    }
+
+    @Test void expiringUnknownUnitDoesNotStopOtherRunningOrQueuedUnits() {
+        var f = media("VIDEO", 3); unknown(f, 0, "older-unknown");
+        f.time.advance(Duration.ofMinutes(1)); assertTrue(f.completion.begin(f.task, f.steps.get(1)));
+        f.time.advance(Duration.ofMinutes(4)); assertTrue(f.completion.expire(f.task, f.steps.getFirst()));
+        assertWaived(f, 0); assertEquals("RUNNING", step(f, 1).status()); assertEquals("QUEUED", step(f, 2).status());
+        assertEquals("RUNNING", tasks.find(f.task).orElseThrow().status());
+        assertEquals(2 * PRICE, credits.account(f.owner).orElseThrow().reservedMicro());
+        assertEquals(PRICE, released(f));
+    }
+
+    @Test void legacyUnknownWithoutStartFallsBackToItsFirstFinishedTime() {
+        var f = media("IMAGE", 1);
+        tasks.updateStep(f.steps.getFirst(), "UNKNOWN", null, "RESULT_UNKNOWN", "历史未知请求", f.time.instant());
+        billing.recordMediaUnit(f.authorization, "task:" + f.task + ":step:1", f.steps.getFirst(), "UNKNOWN");
+        f.completion.complete(f.task); assertNull(step(f, 0).startedAt());
+        f.time.advance(Duration.ofMillis(299_999));
+        assertFalse(f.completion.expire(f.task, f.steps.getFirst()));
+        f.time.advance(Duration.ofMillis(1));
+        assertTrue(expiredIds(f).contains(f.steps.getFirst()));
+        assertTrue(f.completion.expire(f.task, f.steps.getFirst())); assertWaived(f, 0);
+    }
+
+    @Test void successArrivingAfterDeadlineCannotChargeEvenBeforeWatchdogScans() {
+        var f = media("VIDEO", 1); assertTrue(f.completion.begin(f.task, f.steps.getFirst()));
+        assertTrue(f.completion.submitted(f.task, f.steps.getFirst(), "late-success"));
+        f.time.advance(Duration.ofMinutes(5));
+        assertFalse(f.completion.deliver(candidate(f, 0)));
+        assertEquals(0, billing.authorization(f.authorization).settledMicro());
+        assertTrue(tasks.candidatesByTask(f.task).isEmpty());
+        f.completion.expire(f.task, f.steps.getFirst()); assertWaived(f, 0);
+        assertEquals(0, credits.account(f.owner).orElseThrow().reservedMicro());
+        assertEquals(1_000_000, credits.account(f.owner).orElseThrow().balanceMicro());
+    }
+
+    @Test void successJustBeforeFiveMinutesIsStillDeliveredAndChargedOnce() {
+        for (String kind : List.of("IMAGE", "VIDEO")) {
+            var f = media(kind, 1); assertTrue(f.completion.begin(f.task, f.steps.getFirst()));
+            f.time.advance(Duration.ofMillis(299_999));
+            assertTrue(f.completion.deliver(candidate(f, 0))); f.completion.complete(f.task);
+            assertEquals("SUCCEEDED", tasks.find(f.task).orElseThrow().status());
+            assertEquals(PRICE, billing.authorization(f.authorization).settledMicro());
+            assertEquals(1, tasks.candidatesByTask(f.task).size());
+            assertEquals(0, credits.account(f.owner).orElseThrow().reservedMicro());
+        }
     }
 
     @Test void deliveredUnitsKeepTheirChargeAndLateCallbacksCannotReviveWaivedUnit() {
@@ -100,11 +198,11 @@ class MediaTaskLifecycleMysqlTest extends SdkBillingMysqlFixture {
             assertTrue(f.completion.begin(f.task, f.steps.getFirst()));
             assertTrue(f.completion.deliver(candidate(f, 0)));
             assertTrue(f.completion.begin(f.task, f.steps.get(1)));
-            f.completion.finish(f.task, f.steps.get(1), "FAILED", null, "PROVIDER_REJECTED", "未受理");
+            f.completion.finish(f.task, f.steps.get(1), "FAILED", null, "KEYFRAME_FAILED", "本单位关键帧失败");
             unknown(f, 2, "provider-late");
             assertEquals(PRICE, credits.account(f.owner).orElseThrow().reservedMicro());
             assertEquals(PRICE, billing.authorization(f.authorization).settledMicro());
-            f.time.advance(Duration.ofMinutes(30));
+            f.time.advance(Duration.ofMinutes(5));
             assertTrue(f.completion.expire(f.task, f.steps.get(2)));
             assertEquals("PARTIAL", tasks.find(f.task).orElseThrow().status());
             assertEquals("SETTLED", billing.authorization(f.authorization).status());
@@ -176,7 +274,7 @@ class MediaTaskLifecycleMysqlTest extends SdkBillingMysqlFixture {
 
     @Test void expiryAndDeliveryRaceCommitsExactlyOneFinancialOutcome() throws Exception {
         var f = media("VIDEO", 1); unknown(f, 0, "provider-race");
-        f.time.advance(Duration.ofMinutes(30));
+        f.time.advance(Duration.ofMinutes(5));
         var ready = new CountDownLatch(2); var go = new CountDownLatch(1);
         try (var executor = Executors.newFixedThreadPool(2)) {
             var expiration = executor.submit(() -> {
@@ -188,15 +286,15 @@ class MediaTaskLifecycleMysqlTest extends SdkBillingMysqlFixture {
                 return f.completion.deliver(candidate(f, 0));
             });
             assertTrue(ready.await(10, TimeUnit.SECONDS)); go.countDown();
-            boolean expired = expiration.get(20, TimeUnit.SECONDS), delivered = delivery.get(20, TimeUnit.SECONDS);
-            assertNotEquals(expired, delivered);
+            expiration.get(20, TimeUnit.SECONDS);
+            assertFalse(delivery.get(20, TimeUnit.SECONDS), "超过五分钟的交付不能抢先扣费");
             f.completion.complete(f.task);
             assertEquals(0, credits.account(f.owner).orElseThrow().reservedMicro());
-            assertEquals(delivered ? PRICE : 0, billing.authorization(f.authorization).settledMicro());
-            assertEquals(delivered ? 1 : 0, tasks.candidatesByTask(f.task).size());
-            assertEquals(delivered ? "DELIVERED" : "WAIVED", billing.mediaUnits(f.authorization).getFirst().status());
-            assertEquals(delivered ? "SUCCEEDED" : "FAILED", tasks.find(f.task).orElseThrow().status());
-            assertEquals(1_000_000 - (delivered ? PRICE : 0), credits.account(f.owner).orElseThrow().balanceMicro());
+            assertEquals(0, billing.authorization(f.authorization).settledMicro());
+            assertTrue(tasks.candidatesByTask(f.task).isEmpty());
+            assertEquals("WAIVED", billing.mediaUnits(f.authorization).getFirst().status());
+            assertEquals("FAILED", tasks.find(f.task).orElseThrow().status());
+            assertEquals(1_000_000, credits.account(f.owner).orElseThrow().balanceMicro());
         }
     }
 
@@ -231,7 +329,7 @@ class MediaTaskLifecycleMysqlTest extends SdkBillingMysqlFixture {
         long ledger = credits.ledgerCount(f.owner, null);
         doThrow(new IllegalStateException("审计暂不可写")).when(f.audit)
                 .audit(isNull(), anyString(), anyString(), anyString(), anyString(), anyString());
-        f.time.advance(Duration.ofMinutes(10));
+        f.time.advance(Duration.ofMinutes(5));
         assertThrows(IllegalStateException.class, () -> f.completion.expire(f.task, f.steps.getFirst()));
         assertEquals(before, credits.account(f.owner).orElseThrow());
         assertEquals(ledger, credits.ledgerCount(f.owner, null));
@@ -284,13 +382,18 @@ class MediaTaskLifecycleMysqlTest extends SdkBillingMysqlFixture {
     }
 
     private StepRow step(Fixture f, int number) { return tasks.steps(f.task).get(number); }
+    private void assertUnsubmitted(Fixture f, int number) {
+        assertEquals("FAILED", step(f, number).status()); assertEquals("MEDIA_NOT_SUBMITTED", step(f, number).errorCode());
+        assertNull(step(f, number).startedAt()); assertNull(step(f, number).providerTaskId());
+        assertFalse(f.completion.begin(f.task, f.steps.get(number)));
+    }
     private long released(Fixture f) {
         return scalar("SELECT COALESCE(SUM(amount_micro),0) FROM credit_ledger WHERE authorization_id=" + f.authorization
                 + " AND entry_type='RELEASE'");
     }
     private List<Long> expiredIds(Fixture f) {
-        return mediaRecovery.expired(f.time.instant().minus(Duration.ofMinutes(10)),
-                f.time.instant().minus(Duration.ofMinutes(30)), 100).stream().map(StepRow::id).toList();
+        return mediaRecovery.expired(f.time.instant().minus(Duration.ofMinutes(5)),
+                f.time.instant().minus(Duration.ofMinutes(5)), 100).stream().map(StepRow::id).toList();
     }
     private void assertWaived(Fixture f, int number) {
         assertEquals("FAILED", step(f, number).status());

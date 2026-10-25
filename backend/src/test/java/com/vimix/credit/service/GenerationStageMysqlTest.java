@@ -269,7 +269,7 @@ class GenerationStageMysqlTest extends SdkBillingMysqlFixture {
 
     private MediaTaskCompletionService completion() {
         return new MediaTaskCompletionService(tasks, projects, billing, inputs, mock(AdminAuthService.class),
-                new TransactionTemplate(manager), clock, new MediaRecoveryProperties(10, 30));
+                new TransactionTemplate(manager), clock, new MediaRecoveryProperties(5, 5));
     }
 
     private record Fixture(long user, long plan, long shot, long candidate, long object) {}
