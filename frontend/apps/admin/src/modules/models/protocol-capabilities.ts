@@ -4,7 +4,7 @@ export const protocolLabels: Record<string, string> = {
   'openai-completions': 'OpenAI 兼容 · Chat Completions', 'openai-responses': 'OpenAI 兼容 · Responses',
   'anthropic-messages': 'Anthropic · Messages', 'openai-image': 'OpenAI 兼容 · 图片',
   'ark-image': '火山方舟 · 图片', 'openai-video': 'OpenAI 兼容 · 视频',
-  'yuanai-video': '视频接口（6 秒）', 'ark-video': '火山方舟 · 视频',
+  'yuanai-video': 'Grok 生视频', 'ark-video': '火山方舟 · 视频',
   'openai-transcription': 'OpenAI 兼容 · 语音转写', 'dev-image': '本机图片模拟', 'dev-video': '本机视频模拟',
 };
 
