@@ -6,56 +6,52 @@ import { ElMessage } from "element-plus";
 import { points, run } from "@/api";
 import PageState from "@/components/PageState.vue";
 import { useResource } from "@/composables/use-resource";
-import { deleteConnection, deleteModel, getConnections, getModels, setModelEnabled } from "@/modules/models/api";
+import { deleteModel, getModels, setModelEnabled } from "@/modules/models/api";
 import ModelFormDialog from "@/modules/models/ModelFormDialog.vue";
-import ConnectionFormDialog from "@/modules/models/ConnectionFormDialog.vue";
+import ModelKindTag from "@/modules/models/ModelKindTag.vue";
 import PriceFormDialog from "@/modules/models/PriceFormDialog.vue";
 import CatalogImportDialog from "@/modules/models/catalog/CatalogImportDialog.vue";
-import { blankConnection, blankModel, kindLabels, modelPriceUnits } from "@/modules/models/types";
+import { blankModel, kindLabels, modelPriceUnits } from "@/modules/models/types";
 import { providerLabel } from "@/modules/models/model-form";
-import type { ModelConnection, ModelKind, ModelRow, ModelView } from "@/modules/models/types";
+import type { ModelKind, ModelRow, ModelView } from "@/modules/models/types";
 
 interface Filters { keyword: string; kind: ModelKind | ""; enabled: "" | "enabled" | "disabled" }
 const emptyFilters = (): Filters => ({ keyword: "", kind: "", enabled: "" });
 const filters = ref<Filters>(emptyFilters());
 const applied = ref<Filters>(emptyFilters());
 const { data, loading, error, reload } = useResource(getModels);
-const { data: connections, loading: connectionsLoading, error: connectionsError, reload: reloadConnections } = useResource(getConnections);
-const section = ref('models');
-const connectionEditing = ref<ModelConnection | null>(null);
 const editing = ref<ModelRow | null>(null);
+const manualCredentials = ref<{ baseUrl: string; apiKey: string } | null>(null);
 const importing = ref(false);
 const pricing = ref<ModelView | null>(null);
 const pending = ref<string | null>(null);
 const editController = new AbortController();
-onScopeDispose(() => editController.abort());
+onScopeDispose(() => { editController.abort(); clearCredentials(); });
 const shown = computed(() => (data.value ?? []).filter(({ model }) => {
   const keyword = applied.value.keyword.toLowerCase();
   return (!applied.value.kind || model.kind === applied.value.kind)
     && (!applied.value.enabled || model.enabled === (applied.value.enabled === "enabled"))
     && (!keyword || `${model.code} ${model.displayName} ${model.provider} ${model.modelId}`.toLowerCase().includes(keyword));
 }));
-async function reloadAll(): Promise<void> { await Promise.all([reload(), reloadConnections()]); }
-onMounted(reloadAll);
-function connectionSaved(connection: ModelConnection): void {
-  const rows = connections.value ?? [];
-  connections.value = rows.some(row => row.id === connection.id) ? rows.map(row => row.id === connection.id ? connection : row) : [...rows, connection];
-  connectionEditing.value = null;
-  void reload();
+onMounted(reload);
+function clearCredentials(): void {
+  if (manualCredentials.value) manualCredentials.value.apiKey = '';
+  manualCredentials.value = null;
 }
-async function removeConnection(connection: ModelConnection): Promise<void> {
-  if (pending.value !== null) return;
-  pending.value = `connection-delete:${connection.id}`;
-  try {
-    const removed = await run(async () => { await deleteConnection(connection.id, '管理后台删除接口'); return true; }, '接口已删除');
-    if (removed) await reloadConnections();
-  } finally { pending.value = null; }
+function closeEditing(): void {
+  clearCredentials();
+  editing.value = null;
 }
 function search(): void { applied.value = { ...filters.value, keyword: filters.value.keyword.trim() }; }
 function reset(): void { filters.value = emptyFilters(); search(); }
 function create(): void { importing.value = true; }
-function manualCreate(): void { importing.value = false; editing.value = blankModel(applied.value.kind || "TEXT"); }
-async function imported(): Promise<void> { importing.value = false; await reloadAll(); }
+function manualCreate(credentials: { baseUrl: string; apiKey: string }): void {
+  importing.value = false;
+  clearCredentials();
+  manualCredentials.value = { ...credentials };
+  editing.value = blankModel(applied.value.kind || "TEXT");
+}
+async function imported(): Promise<void> { importing.value = false; await reload(); }
 
 async function edit(row: ModelView, price = false): Promise<void> {
   if (pending.value !== null) return;
@@ -68,7 +64,7 @@ async function edit(row: ModelView, price = false): Promise<void> {
     const current = latest.find((item) => item.model.id === row.model.id);
     if (!current) { ElMessage.warning("模型已不存在，请刷新后重试"); return; }
     if (price) pricing.value = current;
-    else editing.value = { ...current.model };
+    else { clearCredentials(); editing.value = { ...current.model }; }
   } finally { pending.value = null; }
 }
 
@@ -86,14 +82,14 @@ function saved(next: ModelView): void {
   const index = rows.findIndex((item) => item.model.id === next.model.id);
   data.value = index < 0 ? [...rows, next] : rows.map((item) => item.model.id === next.model.id ? next : item);
   editing.value = null; pricing.value = null;
-  void reloadConnections();
+  clearCredentials();
 }
 async function removeModel(row: ModelView): Promise<void> {
   if (pending.value !== null) return;
   pending.value = `delete:${row.model.id}`;
   try {
     const removed = await run(async () => { await deleteModel(row.model.id, '管理后台删除模型'); return true; }, '模型配置已删除，历史账单保留');
-    if (removed) { clearSelection(); await reloadAll(); }
+    if (removed) { clearSelection(); await reload(); }
   } finally { pending.value = null; }
 }
 const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableSelection(() => shown.value);
@@ -101,9 +97,7 @@ const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableS
 
 <template>
   <div class="page">
-    <div class="page-head"><h2>模型与价格</h2><div class="toolbar"><el-button :loading="loading || connectionsLoading" :disabled="pending !== null" @click="reloadAll">刷新</el-button><el-button v-if="section === 'connections'" type="primary" :disabled="pending !== null" @click="connectionEditing = blankConnection()">新增接口</el-button><el-button v-else type="primary" :disabled="pending !== null" @click="create">新增模型</el-button></div></div>
-    <el-tabs v-model="section"><el-tab-pane name="models" label="模型配置" /><el-tab-pane name="connections" label="已保存接口" /></el-tabs>
-    <template v-if="section === 'models'">
+    <div class="page-head"><h2>模型与价格</h2><div class="toolbar"><el-button :loading="loading" :disabled="pending !== null" @click="reload">刷新</el-button><el-button type="primary" :disabled="pending !== null" @click="create">新增模型</el-button></div></div>
     <el-form inline @submit.prevent="search">
       <el-form-item label="模型"><el-input v-model="filters.keyword" clearable placeholder="搜索模型名称" @keyup.enter="search" /></el-form-item>
       <el-form-item label="类型"><el-select v-model="filters.kind" clearable style="width: 130px"><el-option v-for="(label, value) in kindLabels" :key="value" :label="label" :value="value" /></el-select></el-form-item>
@@ -115,26 +109,15 @@ const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableS
       <el-table :data="shown" border row-key="model.id" ref="tableRef" @selection-change="onSelectionChange">
         <el-table-column type="selection" fixed="left" width="48" />
         <el-table-column label="模型" min-width="230"><template #default="{ row }"><b>{{ row.model.displayName }}</b><el-tag v-if="row.model.isDev" type="warning" size="small" class="dev-tag">开发模拟</el-tag></template></el-table-column>
-        <el-table-column label="类型" width="90"><template #default="{ row }">{{ kindLabels[row.model.kind as ModelKind] }}</template></el-table-column>
-        <el-table-column label="接口" min-width="160"><template #default="{ row }">{{ providerLabel(row.model, connections ?? []) }}</template></el-table-column>
+        <el-table-column label="类型" width="110"><template #default="{ row }"><ModelKindTag :kind="row.model.kind" /></template></el-table-column>
+        <el-table-column label="接口" min-width="160"><template #default="{ row }">{{ providerLabel(row.model) }}</template></el-table-column>
         <el-table-column label="当前价格（积分）" min-width="260"><template #default="{ row }"><template v-if="row.prices[0]"><span v-if="row.model.kind === 'TEXT'">输入 {{ row.prices[0].rateUncachedInput }} · 输出 {{ row.prices[0].rateOutput }}<br />缓存读 {{ row.prices[0].rateCacheRead }} · 缓存写 {{ row.prices[0].rateCacheWrite }}／百万 Token</span><span v-else>{{ points(row.prices[0].unitPriceMicro) }}／{{ modelPriceUnits[row.model.kind as ModelKind] }}</span></template><el-tag v-else type="warning">未配置价格</el-tag></template></el-table-column>
         <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag :type="row.model.enabled ? 'success' : 'info'">{{ row.model.enabled ? "启用" : "停用" }}</el-tag></template></el-table-column>
         <el-table-column label="操作" width="270" fixed="right"><template #default="{ row }"><el-button link type="primary" :loading="pending === `edit:${row.model.id}`" :disabled="pending !== null" @click="edit(row)">编辑</el-button><el-button link type="primary" :loading="pending === `price:${row.model.id}`" :disabled="pending !== null" @click="edit(row, true)">价格</el-button><el-button link :type="row.model.enabled ? 'danger' : 'success'" :loading="pending === `status:${row.model.id}`" :disabled="pending !== null" @click="change(row)">{{ row.model.enabled ? "停用" : "启用" }}</el-button><el-button link type="danger" :loading="pending === `delete:${row.model.id}`" :aria-label="`删除模型${row.model.displayName}`" :disabled="pending !== null || loading" @click="removeModel(row)">删除</el-button></template></el-table-column>
       </el-table>
     </PageState>
-    </template>
-    <PageState v-else :loading="connectionsLoading" :error="connectionsError" :empty="connections !== null && connections.length === 0" empty-text="暂无已保存接口" @retry="reloadConnections">
-      <el-table :data="connections ?? []" border row-key="id">
-        <el-table-column prop="displayName" label="接口名称" min-width="180" />
-        <el-table-column prop="baseUrl" label="服务 URL" min-width="300" show-overflow-tooltip />
-        <el-table-column label="API Key" width="130"><template #default="{ row }"><el-tag :type="row.hasApiKey ? 'success' : 'warning'">{{ row.hasApiKey ? '已配置' : '待配置' }}</el-tag></template></el-table-column>
-        <el-table-column prop="modelCount" label="关联模型数" width="120" />
-        <el-table-column label="操作" width="180"><template #default="{ row }"><el-button link type="primary" :disabled="pending !== null" @click="connectionEditing = row">编辑</el-button><el-button link type="danger" :loading="pending === `connection-delete:${row.id}`" :disabled="row.modelCount > 0 || pending !== null" @click="removeConnection(row)">删除</el-button></template></el-table-column>
-      </el-table>
-    </PageState>
-    <ModelFormDialog v-if="editing" :initial="editing" :connections="connections ?? []" @close="editing = null" @saved="saved" />
-    <CatalogImportDialog v-if="importing" :connections="connections ?? []" :kind="applied.kind || 'TEXT'" @close="importing = false" @saved="imported" @manual="manualCreate" />
-    <ConnectionFormDialog v-if="connectionEditing" :initial="connectionEditing" @close="connectionEditing = null" @saved="connectionSaved" />
+    <ModelFormDialog v-if="editing" :initial="editing" :credentials="manualCredentials ?? undefined" @close="closeEditing" @saved="saved" />
+    <CatalogImportDialog v-if="importing" :kind="applied.kind || 'TEXT'" @close="importing = false" @saved="imported" @manual="manualCreate" />
     <PriceFormDialog v-if="pricing" :model="pricing" @close="pricing = null" @saved="saved" />
   </div>
 </template>

@@ -1,11 +1,7 @@
 import { api } from "@/api";
 import { parseVoid } from "@/http/parse";
-import { parseModels, parseModelView, parseConnection, parseConnections } from "./contracts";
-import type { ConnectionDraft, ModelConnection, ModelRow, ModelView, PriceInput } from "./types";
-
-export const getConnections = (signal?: AbortSignal): Promise<ModelConnection[]> => api.get("/model-connections", { signal, parse: parseConnections });
-export const saveConnection = (connection: ConnectionDraft, reason: string): Promise<ModelConnection> => api.post("/model-connections", { ...connection, reason }, { parse: parseConnection });
-export const deleteConnection = (id: number, reason: string): Promise<void> => api.delete(`/model-connections/${id}`, { reason }, { parse: parseVoid });
+import { parseModels, parseModelView } from "./contracts";
+import type { ConnectionDraft, ModelRow, ModelView, PriceInput } from "./types";
 
 export const getModels = (signal?: AbortSignal): Promise<ModelView[]> => api.get("/models", { signal, parse: parseModels });
 export const saveModel = (model: ModelRow, reason: string, connection?: ConnectionDraft): Promise<ModelView> => api.post("/models", { model, reason, ...(connection ? { connection } : {}) }, { parse: parseModelView });
