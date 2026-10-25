@@ -87,7 +87,7 @@ function thumbTime(v: CanvasElementView): number | null {
 const frameTimes = computed(() => {
   const t = shots.value.map((_, i) => mid(i));
   views.value.forEach((v) => { const s = thumbTime(v); if (s != null) t.push(s); });
-  return [...new Set(t.map((x) => Math.round(x * 1000) / 1000))].slice(0, 60);
+  return t;
 });
 const frames = useFrames(computed(() => canvas.value?.referenceId ?? null), frameTimes);
 
@@ -100,7 +100,7 @@ const LANE_H = 230;
 const nodes = computed<Node[]>(() => {
   const list: Node[] = shots.value.map((s, i) => ({
     id: `shot-${i + 1}`, type: "shot", position: positions[`shot-${i + 1}`] ?? { x: i * SHOT_STEP, y: 0 },
-    data: { no: i + 1, start: s.startSec ?? 0, end: s.endSec ?? 0, thumb: frames.at(mid(i)), caption: s.subject || s.scene },
+    data: { no: i + 1, start: s.startSec ?? 0, end: s.endSec ?? 0, frame: frames.preview(mid(i)), caption: s.subject || s.scene },
     selectable: false,
   }));
   LANES.forEach((lane, li) => {
@@ -120,7 +120,7 @@ const nodes = computed<Node[]>(() => {
       const id = `el-${v.element.id}`;
       const t = thumbTime(v);
       list.push({ id, type: "element", position: positions[id] ?? { x, y },
-        data: { view: v, thumb: t == null ? null : frames.at(t), active: v.element.id === selectedId.value,
+        data: { view: v, frame: t == null ? null : frames.preview(t), active: v.element.id === selectedId.value,
           onDropSource: (src: DragSource) => void dropOn(v, src) } });
     }
   });

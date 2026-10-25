@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ContentTransition from "@/components/common/ContentTransition.vue";
+import FrameThumbnail from "@/components/common/FrameThumbnail.vue";
 import PageHeader from "@/components/common/PageHeader.vue";
 import { computed, ref, watch } from "vue";
 import { useFrames } from "@/composables/useFrames";
@@ -44,7 +45,7 @@ const frameTimes = computed(() => {
     const sec = evidenceSec(f.evidence);
     if (sec !== null) times.push(sec + 0.2);
   }
-  return [...new Set(times.map((t) => Math.round(t * 1000) / 1000))].slice(0, 40);
+  return times;
 });
 const frames = useFrames(computed(() => (video.value?.mediaUrl ? id.value : null)), frameTimes);
 const byBasis = (basis: string) => (report.value?.findings ?? []).filter((f) => f.basis === basis);
@@ -114,7 +115,7 @@ function toggleMark(i: number): void {
           <div v-if="!report.shots?.length" class="muted">未取得镜头时间轴</div>
           <div v-for="(s, i) in report.shots ?? []" :key="i" class="seg">
             <span class="no">{{ i + 1 }}</span>
-            <span v-if="video?.mediaUrl" class="fr"><img v-if="frames.at((s.startSec ?? 0) + 0.2)" :src="frames.at((s.startSec ?? 0) + 0.2)!" alt="" />
+            <span v-if="video?.mediaUrl" class="fr"><FrameThumbnail :frame="frames.preview((s.startSec ?? 0) + 0.2)" :label="`片段 ${i + 1} 封面`" />
               <small>{{ duration(((s.endSec ?? 0) - (s.startSec ?? 0)) * 1000) }}</small></span>
             <div class="grow"><small class="muted">{{ duration((s.startSec ?? 0) * 1000) }} – {{ duration((s.endSec ?? 0) * 1000) }}</small>
               <div class="t">{{ s.subject || s.framing || `片段 ${i + 1}` }}</div><small class="muted">{{ [s.framing, s.action, s.scene].filter(Boolean).join(" · ") || "未描述" }}</small></div>
@@ -159,8 +160,8 @@ function toggleMark(i: number): void {
           <h3 class="ev">证据引用</h3>
           <div class="findings">
             <div v-for="(f, i) in report.findings ?? []" :key="i" class="finding card">
-              <span v-if="evidenceSec(f.evidence) !== null && frames.at(evidenceSec(f.evidence)! + 0.2)" class="ef">
-                <img :src="frames.at(evidenceSec(f.evidence)! + 0.2)!" alt="" /><small>{{ duration(evidenceSec(f.evidence)! * 1000) }}</small></span>
+              <span v-if="video.mediaUrl && evidenceSec(f.evidence) !== null" class="ef">
+                <FrameThumbnail :frame="frames.preview(evidenceSec(f.evidence)! + 0.2)" label="证据封面" /><small>{{ duration(evidenceSec(f.evidence)! * 1000) }}</small></span>
               <div class="grow"><span class="badge" :class="BASIS[f.basis]?.[1]">{{ BASIS[f.basis]?.[0] ?? f.basis }}</span>
                 <p>{{ f.claim }}</p><small class="muted">依据：{{ f.evidence ?? "未提供" }}</small></div>
             </div>
