@@ -1,0 +1,293 @@
+<script setup lang="ts">
+import { computed, ref, useId, watch } from "vue";
+import { RouterLink } from "vue-router";
+import { VueFlow, type Node } from "@vue-flow/core";
+import { Background } from "@vue-flow/background";
+import { Controls } from "@vue-flow/controls";
+import "@vue-flow/core/dist/style.css";
+import "@vue-flow/core/dist/theme-default.css";
+import "@vue-flow/controls/dist/style.css";
+import VIcon from "@/components/common/VIcon.vue";
+import ElementNode from "@/components/canvas/ElementNode.vue";
+import ShotNode from "@/components/canvas/ShotNode.vue";
+import { DRAG_MIME, TYPE_META, type DragSource } from "@/components/canvas/elementTypes";
+import { useProjectElementCanvas } from "@/composables/use-project-element-canvas";
+import { useElementCanvasGraph } from "@/composables/use-element-canvas-graph";
+import { useSession } from "@/stores/session";
+import type { CanvasElementView } from "@/types/content";
+
+const props = withDefaults(defineProps<{ projectId: number; embedded?: boolean; refreshKey?: string | number }>(), { embedded: false });
+const emit = defineEmits<{ generated: []; back: [] }>();
+const session = useSession();
+const state = useProjectElementCanvas({ projectId: computed(() => props.projectId), ownerId: computed(() => session.profile?.id ?? null),
+  token: computed(() => session.token), refreshKey: computed(() => props.refreshKey), onGenerated: () => emit("generated") });
+const { canvas, loading, refreshing, loadError, refreshError, images, audios, profiles, busy, generating,
+  isCreation, views, graphKey, writable, actionLabel, load, bind, generate } = state;
+const selectedId = ref<string | null>(null);
+const selected = computed(() => views.value.find(view => view.element.id === selectedId.value) ?? null);
+const draftText = ref("");
+const tab = ref<"detail" | "library">("library");
+const sideOpen = ref(!props.embedded);
+const libraryTab = ref<"PROFILE" | "IMAGE" | "AUDIO">("PROFILE");
+const graphId = `project-element-canvas-${useId()}`;
+const { nodes, edges, onDragStop } = useElementCanvasGraph({ id: graphId, canvas, graphKey, selectedId, dropOn });
+const replacedCount = computed(() => views.value.filter(view => view.action !== "KEEP").length);
+const meta = computed(() => selected.value ? TYPE_META[selected.value.element.type] : null);
+const matchingProfiles = computed(() => profiles.value.filter(profile => meta.value?.profile === profile.profile.profileType));
+const matchingAssets = computed(() => meta.value?.assets.includes("IMAGE") ? images.value : meta.value?.assets.includes("AUDIO") ? audios.value : []);
+const voiceLines = computed(() => {
+  const element = selected.value?.element;
+  if (!element || !["VOICE", "PLOT"].includes(element.type)) return [];
+  return (canvas.value?.report?.transcript ?? []).filter(line => element.startSec == null || line.startSec == null
+    || (line.startSec >= element.startSec - 0.5 && line.startSec <= (element.endSec ?? Infinity)));
+});
+watch(graphKey, () => { selectedId.value = null; draftText.value = ""; tab.value = "library"; }, { flush: "sync" });
+watch(selected, value => { if (!value && tab.value === "detail") tab.value = "library"; });
+
+function onNodeClick(event: { node: Node }): void {
+  if (event.node.type !== "element") return;
+  selectedId.value = event.node.id.slice(3);
+  tab.value = "detail";
+  sideOpen.value = true;
+  draftText.value = selected.value?.replacement?.text ?? "";
+}
+async function dropOn(view: CanvasElementView, source: DragSource): Promise<void> {
+  selectedId.value = view.element.id;
+  await state.dropOn(view, source);
+}
+function dragStart(event: DragEvent, source: DragSource): void {
+  if (!writable.value || busy.value) { event.preventDefault(); return; }
+  event.dataTransfer?.setData(DRAG_MIME, JSON.stringify(source));
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = "copy";
+}
+async function uploadFor(kind: "IMAGE" | "AUDIO", event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (file && selected.value) await state.uploadFor(selected.value, kind, file);
+}
+const referenceId = computed(() => canvas.value?.referenceId ?? null);
+defineExpose({ referenceId });
+const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
+</script>
+
+<template>
+  <div class="canvas-page" :class="{ embedded }">
+    <header class="bar">
+      <slot v-if="!embedded" name="back"><button type="button" class="btn ghost sm" @click="emit('back')"><VIcon name="arrow-left" :size="15" />返回工作台</button></slot>
+      <div class="title">
+        <strong>元素画布</strong>
+        <span class="muted ellipsis">{{ canvas?.referenceTitle || canvas?.projectTitle }}</span>
+        <span v-if="canvas?.analysis" class="tag gray">分析 v{{ canvas.analysis.versionNo }}</span>
+        <span v-else-if="canvas?.planVersionNo" class="tag gray">方案 v{{ canvas.planVersionNo }}</span>
+        <span v-else-if="isCreation" class="tag gray">创作设置</span>
+      </div>
+      <span v-if="!embedded" class="muted small">共 {{ views.length }} 个{{ isCreation ? "创作要素" : "元素" }}，已{{ isCreation ? "设置" : "处理" }} {{ replacedCount }} 个</span>
+      <div class="toolbar-actions">
+        <button type="button" class="btn ghost sm" :aria-expanded="sideOpen" :aria-controls="`${graphId}-side`" @click="sideOpen = !sideOpen"><VIcon name="panel" :size="15" />素材与详情</button>
+        <button type="button" class="btn primary sm" :disabled="!writable || !views.length || generating || busy" @click="generate"><VIcon name="wand" :size="16" />{{ generating ? "提交中…" : isCreation ? "生成创作方案" : "生成复刻方案" }}</button>
+      </div>
+    </header>
+
+    <div v-if="refreshError && canvas" class="refresh-error" role="alert">{{ refreshError }}<button type="button" class="btn ghost sm" :disabled="refreshing" @click="load()">重新加载</button></div>
+    <div v-if="loading" class="empty">正在载入画布…</div>
+    <div v-else-if="loadError" class="empty card" role="alert">{{ loadError }}<button type="button" class="btn soft" @click="load()">重试</button></div>
+    <div v-else-if="canvas?.source === 'REFERENCE' && !canvas.analysis" class="empty card">
+      这条视频还没有分析，先分析后才能拆解元素。
+      <RouterLink class="btn primary" :to="`/references/${canvas.referenceId}`">去发起分析</RouterLink>
+    </div>
+    <div v-else-if="canvas?.source === 'REFERENCE' && !views.length" class="empty card">
+      当前分析版本没有元素拆解（较早的分析不含这一项）。重新分析后即可在画布上逐个替换人物、商品、场景、剧情和声音。
+      <RouterLink class="btn primary" :to="`/references/${canvas.referenceId}`">重新分析</RouterLink>
+    </div>
+    <div v-else-if="canvas" class="main" :class="{ 'side-open': sideOpen }" :aria-busy="refreshing">
+      <div class="flow">
+        <VueFlow :id="graphId" :nodes="nodes" :edges="edges" :min-zoom="0.2" :max-zoom="1.6" :nodes-connectable="false"
+                 :elements-selectable="false" @node-click="onNodeClick" @node-drag-stop="onDragStop">
+          <Background :gap="22" pattern-color="var(--border-strong)" />
+          <Controls :show-interactive="false" />
+          <template #node-element="p"><ElementNode :data="p.data" /></template>
+          <template #node-shot="p"><ShotNode :data="p.data" /></template>
+          <template #node-lane="p"><div class="lane"><strong>{{ p.data.label }}</strong><span>{{ p.data.count }}</span></div></template>
+        </VueFlow>
+        <p class="hint"><VIcon name="info" :size="14" />{{ embedded ? "点卡片设置，或展开素材后拖入。" : isCreation ? "先设置创作要素，再生成方案。已有方案的分镜显示在上方；点卡片配置，或拖入素材。" : "把素材拖到元素卡片上即可替换；点卡片查看详情、改写文字或去掉。" }}</p>
+      </div>
+
+      <aside v-show="sideOpen" :id="`${graphId}-side`" class="side card" aria-label="画布素材与详情">
+        <div class="tabs">
+          <button type="button" :class="{ on: tab === 'detail' }" :disabled="!selected" @click="tab = 'detail'">元素详情</button>
+          <button type="button" :class="{ on: tab === 'library' }" @click="tab = 'library'">我的素材</button>
+          <button type="button" class="close-side" aria-label="收起素材与详情" @click="sideOpen = false"><VIcon name="close" :size="15" /></button>
+        </div>
+
+        <section v-if="tab === 'detail' && selected && meta" class="detail" role="region" aria-label="元素详情" tabindex="0">
+          <div class="dh" :style="{ '--c': meta.color }">
+            <span class="type"><VIcon :name="meta.icon" :size="14" />{{ meta.label }} · {{ selected.element.id }}</span>
+            <span class="tag" :class="selected.action === 'KEEP' ? 'gray' : ''">{{ actionLabel(selected.action) }}</span>
+          </div>
+          <h3>{{ selected.element.name }}</h3>
+          <p class="desc">{{ selected.element.description }}</p>
+          <p v-if="!isCreation" class="muted small">出现在镜头 {{ (selected.element.shots ?? []).join("、") || "—" }}<template v-if="selected.element.evidence"> · 依据 {{ selected.element.evidence }}</template></p>
+          <div v-if="voiceLines.length" class="lines">
+            <p v-for="(l, i) in voiceLines" :key="i"><span class="muted">{{ l.startSec == null ? '未提供时间戳，未定位到片段' : `${l.startSec.toFixed(1)}s` }}</span>{{ l.text }}</p>
+          </div>
+
+          <div v-if="selected.replacement && selected.action === 'REPLACE'" class="current">
+            <img v-if="selected.replacement.previewUrl && selected.replacement.assetType !== 'AUDIO'" :src="selected.replacement.previewUrl" alt="" />
+            <audio v-else-if="selected.replacement.previewUrl" :src="selected.replacement.previewUrl" controls />
+            <div class="grow">
+              <strong>{{ selected.replacement.kind === 'TEXT' ? (isCreation ? '文字要求' : '文字替换') : selected.replacement.name }}</strong>
+              <p v-if="selected.replacement.text" class="muted small">{{ selected.replacement.text }}</p>
+            </div>
+          </div>
+
+          <div class="actions">
+            <button type="button" class="btn sm" :disabled="!writable || busy || selected.action === 'KEEP'" @click="bind(selected, { action: 'KEEP' })">{{ isCreation ? "清除设置" : "恢复原样" }}</button>
+            <button v-if="meta.removable" type="button" class="btn sm danger" :disabled="!writable || busy || selected.action === 'REMOVE'" @click="bind(selected, { action: 'REMOVE' })">{{ isCreation ? "不使用" : "去掉" }}</button>
+          </div>
+
+          <template v-if="meta.profile && matchingProfiles.length">
+            <h4>{{ isCreation ? "选择" : "用" }}{{ meta.profile === 'PERSON' ? '人物' : '商品' }}资料{{ isCreation ? "" : "替换" }}</h4>
+            <div class="picks">
+              <button v-for="p in matchingProfiles" :key="p.profile.id" type="button" class="pick" :class="{ on: selected.replacement?.kind === 'PROFILE' && selected.replacement.id === p.profile.id }"
+                      :disabled="!writable || busy" @click="bind(selected, { action: 'REPLACE', profileId: p.profile.id })">
+                <img v-if="p.items[0]?.url" :src="p.items[0].url" alt="" /><span>{{ p.profile.name }}</span>
+              </button>
+            </div>
+          </template>
+          <template v-if="meta.assets.length">
+            <h4>{{ isCreation ? "选择" : "用" }}{{ meta.assets[0] === 'IMAGE' ? '图片' : '音频' }}素材{{ isCreation ? "" : "替换" }}</h4>
+            <div class="picks">
+              <button v-for="a in matchingAssets" :key="a.id" type="button" class="pick" :class="{ on: selected.replacement?.kind === 'ASSET' && selected.replacement.id === a.id }"
+                      :disabled="!writable || busy" @click="bind(selected, { action: 'REPLACE', assetId: a.id })">
+                <img v-if="a.assetType === 'IMAGE' && a.url" :src="a.url" alt="" /><VIcon v-else :name="ASSET_ICON[a.assetType] ?? 'file'" :size="20" /><span>{{ a.name }}</span>
+              </button>
+              <label class="pick upload"><VIcon name="upload" :size="18" /><span>上传新的</span>
+                <input type="file" :disabled="!writable || busy" :accept="meta.assets[0] === 'IMAGE' ? 'image/png,image/jpeg,image/webp' : 'audio/*'" hidden @change="uploadFor(meta.assets[0]!, $event)" /></label>
+            </div>
+          </template>
+          <template v-if="meta.text">
+            <h4>{{ isCreation ? `${meta.label}要求` : meta.text }}</h4>
+            <textarea v-model="draftText" class="input" rows="4" :disabled="!writable || busy" :placeholder="selected.element.description" />
+            <button type="button" class="btn soft sm" :disabled="!writable || busy || !draftText.trim()" @click="bind(selected, { action: 'REPLACE', text: draftText })">{{ isCreation ? "保存文字要求" : "用这段文字替换" }}</button>
+            <p v-if="!isCreation && selected.element.type === 'VOICE'" class="muted small">没有录音时可只换文案：成片按新文案出字幕，原声压低为环境声。上传自己的录音则直接作为成片口播。</p>
+          </template>
+        </section>
+
+        <section v-else class="library" role="region" aria-label="我的素材" tabindex="0">
+          <div class="seg">
+            <button type="button" :class="{ on: libraryTab === 'PROFILE' }" @click="libraryTab = 'PROFILE'">人物／商品资料</button>
+            <button type="button" :class="{ on: libraryTab === 'IMAGE' }" @click="libraryTab = 'IMAGE'">图片</button>
+            <button type="button" :class="{ on: libraryTab === 'AUDIO' }" @click="libraryTab = 'AUDIO'">音频</button>
+          </div>
+          <p class="muted small">{{ isCreation ? "拖到画布中对应的要素，作为本次创作的人物、商品、场景或声音素材。" : "拖到画布上对应的元素：资料和图片替换人物、商品、场景，音频替换口播或音乐。" }}</p>
+          <div class="grid">
+            <template v-if="libraryTab === 'PROFILE'">
+              <div v-for="p in profiles" :key="p.profile.id" class="src" :draggable="writable && !busy"
+                   @dragstart="dragStart($event, { kind: 'PROFILE', id: p.profile.id, type: p.profile.profileType, name: p.profile.name, url: p.items[0]?.url ?? null })">
+                <img v-if="p.items[0]?.url" :src="p.items[0].url" alt="" /><VIcon v-else name="user" :size="22" />
+                <span>{{ p.profile.name }}</span><small class="tag" :class="p.profile.profileType === 'PERSON' ? '' : 'warn'">{{ p.profile.profileType === 'PERSON' ? '人物' : '商品' }}</small>
+              </div>
+              <p v-if="!profiles.length" class="muted small">还没有资料。可在 素材库 → 人物／商品资料 建立，多角度照片能让替换更稳定。</p>
+            </template>
+            <template v-else>
+              <div v-for="a in libraryTab === 'IMAGE' ? images : audios" :key="a.id" class="src" :draggable="writable && !busy"
+                   @dragstart="dragStart($event, { kind: 'ASSET', id: a.id, type: a.assetType, name: a.name, url: a.url })">
+                <img v-if="a.assetType === 'IMAGE' && a.url" :src="a.url" alt="" /><VIcon v-else :name="ASSET_ICON[a.assetType] ?? 'file'" :size="22" />
+                <span>{{ a.name }}</span>
+              </div>
+              <p v-if="!(libraryTab === 'IMAGE' ? images : audios).length" class="muted small">还没有{{ libraryTab === 'IMAGE' ? '图片' : '音频' }}素材，可在素材库上传。</p>
+            </template>
+          </div>
+        </section>
+      </aside>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.canvas-page { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; width: 100%; gap: 12px; padding: 44px 20px 12px; overflow: hidden; container: project-element-canvas / inline-size; }
+.canvas-page.embedded { padding: 12px; gap: 8px; }
+.bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 12px; flex: none; }
+.embedded .bar { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.toolbar-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.toolbar-actions > button { flex-shrink: 0; white-space: nowrap; }
+.refresh-error { display: flex; align-items: center; gap: 8px; color: var(--danger); font-size: 12px; flex: none; }
+.bar > .small { max-width: 264px; line-height: 1.5; }
+.title { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+.title strong { font-size: 18px; flex: none; }
+.embedded .title strong { font-size: 15px; }
+.embedded .title > .ellipsis { display: none; }
+.ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.small { font-size: 12px; }
+.main { flex: 1; min-height: 0; min-width: 0; display: flex; gap: 12px; overflow: hidden; }
+.flow { flex: 1; min-width: 0; position: relative; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-soft); overflow: hidden; }
+.flow :deep(.vue-flow) { --vf-node-bg: var(--surface); --vf-node-text: var(--text); --vf-connection-path: var(--border-strong); --vf-handle: var(--primary-text); }
+.flow :deep(.vue-flow__controls) { box-shadow: var(--shadow); border: 1px solid var(--border); }
+.flow :deep(.vue-flow__controls-button) { background: var(--surface); color: var(--text); fill: currentColor; border-bottom-color: var(--border); }
+.flow :deep(.vue-flow__controls-button:hover) { background: var(--surface-muted); }
+.flow :deep(.vue-flow__edge-textbg) { fill: var(--surface); }
+.flow :deep(.vue-flow__edge-text) { fill: var(--text); }
+.hint { position: absolute; left: 12px; top: 10px; max-width: calc(100% - 24px); margin: 0; display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; background: var(--surface-overlay); color: var(--muted); font-size: 12px; box-shadow: var(--shadow); }
+.lane { width: 150px; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-left: 4px solid var(--primary); background: var(--surface-overlay); border-radius: 6px; color: var(--text); }
+.lane span { color: var(--muted); font-size: 12px; }
+.side { width: 340px; flex: none; display: flex; flex-direction: column; min-height: 0; min-width: 0; padding: 0; overflow: hidden; }
+.tabs { display: flex; border-bottom: 1px solid var(--border); flex: none; }
+.tabs button { flex: 1; height: 42px; border: 0; background: none; color: var(--muted); font-weight: 600; border-bottom: 2px solid transparent; }
+.tabs button.on { color: var(--primary-text); border-bottom-color: var(--primary); }
+.tabs button:disabled { opacity: .45; }
+.tabs .close-side { flex: 0 0 36px; display: grid; place-items: center; }
+.detail, .library { flex: 1; min-height: 0; min-width: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; overflow-wrap: anywhere; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.detail:focus-visible, .library:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.detail > *, .library > * { flex-shrink: 0; }
+.dh { display: flex; align-items: center; justify-content: space-between; }
+.dh .type { display: inline-flex; align-items: center; gap: 4px; color: var(--c); font-weight: 700; font-size: 13px; }
+h3 { margin: 2px 0 0; font-size: 17px; }
+h4 { margin: 10px 0 0; font-size: 13px; color: var(--text); }
+.desc { margin: 0; line-height: 1.55; color: var(--text); }
+.lines { background: var(--surface-soft); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; max-height: 160px; overflow: auto; }
+.lines p { margin: 0 0 4px; font-size: 12px; line-height: 1.5; display: flex; gap: 8px; }
+.current { display: flex; gap: 10px; align-items: center; padding: 8px; border: 1px solid var(--primary-soft); background: var(--primary-soft); border-radius: var(--radius-sm); }
+.current img { width: 48px; height: 64px; object-fit: cover; border-radius: 6px; }
+.current audio { width: 150px; height: 32px; }
+.current p { margin: 2px 0 0; }
+.current .grow { min-width: 0; }
+.actions { display: flex; gap: 8px; }
+.picks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.pick { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); font-size: 12px; color: var(--text); cursor: pointer; min-height: 72px; justify-content: center; }
+.pick img { width: 100%; height: 70px; object-fit: cover; border-radius: 6px; }
+.pick span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick.on { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-soft); }
+.pick.upload { border-style: dashed; color: var(--muted); }
+.seg { display: flex; gap: 4px; padding: 3px; background: var(--bg-mint); border-radius: 999px; }
+.seg button { flex: 1; height: 30px; border: 0; border-radius: 999px; background: none; color: var(--muted); font-size: 12px; font-weight: 600; }
+.seg button.on { background: var(--surface); color: var(--primary-text); box-shadow: var(--shadow); }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.src { display: flex; flex-direction: column; gap: 4px; padding: 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); cursor: grab; font-size: 12px; align-items: flex-start; }
+.src img { width: 100%; height: 110px; object-fit: cover; border-radius: 6px; }
+.src span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.src:active { cursor: grabbing; }
+.grid > p { grid-column: 1 / -1; }
+@container project-element-canvas (max-width: 1200px) { .side { width: 300px; } .picks { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container project-element-canvas (max-width: 1100px) {
+  .bar { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; }
+  .bar > .small { grid-column: 2; grid-row: 2; max-width: none; }
+  .bar > .toolbar-actions { grid-column: 3; grid-row: 1 / 3; }
+  .embedded .bar { grid-template-columns: minmax(0, 1fr) auto; }
+  .embedded .bar > .toolbar-actions { grid-column: 2; grid-row: auto; }
+}
+@container project-element-canvas (max-width: 760px) {
+  .main { flex-direction: column; gap: 8px; }
+  .flow { min-height: 120px; flex-basis: 0; }
+  .side { flex: 0 1 46%; max-height: 46%; width: 100%; }
+  .bar { grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+  .bar > .toolbar-actions { grid-column: 1 / -1; grid-row: auto; }
+  .bar > .small { display: none; }
+  .embedded .bar { grid-template-columns: minmax(0, 1fr); }
+  .embedded .bar > .toolbar-actions { grid-column: 1; }
+  .picks { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .src img { height: 80px; }
+  .hint { border-radius: 8px; align-items: flex-start; }
+}
+</style>

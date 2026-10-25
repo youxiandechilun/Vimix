@@ -9,7 +9,7 @@ import { componentServer, mountComponent, click, textOf, settle } from './helper
 const server = await componentServer(resolve(import.meta.dirname, '..'), { hoistStatic: false });
 after(() => server.close());
 const { default: WorkbenchPage } = await server.ssrLoadModule('/src/pages/workbench/WorkbenchPage.vue');
-const { creatorApi, referenceApi, assetApi, modelApi, workbenchApi } = await server.ssrLoadModule('/src/api/modules.ts');
+const { creatorApi, referenceApi, assetApi, modelApi, workbenchApi, canvasApi } = await server.ssrLoadModule('/src/api/modules.ts');
 const { useSession } = await server.ssrLoadModule('/src/stores/session.ts');
 const { useLibrary } = await server.ssrLoadModule('/src/stores/library.ts');
 const { useUi } = await server.ssrLoadModule('/src/stores/ui.ts');
@@ -31,7 +31,7 @@ async function mount(context, options = {}) {
   }
   context.after(() => { for (const [key, value] of previous) { if (value) Object.defineProperty(globalThis, key, value); else delete globalThis[key]; } });
   context.mock.method(globalThis, 'fetch', async () => { throw new Error('Unexpected external request'); });
-  const calls = { create: [], get: [], send: [], setup: [], select: [], upload: [], remove: [], refresh: 0, drafts: [] };
+  const calls = { create: [], get: [], send: [], setup: [], select: [], upload: [], remove: [], refresh: 0, drafts: [], canvas: [] };
   const errors = []; const snapshots = new Map([[8, detail(8, options.mode)], [9, detail(9)]]);
   context.mock.method(modelApi, 'preferences', async () => options.preferences ? options.preferences() : []);
   context.mock.method(creatorApi, 'list', async () => []);
@@ -39,6 +39,8 @@ async function mount(context, options = {}) {
   context.mock.method(referenceApi, 'get', async id => ({ id, title: '参考视频', analysisStatus: 'DONE', coverUrl: null }));
   context.mock.method(referenceApi, 'analyses', async () => ({ versions: [], latestTask: null }));
   context.mock.method(assetApi, 'list', async () => ({ list: [], total: 0 }));
+  context.mock.method(assetApi, 'profiles', async () => []);
+  context.mock.method(canvasApi, 'get', async id => { calls.canvas.push(id); return new Promise(() => {}); });
   context.mock.method(workbenchApi, 'get', async id => {
     calls.get.push(id);
     if (options.failGet) throw new Error('暂时读取失败');
@@ -64,51 +66,60 @@ async function mount(context, options = {}) {
   const session = useSession(pinia); session.profile = { id: ++ownerSequence, nickname: '隔离用户', avatarUrl: null };
   const library = useLibrary(pinia); library.loaded = true;
   context.mock.method(library, 'refresh', async () => { calls.refresh++; await options.refresh?.(); });
-  useUi(pinia).sidePanelOpen = false;
+  const ui = useUi(pinia); ui.sidePanelOpen = false;
   context.mock.method(useToast(pinia), 'error', value => errors.push(value));
   // 与 AppShell 相同，route.path 变化会销毁旧的工作台实例，不能只用静态宿主模拟。
   const shell = { setup: () => () => h(RouterView, null, { default: ({ Component, route }) => Component && h(Component, { key: route.path }) }) };
   const view = await mountComponent(context, shell, {}, { plugins: [pinia, router] });
   await flush();
-  return { view, router, session, calls, errors, storage };
+  return { view, router, session, ui, calls, errors, storage };
 }
 async function type(view, value) { labeled(view, '对话输入').props.onInput({ target: { value } }); await settle(); }
 
 for (const mode of ['SAME_STYLE', 'REFERENCE']) test(`已有${mode}会话始终显示画布入口，无模型、无方案也可进入当前项目并保留输入`, async context => {
   const state = await mount(context, { mode });
   await type(state.view, '浏览画布后继续写的内容');
+  const input = labeled(state.view, '对话输入');
   assert.equal(button(state.view, '元素画布').props.disabled, false);
   await click(button(state.view, '元素画布')); await flush();
-  assert.equal(state.router.currentRoute.value.path, '/workbench/8/canvas');
+  assert.equal(state.router.currentRoute.value.path, '/workbench/8');
+  assert.equal(state.ui.canvasOpen, true);
+  assert.equal(labeled(state.view, '对话输入'), input);
   assert.deepEqual(state.calls.create, []);
-  await state.router.push('/workbench/8'); await flush();
+  await click(button(state.view, '元素画布')); await flush();
+  assert.equal(state.ui.canvasOpen, false);
   assert.equal(labeled(state.view, '对话输入').props.value, '浏览画布后继续写的内容');
   assert.deepEqual(state.errors, []);
 });
 
-test('从画布返回后详情与模型仍在读取，同账号资料刷新和同路径导航不取消立即点击的画布入口', async context => {
+test('详情和模型仍在读取时同屏打开及切换布局，保留同一聊天输入与画布实例', async context => {
   const pendingDetail = deferred(); const pendingModels = deferred();
-  let preferenceReads = 0;
   const state = await mount(context, {
-    get: (id, reads) => reads === 1 ? detail(id) : pendingDetail.promise,
-    preferences: () => ++preferenceReads === 1 ? [] : pendingModels.promise,
+    get: () => pendingDetail.promise, preferences: () => pendingModels.promise,
   });
+  await type(state.view, '切换布局仍保留的草稿');
+  const input = labeled(state.view, '对话输入');
   await click(button(state.view, '元素画布')); await flush();
-  assert.equal(state.router.currentRoute.value.path, '/workbench/8/canvas');
-  await state.router.push('/workbench/8'); await settle();
-  assert.equal(state.calls.get.length, 2);
-  assert.equal(preferenceReads, 2);
-  await type(state.view, '刚返回就继续输入的草稿');
-  await state.router.replace('/workbench/8');
-  // 直接触发真实按钮，并在 ensureProject 的微任务返回前刷新同一账号的 profile。
-  button(state.view, '元素画布').props.onClick();
+  const pane = state.view.nodes().find(node => node.props.class === 'canvas-pane');
+  assert.ok(pane);
   state.session.profile = { ...state.session.profile, nickname: '相同账号的新资料' };
-  await flush();
-  assert.equal(state.router.currentRoute.value.path, '/workbench/8/canvas');
-  assert.equal(state.storage.get(`vimix.workbench.draft.v1.${state.session.profile.id}.project.8`), '刚返回就继续输入的草稿');
+  for (const [label, placement] of [['画布居中，聊天在右', 'center'], ['聊天居中，画布在右', 'right']]) {
+    await click(labeled(state.view, '元素画布布局'));
+    await click(button(state.view, label)); await flush();
+    assert.equal(state.ui.canvasPlacement, placement);
+    assert.equal(state.router.currentRoute.value.path, '/workbench/8');
+    assert.equal(labeled(state.view, '对话输入'), input);
+    assert.equal(state.view.nodes().find(node => node.props.class === 'canvas-pane'), pane);
+    assert.equal(input.props.value, '切换布局仍保留的草稿');
+  }
+  await click(button(state.view, '元素画布')); await click(button(state.view, '元素画布')); await flush();
+  assert.equal(state.view.nodes().find(node => node.props.class === 'canvas-pane'), pane);
+  assert.deepEqual(state.calls.canvas, [8]);
+  assert.equal(state.view.nodes().filter(node => node.props['aria-label'] === '对话输入').length, 1);
   assert.deepEqual(state.errors, []);
   pendingDetail.resolve(detail(8)); pendingModels.resolve([]); await flush();
-  assert.equal(state.router.currentRoute.value.path, '/workbench/8/canvas');
+  assert.equal(state.router.currentRoute.value.path, '/workbench/8');
+  assert.equal(input.props.value, '切换布局仍保留的草稿');
 });
 
 for (const path of ['/workbench/new?creator=3', '/workbench/new?creator=3&reference=11']) test(`新建 ${path} 进入画布先保存当前来源，经过会话实例交接并保留草稿`, async context => {
@@ -120,7 +131,8 @@ for (const path of ['/workbench/new?creator=3', '/workbench/new?creator=3&refere
   assert.equal(state.calls.create[0].mode, path.includes('reference') ? 'REFERENCE' : 'SAME_STYLE');
   assert.equal(state.calls.create[0].referenceVideoId, path.includes('reference') ? 11 : null);
   assert.equal(state.calls.refresh, 1);
-  assert.equal(state.router.currentRoute.value.path, '/workbench/55/canvas');
+  assert.equal(state.router.currentRoute.value.path, '/workbench/55');
+  assert.equal(state.ui.canvasOpen, true);
   assert.equal(state.storage.get(`vimix.workbench.draft.v1.${state.session.profile.id}.project.55`), '进入画布前的未发送创意');
   await state.router.push('/workbench/55'); await flush();
   assert.equal(labeled(state.view, '对话输入').props.value, '进入画布前的未发送创意');
@@ -146,7 +158,8 @@ test('新建画布请求期间入口、来源、上传、删除与发送互斥�
   for (const key of ['setup', 'send', 'select', 'upload', 'remove']) assert.deepEqual(state.calls[key], []);
   await type(state.view, '创建期间新增的文字也保留');
   pending.resolve(detail(55)); await flush();
-  assert.equal(state.router.currentRoute.value.path, '/workbench/55/canvas');
+  assert.equal(state.router.currentRoute.value.path, '/workbench/55');
+  assert.equal(state.ui.canvasOpen, true);
   await state.router.push('/workbench/55'); await flush();
   assert.equal(labeled(state.view, '对话输入').props.value, '创建期间新增的文字也保留');
 });
@@ -181,10 +194,11 @@ test('创建失败保留输入并可重试；创建已成功后会话读取和�
   assert.equal(labeled(state.view, '对话输入').props.value, '失败也保留的内容');
   assert.deepEqual(state.errors, ['创建暂时失败']);
   await click(button(state.view, '元素画布')); await flush();
-  assert.equal(state.router.currentRoute.value.path, '/workbench/55/canvas');
+  assert.equal(state.router.currentRoute.value.path, '/workbench/55');
+  assert.equal(state.ui.canvasOpen, true);
   await state.router.push('/workbench/55'); await flush();
   await click(button(state.view, '元素画布')); await flush();
-  assert.equal(state.router.currentRoute.value.path, '/workbench/55/canvas');
+  assert.equal(state.router.currentRoute.value.path, '/workbench/55');
   assert.equal(state.calls.create.length, 2);
 });
 

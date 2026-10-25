@@ -16,10 +16,12 @@ const emit = defineEmits<{ open: []; confirm: [] }>();
         <span v-if="plan.isDev" class="tag dev">开发模拟</span></div>
       <div class="muted sub">包含文案、分镜和拍摄建议 · 总时长 {{ duration(plan.totalDurationMs) }}</div>
     </div>
-    <button type="button" class="link-btn" @click="emit('open')">查看方案 <VIcon name="arrow-right" :size="16" /></button>
-    <span v-if="plan.status === 'CONFIRMED'" class="confirmed"><VIcon name="check-circle" :size="18" />已确认</span>
-    <span v-else-if="plan.status === 'SUPERSEDED' || !latest" class="tag gray">已有新版本</span>
-    <button v-else type="button" class="btn primary lg" @click="emit('confirm')"><VIcon name="play-fill" :size="16" />确认并生成</button>
+    <div class="plan-actions">
+      <button type="button" class="link-btn" @click="emit('open')">查看方案 <VIcon name="arrow-right" :size="16" /></button>
+      <span v-if="plan.status === 'CONFIRMED'" class="confirmed"><VIcon name="check-circle" :size="18" />已确认</span>
+      <span v-else-if="plan.status === 'SUPERSEDED' || !latest" class="tag gray">已有新版本</span>
+      <button v-else type="button" class="btn primary lg" @click="emit('confirm')"><VIcon name="play-fill" :size="16" />确认并生成</button>
+    </div>
   </div>
 </template>
 
@@ -28,5 +30,13 @@ const emit = defineEmits<{ open: []; confirm: [] }>();
 .title { font-weight: 700; font-size: 16px; display: flex; align-items: center; gap: 8px; }
 .v { font-weight: 500; font-size: 13px; }
 .sub { font-size: 14px; margin-top: 4px; }
+.plan-actions { display: flex; align-items: center; gap: 16px; flex: none; }
 .confirmed { display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 16px; border-radius: 10px; background: var(--primary-soft); color: var(--primary-text); font-weight: 600; }
+@container conversation (max-width: 640px) {
+  .plan { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 12px; padding: 12px; }
+  .title { flex-wrap: wrap; gap: 4px 8px; font-size: 15px; line-height: 1.6; }
+  .sub { font-size: 13px; line-height: 1.6; }
+  .plan-actions { grid-column: 1 / -1; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+  .plan-actions .btn { padding-inline: 12px; }
+}
 </style>

@@ -41,9 +41,14 @@ const dash = computed(() => `${Math.round((ratio.value ?? 0) * 75.4)} 75.4`);
 .bg { fill: none; stroke: var(--border); stroke-width: 4; }
 .fg { fill: none; stroke: var(--primary-text); stroke-width: 4; stroke-linecap: round; }
 .tip { position: absolute; bottom: 46px; right: -40px; width: 330px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
-  box-shadow: var(--shadow-lg); padding: 14px 16px; z-index: 30; font-size: 13px; }
+  box-shadow: var(--shadow-lg); padding: 14px 16px; z-index: 30; font-size: 13px; max-width: calc(100vw - 32px); max-height: min(60dvh, 460px); overflow-y: auto; overscroll-behavior: contain; }
 .title { font-weight: 700; margin-bottom: 8px; }
 dl { display: grid; grid-template-columns: 70px 1fr; gap: 6px 10px; margin: 0; }
 dt { color: var(--muted); }
-dd { margin: 0; }
+dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+@container conversation (max-width: 640px) {
+  .ring-wrap { position: static; }
+  .tip { right: 0; bottom: calc(100% + 10px); width: min(330px, calc(100cqi - 2 * var(--conversation-gutter, 16px) - 24px)); padding: 12px; }
+  dl { grid-template-columns: 64px minmax(0, 1fr); gap: 6px 8px; }
+}
 </style>

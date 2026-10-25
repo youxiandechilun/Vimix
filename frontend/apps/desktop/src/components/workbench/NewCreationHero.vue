@@ -115,4 +115,16 @@ p { font-size: 15px; line-height: 1.8; margin: 0; text-wrap: pretty; }
 .links .link-btn { font-weight: 400; color: var(--text-2); }
 .links .link-btn:disabled { color: var(--muted); cursor: not-allowed; }
 .bar { width: 1px; height: 16px; background: var(--border); }
+@container conversation (max-width: 640px) {
+  .hero { padding: 24px 0; }
+  .art { width: 112px; height: 72px; }
+  h1 { font-size: 24px; margin-block: 12px 8px; }
+  p { font-size: 14px; }
+  .options { margin-top: 24px; }
+  .pickers { flex-direction: column; gap: 8px; }
+  .pick { padding: 12px; }
+  .drop { max-height: min(260px, 30dvh); }
+  .drop button { overflow-wrap: anywhere; }
+  .links { flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 20px; }
+}
 </style>

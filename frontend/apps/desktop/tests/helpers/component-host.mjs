@@ -22,7 +22,7 @@ export async function mountComponent(context, component, initialProps, { plugins
   const listeners = new Map();
   const windowListeners = new Map();
   class Element {
-    constructor(tag = "host", text = "") { this.tag = tag; this.text = text; this.props = {}; this.children = []; this.parent = null; this.classList = { add() {}, remove() {} }; }
+    constructor(tag = "host", text = "") { this.tag = tag; this.text = text; this.props = {}; this.children = []; this.parent = null; this.style = {}; this.classList = { add() {}, remove() {} }; }
     get ownerDocument() { return document; }
     get tagName() { return this.tag.toUpperCase(); }
     get options() { return this.children.filter(child => child.tag === "option"); }

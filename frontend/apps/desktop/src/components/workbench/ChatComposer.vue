@@ -109,7 +109,7 @@ function kindLabel(a: Asset): string {
 .asset-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pill button { flex: none; border: 0; background: none; color: var(--muted); display: grid; place-items: center; }
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
-.toolbar-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.toolbar-actions { --model-menu-offset: 44px; position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; }
 .plus-wrap { position: relative; flex: none; }
 .plus { width: 36px; height: 36px; border-radius: 8px; border: 0; background: transparent; display: grid; place-items: center; color: var(--text-2); }
 .plus:hover { background: var(--surface-soft); }
@@ -121,4 +121,14 @@ function kindLabel(a: Asset): string {
 .send { width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--primary); color: var(--on-primary); display: grid; place-items: center; flex: none; }
 .send:disabled { background: var(--primary-disabled); color: var(--on-primary-disabled); box-shadow: inset 0 0 0 1px var(--border); cursor: not-allowed; }
 .spinner { width: 16px; height: 16px; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; animation: spin 1s linear infinite; }
+@container conversation (max-width: 640px) {
+  .composer { padding: 12px; border-radius: 20px; }
+  .composer.has-context { border-start-start-radius: 0; border-start-end-radius: 0; }
+  .context-tray { padding-inline: 12px; border-radius: 20px 20px 0 0; }
+  .toolbar { gap: 8px; }
+  .toolbar-actions { --model-menu-offset: 40px; gap: 4px; }
+  .text { padding-inline: 4px; }
+  .asset-chip img, .thumb { width: 48px; height: 36px; flex: none; }
+  .pill { padding-inline: 8px; }
+}
 </style>

@@ -1,0 +1,201 @@
+import assert from 'node:assert/strict';
+import { after, test } from 'node:test';
+import { resolve } from 'node:path';
+import { effectScope, h, ref } from 'vue';
+import { useVueFlow } from '@vue-flow/core';
+import { createPinia, setActivePinia } from 'pinia';
+import { componentServer, mountComponent, settle } from './helpers/component-host.mjs';
+
+const server = await componentServer(resolve(import.meta.dirname, '..'));
+after(() => server.close());
+const { useProjectElementCanvas } = await server.ssrLoadModule('/src/composables/use-project-element-canvas.ts');
+const { useElementCanvasGraph } = await server.ssrLoadModule('/src/composables/use-element-canvas-graph.ts');
+const { canvasApi, assetApi, modelApi, workbenchApi, referenceApi } = await server.ssrLoadModule('/src/api/modules.ts');
+const { useToast } = await server.ssrLoadModule('/src/stores/toast.ts');
+const flush = async () => { await settle(); await settle(); await settle(); };
+const deferred = () => { let resolve; let reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
+const element = text => ({ element: { id: 'person', type: 'CHARACTER', name: '人物', description: '创作人物', shots: [] },
+  action: text ? 'REPLACE' : 'KEEP', replacement: text ? { kind: 'TEXT', text } : null, stale: false });
+const snapshot = (id = 8, overrides = {}) => ({ projectId: id, projectTitle: `项目 ${id}`, source: 'CREATION', projectMode: 'SAME_STYLE',
+  referenceId: null, referenceTitle: null, analysis: null, report: null, planId: null, planVersionNo: null, shots: [], elements: [element()], ...overrides });
+function setup(context, options = {}) {
+  setActivePinia(createPinia());
+  const errors = []; const successes = []; const calls = { get: [], bind: [], upload: [], send: [], generated: 0 };
+  const projectId = ref(8); const ownerId = ref(1); const token = ref('isolated-token'); const refreshKey = ref(0);
+  context.mock.method(useToast(), 'error', value => errors.push(value));
+  context.mock.method(useToast(), 'success', value => successes.push(value));
+  context.mock.method(assetApi, 'list', async () => ({ list: [], total: 0 }));
+  context.mock.method(assetApi, 'profiles', async () => []);
+  context.mock.method(assetApi, 'upload', async (...args) => { calls.upload.push(args); return { asset: { id: 99 } }; });
+  context.mock.method(canvasApi, 'get', async id => { calls.get.push(id); return options.get ? options.get(id, calls.get.length) : snapshot(id); });
+  context.mock.method(canvasApi, 'bind', async (id, elementId, body) => {
+    calls.bind.push([id, elementId, body]); return options.bind ? options.bind(id, body) : snapshot(id, { elements: [element(body.text)] });
+  });
+  context.mock.method(modelApi, 'preferences', async () => options.preferences ? options.preferences() : [{ kind: 'TEXT', selectedModelId: 3,
+    options: [{ id: 3, priceReady: true }], reasoningEffort: 'high' }]);
+  context.mock.method(workbenchApi, 'send', async (...args) => { calls.send.push(args); return options.send?.(...args); });
+  const scope = effectScope(); context.after(() => scope.stop());
+  const state = scope.run(() => useProjectElementCanvas({ projectId, ownerId, token, refreshKey, onGenerated: () => { calls.generated++; } }));
+  return { state, scope, projectId, ownerId, token, refreshKey, calls, errors, successes };
+}
+
+test('后台刷新保留画布，多个GET只接受最后一次响应，方案版本更新不改变画布来源标识', async context => {
+  const slow = deferred(); const fast = deferred();
+  const app = setup(context, { get: (id, count) => count === 1 ? snapshot(id) : count === 2 ? slow.promise : fast.promise });
+  await flush(); const initial = app.state.canvas.value; const key = app.state.graphKey.value;
+  app.refreshKey.value++; await flush();
+  assert.equal(app.state.loading.value, false); assert.equal(app.state.refreshing.value, true);
+  assert.equal(app.state.canvas.value, initial);
+  app.refreshKey.value++; await flush();
+  fast.resolve(snapshot(8, { planId: 55, planVersionNo: 2 })); await flush();
+  slow.resolve(snapshot(8, { planId: 12, planVersionNo: 1 })); await flush();
+  assert.equal(app.state.canvas.value.planId, 55); assert.equal(app.state.graphKey.value, key);
+  assert.equal(app.state.refreshing.value, false);
+});
+
+test('保存设置使写入前GET失效，写入期间刷新排队，旧快照不会覆盖新设置', async context => {
+  const old = deferred(); const write = deferred(); let committed = false;
+  const app = setup(context, { get: (id, count) => count === 2 ? old.promise : snapshot(id, { elements: [element(committed ? '新人物要求' : '')] }),
+    bind: () => write.promise });
+  await flush(); void app.state.load(); await flush();
+  const saving = app.state.bind(app.state.views.value[0], { action: 'REPLACE', text: '新人物要求' });
+  app.refreshKey.value++; await flush(); assert.equal(app.calls.get.length, 2);
+  committed = true; write.resolve(snapshot(8, { elements: [element('新人物要求')] })); await saving; await flush();
+  assert.equal(app.calls.get.length, 3);
+  old.resolve(snapshot(8)); await flush();
+  assert.equal(app.state.canvas.value.elements[0].replacement.text, '新人物要求');
+});
+
+test('后台读取失败保留当前数据并允许重试，初次失败显示可恢复错误', async context => {
+  const app = setup(context, { get: (id, count) => { if (count === 1 || count === 3) throw new Error('网络暂不可用'); return snapshot(id); } });
+  await flush(); assert.equal(app.state.canvas.value, null); assert.ok(app.state.loadError.value);
+  await app.state.load(); const loaded = app.state.canvas.value;
+  app.refreshKey.value++; await flush();
+  assert.equal(app.state.canvas.value, loaded); assert.equal(app.state.loadError.value, ''); assert.ok(app.state.refreshError.value);
+  await app.state.load(); assert.equal(app.state.refreshError.value, '');
+});
+
+for (const field of ['projectId', 'ownerId', 'token']) test(`切换${field}后清理旧画布且不接受旧读取/保存结果`, async context => {
+  const oldRead = deferred(); const oldWrite = deferred();
+  const app = setup(context, { get: (id, count) => count === 2 ? oldRead.promise : snapshot(id, { projectTitle: `新上下文 ${count}` }), bind: () => oldWrite.promise });
+  await flush(); void app.state.load(); await flush();
+  const write = app.state.bind(app.state.views.value[0], { action: 'REPLACE', text: '旧账号设置' });
+  const oldKey = app.state.graphKey.value;
+  app[field].value = field === 'token' ? 'new-token' : 9; await flush();
+  const latest = app.state.canvas.value;
+  oldRead.resolve(snapshot(8, { projectTitle: '迟到的读取' }));
+  oldWrite.resolve(snapshot(8, { projectTitle: '迟到的保存', elements: [element('旧账号设置')] }));
+  await write; await flush();
+  assert.equal(app.state.canvas.value, latest); assert.notEqual(app.state.graphKey.value, oldKey);
+  assert.equal(app.state.busy.value, false); assert.deepEqual(app.successes, []);
+});
+
+test('实际来源或分析版本改变时更新图上下文，普通设置刷新保持图上下文', async context => {
+  const versions = [snapshot(), snapshot(8, { elements: [element('修改要求')] }), snapshot(8, { source: 'REFERENCE', referenceId: 4, analysis: { id: 12 } }),
+    snapshot(8, { source: 'REFERENCE', referenceId: 4, analysis: { id: 13 } })];
+  const app = setup(context, { get: () => versions.shift() }); await flush();
+  const creationKey = app.state.graphKey.value; await app.state.load(); assert.equal(app.state.graphKey.value, creationKey);
+  await app.state.load(); const referenceKey = app.state.graphKey.value; assert.notEqual(referenceKey, creationKey);
+  await app.state.load(); assert.notEqual(app.state.graphKey.value, referenceKey);
+});
+
+test('生成使用已选文本模型且防重复提交，成功只通知父组件一次，不操作路由', async context => {
+  const pending = deferred(); const app = setup(context, { send: () => pending.promise }); await flush();
+  const generating = app.state.generate(); await flush(); await app.state.generate();
+  assert.equal(app.calls.send.length, 1); assert.equal(app.calls.generated, 0);
+  assert.equal(app.calls.send[0][0], 8); assert.equal(app.calls.send[0][1].textModelId, 3);
+  assert.equal(app.calls.send[0][1].reasoningEffort, 'high');
+  pending.resolve([]); await generating; assert.equal(app.calls.generated, 1); assert.equal(app.state.generating.value, false);
+});
+
+test('模型偏好或生成响应迟到时，不向新会话提交或通知；无可用模型保留画布', async context => {
+  const preference = deferred(); const app = setup(context, { preferences: () => preference.promise }); await flush();
+  const generating = app.state.generate(); app.projectId.value = 9; await flush();
+  preference.resolve([{ kind: 'TEXT', selectedModelId: 3, options: [{ id: 3, priceReady: true }] }]); await generating;
+  assert.deepEqual(app.calls.send, []); assert.equal(app.calls.generated, 0);
+  context.mock.method(modelApi, 'preferences', async () => []); await app.state.generate();
+  assert.equal(app.calls.send.length, 0); assert.ok(app.errors[0].includes('文本模型')); assert.equal(app.state.canvas.value.projectId, 9);
+  const pendingSend = deferred(); context.mock.method(modelApi, 'preferences', async () => [{ kind: 'TEXT', selectedModelId: 3, options: [{ id: 3, priceReady: true }] }]);
+  context.mock.method(workbenchApi, 'send', () => pendingSend.promise);
+  const sending = app.state.generate(); await flush(); app.ownerId.value = 10; await flush(); pendingSend.resolve([]); await sending;
+  assert.equal(app.calls.generated, 0);
+});
+
+test('卸载后所有待处理读取与生成均不能发布结果或事件', async context => {
+  const result = deferred(); const app = setup(context, { get: () => result.promise });
+  app.scope.stop(); result.resolve(snapshot()); await flush(); assert.equal(app.state.canvas.value, null); assert.equal(app.calls.generated, 0);
+});
+
+test('读取模型偏好期间更换参考视频时，不再提交旧来源方案', async context => {
+  const preference = deferred(); let source = snapshot();
+  const app = setup(context, { get: () => source, preferences: () => preference.promise }); await flush();
+  const generating = app.state.generate(); source = snapshot(8, { source: 'REFERENCE', referenceId: 4, analysis: { id: 12 } });
+  await app.state.load(); preference.resolve([{ kind: 'TEXT', selectedModelId: 3, options: [{ id: 3, priceReady: true }] }]); await generating;
+  assert.deepEqual(app.calls.send, []); assert.equal(app.calls.generated, 0); assert.equal(app.state.generating.value, false);
+});
+
+test('刷新来源已发出但新画布尚未返回时，迟到的模型偏好不能继续提交旧来源方案', async context => {
+  const preference = deferred(); const refreshedCanvas = deferred();
+  const app = setup(context, { get: (id, count) => count === 1 ? snapshot(id) : refreshedCanvas.promise,
+    preferences: () => preference.promise }); await flush();
+  const initial = app.state.canvas.value; const generating = app.state.generate();
+  app.refreshKey.value++; await flush();
+  assert.equal(app.state.canvas.value, initial); assert.equal(app.state.refreshing.value, true);
+  preference.resolve([{ kind: 'TEXT', selectedModelId: 3, options: [{ id: 3, priceReady: true }] }]); await generating;
+  assert.deepEqual(app.calls.send, []); assert.equal(app.calls.generated, 0); assert.equal(app.state.generating.value, false);
+  refreshedCanvas.resolve(snapshot(8, { source: 'REFERENCE', referenceId: 4, analysis: { id: 12 } })); await flush();
+  assert.equal(app.state.canvas.value.referenceId, 4);
+});
+
+test('来源变更后已经受理的生成响应仍通知同账号项目，工作台可读取已提交任务', async context => {
+  const accepted = deferred(); const app = setup(context, { send: () => accepted.promise }); await flush();
+  const generating = app.state.generate(); await flush(); assert.equal(app.calls.send.length, 1);
+  app.refreshKey.value++; await flush();
+  accepted.resolve([]); await generating;
+  assert.equal(app.calls.generated, 1); assert.equal(app.state.generating.value, false);
+});
+
+test('新来源读取中或失败后旧画布只能浏览，重试成功恢复保存、上传与生成；同key刷新不禁用写入', async context => {
+  const pending = deferred(); const sameSource = deferred();
+  const app = setup(context, { get: (id, count) => count === 2 ? pending.promise : count === 4 ? sameSource.promise : snapshot(id) }); await flush();
+  const oldCanvas = app.state.canvas.value; const view = app.state.views.value[0]; assert.equal(app.state.writable.value, true);
+  app.refreshKey.value++; await flush();
+  assert.equal(app.state.canvas.value, oldCanvas); assert.equal(app.state.writable.value, false);
+  async function tryStaleWrites() {
+    await app.state.bind(view, { action: 'REPLACE', text: '旧来源设置' });
+    await app.state.dropOn(view, { kind: 'ASSET', id: 9, type: 'IMAGE', name: '素材', url: null });
+    await app.state.uploadFor(view, 'IMAGE', new File(['test'], 'source.jpg', { type: 'image/jpeg' }));
+    await app.state.generate();
+    assert.deepEqual(app.calls.bind, []); assert.deepEqual(app.calls.upload, []); assert.deepEqual(app.calls.send, []);
+  }
+  await tryStaleWrites(); pending.reject(new Error('新来源读取失败')); await flush();
+  assert.equal(app.state.refreshing.value, false); assert.ok(app.state.refreshError.value);
+  assert.equal(app.state.canvas.value, oldCanvas); assert.equal(app.state.writable.value, false); await tryStaleWrites();
+  await app.state.load(); assert.equal(app.state.writable.value, true); assert.equal(app.state.refreshError.value, '');
+  void app.state.load(); await flush(); assert.equal(app.state.refreshing.value, true); assert.equal(app.state.writable.value, true);
+  await app.state.bind(app.state.views.value[0], { action: 'REPLACE', text: '已同步的新设置' });
+  assert.equal(app.calls.bind.length, 1); assert.equal(app.state.canvas.value.elements[0].replacement.text, '已同步的新设置');
+  sameSource.resolve(snapshot()); await flush(); assert.equal(app.state.canvas.value.elements[0].replacement.text, '已同步的新设置');
+});
+
+test('图视口只在来源改变时初始化，刷新、布局尺寸变化和重复初始化事件保留拖动位置与选择', async context => {
+  context.mock.method(referenceApi, 'frames', async () => []);
+  const canvas = ref(snapshot()); const graphKey = ref('creation'); const selectedId = ref('person');
+  let graph; let flow; const viewportCalls = [];
+  await mountComponent(context, { setup() {
+    graph = useElementCanvasGraph({ id: 'canvas-persist-test', canvas, graphKey, selectedId, dropOn: async () => {} });
+    flow = useVueFlow('canvas-persist-test'); flow.dimensions.value = { width: 900, height: 600 };
+    context.mock.method(flow, 'fitView', async value => { viewportCalls.push(['fit', value]); return true; });
+    context.mock.method(flow, 'setViewport', async value => { viewportCalls.push(['set', value]); return true; });
+    return () => h('div');
+  } }, {});
+  await flow.emits.nodesInitialized([]); assert.equal(viewportCalls.length, 1);
+  graph.onDragStop({ node: { id: 'el-person', position: { x: 788, y: 944 } } });
+  canvas.value = snapshot(8, { planId: 12, planVersionNo: 2, elements: [element('新设置')] }); await flush();
+  flow.dimensions.value = { width: 380, height: 600 }; await flow.emits.nodesInitialized([]);
+  assert.equal(viewportCalls.length, 1); assert.equal(selectedId.value, 'person');
+  assert.deepEqual(graph.nodes.value.find(node => node.id === 'el-person').position, { x: 788, y: 944 });
+  canvas.value = snapshot(8, { source: 'REFERENCE', referenceId: 4, analysis: { id: 12 } }); graphKey.value = 'reference:4:12'; await flush();
+  await flow.emits.nodesInitialized([]); assert.equal(viewportCalls.length, 2);
+  assert.notDeepEqual(graph.nodes.value.find(node => node.id === 'el-person').position, { x: 788, y: 944 });
+});
