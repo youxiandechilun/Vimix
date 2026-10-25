@@ -15,6 +15,7 @@ import java.time.Clock;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
@@ -58,6 +59,34 @@ public class RuleService {
         return view(mapper.rule(userId, ruleId).orElseThrow(BusinessException::notFound));
     }
 
+    /** 名称属于规则本身；重命名保留所有版本快照及工作台已经引用的版本 ID。 */
+    @Transactional
+    public RuleView rename(long userId, long ruleId, String name) {
+        String normalized = name == null ? "" : name.strip();
+        if (normalized.isBlank() || normalized.length() > 64) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "规则名称需为 1—64 个字符");
+        }
+        RuleRow rule = mapper.ruleForUpdate(userId, ruleId).orElseThrow(BusinessException::notFound);
+        if (rule.seriesName().equals(normalized)) {
+            return view(rule);
+        }
+        if (mapper.ruleBySeries(rule.creatorId(), normalized).filter(other -> other.id() != ruleId).isPresent()) {
+            throw duplicateName();
+        }
+        try {
+            if (mapper.renameRule(userId, ruleId, normalized) != 1) {
+                throw new BusinessException(ErrorCode.CONFLICT);
+            }
+        } catch (DuplicateKeyException ex) {
+            throw duplicateName();
+        }
+        return get(userId, ruleId);
+    }
+
+    private static BusinessException duplicateName() {
+        return new BusinessException(ErrorCode.CONFLICT, "该博主下已有同名规则，请使用其他名称");
+    }
+
     public RuleVersionRow version(long userId, long versionId) {
         RuleVersionRow version = mapper.ruleVersion(versionId).orElseThrow(BusinessException::notFound);
         mapper.rule(userId, version.ruleId()).orElseThrow(BusinessException::notFound);
@@ -82,12 +111,29 @@ public class RuleService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "规则需包含系列、策略与表达结构");
         }
         mapper.insertRule(userId, creatorId, series, clock.instant());
-        RuleRow rule = mapper.ruleBySeries(creatorId, series).orElseThrow();
+        RuleRow rule = mapper.ruleBySeriesForUpdate(userId, creatorId, series).orElseThrow(BusinessException::notFound);
+        return persistVersion(creator, rule, body, analysisIds, author, isDev);
+    }
+
+    /** 手动编辑已有规则按 ID 定位，与重命名在同一规则行上串行执行。 */
+    @Transactional
+    public RuleVersionRow saveVersionForRule(long userId, long ruleId, CreatorRuleBody body, List<Long> analysisIds) {
+        RuleRow rule = mapper.ruleForUpdate(userId, ruleId).orElseThrow(BusinessException::notFound);
+        if (body == null || body.strategy() == null || body.structure() == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "规则需包含策略与表达结构");
+        }
+        return persistVersion(creators.get(userId, rule.creatorId()), rule, body, analysisIds, "USER", false);
+    }
+
+    private RuleVersionRow persistVersion(CreatorRow creator, RuleRow rule, CreatorRuleBody body,
+            List<Long> analysisIds, String author, boolean isDev) {
         int samples = analysisIds == null ? 0 : (int) analysisIds.stream().distinct().count();
         String status = "USER".equals(author) ? "ADOPTED" : "DRAFT";
+        Integer latestVersion = mapper.latestRuleVersionForUpdate(rule.id());
+        int nextVersion = latestVersion == null ? 1 : latestVersion + 1;
         GeneratedId key = new GeneratedId();
-        mapper.insertRuleVersion(key, new RuleVersionRow(0, rule.id(), mapper.maxRuleVersion(rule.id()) + 1, status,
-                json.writeValueAsString(body), skillMarkdown(creator, series, body, samples), samples, author, isDev, null),
+        mapper.insertRuleVersion(key, new RuleVersionRow(0, rule.id(), nextVersion, status,
+                json.writeValueAsString(body), skillMarkdown(creator, rule.seriesName(), body, samples), samples, author, isDev, null),
                 clock.instant());
         if (analysisIds != null) {
             for (Long id : analysisIds.stream().distinct().toList()) {
@@ -104,6 +150,8 @@ public class RuleService {
     @Transactional
     public RuleVersionRow adopt(long userId, long versionId) {
         RuleVersionRow version = version(userId, versionId);
+        // 与正文保存保持父规则→版本的取锁顺序，避免反向等待。
+        mapper.ruleForUpdate(userId, version.ruleId()).orElseThrow(BusinessException::notFound);
         mapper.adopt(versionId);
         mapper.supersedeAdopted(version.ruleId(), versionId);
         mapper.setCurrentVersion(version.ruleId(), versionId);

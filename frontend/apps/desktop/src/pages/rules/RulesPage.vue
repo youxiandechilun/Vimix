@@ -4,7 +4,6 @@ import { computed, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 
 import PageHeader from "@/components/common/PageHeader.vue";
 import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useRoute, useRouter } from "vue-router";
-import UserAvatar from "@/components/common/UserAvatar.vue";
 import VIcon from "@/components/common/VIcon.vue";
 import { creatorApi, referenceApi, ruleApi } from "@/api/modules";
 import ModalDialog from "@/components/common/ModalDialog.vue";
@@ -13,6 +12,8 @@ import { useLibrary } from "@/stores/library";
 import { useToast } from "@/stores/toast";
 import type { AnalysisRow, ReferenceVideo, RuleBody, RuleSkill, RuleVersion, RuleView } from "@/types/content";
 import { dateOnly, duration } from "@/utils/format";
+import RuleTree from "./RuleTree.vue";
+import RuleRenameDialog from "./RuleRenameDialog.vue";
 
 /** UI-14：博主／系列创作规则；Agent 产出为草案，用户确认采用后用于创作；编辑保存为新版本，不改写已提交项目。 */
 const route = useRoute();
@@ -29,16 +30,29 @@ const versionLoading = ref(false);
 const versionError = ref("");
 const saving = ref(false);
 let versionRequest = 0;
+let rulesRequest = 0;
+const renameTarget = ref<RuleView | null>(null);
 const current = computed(() => ruleId.value ? all.value.find((r) => r.rule.id === ruleId.value) ?? null : all.value.find((r) => r.rule.creatorId === selectedCreatorId.value) ?? null);
 watch(() => library.creators, (creators) => { if (!selectedCreatorId.value && !ruleId.value) selectedCreatorId.value = creators[0]?.id ?? null; }, { immediate: true });
 watch([() => route.path, () => route.query.creator], ([path, id]) => { if (path === "/rules" && Number(id)) selectedCreatorId.value = Number(id); });
-function selectCreator(id: number): void { selectedCreatorId.value = id; void router.replace({ path: "/rules", query: { creator: String(id) } }); }
+function selectCreator(id: number): void {
+  if (selectedCreatorId.value === id) return;
+  void router.replace({ path: "/rules", query: { creator: String(id) } });
+}
+function selectRule(id: number): void { void router.push(`/rules/${id}`); }
 function openExtraction(): void { void router.push(creator.value ? `/creators/${creator.value.id}?tab=rules` : "/creators?add=1"); }
 async function loadRules(): Promise<void> {
+  const request = ++rulesRequest;
   loading.value = true; loadError.value = "";
-  try { all.value = await ruleApi.all(); }
-  catch (e) { loadError.value = errorMessage(e); }
-  finally { loading.value = false; }
+  try { const loaded = await ruleApi.all(); if (request === rulesRequest) all.value = loaded; }
+  catch (e) { if (request === rulesRequest) loadError.value = errorMessage(e); }
+  finally { if (request === rulesRequest) loading.value = false; }
+}
+function renamed(saved: RuleView): void {
+  rulesRequest++; loading.value = false;
+  all.value = all.value.map(item => item.rule.id === saved.rule.id ? { ...item, rule: saved.rule } : item);
+  renameTarget.value = null;
+  toast.success("规则名称已修改");
 }
 const versionId = ref<number | null>(null);
 const version = ref<RuleVersion | null>(null);
@@ -70,17 +84,17 @@ function addSample(aid: number): void {
 const editingKey = ref<keyof RuleBody | null>(null);
 const dirty = ref(false);
 const creator = computed(() => library.creator(current.value?.rule.creatorId ?? selectedCreatorId.value));
-const siblings = computed(() => all.value.filter((r) => r.rule.creatorId === (current.value?.rule.creatorId ?? selectedCreatorId.value)));
 const SECTIONS: [keyof RuleBody, string][] = [["strategy", "选题与策略"], ["structure", "文案与表达结构"], ["audiovisual", "镜头与视听节奏"],
   ["variables", "模板变量"], ["examples", "使用示例"], ["checklist", "自检与注意事项"], ["evidence", "证据"], ["counterExamples", "反例与不确定"]];
 
-useReturnRefresh(() => { if (!dirty.value) return loadRules(); });
+useReturnRefresh(loadRules);
 onMounted(loadRules);
-onDeactivated(() => { pickerOpen.value = false; });
-onBeforeUnmount(() => { versionRequest++; });
-watch(current, (r) => {
+onDeactivated(() => { pickerOpen.value = false; renameTarget.value = null; });
+onBeforeUnmount(() => { versionRequest++; rulesRequest++; });
+watch([() => current.value?.rule.id, () => current.value?.current?.id, () => current.value?.versions[0]?.id], (next, previous) => {
+  const r = current.value;
   if (r) selectedCreatorId.value = r.rule.creatorId;
-  versionId.value = r?.current?.id ?? r?.versions[0]?.id ?? null;
+  if (!dirty.value || next[0] !== previous[0]) versionId.value = r?.current?.id ?? r?.versions[0]?.id ?? null;
 }, { immediate: true });
 watch(versionId, (id) => { void loadVersion(id); });
 async function loadVersion(id: number | null): Promise<void> {
@@ -109,9 +123,9 @@ async function save(): Promise<void> {
   const target = current.value.rule;
   saving.value = true;
   try {
-    const saved = await ruleApi.edit(target.creatorId, target.seriesName, body.value, samples.value);
+    const saved = await ruleApi.edit(target.id, body.value, samples.value);
     toast.success(`已保存并采用 v${saved.versionNo}`);
-    all.value = await ruleApi.all();
+    await loadRules();
     if (current.value?.rule.id === target.id) { versionId.value = saved.id; dirty.value = false; }
   } catch (e) { toast.error(errorMessage(e)); }
   finally { saving.value = false; }
@@ -123,7 +137,7 @@ async function adopt(): Promise<void> {
     const adopted = await ruleApi.adopt(version.value.id);
     if (version.value?.id === adopted.id) version.value = adopted;
     toast.success("已采用该版本，后续创作可选用");
-    all.value = await ruleApi.all();
+    await loadRules();
   } catch (e) {
     toast.error(errorMessage(e));
   }
@@ -168,18 +182,17 @@ function lines(text: string | null): string[] {
 <template>
   <div class="page rules-page">
     <PageHeader title="创作规则" description="从参考视频中整理内容风格、表达结构与镜头习惯，沉淀为可复用的创作规则。"><button type="button" class="btn primary" @click="openExtraction"><VIcon :name="creator ? 'wand' : 'plus'" :size="16" />{{ creator ? '提炼规则' : '添加博主' }}</button></PageHeader>
-    <div v-if="library.creators.length" class="creator-strip" role="group" aria-label="选择规则所属博主"><button v-for="c in library.creators" :key="c.id" type="button" :class="{ active: c.id === selectedCreatorId }" :aria-pressed="c.id === selectedCreatorId" @click="selectCreator(c.id)"><UserAvatar :src="c.avatarUrl" :name="c.nickname" :size="32" /><span class="creator-name">{{ c.nickname }}</span><small>{{ all.filter(r => r.rule.creatorId === c.id).length }} 个系列</small></button></div>
-    <ContentTransition :view-key="selectedCreatorId ?? 'all'" :pending="loading && !all.length" fill>
+    <ContentTransition view-key="rules-workspace" :pending="loading && !all.length" fill>
       <div v-if="loading && !all.length" class="rules-loading skeleton" aria-label="正在加载创作规则" />
     <div v-else-if="loadError" class="empty card"><p>{{ loadError }}</p><button type="button" class="btn" @click="loadRules">重新加载</button></div>
-    <div v-else-if="!current" class="rules-intro">
+    <div v-else class="rules-workspace">
+      <RuleTree :creators="library.creators" :rules="all" :selected-rule-id="current?.rule.id ?? null" :selected-creator-id="selectedCreatorId" @select-creator="selectCreator" @select-rule="selectRule" @rename="renameTarget = $event" @extract="openExtraction" />
+    <div v-if="!current" class="rules-intro">
       <section class="intro-card card"><div class="intro-copy"><span class="intro-label"><VIcon name="sparkle" :size="15" />让灵感有迹可循</span><h2>{{ creator ? `为${creator.nickname}整理第一份规则` : '把喜欢的风格，变成自己的创作方法' }}</h2><p>选取已分析的参考视频，提炼选题、文案和镜头节奏。确认采用后，下次创作就能直接使用。</p><div class="intro-actions"><button type="button" class="btn primary" @click="openExtraction">{{ creator ? '选择样本，提炼规则' : '添加参考博主' }}<VIcon name="arrow-right" :size="16" /></button><button type="button" class="btn ghost" @click="router.push({ path: '/references', query: creator ? { creator: String(creator.id) } : {} })">浏览参考视频</button></div></div><div class="rule-art" aria-hidden="true"><div class="art-sheet"><span class="art-stamp"><VIcon name="text" :size="26" :stroke="1.5" /></span><i /><i /><i /><div class="art-check"><VIcon name="check" :size="14" />创作风格</div><div class="art-check"><VIcon name="check" :size="14" />内容结构</div><div class="art-check"><VIcon name="check" :size="14" />镜头节奏</div></div><span class="art-spark"><VIcon name="sparkle" :size="26" /></span></div></section>
       <div class="guide-steps"><article><span class="step-icon"><VIcon name="play" :size="21" /></span><div><small>01</small><h3>选择参考视频</h3><p>收录博主作品，挑选有代表性的内容。</p></div></article><article><span class="step-icon"><VIcon name="wand" :size="21" /></span><div><small>02</small><h3>分析内容样本</h3><p>了解选题、表达方式和镜头组织。</p></div></article><article><span class="step-icon"><VIcon name="check-circle" :size="21" /></span><div><small>03</small><h3>确认并用于创作</h3><p>检查规则，按自己的需要调整后采用。</p></div></article></div>
     </div>
-    <div v-else class="rules-workspace">
-      <aside class="series card"><div class="series-heading"><span>内容系列</span><button type="button" class="btn icon sm" aria-label="新建内容系列" @click="openExtraction"><VIcon name="plus" :size="15" /></button></div><button v-for="r in siblings" :key="r.rule.id" type="button" class="series-item" :class="{ active: r.rule.id === current.rule.id }" @click="router.push(`/rules/${r.rule.id}`)"><strong>{{ r.rule.seriesName }}</strong><span><small>v{{ r.current?.versionNo ?? r.versions[0]?.versionNo }}</small><small :class="{ adopted: r.current }">{{ r.current ? '已采用' : '待确认' }}</small></span></button></aside>
-      <section class="rule-document card" :aria-busy="versionLoading">
-        <header class="document-head"><div class="document-title"><h2>{{ current.rule.seriesName }}</h2><select v-model="versionId" class="version-select" aria-label="规则版本"><option v-for="v in current.versions" :key="v.id" :value="v.id">v{{ v.versionNo }}{{ v.status === 'ADOPTED' ? ' · 已采用' : v.status === 'DRAFT' ? ' · 草案' : '' }}</option></select></div><div class="row"><button v-if="version?.status === 'DRAFT'" type="button" class="btn soft sm" @click="adopt"><VIcon name="check" :size="14" />确认采用</button><button type="button" class="btn ghost sm" :disabled="!version || versionLoading" @click="openSkill"><VIcon name="file" :size="14" />SKILL.md</button><button type="button" class="btn sm" :disabled="!dirty || saving || versionLoading" @click="save">{{ saving ? '保存中…' : '保存修改' }}</button><button type="button" class="btn primary sm" :disabled="versionLoading || version?.status !== 'ADOPTED'" @click="router.push({ path: '/workbench/new', query: { creator: String(current.rule.creatorId) } })">用于创作<VIcon name="arrow-right" :size="14" /></button></div></header>
+      <section v-else class="rule-document card" :aria-busy="versionLoading">
+        <header class="document-head"><div class="document-title"><h2>{{ current.rule.seriesName }}</h2><button type="button" class="btn icon sm" aria-label="重命名当前规则" title="重命名规则" :disabled="saving" @click="renameTarget = current"><VIcon name="edit" :size="15" /></button><select v-model="versionId" class="version-select" aria-label="规则版本"><option v-for="v in current.versions" :key="v.id" :value="v.id">v{{ v.versionNo }}{{ v.status === 'ADOPTED' ? ' · 已采用' : v.status === 'DRAFT' ? ' · 草案' : '' }}</option></select></div><div class="row"><button v-if="version?.status === 'DRAFT'" type="button" class="btn soft sm" @click="adopt"><VIcon name="check" :size="14" />确认采用</button><button type="button" class="btn ghost sm" :disabled="!version || versionLoading" @click="openSkill"><VIcon name="file" :size="14" />SKILL.md</button><button type="button" class="btn sm" :disabled="!dirty || saving || versionLoading" @click="save">{{ saving ? '保存中…' : '保存修改' }}</button><button type="button" class="btn primary sm" :disabled="versionLoading || version?.status !== 'ADOPTED'" @click="router.push({ path: '/workbench/new', query: { creator: String(current.rule.creatorId) } })">用于创作<VIcon name="arrow-right" :size="14" /></button></div></header>
           <div class="document-meta"><template v-if="version"><span>{{ version.sampleCount }} 条样本</span><span>{{ body?.confidence === 'STABLE' ? '稳定规律' : '初步规律' }}</span><span>{{ dateOnly(version.createdAt) }}</span><span v-if="version.isDev" class="tag dev">开发模拟</span><span v-if="dirty" class="tag warn">有未保存的修改</span></template><span v-else>正在读取规则…</span></div>
           <ContentTransition :view-key="version?.id ?? 'loading'" :pending="versionLoading && !version" fill class="document-motion">
             <div v-if="versionError" class="empty"><p>{{ versionError }}</p><button type="button" class="btn" @click="loadVersion(versionId)">重新加载</button></div>
@@ -191,6 +204,7 @@ function lines(text: string | null): string[] {
       </section>
     </div>
     </ContentTransition>
+    <RuleRenameDialog :rule="renameTarget" @close="renameTarget = null" @saved="renamed" />
     <ModalDialog :open="pickerOpen" title="管理参考样本" :width="660" @close="pickerOpen = false"><p class="muted">已选择 {{ samples.length }} 条样本。修改后保存规则，生成新版本。</p><button v-for="r in sampleRefs" :key="r.analysisId" type="button" class="sample-option selected" @click="removeSample(r.analysisId)"><span class="sample-cover"><img v-if="r.video?.coverUrl" :src="r.video.coverUrl" alt="" /></span><span class="grow">{{ r.video?.title ?? `分析 #${r.analysisId}` }}</span><VIcon name="check-circle" :size="19" /></button><button v-for="p in pickable" :key="p.analysis.id" type="button" class="sample-option" @click="addSample(p.analysis.id)"><span class="sample-cover"><img v-if="p.video?.coverUrl" :src="p.video.coverUrl" alt="" /></span><span class="grow">{{ p.video?.title ?? `分析 #${p.analysis.id}` }}</span><VIcon name="plus" :size="19" /></button><p v-if="!pickable.length" class="muted">没有更多可加入的已分析视频。</p><template #footer><button type="button" class="btn primary" @click="pickerOpen = false">完成选择</button></template></ModalDialog>
     <ModalDialog :open="skillOpen" title="规则 Skill（SKILL.md）" :width="720" @close="skillOpen = false"><p class="muted skill-note">{{ version?.status === 'DRAFT' ? '草案确认采用后，创作对话才会加载这份 Skill。' : '项目选用该版本时，创作对话会把这份文本作为 Skill 加载。' }}<template v-if="dirty">当前有未保存的修改，保存后生成新版本。</template></p><div v-if="skillError" class="empty"><p>{{ skillError }}</p><button type="button" class="btn" @click="openSkill">重新加载</button></div><div v-else-if="!skill" class="skill-loading skeleton" aria-label="正在读取 SKILL.md" /><pre v-else class="skill-source" tabindex="0" :aria-label="`${skill.name} 的 SKILL.md`">{{ skill.source }}</pre><template #footer><button type="button" class="btn" :disabled="!skill" @click="copySkill">复制</button><button type="button" class="btn primary" :disabled="!skill" @click="exportSkill"><VIcon name="download" :size="15" />导出 SKILL.md</button></template></ModalDialog>
   </div>
@@ -198,11 +212,6 @@ function lines(text: string | null): string[] {
 
 <style scoped>
 .rules-page { display: flex; flex-direction: column; min-height: 0; overflow: hidden; padding-bottom: 18px; scrollbar-gutter: auto; }
-.creator-strip { display: flex; flex: none; gap: 10px; overflow-x: auto; padding: 2px 1px 16px; }
-.creator-strip button { display: flex; align-items: center; gap: 10px; flex: none; padding: 9px 13px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); }
-.creator-strip button.active { background: var(--primary-soft); border-color: var(--primary); color: var(--primary-text); }
-.creator-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
-.creator-strip small { color: var(--muted); font-size: 11px; }
 .rules-loading { height: 320px; flex: none; }
 .rules-intro { min-height: 0; overflow: auto; }
 .intro-card { display: flex; align-items: center; justify-content: space-between; gap: 28px; padding: 40px 44px; background: var(--surface); box-shadow: none; }
@@ -225,14 +234,7 @@ function lines(text: string | null): string[] {
 .guide-steps small { font-size: 10px; color: var(--muted); }
 .guide-steps h3 { font-size: 14px; font-weight: 600; margin: 2px 0 8px; }
 .guide-steps p { color: var(--muted); font-size: 12px; line-height: 1.8; margin: 0; }
-.rules-workspace { flex: 1; min-height: 0; min-width: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 16px; }
-.series { overflow: auto; box-shadow: none; padding: 14px 10px; }
-.series-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 5px 10px; font-size: 12px; color: var(--muted); }
-.series-item { display: flex; flex-direction: column; gap: 10px; width: 100%; border: 0; background: transparent; text-align: left; padding: 13px 12px; border-radius: 9px; margin-bottom: 4px; }
-.series-item.active { background: var(--primary-soft); color: var(--primary-text); }
-.series-item strong { font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
-.series-item>span { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--muted); }
-.adopted { color: var(--primary-text); }
+.rules-workspace { flex: 1; min-height: 0; min-width: 0; display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; }
 .rule-document { display: flex; flex-direction: column; min-height: 0; box-shadow: none; overflow: hidden; }
 .document-loading { flex: 1; min-height: 0; margin: 20px; }
 .document-head { flex: none; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; padding: 20px 24px 12px; }
@@ -267,14 +269,12 @@ function lines(text: string | null): string[] {
 @media (max-width: 1200px) { .intro-card { padding: 30px; gap: 20px; }
 .rule-art { width: 180px; transform: scale(.9); }
 .guide-steps { gap: 18px; }
-.rules-workspace { grid-template-columns: 175px minmax(0, 1fr); }
+.rules-workspace { grid-template-columns: 220px minmax(0, 1fr); }
 .document-head, .document-meta { padding-left: 18px; padding-right: 18px; }
 .document-content { padding-left: 18px; padding-right: 18px; } }
 @media (max-width: 1000px) { .rule-art { display: none; }
 .guide-steps { grid-template-columns: 1fr; gap: 20px; }
-.rules-workspace { grid-template-columns: 1fr; }
-.series { display: flex; gap: 6px; overflow-x: auto; padding: 8px; }
-.series-heading { flex: none; padding: 0 5px; }
-.series-item { flex: none; width: 160px; margin: 0; }
-.rules-workspace { grid-template-rows: auto minmax(0, 1fr); } }
+.rules-workspace { grid-template-columns: 200px minmax(0, 1fr); }
+}
+@media (max-width: 760px) { .rules-workspace { grid-template-columns: 1fr; grid-template-rows: minmax(120px, 30%) minmax(0, 1fr); } }
 </style>

@@ -78,9 +78,21 @@ public interface AnalysisMapper {
             + " AND user_id = #{userId}")
     Optional<RuleRow> rule(@Param("userId") long userId, @Param("id") long id);
 
+    @Select("SELECT id, user_id, creator_id, series_name, current_version_id, created_at FROM creator_rule WHERE id = #{id}"
+            + " AND user_id = #{userId} FOR UPDATE")
+    Optional<RuleRow> ruleForUpdate(@Param("userId") long userId, @Param("id") long id);
+
+    @Update("UPDATE creator_rule SET series_name = #{name} WHERE id = #{id} AND user_id = #{userId}")
+    int renameRule(@Param("userId") long userId, @Param("id") long id, @Param("name") String name);
+
     @Select("SELECT id, user_id, creator_id, series_name, current_version_id, created_at FROM creator_rule"
             + " WHERE creator_id = #{creatorId} AND series_name = #{series}")
     Optional<RuleRow> ruleBySeries(@Param("creatorId") long creatorId, @Param("series") String seriesName);
+
+    @Select("SELECT id, user_id, creator_id, series_name, current_version_id, created_at FROM creator_rule"
+            + " WHERE user_id = #{userId} AND creator_id = #{creatorId} AND series_name = #{series} FOR UPDATE")
+    Optional<RuleRow> ruleBySeriesForUpdate(@Param("userId") long userId, @Param("creatorId") long creatorId,
+            @Param("series") String seriesName);
 
     @Insert("INSERT IGNORE INTO creator_rule (user_id, creator_id, series_name, created_at) VALUES (#{userId}, #{creatorId},"
             + " #{series}, #{now})")
@@ -96,8 +108,10 @@ public interface AnalysisMapper {
     @Select("SELECT " + VERSION_COLUMNS + " FROM creator_rule_version WHERE id = #{id}")
     Optional<RuleVersionRow> ruleVersion(@Param("id") long id);
 
-    @Select("SELECT COALESCE(MAX(version_no), 0) FROM creator_rule_version WHERE rule_id = #{ruleId}")
-    int maxRuleVersion(@Param("ruleId") long ruleId);
+    /** 父规则行锁内使用当前读，不能沿用取锁前 CreatorService 普通查询建立的 RR 快照。 */
+    @Select("SELECT version_no FROM creator_rule_version WHERE rule_id = #{ruleId}"
+            + " ORDER BY version_no DESC LIMIT 1 FOR UPDATE")
+    Integer latestRuleVersionForUpdate(@Param("ruleId") long ruleId);
 
     @Insert("INSERT INTO creator_rule_version (rule_id, version_no, status, body_json, skill_markdown, sample_count, author,"
             + " is_dev, created_at) VALUES (#{v.ruleId}, #{v.versionNo}, #{v.status}, #{v.bodyJson}, #{v.skillMarkdown},"
