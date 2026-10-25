@@ -90,7 +90,7 @@ abstract class ProjectConversationMysqlFixture {
         projects = session.getMapper(ProjectMapper.class); conversations = session.getMapper(ProjectConversationMapper.class);
         plans = session.getMapper(PlanMapper.class); tasks = session.getMapper(TaskMapper.class); userTasks = session.getMapper(UserTaskMapper.class);
         manager = new DataSourceTransactionManager(source);
-        projectService = new ProjectService(projects, mock(CreatorService.class), mock(ReferenceService.class), clock);
+        projectService = proxy(new ProjectService(projects, mock(CreatorService.class), mock(ReferenceService.class), clock), ProjectService.class);
         planService = proxy(new PlanService(plans, projectService, mock(AssetService.class), clock, projects), PlanService.class);
         service = conversationService(conversations, projects);
     }
@@ -155,4 +155,39 @@ abstract class ProjectConversationMysqlFixture {
 
     protected TransactionTemplate transaction() { return new TransactionTemplate(manager); }
     protected String key() { return UUID.randomUUID().toString(); }
+
+    protected record RuleSample(long creatorId, long versionId) { }
+
+    protected RuleSample rule(long userId, String status) {
+        String uid = key();
+        jdbc.update("INSERT INTO creator(user_id,platform,source_uid,nickname,home_url,sync_status,created_at)"
+                + " VALUES(?,'test',?,'规则测试博主','https://fixture.invalid','IDLE',UTC_TIMESTAMP(3))", userId, uid);
+        long creator = jdbc.queryForObject("SELECT id FROM creator WHERE user_id=? AND source_uid=?", Long.class, userId, uid);
+        return rule(userId, creator, status);
+    }
+
+    protected RuleSample rule(long userId, long creatorId, String status) {
+        String series = key();
+        jdbc.update("INSERT INTO creator_rule(user_id,creator_id,series_name,created_at) VALUES(?,?,?,UTC_TIMESTAMP(3))", userId, creatorId, series);
+        long rule = jdbc.queryForObject("SELECT id FROM creator_rule WHERE creator_id=? AND series_name=?", Long.class, creatorId, series);
+        jdbc.update("INSERT INTO creator_rule_version(rule_id,version_no,status,body_json,skill_markdown,sample_count,author,created_at)"
+                + " VALUES(?,1,?,'{\"strategy\":\"策略\",\"structure\":\"结构\"}','规则测试',1,'USER',UTC_TIMESTAMP(3))", rule, status);
+        long version = jdbc.queryForObject("SELECT id FROM creator_rule_version WHERE rule_id=?", Long.class, rule);
+        if ("ADOPTED".equals(status)) jdbc.update("UPDATE creator_rule SET current_version_id=? WHERE id=?", version, rule);
+        return new RuleSample(creatorId, version);
+    }
+
+    protected long analysis(long userId, Long creatorId) {
+        long reference = reference(userId, creatorId);
+        jdbc.update("INSERT INTO video_analysis(reference_video_id,user_id,version_no,status,summary,report_json,created_at)"
+                + " VALUES(?,?,1,'COMPLETE','隔离摘要','{\"transcript\":[]}',UTC_TIMESTAMP(3))", reference, userId);
+        return jdbc.queryForObject("SELECT id FROM video_analysis WHERE reference_video_id=?", Long.class, reference);
+    }
+
+    protected long reference(long userId, Long creatorId) {
+        String source = key();
+        jdbc.update("INSERT INTO reference_video(user_id,creator_id,platform,source_video_id,title,share_url,media_status,analysis_status,created_at)"
+                + " VALUES(?,?,'test',?,'隔离视频','https://fixture.invalid','NOT_FETCHED','DONE',UTC_TIMESTAMP(3))", userId, creatorId, source);
+        return jdbc.queryForObject("SELECT id FROM reference_video WHERE user_id=? AND source_video_id=?", Long.class, userId, source);
+    }
 }

@@ -16,6 +16,7 @@ import { assetApi, workbenchApi } from "@/api/modules";
 import { errorMessage, newKey } from "@/api/http";
 import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useWorkbench } from "@/composables/useWorkbench";
+import { useWorkbenchContext } from "@/composables/use-workbench-context";
 import { useWorkbenchDraft } from "@/composables/use-workbench-draft";
 import { useCandidateActions } from "@/composables/use-candidate-actions";
 import { useShortfall } from "@/composables/useShortfall";
@@ -47,6 +48,7 @@ const composerDraft = useWorkbenchDraft({
 const text = composerDraft.text;
 const sending = ref(false);
 const modelSaving = ref(false);
+const selectionBusy = ref(false);
 const maxTextPoints = 20;
 const draftMode = ref<ProjectMode>("SAME_STYLE");
 const draftReplaceMode = ref<ReplaceMode>("NONE");
@@ -78,8 +80,11 @@ const mode = computed<ProjectMode>(() => project.value?.mode ?? draftMode.value)
 const creatorId = computed(() => (project.value ? project.value.creatorId : draftCreatorId.value));
 const creator = computed(() => library.creator(creatorId.value) ?? null);
 const selections = computed(() => wb.detail.value?.selections ?? []);
-const ruleVersionId = computed(() => selections.value.find((s) => s.itemType === "RULE")?.itemId ?? project.value?.ruleVersionId ?? draftRule.value);
+const ruleVersionId = computed(() => project.value
+  ? selections.value.find(s => s.itemType === "RULE")?.itemId ?? project.value.ruleVersionId
+  : draftRule.value);
 const referenceVideoId = computed(() => project.value ? project.value.referenceVideoId : draftReference.value);
+const { sources: selectedSources } = useWorkbenchContext({ selections, ruleVersionId, creatorId, ownerId, projectId });
 const crumbs = computed(() => [creator.value?.nickname ?? "未选博主", project.value?.title ?? "新建创作"]);
 const focusMessageId = computed(() => {
   if (route.query.message) return Number(route.query.message);
@@ -127,17 +132,17 @@ async function selectModel(id: number | null, reasoningEffort: string | null): P
 async function ensureProject(title?: string): Promise<number> {
   if (projectId.value) return projectId.value;
   const ownerId = session.profile?.id;
+  if (!ownerId) throw new Error("请先登录后再选择资料");
   const created = await workbenchApi.create({ creatorId: draftCreatorId.value, mode: draftMode.value,
     replaceMode: draftMode.value === "REFERENCE" ? draftReplaceMode.value : "NONE",
     title: title ? title.slice(0, 24) : undefined, referenceVideoId: draftReference.value, ruleVersionId: draftRule.value });
   if (session.profile?.id !== ownerId) throw new Error("账号已切换，请重新操作");
-  if (draftRule.value) await workbenchApi.select(created.project.id, "RULE", draftRule.value, true);
   return created.project.id;
 }
 
 async function send(): Promise<void> {
   const content = text.value.trim();
-  if (!content || sending.value || modelSaving.value) return;
+  if (!content || sending.value || modelSaving.value || selectionBusy.value) return;
   if (!wb.textPref.value?.options.some(model => model.id === modelId.value && model.priceReady)) {
     toast.error("请选择一个可用的文本模型");
     return;
@@ -171,34 +176,63 @@ async function send(): Promise<void> {
   }
 }
 
-async function toggleSelection(type: string, id: number, selected: boolean): Promise<void> {
+async function openCreatedProject(id: number, sourcePath: string, ownerId: number | undefined): Promise<boolean> {
+  await library.refresh().catch(() => undefined);
+  if (isCurrentPage(sourcePath, ownerId)) {
+    composerDraft.moveToProject(id);
+    await router.replace(`/workbench/${id}`);
+    return session.profile?.id === ownerId && router.currentRoute.value.path === `/workbench/${id}`;
+  }
+  return false;
+}
+
+async function saveSelection(type: string, id: number, selected: boolean): Promise<boolean> {
   const sourcePath = route.fullPath;
   const ownerId = session.profile?.id;
   const isNew = projectId.value === null;
+  let pid: number | null = null;
   try {
-    const pid = await ensureProject();
-    if (session.profile?.id !== ownerId) return;
-    if (type === "RULE" && selected) {
-      for (const s of selections.value.filter((x) => x.itemType === "RULE")) await workbenchApi.select(pid, "RULE", s.itemId, false);
-    }
-    await workbenchApi.select(pid, type, id, selected);
+    pid = await ensureProject();
+    if (!isCurrentPage(sourcePath, ownerId)) return false;
+    const nextSelections = await workbenchApi.select(pid, type, id, selected);
+    if (!isCurrentPage(sourcePath, ownerId)) return false;
     if (isNew) {
-      await library.refresh();
-      if (isCurrentPage(sourcePath, ownerId)) {
-        composerDraft.moveToProject(pid);
-        void router.replace(`/workbench/${pid}`);
-      }
-      return;
+      return await openCreatedProject(pid, sourcePath, ownerId);
     }
-    if (!isCurrentPage(sourcePath, ownerId)) return;
-    await wb.refreshDetail();
+    await wb.applySelections(pid, nextSelections);
+    if (!isCurrentPage(sourcePath, ownerId)) return false;
     void wb.refreshEstimate();
+    return true;
   } catch (error) {
-    toast.error(errorMessage(error));
+    if (isCurrentPage(sourcePath, ownerId)) {
+      toast.error(errorMessage(error));
+      if (isNew && pid !== null) await openCreatedProject(pid, sourcePath, ownerId);
+    }
+    return false;
   }
 }
 
+async function toggleSelection(type: string, id: number, selected: boolean): Promise<void> {
+  if (selectionBusy.value || sending.value || id <= 0) return;
+  selectionBusy.value = true;
+  try {
+    if (await saveSelection(type, id, selected)) toast.success(selected ? "已加入创作资料" : "已移除创作资料");
+  } finally { selectionBusy.value = false; }
+}
+
+function chooseRule(id: number | null): void {
+  if (selectionBusy.value) return;
+  if (!project.value) { draftRule.value = id; return; }
+  const target = id ?? ruleVersionId.value;
+  if (target) void toggleSelection("RULE", target, id !== null);
+}
+
 async function changeSetup(next: { mode?: ProjectMode; replaceMode?: ReplaceMode; referenceVideoId?: number | null; creatorId?: number | null }): Promise<void> {
+  if (selectionBusy.value || sending.value) return;
+  const sourcePath = route.fullPath;
+  const ownerId = session.profile?.id;
+  selectionBusy.value = true;
+  try {
   if (!project.value) {
     if (next.mode) draftMode.value = next.mode;
     if (next.replaceMode) draftReplaceMode.value = next.replaceMode;
@@ -221,14 +255,16 @@ async function changeSetup(next: { mode?: ProjectMode; replaceMode?: ReplaceMode
   }
   const p = project.value;
   const nextMode = next.mode ?? p.mode;
-  try {
     await workbenchApi.setup(p.id, { creatorId: next.creatorId !== undefined ? next.creatorId : p.creatorId, mode: nextMode,
       replaceMode: nextMode === "REFERENCE" ? next.replaceMode ?? p.replaceMode : "NONE", title: p.title,
-      referenceVideoId: next.referenceVideoId !== undefined ? next.referenceVideoId || null : p.referenceVideoId, ruleVersionId: p.ruleVersionId });
+      referenceVideoId: next.referenceVideoId !== undefined ? next.referenceVideoId || null : p.referenceVideoId,
+      ruleVersionId: next.creatorId !== undefined && next.creatorId !== p.creatorId ? null : ruleVersionId.value });
+    if (!isCurrentPage(sourcePath, ownerId)) return;
     await wb.refreshDetail();
+    void wb.refreshEstimate();
   } catch (error) {
-    toast.error(errorMessage(error));
-  }
+    if (isCurrentPage(sourcePath, ownerId)) toast.error(errorMessage(error));
+  } finally { selectionBusy.value = false; }
 }
 
 function openConfirmation(planId: number, stage: GenerationStage = "IMAGES", shotId: number | null = null): void {
@@ -279,15 +315,19 @@ async function compose(): Promise<void> {
 }
 
 async function uploadAsset(file: File): Promise<void> {
+  if (selectionBusy.value || sending.value) return;
   const type = file.type.startsWith("image/") ? "IMAGE" : file.type.startsWith("video/") ? "VIDEO" : file.type.startsWith("audio/") ? "AUDIO" : null;
   if (!type) { toast.error("仅支持 JPEG／PNG／WebP、MP4／MOV、MP3／WAV／M4A"); return; }
+  const sourcePath = route.fullPath;
+  const ownerId = session.profile?.id;
+  selectionBusy.value = true;
   try {
     const detail = await assetApi.upload(type, file);
-    await toggleSelection("ASSET", detail.asset.id, true);
-    toast.success(`已上传并加入：${detail.asset.name}`);
+    if (!isCurrentPage(sourcePath, ownerId)) return;
+    if (await saveSelection("ASSET", detail.asset.id, true)) toast.success(`已上传并加入：${detail.asset.name}`);
   } catch (error) {
-    toast.error(errorMessage(error));
-  }
+    if (isCurrentPage(sourcePath, ownerId)) toast.error(errorMessage(error));
+  } finally { selectionBusy.value = false; }
 }
 
 async function removeProject(): Promise<void> {
@@ -335,8 +375,8 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
         </template>
         <template #empty>
           <ContentTransition :view-key="creatorId ?? 'none'" preserve fill>
-            <NewCreationHero :creators="library.creators" :creator-id="creatorId" :rule-version-id="ruleVersionId" :mode="mode"
-                           @creator="(id) => changeSetup({ creatorId: id })" @rule="(id) => (project ? toggleSelection('RULE', id ?? 0, Boolean(id)) : (draftRule = id))"
+            <NewCreationHero :creators="library.creators" :creator-id="creatorId" :rule-version-id="ruleVersionId" :mode="mode" :disabled="selectionBusy"
+                           @creator="(id) => changeSetup({ creatorId: id })" @rule="chooseRule"
                            @suggest="text = '请根据这个博主的风格推荐 3 个适合我的选题方向，每个说明亮点。'">
             <template v-if="!project" #reference-options>
               <ReplaceModeBar :value="draftReplaceMode" compact @change="(r) => changeSetup({ replaceMode: r })" />
@@ -347,15 +387,17 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
       </MessageList>
       <div class="bottom">
         <ChatComposer v-model="text" :placeholder="placeholder" :sending="sending || modelSaving" :assets="wb.selectedAssets.value"
+                      :sources="selectedSources" :selection-busy="selectionBusy"
                       :max-text-points="maxTextPoints"
                       :models="wb.textPref.value?.options ?? []" :model-id="modelId" :effort="effort"
                       :estimate="wb.estimate.value" @send="send" @remove-asset="(a) => toggleSelection('ASSET', a.id, false)"
+                      @remove-source="source => source.itemType === 'RULE' && !project ? chooseRule(null) : toggleSelection(source.itemType, source.itemId, false)"
                       @pick-assets="!ui.sidePanelOpen && ui.toggleSidePanel()" @upload="uploadAsset"
                       @model-change="selectModel" />
       </div>
     </section>
     <SidePanel v-if="ui.sidePanelOpen" :creator="creator" :mode="mode" :selections="selections" :reference-video-id="referenceVideoId"
-               :rule-version-id="ruleVersionId" @toggle="toggleSelection" @pick-reference="(id) => changeSetup({ referenceVideoId: id })" />
+               :rule-version-id="ruleVersionId" :selection-busy="selectionBusy || sending" @toggle="toggleSelection" @pick-reference="(id) => changeSetup({ referenceVideoId: id })" />
     <ConfirmGenerateDialog :open="confirmPlanId !== null" :plan-id="confirmPlanId" :shot-id="confirmShotId" :stage="confirmStage" @close="confirmPlanId = null" @confirmed="generated" />
     <CandidateEditDialog :open="editCandidate !== null" :candidate="editCandidate" :mode="editMode" :project-id="projectId" :owner-id="ownerId"
                          :text-model="currentTextModel" :effort="effort" @close="editCandidate = null" @submitted="candidateSubmitted" />

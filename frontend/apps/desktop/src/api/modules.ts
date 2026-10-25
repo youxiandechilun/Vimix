@@ -1,11 +1,11 @@
-import { http, openEventStream, request } from "./http";
+import { ApiError, http, openEventStream, request } from "./http";
 import type {
   AuthOptions, Channel, CreditOverview, KindPreference, LedgerEntry, LoginResult, MembershipView, ModelKind, Order,
   PageResult, Profile, Purpose, SendResult, UserSetting,
 } from "@/types/api";
 import type {
   AnalysisReport, AnalysisRow, Asset, AssetDetail, AssetType, CommentList, ConnectionStatus, ContextEstimate, Creator,
-  CreatorDetail, CreatorPreview, MessageView, Notification, PlanDetail, ProfileView, ProjectDetail, Project, Quote,
+  CreatorDetail, CreatorPreview, CreatorTranscript, MessageView, Notification, PlanDetail, ProfileView, ProjectDetail, Project, Quote,
   ReferenceVideo, RepeatConfig, RuleBody, RuleSkill, RuleVersion, RuleView, Selection, SyncJob, Tag, TaskRow, Work, WorkEvent,
   WorkGroup, SourceAccount, SourceAccountPool, SourceAccountPolicy, ReferencePlayback, CanvasView, ElementAction,
   CandidateView, GenerationStage, ImageSelection, ArchivedChat, ChatArchiveResult,
@@ -68,6 +68,24 @@ export const modelApi = {
     http.put<KindPreference>(`/api/v1/models/preferences/${kind}`, { modelId, reasoningEffort }),
 };
 
+export function parseCreatorTranscripts(value: unknown): CreatorTranscript[] {
+  const fail = (): never => { throw new ApiError('BAD_RESPONSE', '视频文案返回格式不正确，请重新加载', 0, null, ''); };
+  if (!Array.isArray(value) || value.length > 30) return fail();
+  const seen = new Set<number>();
+  const rows = value.map((item: unknown): CreatorTranscript => {
+    if (!item || typeof item !== 'object' || !('referenceVideoId' in item) || !('analysisId' in item)
+      || !('title' in item) || !('versionNo' in item) || !('text' in item) || !('truncated' in item)) return fail();
+    const { referenceVideoId, analysisId, title, versionNo, text, truncated } = item;
+    if (typeof referenceVideoId !== 'number' || !Number.isSafeInteger(referenceVideoId) || referenceVideoId <= 0
+      || typeof analysisId !== 'number' || !Number.isSafeInteger(analysisId) || analysisId <= 0
+      || typeof versionNo !== 'number' || !Number.isSafeInteger(versionNo) || versionNo <= 0
+      || typeof title !== 'string' || typeof text !== 'string' || typeof truncated !== 'boolean' || seen.has(analysisId)) return fail();
+    seen.add(analysisId);
+    return { referenceVideoId, analysisId, title, versionNo, text: text.trim(), truncated };
+  });
+  return rows.filter(row => Boolean(row.text));
+}
+
 export const creatorApi = {
   list: (keyword?: string, tagId?: number | null) =>
     http.get<Creator[]>(`/api/v1/creators?${keyword ? `keyword=${encodeURIComponent(keyword)}&` : ""}${tagId ? `tagId=${tagId}` : ""}`),
@@ -82,6 +100,7 @@ export const creatorApi = {
   revokeConnection: () => http.del<ConnectionStatus>("/api/v1/source-connection"),
   rules: (id: number) => http.get<RuleView[]>(`/api/v1/creators/${id}/rules`),
   analyses: (id: number) => http.get<AnalysisRow[]>(`/api/v1/creators/${id}/analyses`),
+  transcripts: (id: number, signal?: AbortSignal) => http.get<unknown>(`/api/v1/creators/${id}/transcripts`, signal).then(parseCreatorTranscripts),
   distill: (id: number, seriesName: string, analysisIds: number[], idempotencyKey: string, maxPoints?: number, modelId?: number) =>
     http.post<TaskRow>(`/api/v1/creators/${id}/rules/distill`, { seriesName, analysisIds, idempotencyKey, maxPoints, modelId }),
 };

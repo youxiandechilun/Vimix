@@ -103,7 +103,93 @@ class ProjectConversationHttpMysqlTest extends ProjectConversationMysqlFixture {
         }
     }
 
+    @Test void createSetupAndSingleRequestRuleReplacementStayConsistentOverRealHttp() throws Exception {
+        long owner = user(), other = user(); var first = rule(owner, "ADOPTED"); var second = rule(owner, first.creatorId(), "ADOPTED");
+        try (var server = server(owner, other)) {
+            String setup = json.writeValueAsString(new ProjectService.Setup(first.creatorId(), ProjectService.Mode.SAME_STYLE,
+                    ProjectService.ReplaceMode.NONE, "HTTP规则选用", null, first.versionId()));
+            var created = data(request(server, "POST", "", setup, "owner")); long project = created.path("project").path("id").asLong();
+            assertEquals(first.versionId(), created.path("project").path("ruleVersionId").asLong());
+            assertEquals(first.versionId(), created.path("selections").get(0).path("itemId").asLong());
+            var replaced = data(request(server, "POST", "/" + project + "/selections",
+                    selectionBody(second.versionId(), true), "owner"));
+            assertEquals(1, replaced.size()); assertEquals(second.versionId(), replaced.get(0).path("itemId").asLong());
+            var detail = data(request(server, "GET", "/" + project, null, "owner"));
+            assertEquals(second.versionId(), detail.path("project").path("ruleVersionId").asLong());
+            data(request(server, "POST", "/" + project + "/selections", selectionBody(first.versionId(), false), "owner"));
+            assertEquals(second.versionId(), projectService.get(owner, project).ruleVersionId());
+            assertEquals(0, data(request(server, "POST", "/" + project + "/selections", selectionBody(second.versionId(), false), "owner")).size());
+            assertTrue(data(request(server, "GET", "/" + project, null, "owner")).path("project").path("ruleVersionId").isNull());
+            data(request(server, "PUT", "/" + project + "/setup", setup, "owner"));
+            assertEquals(first.versionId(), projectService.get(owner, project).ruleVersionId());
+        }
+    }
+
+    @Test void ruleSelectionHttpRejectsMissingAuthenticationForeignRulesAndDraftsWithoutLosingCurrentChoice() throws Exception {
+        long owner = user(), other = user(); var chosen = rule(owner, "ADOPTED"); var foreign = rule(other, "ADOPTED");
+        var draft = rule(owner, chosen.creatorId(), "DRAFT");
+        var project = projectService.create(owner, new ProjectService.Setup(chosen.creatorId(), ProjectService.Mode.SAME_STYLE,
+                ProjectService.ReplaceMode.NONE, "规则权限测试", null, chosen.versionId()));
+        try (var server = server(owner, other)) {
+            String path = "/" + project.id() + "/selections";
+            assertEquals(401, request(server, "POST", path, selectionBody(chosen.versionId(), false), null).statusCode());
+            assertEquals(404, request(server, "POST", path, selectionBody(chosen.versionId(), false), "other").statusCode());
+            assertEquals(404, request(server, "POST", path, selectionBody(foreign.versionId(), true), "owner").statusCode());
+            assertEquals(400, request(server, "POST", path, selectionBody(draft.versionId(), true), "owner").statusCode());
+            assertEquals(chosen.versionId(), projectService.get(owner, project.id()).ruleVersionId());
+            assertEquals(1, projectService.selections(owner, project.id()).size());
+        }
+    }
+
+    @Test void analysisSelectionHttpUsesOwnedExactVersionsAndAllowsRemovingDeletedEntries() throws Exception {
+        long owner = user(), other = user(); var creator = rule(owner, "ADOPTED"); var foreignCreator = rule(other, "ADOPTED");
+        var differentCreator = rule(owner, "ADOPTED"); long valid = analysis(owner, creator.creatorId());
+        long foreign = analysis(other, foreignCreator.creatorId()), wrongCreator = analysis(owner, differentCreator.creatorId());
+        var project = projectService.create(owner, new ProjectService.Setup(creator.creatorId(), ProjectService.Mode.SAME_STYLE,
+                ProjectService.ReplaceMode.NONE, "HTTP文案选择", null, null));
+        try (var server = server(owner, other)) {
+            String path = "/" + project.id() + "/selections";
+            String body = "{\"itemType\":\"ANALYSIS\",\"itemId\":" + valid + ",\"selected\":true}";
+            assertEquals(401, request(server, "POST", path, body, null).statusCode());
+            assertEquals(404, request(server, "POST", path, body, "other").statusCode());
+            assertEquals(404, request(server, "POST", path, body.replace(":" + valid + ",", ":" + foreign + ","), "owner").statusCode());
+            assertEquals(400, request(server, "POST", path, body.replace(":" + valid + ",", ":" + wrongCreator + ","), "owner").statusCode());
+            var selected = data(request(server, "POST", path, body, "owner"));
+            assertEquals(valid, selected.get(0).path("itemId").asLong());
+            jdbc.update("DELETE FROM video_analysis WHERE id=?", valid);
+            assertEquals(0, data(request(server, "POST", path, body.replace("true", "false"), "owner")).size());
+        }
+    }
+
+    @Test void removingPrimaryReferenceHttpClearsTheProjectAndSetupReplacementPreservesOtherReferences() throws Exception {
+        long owner = user(), other = user(); long first = reference(owner, null), second = reference(owner, null), additional = reference(owner, null);
+        try (var server = server(owner, other)) {
+            String setup = json.writeValueAsString(new ProjectService.Setup(null, ProjectService.Mode.REFERENCE,
+                    ProjectService.ReplaceMode.NONE, "HTTP主参考选择", first, null));
+            var created = data(request(server, "POST", "", setup, "owner")); long project = created.path("project").path("id").asLong();
+            assertEquals(first, created.path("project").path("referenceVideoId").asLong());
+            assertEquals(first, created.path("selections").get(0).path("itemId").asLong());
+            String selectPath = "/" + project + "/selections";
+            data(request(server, "POST", selectPath, referenceBody(additional, true), "owner"));
+            var removed = data(request(server, "POST", selectPath, referenceBody(first, false), "owner"));
+            assertEquals(1, removed.size()); assertEquals(additional, removed.get(0).path("itemId").asLong());
+            assertTrue(data(request(server, "GET", "/" + project, null, "owner")).path("project").path("referenceVideoId").isNull());
+            setup = json.writeValueAsString(new ProjectService.Setup(null, ProjectService.Mode.REFERENCE,
+                    ProjectService.ReplaceMode.NONE, "HTTP主参考选择", second, null));
+            var replaced = data(request(server, "PUT", "/" + project + "/setup", setup, "owner"));
+            assertEquals(second, replaced.path("project").path("referenceVideoId").asLong()); assertEquals(2, replaced.path("selections").size());
+            data(request(server, "POST", selectPath, referenceBody(first, false), "owner"));
+            assertEquals(second, projectService.get(owner, project).referenceVideoId());
+        }
+    }
+
     private static String forkBody(String key) { return "{\"idempotencyKey\":\"" + key + "\"}"; }
+    private static String selectionBody(long id, boolean selected) {
+        return "{\"itemType\":\"RULE\",\"itemId\":" + id + ",\"selected\":" + selected + "}";
+    }
+    private static String referenceBody(long id, boolean selected) {
+        return "{\"itemType\":\"REFERENCE\",\"itemId\":" + id + ",\"selected\":" + selected + "}";
+    }
     private JsonNode data(HttpResponse<String> response) {
         assertEquals(200, response.statusCode(), response.body()); return json.readTree(response.body()).path("data");
     }

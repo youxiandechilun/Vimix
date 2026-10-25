@@ -12,7 +12,9 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
+import java.util.Objects;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 创作项目（工作台会话）：按博主组织；两种主模式＋复刻快捷子模式。选择、切换与草稿保存不分析、不生成、不扣积分，
@@ -56,6 +58,7 @@ public class ProjectService {
         return mapper.selections(id);
     }
 
+    @Transactional
     public ProjectRow create(long userId, Setup setup) {
         validate(userId, setup);
         GeneratedId key = new GeneratedId();
@@ -66,18 +69,22 @@ public class ProjectService {
         if (setup.referenceVideoId() != null) {
             mapper.addSelection(key.value(), "REFERENCE", setup.referenceVideoId(), now);
         }
+        if (setup.ruleVersionId() != null) mapper.addSelection(key.value(), "RULE", setup.ruleVersionId(), now);
         return get(userId, key.value());
     }
 
     /** 切换模式／来源：不适用的来源由客户端提示重选，服务端只保存明确提交的设置。 */
+    @Transactional
     public ProjectRow updateSetup(long userId, long id, Setup setup) {
-        ProjectRow current = get(userId, id);
+        ProjectRow current = lock(userId, id);
         validate(userId, setup);
         mapper.updateSetup(new ProjectRow(id, userId, setup.creatorId(), setup.mode().name(),
                 (setup.replaceMode() == null ? ReplaceMode.NONE : setup.replaceMode()).name(),
                 setup.title() == null || setup.title().isBlank() ? current.title() : title(setup), current.status(),
                 setup.referenceVideoId(), setup.ruleVersionId(), current.draftText(), current.textModelId(),
                 current.reasoningEffort(), current.createdAt(), current.updatedAt()), clock.instant());
+        replacePrimaryReference(id, current.referenceVideoId(), setup.referenceVideoId(), clock.instant());
+        replaceRuleSelection(id, setup.ruleVersionId(), clock.instant());
         return get(userId, id);
     }
 
@@ -87,16 +94,50 @@ public class ProjectService {
         mapper.updateDraft(userId, id, value);
     }
 
+    @Transactional
     public void select(long userId, long id, String type, long itemId, boolean selected) {
-        get(userId, id);
+        ProjectRow current = lock(userId, id);
         if (!SELECTION_TYPES.contains(type)) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "不支持的选用类型");
         }
-        if (selected) {
+        if ("RULE".equals(type)) {
+            Long next = selected ? Long.valueOf(itemId) : remainingRule(current, itemId);
+            if (selected) validateRule(userId, current.creatorId(), itemId);
+            Instant now = clock.instant();
+            replaceRuleSelection(id, next, now);
+            mapper.updateRuleSelection(id, next, now);
+        } else if (selected) {
+            if ("ANALYSIS".equals(type)) validateAnalysis(userId, current.creatorId(), itemId);
             mapper.addSelection(id, type, itemId, clock.instant());
         } else {
             mapper.removeSelection(id, type, itemId);
+            if ("REFERENCE".equals(type) && Objects.equals(current.referenceVideoId(), itemId)) {
+                mapper.updateReferenceSelection(id, null, clock.instant());
+            }
         }
+    }
+
+    private ProjectRow lock(long userId, long id) {
+        return mapper.lock(id).filter(p -> p.userId() == userId).orElseThrow(BusinessException::notFound);
+    }
+
+    /** 旧客户端迟到的“取消 A”不能把刚选用的 B 清掉；同时修正早期两处存储不一致。 */
+    private Long remainingRule(ProjectRow project, long removed) {
+        if (Objects.equals(project.ruleVersionId(), removed)) return null;
+        if (project.ruleVersionId() != null) return project.ruleVersionId();
+        return mapper.selections(project.id()).stream().filter(s -> "RULE".equals(s.itemType()) && s.itemId() != removed)
+                .map(SelectionRow::itemId).reduce((first, last) -> last).orElse(null);
+    }
+
+    private void replaceRuleSelection(long projectId, Long versionId, Instant now) {
+        mapper.clearRuleSelections(projectId);
+        if (versionId != null) mapper.addSelection(projectId, "RULE", versionId, now);
+    }
+
+    /** 更换主参考只替换原主参考那一项，保留用户额外加入的其他参考视频。 */
+    private void replacePrimaryReference(long projectId, Long previous, Long next, Instant now) {
+        if (previous != null && !Objects.equals(previous, next)) mapper.removeSelection(projectId, "REFERENCE", previous);
+        if (next != null) mapper.addSelection(projectId, "REFERENCE", next, now);
     }
 
     public void delete(long userId, long id) {
@@ -109,7 +150,7 @@ public class ProjectService {
     }
 
     private void validate(long userId, Setup setup) {
-        if (setup.mode() == null) {
+        if (setup == null || setup.mode() == null) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "请选择创作模式");
         }
         if (setup.creatorId() != null) {
@@ -118,8 +159,26 @@ public class ProjectService {
         if (setup.referenceVideoId() != null) {
             references.get(userId, setup.referenceVideoId());
         }
+        if (setup.ruleVersionId() != null) validateRule(userId, setup.creatorId(), setup.ruleVersionId());
         if (setup.replaceMode() != null && setup.replaceMode() != ReplaceMode.NONE && setup.mode() != Mode.REFERENCE) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "人物／商品替换是参考视频复刻的子模式");
+        }
+    }
+
+    private void validateRule(long userId, Long creatorId, long versionId) {
+        var rule = mapper.ruleSelectionTarget(userId, versionId).orElseThrow(BusinessException::notFound);
+        if (!Set.of("ADOPTED", "SUPERSEDED").contains(rule.status())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请先采用规则，再加入当前创作");
+        }
+        if (creatorId != null && creatorId.longValue() != rule.creatorId()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请选择当前博主的创作规则");
+        }
+    }
+
+    private void validateAnalysis(long userId, Long creatorId, long analysisId) {
+        var analysis = mapper.analysisSelectionTarget(userId, analysisId).orElseThrow(BusinessException::notFound);
+        if (creatorId != null && !Objects.equals(creatorId, analysis.creatorId())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请选择当前博主的视频文案");
         }
     }
 

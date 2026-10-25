@@ -2,7 +2,9 @@ package com.vimix.analysis.service;
 
 import com.vimix.analysis.mapper.AnalysisMapper;
 import com.vimix.analysis.model.AnalysisModels.AnalysisRow;
+import com.vimix.analysis.model.AnalysisModels.CreatorTranscriptRow;
 import com.vimix.analysis.model.AnalysisModels.VideoAnalysisReport;
+import com.vimix.analysis.model.AnalysisTranscriptText;
 import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
 import com.vimix.common.web.GeneratedId;
@@ -12,6 +14,7 @@ import java.time.Clock;
 import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
 /** 单视频分析版本：Agent 保存或用户修正都追加新版本，不覆盖已有项目依赖的分析依据。 */
@@ -55,6 +58,15 @@ public class AnalysisService {
         return mapper.latestByCreator(userId, creatorId);
     }
 
+    /** 用户选用的精确报告版本；批量读取转写与标题，不按视频替换成最新分析。 */
+    public List<CreatorTranscriptRow> selectedTranscripts(long userId, List<Long> ids) {
+        if (ids.isEmpty()) return List.of();
+        if (ids.size() > 30) throw new BusinessException(ErrorCode.BAD_REQUEST, "每次最多读取30份视频文案");
+        List<CreatorTranscriptRow> rows = mapper.selectedTranscripts(userId, ids);
+        if (rows.size() != ids.stream().distinct().count()) throw BusinessException.notFound();
+        return rows;
+    }
+
     /** status: COMPLETE / PARTIAL（覆盖不全，例如未接入转写或音频解释）。 */
     @Transactional
     public AnalysisRow save(long userId, long referenceId, String contentType, String summary, VideoAnalysisReport report,
@@ -86,6 +98,25 @@ public class AnalysisService {
             return null;
         }
         return json.readValue(reportJson, VideoAnalysisReport.class);
+    }
+
+    /** 目录与项目上下文共用；缺失/无效报告没有文案，禁止布尔字符串等强制转换伪造覆盖证据。 */
+    public AnalysisTranscriptText.Text transcriptText(String reportJson) {
+        if (reportJson == null) return AnalysisTranscriptText.read(null);
+        try {
+            var report = json.readTree(reportJson);
+            if (report == null || !report.path("transcription").path("available").isBoolean()
+                    || !report.path("transcription").path("available").asBoolean()
+                    || !report.path("transcript").isArray()) return AnalysisTranscriptText.read(null);
+            for (var segment : report.path("transcript")) {
+                if (segment.path("source").isString() && "ASR".equals(segment.path("source").asString())
+                        && !segment.path("text").isString() && !segment.path("text").isNull()
+                        && !segment.path("text").isMissingNode()) return AnalysisTranscriptText.read(null);
+            }
+            return AnalysisTranscriptText.read(json.treeToValue(report, VideoAnalysisReport.class));
+        } catch (JacksonException ex) {
+            return AnalysisTranscriptText.read(null);
+        }
     }
 
     private static String clip(String value, int max) {

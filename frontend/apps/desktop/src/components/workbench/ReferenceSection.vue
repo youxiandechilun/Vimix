@@ -9,7 +9,7 @@ import type { AnalysisReport, Creator, ReferenceVideo } from "@/types/content";
 import { count, dateOnly, duration } from "@/utils/format";
 
 /** 复刻模式右上区：选定参考视频的内容与关键片段；未选时可从参考库选择或粘贴具体视频链接（不强制添加博主）。 */
-const props = defineProps<{ referenceVideoId: number | null; creator: Creator | null }>();
+const props = defineProps<{ referenceVideoId: number | null; creator: Creator | null; selectionBusy?: boolean }>();
 const emit = defineEmits<{ pick: [id: number] }>();
 const toast = useToast();
 const reference = ref<ReferenceVideo | null>(null);
@@ -36,7 +36,7 @@ watch(() => props.referenceVideoId, async (id) => {
 }, { immediate: true });
 
 async function addLink(): Promise<void> {
-  if (!link.value.trim()) return;
+  if (!link.value.trim() || busy.value || props.selectionBusy) return;
   busy.value = true;
   try {
     const added = await referenceApi.add(link.value.trim());
@@ -64,6 +64,7 @@ async function play(): Promise<void> {
   }
   playing.value = true;
 }
+function pick(id: number): void { if (!props.selectionBusy) emit('pick', id); }
 </script>
 
 <template>
@@ -92,17 +93,17 @@ async function play(): Promise<void> {
           <div class="grow"><div class="t">{{ s.subject || s.framing || `片段 ${i + 1}` }}</div><div class="muted small">{{ s.action || s.scene || "未描述" }}</div></div>
         </div>
       </div>
-      <button type="button" class="link-btn small change" @click="emit('pick', 0)">更换参考 <VIcon name="arrow-right" :size="14" /></button>
+      <button type="button" class="link-btn small change" :disabled="selectionBusy" @click="pick(0)">更换参考 <VIcon name="arrow-right" :size="14" /></button>
     </template>
     <template v-else>
       <div class="paste">
         <input v-model="link" class="input" placeholder="粘贴抖音视频链接或分享文案" aria-label="参考视频链接" @keydown.enter="addLink" />
-        <button type="button" class="btn primary" :disabled="busy || !link.trim()" @click="addLink">{{ busy ? "解析中…" : "解析" }}</button>
+        <button type="button" class="btn primary" :disabled="busy || selectionBusy || !link.trim()" @click="addLink">{{ busy ? "解析中…" : "解析" }}</button>
       </div>
       <p class="muted small">单视频复刻不需要把作者加入博主库；收录不扣积分。</p>
       <div class="scroll">
         <div v-if="!candidates.length" class="muted small pad">参考视频库为空</div>
-        <button v-for="v in candidates" :key="v.id" type="button" class="pick" @click="emit('pick', v.id)">
+        <button v-for="v in candidates" :key="v.id" type="button" class="pick" :disabled="selectionBusy" @click="pick(v.id)">
           <span class="mini"><img v-if="v.coverUrl" :src="v.coverUrl" alt="" /></span>
           <span class="grow ellipsis">{{ v.title }}</span><span class="tag" :class="v.analysisStatus === 'DONE' ? '' : 'gray'">{{ v.analysisStatus === "DONE" ? "已分析" : "未分析" }}</span>
         </button>

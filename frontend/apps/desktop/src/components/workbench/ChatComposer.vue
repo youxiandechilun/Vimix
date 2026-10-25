@@ -4,22 +4,24 @@ import { useTranscriptionPrice } from "@/composables/useTranscriptionPrice";
 import VIcon from "@/components/common/VIcon.vue";
 import ContextRing from "./ContextRing.vue";
 import ModelControl from "./ModelControl.vue";
+import SelectedSourceChips from "./SelectedSourceChips.vue";
+import type { ContextSource } from "@/composables/use-workbench-context";
 import type { ModelOption } from "@/types/api";
 import type { Asset, ContextEstimate } from "@/types/content";
 import { points } from "@/utils/format";
 
 /** 底部常驻输入：左下紧凑“+”添加素材，已选素材为可移除标签；Enter 发送、Shift+Enter 换行。 */
-const props = defineProps<{ modelValue: string; placeholder: string; sending: boolean; assets: Asset[];
+const props = withDefaults(defineProps<{ modelValue: string; placeholder: string; sending: boolean; assets: Asset[];
   models: ModelOption[]; modelId: number | null; effort: string | null; estimate: ContextEstimate | null;
-  maxTextPoints: number }>();
+  maxTextPoints: number; sources?: ContextSource[]; selectionBusy?: boolean }>(), { sources: () => [], selectionBusy: false });
 const emit = defineEmits<{ "update:modelValue": [value: string]; send: []; removeAsset: [asset: Asset]; pickAssets: [];
-  upload: [file: File]; modelChange: [modelId: number | null, effort: string | null] }>();
+  upload: [file: File]; modelChange: [modelId: number | null, effort: string | null]; removeSource: [source: ContextSource] }>();
 const menu = ref(false);
 const fileInput = ref<HTMLInputElement | null>(null);
 const hasAudioSource = computed(() => props.assets.some(asset => asset.assetType === "AUDIO"));
 const { notice: transcriptionPrice, unitPriceMicro } = useTranscriptionPrice(hasAudioSource);
 const selectedModel = computed(() => props.models.find(model => model.id === props.modelId));
-const canSend = computed(() => !props.sending && Boolean(props.modelValue.trim()) && Boolean(selectedModel.value?.priceReady)
+const canSend = computed(() => !props.sending && !props.selectionBusy && Boolean(props.modelValue.trim()) && Boolean(selectedModel.value?.priceReady)
   && (!hasAudioSource.value || unitPriceMicro.value !== null));
 const totalBudget = computed(() => unitPriceMicro.value === null ? null : points(
   (BigInt(props.maxTextPoints) * 1_000_000n
@@ -46,12 +48,13 @@ function kindLabel(a: Asset): string {
 
 <template>
   <div class="composer card">
+    <SelectedSourceChips :sources="sources" :busy="sending || selectionBusy" @remove="emit('removeSource', $event)" />
     <div v-if="assets.length" class="chips">
       <div v-for="a in assets" :key="a.id" class="asset-chip">
         <img v-if="a.assetType === 'IMAGE' && a.url" :src="a.url" alt="" />
         <span v-else class="thumb"><VIcon :name="a.assetType === 'VIDEO' ? 'video' : a.assetType === 'AUDIO' ? 'audio' : 'text'" /></span>
         <span class="pill"><span class="asset-name" :title="a.name">{{ kindLabel(a) }} · {{ a.name }}</span>
-          <button type="button" :aria-label="`移除 ${a.name}`" @click="emit('removeAsset', a)"><VIcon name="close" :size="14" /></button>
+          <button type="button" :disabled="sending || selectionBusy" :aria-label="`移除 ${a.name}`" @click="emit('removeAsset', a)"><VIcon name="close" :size="14" /></button>
         </span>
       </div>
     </div>
@@ -60,7 +63,7 @@ function kindLabel(a: Asset): string {
               @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)" @keydown="onKey" />
     <div class="toolbar">
       <div class="plus-wrap">
-        <button type="button" class="plus" aria-label="添加素材" :aria-expanded="menu" @click="menu = !menu"><VIcon name="plus" :size="22" /></button>
+        <button type="button" class="plus" :disabled="sending || selectionBusy" aria-label="添加素材" :aria-expanded="menu" @click="menu = !menu"><VIcon name="plus" :size="22" /></button>
         <div v-if="menu" class="plus-menu">
           <button type="button" @click="menu = false; emit('pickAssets')"><VIcon name="folder" />从素材库选择</button>
           <button type="button" @click="fileInput?.click()"><VIcon name="upload" />上传新素材</button>

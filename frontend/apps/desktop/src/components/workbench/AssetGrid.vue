@@ -8,7 +8,7 @@ import type { Asset, AssetType, Selection } from "@/types/content";
 import { duration } from "@/utils/format";
 
 /** 右下“我的素材”：只访问本人素材；勾选后加入当前创作，未选的整库内容不会提交。 */
-const props = defineProps<{ selections: Selection[] }>();
+const props = defineProps<{ selections: Selection[]; selectionBusy?: boolean }>();
 const emit = defineEmits<{ toggle: [id: number, selected: boolean] }>();
 const router = useRouter();
 const type = ref<AssetType | null>(null);
@@ -35,6 +35,7 @@ onBeforeUnmount(() => { loadSequence++; });
 defineExpose({ reload: load });
 
 const isOn = (id: number) => props.selections.some((s) => s.itemType === "ASSET" && s.itemId === id);
+function toggle(id: number): void { if (!props.selectionBusy) emit('toggle', id, !isOn(id)); }
 const TYPES: [AssetType | null, string][] = [[null, "全部"], ["IMAGE", "图片"], ["VIDEO", "视频"], ["AUDIO", "音频"], ["TEXT", "文本"]];
 </script>
 
@@ -50,8 +51,8 @@ const TYPES: [AssetType | null, string][] = [[null, "全部"], ["IMAGE", "图片
       <div v-if="loading && !assets.length" class="skeleton" style="height: 120px; grid-column: span 2" />
       <div v-else-if="!assets.length" class="empty" style="grid-column: span 2">还没有素材，可点输入框左下“+”上传</div>
       <div v-for="a in assets" :key="a.id" class="cell">
-        <button type="button" class="thumb" :class="{ on: isOn(a.id) }" :aria-pressed="isOn(a.id)" :aria-label="`${isOn(a.id) ? '取消选择' : '选择'} ${a.name}`"
-                @click="emit('toggle', a.id, !isOn(a.id))">
+        <button type="button" class="thumb" :class="{ on: isOn(a.id) }" :disabled="selectionBusy" :aria-pressed="isOn(a.id)" :aria-label="`${isOn(a.id) ? '移除' : '选择'} ${a.name}`"
+                @click="toggle(a.id)">
           <img v-if="a.assetType === 'IMAGE' && a.url" :src="a.url" alt="" />
           <video v-else-if="a.assetType === 'VIDEO' && a.url" :src="a.url + '#t=0.5'" preload="metadata" muted />
           <span v-else-if="a.assetType === 'AUDIO'" class="wave" aria-hidden="true"><i v-for="n in 22" :key="n" :style="{ height: 8 + ((n * 37) % 26) + 'px' }" /></span>
