@@ -1,6 +1,8 @@
 import { computed, onScopeDispose, ref, watch } from 'vue';
 import { ApiError, errorMessage, isCancelled } from '../../../http/errors';
+import { protocols } from '../types';
 import type { ModelConnection, ModelKind, ModelRow, ModelView } from '../types';
+import { applyProtocolCapabilities } from '../protocol-capabilities';
 import { normalizeServiceUrl } from '../model-form';
 import { discoveredModelDraft } from './catalog';
 import type { DiscoveredModel, DiscoveryInput, DiscoveryResult } from './catalog';
@@ -42,8 +44,8 @@ export function createCatalogValidationGuard() {
 
 /** 发现结果与当前 URL、Key、目录协议绑定，过期响应不能恢复旧目录。 */
 export function useCatalogImport(kind: ModelKind, discover: DiscoverModels, canEdit: () => boolean = () => true, provider?: ModelConnection,
-  existingModels: () => readonly ModelView[] = () => []) {
-  const access = ref({ baseUrl: provider?.baseUrl ?? '', apiKey: '', protocol: 'openai-completions' });
+  existingModels: () => readonly ModelView[] = () => [], initialProtocol?: string) {
+  const access = ref({ baseUrl: provider?.baseUrl ?? '', apiKey: '', protocol: initialProtocol ?? 'openai-completions' });
   const result = ref<DiscoveryResult | null>(null);
   const fetching = ref(false);
   const error = ref('');
@@ -104,7 +106,11 @@ export function useCatalogImport(kind: ModelKind, discover: DiscoverModels, canE
     for (const id of selected.value) {
       const row = catalog.get(id);
       const stored = storedModels.value.find(item => item.model.modelId === id);
-      if (row && !configurations.value.has(id)) configurations.value.set(id, stored ? { ...stored.model } : discoveredModelDraft(row, kind));
+      if (row && !configurations.value.has(id)) {
+        const draft = discoveredModelDraft(row, kind);
+        if (protocols[kind].includes(access.value.protocol)) draft.protocol = access.value.protocol;
+        configurations.value.set(id, stored ? { ...stored.model } : applyProtocolCapabilities(draft));
+      }
       if (row && !prices.value.has(id)) prices.value.set(id, stored ? retainedImportPrice(stored) : blankImportPrice());
     }
     if (!editingId.value || !selected.value.has(editingId.value)) editingId.value = selected.value.values().next().value ?? null;

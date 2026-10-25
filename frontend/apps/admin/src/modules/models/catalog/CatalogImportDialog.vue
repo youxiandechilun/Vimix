@@ -2,11 +2,12 @@
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
 import type { FormInstance, FormRules, TableInstance } from 'element-plus';
 import { ElMessage } from 'element-plus';
-import { errorMessage } from '@/api';
+import { errorMessage, getToken } from '@/api';
 import { serviceUrlError } from '../model-form';
 import AdminDialog from '@/components/AdminDialog.vue';
 import PageState from '@/components/PageState.vue';
 import { useResource } from '@/composables/use-resource';
+import { useTableViewport } from '@/composables/use-table-viewport';
 import type { AdminDialogHandle } from '@/components/admin-dialog';
 import ModelKindTag from '../ModelKindTag.vue';
 import type { ModelConnection, ModelKind } from '../types';
@@ -18,17 +19,37 @@ import { catalogSaveReason, hasRetainedPrice, importPriceIssue, selectedPrices }
 import { createCatalogSubmissionGuard, createCatalogValidationGuard, importUnconfirmedMessage, useCatalogImport } from './use-catalog-import';
 import ImportModelCapabilities from './ImportModelCapabilities.vue';
 import ImportModelPrice from './ImportModelPrice.vue';
+import { providerProtocols } from '../providers/provider-form';
 
-const props = defineProps<{ kind: ModelKind; provider: ModelConnection }>();
+const props = defineProps<{ kind: ModelKind; provider: ModelConnection; initialProtocol?: string; modelIds?: string[] }>();
 const emit = defineEmits<{ close: []; saved: [result: ImportResult] }>();
+const { isNarrow } = useTableViewport();
+const token = getToken();
+const sessionCurrent = (): boolean => token === getToken();
 const submission = createCatalogSubmissionGuard();
 const unconfirmed = submission.unconfirmed;
 const existing = useResource(getModels);
 const canUseCatalog = computed(() => existing.data.value !== null && !existing.loading.value && !existing.error.value);
 const { access, result, fetching, error, selected, configurations, prices, editingId, configuration, price, ambiguousIds,
   fetchModels, selectionChanged, configure, setConfiguration, setPrice, addManualModel, clear } = useCatalogImport(props.kind, discoverModels,
-    () => submission.canEdit() && canUseCatalog.value, props.provider, () => existing.data.value ?? []);
-onMounted(existing.reload);
+    () => sessionCurrent() && submission.canEdit() && canUseCatalog.value, props.provider, () => existing.data.value ?? [], props.initialProtocol);
+let initialized = false;
+async function initializeCatalog(): Promise<void> {
+  await existing.reload();
+  if (!canUseCatalog.value || !validation.isActive() || !sessionCurrent() || initialized) return;
+  initialized = true;
+  await fetchCatalog();
+}
+onMounted(initializeCatalog);
+async function loadSpecifiedModels(): Promise<void> {
+  clear();
+  try {
+    for (const id of props.modelIds ?? []) addManualModel(id);
+    await nextTick();
+    if (!validation.isActive() || !sessionCurrent()) return;
+    for (const row of result.value?.models ?? []) tableRef.value?.toggleRowSelection(row, true);
+  } catch (cause: unknown) { manualError.value = cause instanceof Error ? cause.message : '指定模型 ID 无效'; }
+}
 const formRef = ref<FormInstance>();
 const dialogRef = ref<AdminDialogHandle>();
 const tableRef = ref<TableInstance>();
@@ -50,10 +71,11 @@ function selectable(row: DiscoveredModel): boolean {
   return !saving.value && !fetching.value && canUseCatalog.value && !ambiguousIds.value.has(row.modelId);
 }
 async function fetchCatalog(): Promise<void> {
-  if (!validation.isActive() || saving.value || fetching.value || unconfirmed.value || !canUseCatalog.value) return;
+  if (!(validation.isActive() && sessionCurrent()) || saving.value || fetching.value || unconfirmed.value || !canUseCatalog.value) return;
   if (!await validation.validate(async () => await formRef.value?.validate().catch(() => false) ?? false)) return;
-  if (!validation.isActive() || saving.value || fetching.value || unconfirmed.value || !canUseCatalog.value) return;
+  if (!(validation.isActive() && sessionCurrent()) || saving.value || fetching.value || unconfirmed.value || !canUseCatalog.value) return;
   keyword.value = '';
+  if (props.modelIds?.length) { await loadSpecifiedModels(); return; }
   await fetchModels();
 }
 async function editModel(id: string): Promise<void> {
@@ -62,13 +84,13 @@ async function editModel(id: string): Promise<void> {
   editorRef.value?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 async function close(): Promise<void> {
-  if (!validation.isActive() || saving.value) return;
+  if (!(validation.isActive() && sessionCurrent()) || saving.value) return;
   validation.close();
   clear();
   await dialogRef.value?.close();
 }
 async function manual(): Promise<void> {
-  if (!validation.isActive() || saving.value || fetching.value || unconfirmed.value || !canUseCatalog.value) return;
+  if (!(validation.isActive() && sessionCurrent()) || saving.value || fetching.value || unconfirmed.value || !canUseCatalog.value) return;
   manualError.value = '';
   if (!await validation.validate(async () => await formRef.value?.validate().catch(() => false) ?? false)) return;
   try {
@@ -81,11 +103,11 @@ async function manual(): Promise<void> {
   } catch (cause: unknown) { manualError.value = cause instanceof Error ? cause.message : '模型 ID 无效'; }
 }
 async function save(): Promise<void> {
-  if (!validation.isActive() || saving.value || fetching.value || !result.value || unconfirmed.value || !canUseCatalog.value) return;
+  if (!(validation.isActive() && sessionCurrent()) || saving.value || fetching.value || !result.value || unconfirmed.value || !canUseCatalog.value) return;
   saving.value = true;
   try {
     if (!await validation.validate(async () => await formRef.value?.validate().catch(() => false) ?? false)) return;
-    if (!validation.isActive() || !result.value) return;
+    if (!(validation.isActive() && sessionCurrent()) || !result.value) return;
     if (!selected.value.size || selected.value.size > 200) { ElMessage.warning('请勾选 1—200 个模型'); return; }
     for (const id of selected.value) {
       const draft = configurations.value.get(id);
@@ -99,12 +121,13 @@ async function save(): Promise<void> {
     try {
       next = await importModels({ connection, models, prices: modelPrices, reason: catalogSaveReason });
     } catch (cause: unknown) {
+      if (!(validation.isActive() && sessionCurrent())) return;
       submission.recordFailure(cause);
       if (unconfirmed.value) ElMessage.warning(importUnconfirmedMessage);
       else ElMessage.error(errorMessage(cause));
       return;
     }
-    if (next && validation.isActive()) {
+    if (next && (validation.isActive() && sessionCurrent())) {
       ElMessage.success(`已保存 ${next.models.length} 个模型，其中 ${next.models.filter(row => row.model.enabled).length} 个已启用`);
       validation.close();
       clear();
@@ -117,17 +140,17 @@ async function save(): Promise<void> {
 <template>
   <AdminDialog ref="dialogRef" :title="`获取模型 · ${provider.displayName}`" width="min(960px, calc(100vw - 32px))" :before-close="close" :close-on-click-modal="false" @closed="emit('close')">
     <el-alert v-if="unconfirmed" :title="importUnconfirmedMessage" type="warning" :closable="false" show-icon class="catalog-notice" />
-    <PageState v-if="existing.loading.value || existing.error.value" :loading="existing.loading.value" :error="existing.error.value" @retry="existing.reload" />
+    <PageState v-if="existing.loading.value || existing.error.value" :loading="existing.loading.value" :error="existing.error.value" @retry="initializeCatalog" />
     <el-form ref="formRef" :model="access" :rules="rules" label-position="top" :disabled="saving || unconfirmed || !canUseCatalog" @submit.prevent="fetchCatalog">
       <section class="form-section">
         <h3>供应商</h3>
         <div class="form-grid">
           <el-form-item label="供应商名称"><el-input :model-value="provider.displayName" readonly /></el-form-item>
           <el-form-item label="服务 URL" prop="baseUrl"><el-input :model-value="provider.baseUrl" readonly /></el-form-item>
-          <el-form-item label="模型列表接口"><el-select v-model="access.protocol"><el-option value="openai-completions" label="OpenAI 兼容" /><el-option value="anthropic-messages" label="Anthropic" /><el-option value="yuanai-video" label="YuanAI 中转" /></el-select></el-form-item>
+          <el-form-item label="模型列表接口"><el-select v-model="access.protocol"><el-option v-for="option in providerProtocols" :key="option.value" :value="option.value" :label="option.label" /></el-select></el-form-item>
         </div>
-        <el-button type="primary" :loading="fetching" :disabled="saving || unconfirmed || !canUseCatalog" @click="fetchCatalog">{{ result ? '重新获取模型 ID' : '获取模型 ID' }}</el-button>
-        <p class="form-hint">使用该供应商已保存的 API Key 获取目录。目录最多读取 2000 个模型，每次最多保存 200 个，其余模型可分批添加。</p>
+        <el-button type="primary" :loading="fetching" :disabled="saving || unconfirmed || !canUseCatalog" @click="fetchCatalog">{{ modelIds?.length ? '重新载入指定模型' : result ? '重新获取模型 ID' : '获取模型 ID' }}</el-button>
+        <p class="form-hint">{{ modelIds?.length ? '已载入本次指定的模型 ID，分别配置后保存。' : '使用已保存的 API Key 获取目录。目录最多读取 2000 个模型，每次最多保存 200 个。' }}</p>
       </section>
       <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon class="catalog-notice" />
       <section class="manual-model">
@@ -146,7 +169,7 @@ async function save(): Promise<void> {
             <el-table-column label="类型" width="104" align="center"><template #default="{ row }"><ModelKindTag v-if="configurations.has(row.modelId)" :kind="configurations.get(row.modelId)!.kind" /><span v-else class="catalog-muted">待选择</span></template></el-table-column>
             <el-table-column label="状态" width="90" align="center"><template #default="{ row }"><el-tag v-if="selected.has(row.modelId)" :type="configurations.get(row.modelId)?.enabled ? 'success' : 'info'">{{ configurations.get(row.modelId)?.enabled ? '启用' : '停用' }}</el-tag><span v-else class="catalog-muted">—</span></template></el-table-column>
             <el-table-column label="配置" width="110" align="center"><template #default="{ row }"><span v-if="ambiguousIds.has(row.modelId)" class="catalog-muted">已有多个配置</span><span v-else-if="!selected.has(row.modelId)" class="catalog-muted">—</span><span v-else>{{ configurationIssue(configurations.get(row.modelId)!) || importPriceIssue(configurations.get(row.modelId)!, prices.get(row.modelId)) ? '待完善' : configurations.get(row.modelId)?.id ? '沿用已保存' : '已填写' }}</span></template></el-table-column>
-            <el-table-column label="操作" fixed="right" width="86" align="center"><template #default="{ row }"><el-button link type="primary" :disabled="!selected.has(row.modelId) || fetching || saving || unconfirmed || !canUseCatalog" :aria-label="`配置 ${row.modelId}`" @click="editModel(row.modelId)">配置</el-button></template></el-table-column>
+            <el-table-column label="操作" :fixed="isNarrow ? false : 'right'" width="86" align="center"><template #default="{ row }"><el-button link type="primary" :disabled="!selected.has(row.modelId) || fetching || saving || unconfirmed || !canUseCatalog" :aria-label="`配置 ${row.modelId}`" @click="editModel(row.modelId)">配置</el-button></template></el-table-column>
           </el-table>
         </section>
         <section v-if="configuration" ref="editorRef" class="form-section model-editor">

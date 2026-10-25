@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onScopeDispose, ref } from "vue";
 import type { FormInstance, FormRules } from "element-plus";
-import { points, run, time } from "@/api";
+import { ElMessage } from 'element-plus';
+import { errorMessage, getToken, points, time } from "@/api";
 import AdminDialog from "@/components/AdminDialog.vue";
 import type { AdminDialogHandle } from "@/components/admin-dialog";
 import { addModelPrice } from "./api";
+import { createCatalogSubmissionGuard } from './catalog/use-catalog-import';
 import type { ModelView, PriceDraft, PriceInput } from "./types";
 import { modelPriceUnits, unitPriceLabels } from "./types";
 
@@ -19,7 +21,16 @@ const form = ref<PriceDraft>({
 const formRef = ref<FormInstance>();
 const dialogRef = ref<AdminDialogHandle>();
 const saving = ref(false);
-async function close(): Promise<void> { if (!saving.value) await dialogRef.value?.close(); }
+const isClosing = ref(false);
+const token = getToken();
+const isActive = (): boolean => !isClosing.value && token === getToken();
+const submission = createCatalogSubmissionGuard();
+const unconfirmed = submission.unconfirmed;
+const unconfirmedMessage = '价格提交结果未确认，请关闭后重新打开该模型的价格列表核对，避免重复发布';
+onScopeDispose(() => { isClosing.value = true; });
+async function close(): Promise<void> {
+  if (!saving.value && !isClosing.value) { isClosing.value = true; await dialogRef.value?.close(); }
+}
 const rateRule: FormRules<PriceDraft>["rateOutput"] = [{ validator: (_rule, value: number, callback) => callback(Number.isFinite(value) && value >= 0 ? undefined : new Error("请填写非负费率，可为 0")), trigger: "change" }];
 const rules: FormRules<PriceDraft> = {
   rateUncachedInput: rateRule, rateOutput: rateRule, rateCacheRead: rateRule, rateCacheWrite: rateRule,
@@ -28,23 +39,32 @@ const rules: FormRules<PriceDraft> = {
 };
 
 async function save(): Promise<void> {
-  if (saving.value || !await formRef.value?.validate().catch(() => false)) return;
+  if (saving.value || unconfirmed.value || !isActive()) return;
   saving.value = true;
   try {
+    if (!await formRef.value?.validate().catch(() => false) || !isActive()) return;
     const reason = '管理后台发布模型价格';
     const price = form.value;
     const input: PriceInput = props.model.model.kind === "TEXT"
       ? { rateUncachedInput: price.rateUncachedInput, rateOutput: price.rateOutput, rateCacheRead: price.rateCacheRead, rateCacheWrite: price.rateCacheWrite, costEvidence: price.costEvidence.trim(), reason }
       : { unitPricePointsDecimal: price.unitPrice, costEvidence: price.costEvidence.trim(), reason };
-    const next = await run(() => addModelPrice(props.model.model.id, input), "价格新版本已发布");
-    if (next) await dialogRef.value?.close(() => emit("saved", next));
+    const next = await addModelPrice(props.model.model.id, input);
+    if (!isActive()) return;
+    ElMessage.success('价格新版本已发布');
+    isClosing.value = true;
+    await dialogRef.value?.close(() => emit("saved", next));
+  } catch (cause: unknown) {
+    if (!isActive()) return;
+    submission.recordFailure(cause);
+    ElMessage[unconfirmed.value ? 'warning' : 'error'](unconfirmed.value ? unconfirmedMessage : errorMessage(cause));
   } finally { saving.value = false; }
 }
 </script>
 
 <template>
   <AdminDialog ref="dialogRef" :title="`发布价格 · ${model.model.displayName}`" width="min(620px, calc(100vw - 32px))" :before-close="close" :close-on-click-modal="false" @closed="emit('close')">
-    <el-form ref="formRef" :model="form" :rules="rules" label-position="top" :disabled="saving">
+    <el-alert v-if="unconfirmed" :title="unconfirmedMessage" type="warning" :closable="false" show-icon />
+    <el-form ref="formRef" :model="form" :rules="rules" label-position="top" :disabled="saving || unconfirmed || isClosing">
       <section class="form-section">
         <h3>{{ model.model.kind === 'TEXT' ? '使用价格（积分／百万 Token）' : '使用价格' }}</h3>
         <div v-if="model.model.kind === 'TEXT'" class="form-grid">
@@ -67,6 +87,6 @@ async function save(): Promise<void> {
       <el-table-column label="价格（积分）" min-width="250"><template #default="{ row }"><span v-if="row.unitPriceMicro !== null">{{ points(row.unitPriceMicro) }} / {{ modelPriceUnits[model.model.kind] }}</span><span v-else>输入 {{ row.rateUncachedInput }} · 输出 {{ row.rateOutput }}<br />缓存读取 {{ row.rateCacheRead }} · 写入 {{ row.rateCacheWrite }}</span></template></el-table-column>
       <el-table-column label="生效时间" width="180"><template #default="{ row }">{{ time(row.effectiveAt) }}</template></el-table-column>
     </el-table>
-    <template #footer><el-button :disabled="saving" @click="close">取消</el-button><el-button type="primary" :loading="saving" @click="save">发布价格</el-button></template>
+    <template #footer><el-button :disabled="saving || isClosing" @click="close">{{ unconfirmed ? '关闭并核对价格' : '取消' }}</el-button><el-button type="primary" :disabled="unconfirmed || isClosing" :loading="saving" @click="save">发布价格</el-button></template>
   </AdminDialog>
 </template>

@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from "vue";
 import type { FormInstance, FormRules } from "element-plus";
-import { run } from "@/api";
+import { ElMessage } from 'element-plus';
+import { errorMessage, getToken } from "@/api";
 import AdminDialog from "@/components/AdminDialog.vue";
 import type { AdminDialogHandle } from "@/components/admin-dialog";
 import { saveModel } from "./api";
-import { kindLabels, protocols } from "./types";
+import { protocols } from "./types";
 import type { ModelRow, ModelView } from "./types";
-import { modelEditInput, splitOptions } from "./model-form";
+import { modelCapacityOptions, modelEditInput, splitOptions } from "./model-form";
 import type { ReasoningMode } from "./model-form";
 import { applyProtocolCapabilities, protocolLabels } from './protocol-capabilities';
 
@@ -16,6 +17,8 @@ const emit = defineEmits<{ close: []; saved: [model: ModelView] }>();
 const form = ref<ModelRow>({ ...props.initial });
 const reasoningMode = ref<ReasoningMode>(splitOptions(props.initial.reasoningEfforts).length ? 'manual' : 'provider');
 const protocolOptions = computed(() => protocols[form.value.kind].filter(value => form.value.isDev || !value.startsWith('dev-')));
+const contextOptions = modelCapacityOptions(props.initial.contextWindow, 'context');
+const outputOptions = modelCapacityOptions(props.initial.maxOutputTokens, 'output');
 const reasoning = computed({ get: () => splitOptions(form.value.reasoningEfforts), set: (value: string[]) => { form.value.reasoningEfforts = value.join(",") || null; } });
 const inputTypes = computed({ get: () => splitOptions(form.value.inputTypes), set: (value: string[]) => { form.value.inputTypes = value.join(",") || null; } });
 const reasoningOptions = computed(() => [...new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max", ...reasoning.value])].map(value => ({ value, label: ({ none: '关闭思考', minimal: '最少思考', low: "轻度思考", medium: "标准思考", high: "深度思考", xhigh: '更深思考', max: '最大思考' } as Record<string, string>)[value] ?? value })));
@@ -24,12 +27,13 @@ const formRef = ref<FormInstance>();
 const dialogRef = ref<AdminDialogHandle>();
 const saving = ref(false);
 const isClosing = ref(false);
+const token = getToken();
+const isActive = (): boolean => !isClosing.value && token === getToken();
 function endForm(): void { isClosing.value = true; }
 async function close(): Promise<void> { if (!saving.value && !isClosing.value) { endForm(); await dialogRef.value?.close(); } }
 onScopeDispose(endForm);
 const rules: FormRules<ModelRow> = {
-  displayName: [{ required: true, whitespace: true, message: "请填写模型名称", trigger: "blur" }, { max: 64, message: "模型名称不能超过 64 个字", trigger: "blur" }],
-  modelId: [{ required: true, whitespace: true, message: "请填写服务商提供的模型 ID", trigger: "blur" }, { max: 200, message: '模型 ID 不能超过 200 个字符', trigger: 'blur' }],
+  displayName: [{ max: 64, message: "显示名称不能超过 64 个字", trigger: "blur" }],
   protocol: [{ required: true, message: '请选择接口协议', trigger: 'change' }],
   contextWindow: [{ validator: (_rule, value, callback) => callback(form.value.kind === 'TEXT' && (!Number.isInteger(value) || value < 512 || value > 10000000) ? new Error('请填写 512—10000000 的上下文窗口') : undefined), trigger: 'blur' }],
   maxOutputTokens: [{ validator: (_rule, value, callback) => callback(form.value.kind === 'TEXT' && (!Number.isInteger(value) || value < 64 || value > 1000000 || value > (form.value.contextWindow ?? 0)) ? new Error('请填写有效的最大输出，且不能超过上下文窗口') : undefined), trigger: 'blur' }],
@@ -37,57 +41,55 @@ const rules: FormRules<ModelRow> = {
 };
 watch(() => form.value.protocol, () => { form.value = applyProtocolCapabilities(form.value); });
 async function save(): Promise<void> {
-  if (saving.value || isClosing.value) return;
+  if (saving.value || !isActive()) return;
   saving.value = true;
   try {
-    if (!await formRef.value?.validate().catch(() => false) || isClosing.value) return;
-    const next = await run(() => saveModel(modelEditInput(form.value, props.initial, reasoningMode.value), '管理后台修改模型'), "模型已保存");
-    if (next && !isClosing.value) { endForm(); await dialogRef.value?.close(() => emit("saved", next)); }
+    if (!await formRef.value?.validate().catch(() => false) || !isActive()) return;
+    const next = await saveModel(modelEditInput(form.value, props.initial, reasoningMode.value), '管理后台修改模型');
+    if (isActive()) { ElMessage.success('模型已保存'); endForm(); await dialogRef.value?.close(() => emit("saved", next)); }
+  } catch (cause: unknown) { if (isActive()) ElMessage.error(errorMessage(cause));
   } finally { saving.value = false; }
 }
 </script>
 
 <template>
-  <AdminDialog ref="dialogRef" title="编辑模型" width="min(720px, calc(100vw - 32px))" :before-close="close" :close-on-click-modal="false" @closed="emit('close')">
-    <el-form ref="formRef" :model="form" :rules="rules" label-position="top" :disabled="saving || isClosing">
-      <section class="form-section">
-        <h3>基本信息</h3>
-        <div class="form-grid">
-          <el-form-item label="模型名称" prop="displayName"><el-input v-model="form.displayName" placeholder="模型名称" maxlength="64" /></el-form-item>
-          <el-form-item label="内容类型"><el-input :model-value="kindLabels[form.kind]" readonly /></el-form-item>
-          <template v-if="!form.isDev">
-            <el-form-item label="所属供应商"><el-input :model-value="form.provider" readonly /></el-form-item>
-            <el-form-item label="服务 URL"><el-input :model-value="form.baseUrl ?? ''" readonly /></el-form-item>
-            <p class="form-field-wide form-hint">服务地址和 API Key 可在模型页“获取模型”中选择供应商后编辑配置。模型的调用协议、能力、价格和启停状态分别配置。</p>
-          </template>
-          <el-form-item label="模型 ID" prop="modelId"><el-input v-model="form.modelId" maxlength="200" placeholder="填写服务商提供的模型 ID" :disabled="form.isDev" /></el-form-item>
-          <el-form-item label="接口协议" prop="protocol"><el-select v-model="form.protocol" :disabled="form.isDev"><el-option v-for="value in protocolOptions" :key="value" :value="value" :label="protocolLabels[value] ?? value" /></el-select></el-form-item>
-        </div>
-      </section>
-      <section class="form-section">
-        <h3>使用能力</h3>
-        <div class="form-grid">
-          <template v-if="form.kind === 'TEXT'">
-            <el-form-item label="思考设置" class="form-field-wide"><el-select v-model="reasoningMode"><el-option value="provider" label="使用服务商默认" /><el-option value="manual" label="手动配置思考参数" /></el-select></el-form-item>
-            <el-form-item v-if="reasoningMode === 'manual'" label="支持的思考参数" class="form-field-wide"><el-select v-model="reasoning" multiple clearable placeholder="选择服务商明确支持的值"><el-option v-for="option in reasoningOptions" :key="option.value" :value="option.value" :label="`${option.label}（${option.value}）`" /></el-select></el-form-item>
-            <el-form-item label="上下文窗口（Token）" prop="contextWindow"><el-input-number v-model="form.contextWindow" :min="512" :max="10000000" :step="1024" :precision="0" placeholder="按模型实际能力填写" /></el-form-item>
-            <el-form-item label="最大输出（Token）" prop="maxOutputTokens"><el-input-number v-model="form.maxOutputTokens" :min="64" :max="1000000" :step="256" :precision="0" placeholder="按模型实际能力填写" /></el-form-item>
-            <el-form-item label="允许识别图片"><el-switch v-model="form.acceptsImages" inline-prompt active-text="允许" inactive-text="关闭" /></el-form-item>
-          </template>
-          <template v-else-if="form.kind === 'TRANSCRIPTION'">
-            <p class="form-field-wide">接收音频并转写为文字，交给文本模型继续理解和分析。视频会先提取音轨；音乐风格、音效与语气不属于语音转写结果。</p>
-            <el-form-item label="单次音频最长时长（秒）" prop="maxDurationSeconds"><el-input-number v-model="form.maxDurationSeconds" :min="1" :max="900" :precision="0" /></el-form-item>
-            <p class="form-field-wide">填写服务商实际提供的语音转写模型 ID，并确认该接口支持 OpenAI 兼容的音频转写请求。保存后还需配置价格并启用模型。</p>
-          </template>
-          <template v-else>
-            <el-form-item label="可接收的内容" class="form-field-wide"><el-select v-model="inputTypes" multiple placeholder="选择内容类型" :disabled="form.protocol === 'yuanai-video'"><el-option v-for="option in inputOptions" :key="option.value" :value="option.value" :label="option.label" /></el-select></el-form-item>
-            <el-form-item v-if="form.kind === 'VIDEO'" label="单条最长时长（秒）"><el-input-number v-model="form.maxDurationSeconds" :min="1" :precision="0" :disabled="form.protocol === 'yuanai-video'" /></el-form-item>
-            <el-form-item label="允许取消生成"><el-switch v-model="form.supportsCancel" inline-prompt active-text="允许" inactive-text="关闭" :disabled="form.protocol === 'yuanai-video'" /></el-form-item>
-            <p v-if="form.protocol === 'yuanai-video'" class="form-hint form-field-wide">按 YuanAI 上游接口生成，图片用作首帧，时长 1—6 秒，分辨率固定为 480p；未接入视频输入或取消任务。</p>
-          </template>
-        </div>
-      </section>
+  <AdminDialog ref="dialogRef" title="模型能力配置" width="min(580px, calc(100vw - 32px))" :before-close="close" :close-on-click-modal="false" @closed="emit('close')">
+    <el-form ref="formRef" :model="form" :rules="rules" label-width="96px" class="model-capability-form" :disabled="saving || isClosing" @submit.prevent="save">
+      <el-form-item label="模型"><span class="static-model-id">{{ initial.modelId }}</span></el-form-item>
+      <el-form-item label="显示名称" prop="displayName"><el-input v-model="form.displayName" maxlength="64" placeholder="可选，方便识别；留空使用模型 ID" /></el-form-item>
+      <el-form-item label="调用协议" prop="protocol"><el-select v-model="form.protocol" :disabled="form.isDev"><el-option v-for="value in protocolOptions" :key="value" :value="value" :label="protocolLabels[value] ?? value" /></el-select></el-form-item>
+      <template v-if="form.kind === 'TEXT'">
+        <el-form-item label="支持看图"><el-switch v-model="form.acceptsImages" /><span class="inline-note">视频分析需要此能力</span></el-form-item>
+        <el-form-item label="上下文长度" prop="contextWindow"><el-select v-model="form.contextWindow" class="capacity-select" placeholder="选择实际上下文长度"><el-option v-for="option in contextOptions" :key="option.value" :value="option.value" :label="option.label" /></el-select></el-form-item>
+        <el-form-item label="最大输出" prop="maxOutputTokens"><el-select v-model="form.maxOutputTokens" class="capacity-select" placeholder="选择实际最大输出"><el-option v-for="option in outputOptions" :key="option.value" :value="option.value" :label="option.label" /></el-select></el-form-item>
+        <el-collapse class="advanced-options"><el-collapse-item title="更多参数" name="reasoning">
+          <el-form-item label="思考设置"><el-select v-model="reasoningMode"><el-option value="provider" label="使用服务商默认" /><el-option value="manual" label="手动配置思考参数" /></el-select></el-form-item>
+          <el-form-item v-if="reasoningMode === 'manual'" label="思考参数"><el-select v-model="reasoning" multiple clearable placeholder="选择服务商明确支持的值"><el-option v-for="option in reasoningOptions" :key="option.value" :value="option.value" :label="`${option.label}（${option.value}）`" /></el-select></el-form-item>
+        </el-collapse-item></el-collapse>
+      </template>
+      <template v-else-if="form.kind === 'TRANSCRIPTION'">
+        <el-form-item label="最长音频" prop="maxDurationSeconds"><el-input-number v-model="form.maxDurationSeconds" :min="1" :max="900" :precision="0" /><span class="inline-note">秒</span></el-form-item>
+      </template>
+      <template v-else>
+        <el-form-item label="接收内容"><el-select v-model="inputTypes" multiple placeholder="选择实际支持的内容" :disabled="form.protocol === 'yuanai-video'"><el-option v-for="option in inputOptions" :key="option.value" :value="option.value" :label="option.label" /></el-select></el-form-item>
+        <el-form-item v-if="form.kind === 'VIDEO'" label="最长视频"><el-input-number v-model="form.maxDurationSeconds" :min="1" :precision="0" :disabled="form.protocol === 'yuanai-video'" /><span class="inline-note">秒</span></el-form-item>
+        <el-collapse class="advanced-options"><el-collapse-item title="更多参数" name="generation"><el-form-item label="取消生成"><el-switch v-model="form.supportsCancel" :disabled="form.protocol === 'yuanai-video'" /></el-form-item></el-collapse-item></el-collapse>
+        <p v-if="form.protocol === 'yuanai-video'" class="form-hint">YuanAI：文字／图片输入，最长 6 秒，480p；不支持取消。</p>
+      </template>
     </el-form>
-    <template #footer><el-button :disabled="saving || isClosing" @click="close">取消</el-button><el-button type="primary" :disabled="isClosing" :loading="saving" @click="save">保存模型</el-button></template>
+    <template #footer><el-button :disabled="saving || isClosing" @click="close">取消</el-button><el-button type="primary" :disabled="isClosing" :loading="saving" @click="save">保存</el-button></template>
   </AdminDialog>
 </template>
+
+<style scoped>
+.model-capability-form :deep(.el-form-item) { margin-bottom: 20px; }
+.model-capability-form :deep(.el-form-item__label) { margin-bottom: 0; font-weight: 400; }
+.static-model-id { overflow-wrap: anywhere; color: var(--el-text-color-regular); }
+.inline-note { margin-left: 10px; color: var(--el-text-color-secondary); font-size: 12px; }
+.model-capability-form :deep(.capacity-select) { max-width: 230px; }
+.model-capability-form :deep(.el-input-number) { max-width: 190px; }
+.advanced-options { margin-top: 4px; border-top: 0; }
+.advanced-options :deep(.el-collapse-item__header) { font-size: 13px; color: var(--el-text-color-secondary); font-weight: 400; }
+.advanced-options :deep(.el-collapse-item__content) { padding-top: 12px; padding-bottom: 0; }
+@media (max-width: 560px) { .model-capability-form :deep(.el-form-item__label) { width: 82px !important; } .inline-note { margin-left: 6px; } }
+</style>

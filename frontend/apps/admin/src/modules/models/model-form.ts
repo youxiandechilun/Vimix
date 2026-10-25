@@ -23,12 +23,19 @@ export function serviceUrlError(value: string): string | null {
 /** 单模型编辑只提交其独立配置，供应商归属、凭据、类型和开发标识不允许改变。 */
 export function modelEditInput(draft: ModelRow, initial: ModelRow, reasoningMode: ReasoningMode): ModelRow {
   if (!initial.id || draft.id !== initial.id || draft.connectionId !== initial.connectionId
-    || draft.kind !== initial.kind || draft.isDev !== initial.isDev
+    || draft.kind !== initial.kind || draft.isDev !== initial.isDev || draft.modelId !== initial.modelId
     || draft.provider !== initial.provider || draft.baseUrl !== initial.baseUrl || draft.apiKeyEnv !== initial.apiKeyEnv) {
-    throw new Error('不能在模型编辑中改变所属供应商、类型或开发标识');
+    throw new Error('不能在模型编辑中改变模型 ID、所属供应商、类型或开发标识');
   }
-  return { ...draft, code: initial.code, displayName: draft.displayName.trim(), modelId: draft.modelId.trim(),
+  return { ...draft, code: initial.code, displayName: draft.displayName.trim() || initial.modelId.slice(0, 64), modelId: initial.modelId,
     reasoningEfforts: draft.kind === 'TEXT' ? configuredReasoning(reasoningMode, draft.reasoningEfforts) : null };
+}
+export function modelCapacityOptions(current: number | null, kind: 'context' | 'output'): { value: number; label: string }[] {
+  const sizes = kind === 'context' ? [4, 8, 16, 32, 64, 128, 200, 256, 512, 1024] : [1, 2, 4, 8, 16, 32, 64, 128, 256, 512];
+  const values = sizes.map(size => size * 1024);
+  if (current !== null && !values.includes(current)) values.push(current);
+  return values.sort((left, right) => left - right).map(value => ({ value,
+    label: value % 1024 === 0 ? `${value / 1024}K` : value.toLocaleString('zh-CN') }));
 }
 const providerLabels: Record<string, string> = { deepseek: "深度求索", openai: "OpenAI 服务", anthropic: "Claude 服务", "volcengine-ark": "火山方舟", ark: "火山方舟", dev: "本机模拟", "dev-mock": "本机模拟" };
 export function providerLabel(row: ModelRow): string {

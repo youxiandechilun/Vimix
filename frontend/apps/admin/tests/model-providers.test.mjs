@@ -7,7 +7,6 @@ import { effectScope } from 'vue';
 const server = await createServer({ root: resolve(import.meta.dirname, '..'), server: { middlewareMode: true, hmr: false }, optimizeDeps: { noDiscovery: true } });
 after(() => server.close());
 const { providerDraft, providerIssue, providerRequiresKey, providerSaveInput, providerUnconfirmedMessage } = await server.ssrLoadModule('/src/modules/models/providers/provider-form.ts');
-const { useModelProviderActions } = await server.ssrLoadModule('/src/modules/models/providers/use-model-provider-actions.ts');
 const { getProviders, saveProvider, deleteProvider } = await server.ssrLoadModule('/src/modules/models/providers/api.ts');
 const { useCatalogImport, createCatalogSubmissionGuard } = await server.ssrLoadModule('/src/modules/models/catalog/use-catalog-import.ts');
 const { ApiError } = await server.ssrLoadModule('/src/http/errors.ts');
@@ -78,6 +77,8 @@ test('供应商新增保存响应不确定后禁止重发，明确400拒绝才�
   assert.equal(rejected.canEdit(), true);
   rejected.recordFailure(new ApiError('SERVER_ERROR', '结果未知', '', 500));
   assert.equal(rejected.canEdit(), false);
+  assert.match(providerUnconfirmedMessage, /刷新供应商列表/);
+  assert.match(providerUnconfirmedMessage, /避免重复保存/);
 });
 test('既有供应商批量模型保存只引用id，不携带或覆盖供应商名称URLKey', async () => {
   const original = globalThis.fetch;
@@ -170,93 +171,19 @@ test('已保存价格只沿用当前生效且启用的版本，不能借给新ID
     assert.match(importPriceIssue(model, retainedImportPrice({ model, prices: [changed] })), /启用前/);
   }
 });
-test('模型二级菜单只保留四类模型，分类元信息与模型实际类型对应', () => {
+test('模型管理仅保留一个模型配置二级菜单，不绑定模型类型', () => {
   const group = navigation.find(row => row.key === 'models');
-  assert.deepEqual(group.items.map(row => [row.path, row.modelKind ?? null]), [
-    ['/models/text', 'TEXT'], ['/models/image', 'IMAGE'], ['/models/video', 'VIDEO'], ['/models/transcription', 'TRANSCRIPTION'],
+  assert.deepEqual(group.items.map(row => [row.path, row.title, row.permission]), [
+    ['/models', '模型配置', 'models'],
   ]);
-  assert.ok(group.items.every(row => row.permission === 'models'));
+  assert.equal(Object.hasOwn(group.items[0], 'modelKind'), false);
 });
-test('分类页固定模型类型，包含不同供应商，旧供应商参数不再决定列表归属', () => {
-  const row = { model: { ...blankModel('VIDEO'), connectionId: 21 }, prices: [] };
-  assert.equal(modelBelongsToPage(row, 'VIDEO'), true);
-  assert.equal(modelBelongsToPage(row, 'TEXT'), false);
-  assert.equal(modelBelongsToPage({ ...row, model: { ...row.model, connectionId: 22 } }, 'VIDEO'), true);
-  assert.equal(routeModelKind('TRANSCRIPTION'), 'TRANSCRIPTION');
-  assert.equal(routeModelKind('video'), null);
-});
-
-test('获取模型可选择零模型供应商，选择弹窗关闭完成后才进入目录或编辑配置', async () => {
-  const zero = { ...provider, id: 24, modelCount: 0 };
-  const scope = effectScope();
-  const state = scope.run(() => useModelProviderActions(async () => [provider, zero]));
-  try {
-    await state.openPicker();
-    assert.deepEqual(state.providers.value.map(row => row.id), [21, 24]);
-    state.selectedId.value = 24;
-    let finish;
-    const transition = state.choose(false, completion => new Promise(resolve => { finish = () => { completion(); resolve(); }; }));
-    assert.equal(state.dialog.value.kind, 'select');
-    assert.equal(state.closing.value, true);
-    finish(); await transition;
-    assert.equal(state.dialog.value.kind, 'catalog');
-    assert.equal(state.dialog.value.provider.id, 24);
-    state.dismiss(); await state.openPicker();
-    state.selectedId.value = 21;
-    await state.choose(true, async completion => completion());
-    assert.equal(state.dialog.value.kind, 'form');
-    assert.equal(state.dialog.value.provider.id, 21);
-  } finally { scope.stop(); }
-});
-
-test('供应商读取失败保留错误且不伪装空列表，重试成功才能继续', async () => {
-  let fail = true; let closed = false;
-  const scope = effectScope();
-  const state = scope.run(() => useModelProviderActions(async () => {
-    if (fail) throw new ApiError('SERVER_ERROR', '供应商读取失败', '', 503);
-    return [provider];
+test('无模型类型路由参数时聚合四类及不同供应商，列表仍可显式筛选类型', () => {
+  const rows = ['TEXT', 'IMAGE', 'VIDEO', 'TRANSCRIPTION'].map((kind, index) => ({
+    model: { ...blankModel(kind), connectionId: index % 2 === 0 ? 21 : 22 }, prices: [],
   }));
-  try {
-    await state.openPicker();
-    assert.equal(state.providers.value, null);
-    assert.match(state.error.value, /供应商读取失败/);
-    await state.choose(false, async () => { closed = true; });
-    assert.equal(closed, false);
-    fail = false; await state.reload();
-    assert.equal(state.error.value, null);
-    assert.equal(state.providers.value.length, 1);
-  } finally { scope.stop(); }
-});
-
-for (const leave of ['关闭', '卸载']) test(`供应商读取中${leave}会取消请求，迟到结果不恢复弹窗`, async () => {
-  let finish; let signal;
-  const scope = effectScope();
-  const state = scope.run(() => useModelProviderActions(input => { signal = input; return new Promise(resolve => { finish = resolve; }); }));
-  const loading = state.openPicker();
-  if (leave === '关闭') await state.closePicker(async completion => completion());
-  else scope.stop();
-  assert.equal(signal.aborted, true);
-  finish([provider]); await loading;
-  assert.equal(state.dialog.value, null);
-  assert.equal(state.providers.value, null);
-  assert.equal(state.loading.value, false);
-  scope.stop();
-});
-
-test('新增供应商保存后可直接获取，未知保存关闭后从获取模型重新核对零模型项', async () => {
-  const zero = { ...provider, id: 24, modelCount: 0 };
-  const scope = effectScope();
-  const state = scope.run(() => useModelProviderActions(async () => [zero]));
-  try {
-    state.openCreate();
-    assert.deepEqual(state.dialog.value, { kind: 'form', provider: null });
-    assert.equal(state.providerSaved(zero, true), true);
-    assert.deepEqual(state.dialog.value, { kind: 'catalog', provider: zero });
-    state.dismiss(); state.openCreate(); state.dismiss();
-    await state.openPicker();
-    assert.equal(state.providers.value[0].modelCount, 0);
-    assert.match(providerUnconfirmedMessage, /获取模型/);
-    assert.match(providerUnconfirmedMessage, /供应商选择处核对/);
-    assert.match(providerUnconfirmedMessage, /避免重复保存/);
-  } finally { scope.stop(); }
+  const routeKind = routeModelKind(undefined);
+  assert.equal(routeKind, null);
+  assert.deepEqual(rows.filter(row => modelBelongsToPage(row, routeKind)), rows);
+  assert.deepEqual(rows.filter(row => modelBelongsToPage(row, 'VIDEO')), [rows[2]]);
 });

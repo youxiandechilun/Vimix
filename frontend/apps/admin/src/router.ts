@@ -15,11 +15,12 @@ export const router = createRouter({
         { path: "", component: () => import("./pages/RouteStatusPage.vue") },
         // 旧的拆分记录入口统一进入使用记录，保留书签的可达性。
         ...["costs", "credit-stats", "reconcile", "tasks"].map((path) => ({ path, redirect: "/usage-records" })),
-        ...["host", "models", "model-providers", "model-providers/:id"].map((path) => ({ path, redirect: "/models/text" })),
+        ...["host", "models/text", "models/image", "models/video", "models/transcription", "model-providers", "model-providers/:id"]
+          .map((path) => ({ path, redirect: "/models" })),
         { path: "verification-policy", redirect: "/access" },
         ...menu.map((item) => ({
           path: item.path.slice(1), component: item.component,
-          meta: { title: item.title, permission: item.permission, modelKind: item.modelKind },
+          meta: { title: item.title, permission: item.permission },
         })),
         { path: "forbidden", component: () => import("./pages/RouteStatusPage.vue"), meta: { title: "无访问权限" } },
         { path: ":pathMatch(.*)*", component: () => import("./pages/RouteStatusPage.vue"), meta: { title: "页面不存在" } },

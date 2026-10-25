@@ -1,7 +1,31 @@
 import { normalizeServiceUrl, serviceUrlError } from '../model-form';
-import type { ConnectionDraft, ModelConnection } from '../types';
+import type { ConnectionDraft, ModelConnection, ModelKind } from '../types';
 
-export const providerUnconfirmedMessage = '提交结果未确认，请关闭后点击模型页的“获取模型”，在供应商选择处核对，避免重复保存';
+export interface ProviderCatalogOptions { kind: ModelKind; protocol: string; modelIds: string[] }
+export const providerProtocols = [
+  { value: 'openai-completions', label: 'OpenAI 对话接口', kind: 'TEXT' },
+  { value: 'openai-responses', label: 'OpenAI Responses', kind: 'TEXT' },
+  { value: 'anthropic-messages', label: 'Anthropic 接口', kind: 'TEXT' },
+  { value: 'yuanai-video', label: 'YuanAI 视频中转', kind: 'VIDEO' },
+  { value: 'openai-image', label: 'OpenAI 图片接口', kind: 'IMAGE' },
+  { value: 'openai-video', label: 'OpenAI 视频接口', kind: 'VIDEO' },
+  { value: 'openai-transcription', label: 'OpenAI 语音转写', kind: 'TRANSCRIPTION' },
+  { value: 'ark-image', label: '火山方舟图片', kind: 'IMAGE' },
+  { value: 'ark-video', label: '火山方舟视频', kind: 'VIDEO' },
+] as const;
+export const providerPresets = [
+  { name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', protocol: 'openai-completions' },
+  { name: 'Anthropic', baseUrl: 'https://api.anthropic.com', protocol: 'anthropic-messages' },
+  { name: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', protocol: 'openai-completions' },
+] as const;
+export function parseProviderModelIds(value: string): string[] {
+  const ids = [...new Set(value.split(/[,，\r\n]+/).map(id => id.trim()).filter(Boolean))];
+  if (ids.length > 200) throw new Error('每次最多指定 200 个模型');
+  if (ids.some(id => id.length > 200 || /[\u0000-\u001f\u007f]/.test(id))) throw new Error('模型 ID 需为 1—200 个有效字符');
+  return ids;
+}
+
+export const providerUnconfirmedMessage = '提交结果未确认，请关闭后刷新供应商列表，核对供应商及其模型列表，避免重复保存';
 export function providerDraft(initial: ModelConnection | null): ConnectionDraft {
   return { id: initial?.id ?? 0, displayName: initial?.displayName ?? '', baseUrl: initial?.baseUrl ?? '', apiKey: '' };
 }

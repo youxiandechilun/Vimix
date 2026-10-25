@@ -1,112 +1,89 @@
 <script setup lang="ts">
-import TableSelection from "@/components/TableSelection.vue";
-import { useTableSelection } from "@/composables/use-table-selection";
-import { computed, onMounted, onScopeDispose, ref } from "vue";
-import { useRoute } from "vue-router";
-import { ElMessage } from "element-plus";
-import { points, run } from "@/api";
-import PageState from "@/components/PageState.vue";
-import { useResource } from "@/composables/use-resource";
-import { deleteModel, getModels, setModelEnabled } from "@/modules/models/api";
-import ModelFormDialog from "@/modules/models/ModelFormDialog.vue";
-import ModelKindTag from "@/modules/models/ModelKindTag.vue";
-import PriceFormDialog from "@/modules/models/PriceFormDialog.vue";
-import ModelProviderActions from "@/modules/models/providers/ModelProviderActions.vue";
-import { modelPriceUnits } from "@/modules/models/types";
-import { providerLabel } from "@/modules/models/model-form";
-import { modelBelongsToPage, routeModelKind } from "@/modules/models/model-list";
-import type { ModelKind, ModelRow, ModelView } from "@/modules/models/types";
+import { computed, nextTick, onMounted, ref } from 'vue';
+import { useRoute } from 'vue-router';
+import { useAdmin } from '@/session';
+import AdminPagination from '@/components/AdminPagination.vue';
+import DeleteRecordDialog from '@/components/deletion/DeleteRecordDialog.vue';
+import PageState from '@/components/PageState.vue';
+import ModelFormDialog from '@/modules/models/ModelFormDialog.vue';
+import PriceFormDialog from '@/modules/models/PriceFormDialog.vue';
+import CatalogImportDialog from '@/modules/models/catalog/CatalogImportDialog.vue';
+import LocalModelsDialog from '@/modules/models/local/LocalModelsDialog.vue';
+import LocalModelsPanel from '@/modules/models/local/LocalModelsPanel.vue';
+import ProviderFormDialog from '@/modules/models/providers/ProviderFormDialog.vue';
+import ProviderModelsDialog from '@/modules/models/providers/ProviderModelsDialog.vue';
+import { useTableViewport } from '@/composables/use-table-viewport';
+import { kindLabels } from '@/modules/models/types';
+import type { ModelConnection, ModelKind } from '@/modules/models/types';
+import { providerMatches, summarizeProviders } from '@/modules/models/providers/provider-model-list';
+import { useProviderModelWorkflow } from '@/modules/models/providers/use-provider-model-workflow';
 
 const route = useRoute();
-const pageKind = routeModelKind(route.meta.modelKind);
-interface Filters { keyword: string; enabled: "" | "enabled" | "disabled" }
-const emptyFilters = (): Filters => ({ keyword: "", enabled: "" });
-const filters = ref<Filters>(emptyFilters());
-const applied = ref<Filters>(emptyFilters());
-const { data, loading, error, reload } = useResource(getModels);
+const admin = useAdmin();
 const title = computed(() => String(route.meta.title ?? '模型'));
-const editing = ref<ModelRow | null>(null);
-const pricing = ref<ModelView | null>(null);
-const pending = ref<string | null>(null);
-const editController = new AbortController();
-onScopeDispose(() => { editController.abort(); });
-const shown = computed(() => (data.value ?? []).filter((row) => {
-  const { model } = row;
-  const keyword = applied.value.keyword.toLowerCase();
-  return modelBelongsToPage(row, pageKind)
-    && (!applied.value.enabled || model.enabled === (applied.value.enabled === "enabled"))
-    && (!keyword || `${model.code} ${model.displayName} ${model.provider} ${model.modelId}`.toLowerCase().includes(keyword));
-}));
+const { isNarrow } = useTableViewport();
+const keyword = ref('');
+const appliedKeyword = ref('');
+const currentPage = ref(1);
+const pageSize = ref(10);
+const { data, loading, error, reload, dialog, listState, pending, openModels, openProvider, openLocal, openCatalog,
+  finishChild, providerSaved, catalogSaved, openModel, modelSaved, changeModels, requestDeleteProvider,
+  removeProvider, removeModel, providerDeleted } = useProviderModelWorkflow(() => '', () => admin.token);
+const summaries = computed(() => data.value ? summarizeProviders(data.value) : []);
+const filtered = computed(() => summaries.value.filter(row => providerMatches(row, appliedKeyword.value)));
+const rows = computed(() => filtered.value.slice((currentPage.value - 1) * pageSize.value, currentPage.value * pageSize.value));
+let modelsTrigger: HTMLElement | null = null;
 onMounted(reload);
-function closeEditing(): void {
-  editing.value = null;
+function search(): void { appliedKeyword.value = keyword.value.trim(); currentPage.value = 1; }
+function reset(): void { keyword.value = ''; search(); }
+function kindSummary(kinds: ModelKind[]): string { return kinds.map(kind => kindLabels[kind]).join(' / '); }
+function showModels(provider: ModelConnection, event: MouseEvent): void {
+  modelsTrigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+  openModels(provider);
 }
-function search(): void { applied.value = { ...filters.value, keyword: filters.value.keyword.trim() }; }
-function reset(): void { filters.value = emptyFilters(); search(); }
-
-async function edit(row: ModelView, price = false): Promise<void> {
-  if (pending.value !== null) return;
-  pending.value = `${price ? 'price' : 'edit'}:${row.model.id}`;
-  try {
-    // 列表接口返回模型全部配置和价格；编辑前重取完整集合以避免覆盖旧数据。
-    const latest = await run(() => getModels(editController.signal));
-    if (!latest) return;
-    data.value = latest;
-    const current = latest.find((item) => item.model.id === row.model.id);
-    if (!current) { ElMessage.warning("模型已不存在，请刷新后重试"); return; }
-    if (price) pricing.value = current;
-    else editing.value = { ...current.model };
-  } finally { pending.value = null; }
+async function closeModels(): Promise<void> {
+  dialog.value = null;
+  await nextTick();
+  if (modelsTrigger?.isConnected) modelsTrigger.focus();
 }
-
-async function change(row: ModelView): Promise<void> {
-  if (pending.value !== null) return;
-  pending.value = `status:${row.model.id}`;
-  try {
-    const reason = `管理后台${row.model.enabled ? '停用' : '启用'}模型`;
-    const next = await run(() => setModelEnabled(row.model.id, !row.model.enabled, reason), "模型状态已更新");
-    if (next) await reload();
-  } finally { pending.value = null; }
-}
-function saved(next: ModelView): void {
-  const rows = data.value ?? [];
-  const index = rows.findIndex((item) => item.model.id === next.model.id);
-  data.value = index < 0 ? [...rows, next] : rows.map((item) => item.model.id === next.model.id ? next : item);
-  editing.value = null; pricing.value = null;
-}
-async function removeModel(row: ModelView): Promise<void> {
-  if (pending.value !== null) return;
-  pending.value = `delete:${row.model.id}`;
-  try {
-    const removed = await run(async () => { await deleteModel(row.model.id, '管理后台删除模型'); return true; }, '模型配置已删除，历史账单保留');
-    if (removed) { clearSelection(); await reload(); }
-  } finally { pending.value = null; }
-}
-const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableSelection(() => shown.value);
 </script>
 
 <template>
   <div class="page">
-    <div class="page-head"><h2>{{ title }}</h2><div class="toolbar"><el-button :loading="loading" :disabled="pending !== null" @click="reload">刷新</el-button><ModelProviderActions :kind="pageKind ?? 'TEXT'" :disabled="pending !== null" @changed="reload" /></div></div>
+    <div class="page-head"><h2>{{ title }}</h2><div class="toolbar"><el-button :loading="loading" :disabled="pending !== null" @click="reload">刷新</el-button><el-button type="primary" :disabled="pending !== null || dialog !== null" @click="openProvider()">新增供应商</el-button></div></div>
     <el-form inline @submit.prevent="search">
-      <el-form-item label="模型"><el-input v-model="filters.keyword" clearable placeholder="搜索模型名称" @keyup.enter="search" /></el-form-item>
-      <el-form-item label="状态"><el-select v-model="filters.enabled" clearable style="width: 130px"><el-option value="enabled" label="启用" /><el-option value="disabled" label="停用" /></el-select></el-form-item>
+      <el-form-item label="供应商"><el-input v-model="keyword" clearable placeholder="名称、URL 或已启用模型" @keyup.enter="search" /></el-form-item>
       <el-form-item><el-button type="primary" @click="search">查询</el-button><el-button @click="reset">重置</el-button></el-form-item>
     </el-form>
-    <PageState :loading="loading" :error="error" :empty="data !== null && shown.length === 0" :empty-text="data?.length ? '没有符合条件的模型' : '暂无模型'" @retry="reload">
-      <TableSelection :count="selectedCount" @clear="clearSelection" />
-      <el-table :data="shown" border row-key="model.id" ref="tableRef" @selection-change="onSelectionChange">
-        <el-table-column type="selection" fixed="left" width="48" />
-        <el-table-column label="模型" min-width="230"><template #default="{ row }"><b>{{ row.model.displayName }}</b><el-tag v-if="row.model.isDev" type="warning" size="small" class="dev-tag">开发模拟</el-tag></template></el-table-column>
-        <el-table-column v-if="!pageKind" label="类型" width="110"><template #default="{ row }"><ModelKindTag :kind="row.model.kind" /></template></el-table-column>
-        <el-table-column label="供应商" min-width="160"><template #default="{ row }">{{ providerLabel(row.model) }}</template></el-table-column>
-        <el-table-column prop="model.modelId" label="模型 ID" min-width="200" show-overflow-tooltip />
-        <el-table-column label="当前价格（积分）" min-width="260"><template #default="{ row }"><template v-if="row.prices[0]"><span v-if="row.model.kind === 'TEXT'">输入 {{ row.prices[0].rateUncachedInput }} · 输出 {{ row.prices[0].rateOutput }}<br />缓存读 {{ row.prices[0].rateCacheRead }} · 缓存写 {{ row.prices[0].rateCacheWrite }}／百万 Token</span><span v-else>{{ points(row.prices[0].unitPriceMicro) }}／{{ modelPriceUnits[row.model.kind as ModelKind] }}</span></template><el-tag v-else type="warning">未配置价格</el-tag></template></el-table-column>
-        <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag :type="row.model.enabled ? 'success' : 'info'">{{ row.model.enabled ? "启用" : "停用" }}</el-tag></template></el-table-column>
-        <el-table-column label="操作" width="270" fixed="right"><template #default="{ row }"><el-button link type="primary" :loading="pending === `edit:${row.model.id}`" :disabled="pending !== null" @click="edit(row)">编辑</el-button><el-button link type="primary" :loading="pending === `price:${row.model.id}`" :disabled="pending !== null" @click="edit(row, true)">价格</el-button><el-button link :type="row.model.enabled ? 'danger' : 'success'" :loading="pending === `status:${row.model.id}`" :disabled="pending !== null" @click="change(row)">{{ row.model.enabled ? "停用" : "启用" }}</el-button><el-button link type="danger" :loading="pending === `delete:${row.model.id}`" :aria-label="`删除模型${row.model.displayName}`" :disabled="pending !== null || loading" @click="removeModel(row)">删除</el-button></template></el-table-column>
+    <PageState :loading="loading" :error="error" :empty="data !== null && filtered.length === 0" :empty-text="data?.providers.length ? '没有符合条件的供应商' : '暂无供应商，请先新增供应商'" @retry="reload">
+      <el-table :data="rows" border row-key="provider.id" class="provider-table">
+        <el-table-column label="供应商" min-width="140" show-overflow-tooltip><template #default="{ row }"><span class="provider-name">{{ row.provider.displayName }}</span></template></el-table-column>
+        <el-table-column label="模型协议" min-width="125"><template #default="{ row }"><el-tooltip v-if="row.protocols.length" :content="row.protocols.join('、')"><span class="cell-ellipsis">{{ row.protocols.length > 1 ? `${row.protocols.length} 种协议` : row.protocols[0] }}</span></el-tooltip><span v-else class="provider-muted">尚未配置</span></template></el-table-column>
+        <el-table-column label="服务 URL" min-width="170"><template #default="{ row }"><el-tooltip :content="row.provider.baseUrl"><span class="provider-url cell-ellipsis">{{ row.provider.baseUrl }}</span></el-tooltip></template></el-table-column>
+        <el-table-column label="API Key" width="88" align="center"><template #default="{ row }"><el-tag :type="row.provider.hasApiKey ? 'success' : 'warning'">{{ row.provider.hasApiKey ? '已配置' : '未配置' }}</el-tag></template></el-table-column>
+        <el-table-column label="模型数" width="90" align="center"><template #default="{ row }">{{ row.totalCount }}</template></el-table-column>
+        <el-table-column label="已启用用途 / 模型" min-width="170"><template #default="{ row }"><el-tooltip v-if="row.enabledNames.length" :content="`${kindSummary(row.enabledKinds)} · ${row.enabledNames.join('、')}`" placement="top"><span class="cell-ellipsis enabled-names">{{ kindSummary(row.enabledKinds) }} · {{ row.enabledNames.join('、') }}</span></el-tooltip><span v-else class="provider-muted">暂无启用模型</span></template></el-table-column>
+        <el-table-column label="操作" width="180" :fixed="isNarrow ? false : 'right'" align="center"><template #default="{ row }"><el-button link type="primary" :disabled="pending !== null" :aria-label="`查看${row.provider.displayName}的模型列表`" @click="showModels(row.provider, $event)">模型列表</el-button><el-button link type="primary" :disabled="pending !== null" :aria-label="`编辑供应商${row.provider.displayName}`" @click="openProvider(row.provider)">编辑</el-button><el-tooltip :disabled="row.totalCount === 0" content="请先删除该供应商下的全部模型"><span class="delete-action"><el-button link type="danger" :disabled="pending !== null || loading || row.totalCount > 0" :aria-label="`删除空供应商${row.provider.displayName}`" @click="requestDeleteProvider(row.provider)">删除</el-button></span></el-tooltip></template></el-table-column>
       </el-table>
     </PageState>
-    <ModelFormDialog v-if="editing" :initial="editing" @close="closeEditing" @saved="saved" />
-    <PriceFormDialog v-if="pricing" :model="pricing" @close="pricing = null" @saved="saved" />
+    <AdminPagination v-model:current-page="currentPage" v-model:page-size="pageSize" :total="filtered.length" :disabled="loading || pending !== null" />
+    <LocalModelsPanel :disabled="pending !== null || dialog !== null" @open="openLocal" />
+    <ProviderModelsDialog v-if="dialog?.kind === 'models'" :provider="dialog.provider" :models="data?.models ?? []" v-model:state="listState" :loading="loading" :error="error" :pending="pending !== null" @close="closeModels" @reload="reload" @catalog="openCatalog" @edit="openModel($event, 'edit')" @price="openModel($event, 'price')" @delete="openModel($event, 'deleteModel')" @status="changeModels" />
+    <ProviderFormDialog v-else-if="dialog?.kind === 'provider'" :initial="dialog.provider" @close="dialog = null; reload()" @saved="providerSaved" />
+    <CatalogImportDialog v-else-if="dialog?.kind === 'catalog'" :kind="dialog.modelKind" :provider="dialog.provider" :initial-protocol="dialog.options.protocol" :model-ids="dialog.options.modelIds" @close="finishChild" @saved="catalogSaved" />
+    <ModelFormDialog v-else-if="dialog?.kind === 'edit'" :initial="dialog.model" @close="finishChild" @saved="modelSaved" />
+    <PriceFormDialog v-else-if="dialog?.kind === 'price'" :model="dialog.model" @close="finishChild" @saved="modelSaved" />
+    <DeleteRecordDialog v-else-if="dialog?.kind === 'deleteProvider'" title="删除空供应商" :object-name="dialog.provider.displayName" impact="删除该供应商的地址与凭据配置。只有名下没有模型的供应商才可删除。" :remove="removeProvider" @close="dialog = null" @deleted="providerDeleted" />
+    <DeleteRecordDialog v-else-if="dialog?.kind === 'deleteModel'" title="删除模型配置" :object-name="dialog.model.model.displayName" impact="删除当前模型配置，历史账单和价格记录保留。仍有任务使用该模型时，服务端会阻止删除。" :remove="removeModel" @close="finishChild" @deleted="finishChild" />
+    <LocalModelsDialog v-else-if="dialog?.kind === 'local'" :model="dialog.model" @close="dialog = null" />
   </div>
 </template>
+
+<style scoped>
+.provider-name { font-weight: 500; }
+.provider-url { color: var(--el-text-color-regular); font-size: 13px; }
+.provider-muted, .enabled-names { color: var(--el-text-color-secondary); font-size: 13px; }
+.cell-ellipsis { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.delete-action { display: inline-flex; margin-left: 10px; }
+.admin-pagination { margin-top: 20px; }
+</style>
