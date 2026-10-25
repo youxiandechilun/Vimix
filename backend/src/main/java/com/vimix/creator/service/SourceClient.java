@@ -18,6 +18,7 @@ import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
@@ -96,7 +97,12 @@ public class SourceClient {
 
     /** 下载到 sidecar 的受控暂存目录，返回路径必须位于本机 data\temporary\source-downloads 内。 */
     public Path download(String url, SourceSession session) {
-        Download result = call("/media/download", Map.of("url", url), Download.class, session);
+        return downloadUrls(List.of(url), session);
+    }
+
+    /** 同一作品、同一清晰度的源站备用地址，由 sidecar 有界尝试。 */
+    public Path downloadUrls(List<String> urls, SourceSession session) {
+        Download result = call("/media/download", Map.of("urls", urls), Download.class, session);
         Path root = properties.dataPath().resolve("temporary").resolve("source-downloads").normalize();
         Path path = Path.of(result.path()).toAbsolutePath().normalize();
         if (!path.startsWith(root)) {

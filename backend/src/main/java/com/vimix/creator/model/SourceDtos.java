@@ -17,7 +17,12 @@ public final class SourceDtos {
 
     public record VideoItem(String awemeId, String authorSecUid, String authorName, String desc, Long createTime,
             Long durationMs, Long likeCount, Long commentCount, Long shareCount, Long collectCount, String coverUrl,
-            String playUrl, Integer awemeType) {
+            String playUrl, Integer awemeType, List<String> playUrls) {
+        public VideoItem {
+            playUrls = playUrls == null || playUrls.isEmpty()
+                    ? playUrl == null || playUrl.isBlank() ? List.of() : List.of(playUrl)
+                    : List.copyOf(playUrls);
+        }
     }
 
     public record PostPage(List<VideoItem> items, Long cursor, boolean hasMore, boolean cursorAdvanced, boolean guest) {

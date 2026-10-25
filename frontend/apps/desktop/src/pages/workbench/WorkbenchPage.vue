@@ -69,6 +69,9 @@ const candidateActions = useCandidateActions(candidateScope, wb.refreshMessages,
 const currentTextModel = computed(() => wb.textPref.value?.options.find(m => m.id === modelId.value) ?? null);
 watch(candidateScope, () => { editCandidate.value = null; confirmPlanId.value = null; }, { flush: "sync" });
 const repeatOpen = ref(false);
+const referencePickerOpen = ref(false);
+const referenceAnalysisRevision = ref(0);
+watch(candidateScope, () => { referencePickerOpen.value = false; }, { flush: "sync" });
 let pageActive = true;
 onBeforeUnmount(() => { pageActive = false; });
 
@@ -227,8 +230,8 @@ function chooseRule(id: number | null): void {
   if (target) void toggleSelection("RULE", target, id !== null);
 }
 
-async function changeSetup(next: { mode?: ProjectMode; replaceMode?: ReplaceMode; referenceVideoId?: number | null; creatorId?: number | null }): Promise<void> {
-  if (selectionBusy.value || sending.value) return;
+async function changeSetup(next: { mode?: ProjectMode; replaceMode?: ReplaceMode; referenceVideoId?: number | null; creatorId?: number | null }): Promise<boolean> {
+  if (selectionBusy.value || sending.value) return false;
   const sourcePath = route.fullPath;
   const ownerId = session.profile?.id;
   selectionBusy.value = true;
@@ -251,7 +254,7 @@ async function changeSetup(next: { mode?: ProjectMode; replaceMode?: ReplaceMode
       else delete query.reference;
       await router.replace({ path: route.path, query });
     }
-    return;
+    return true;
   }
   const p = project.value;
   const nextMode = next.mode ?? p.mode;
@@ -259,12 +262,29 @@ async function changeSetup(next: { mode?: ProjectMode; replaceMode?: ReplaceMode
       replaceMode: nextMode === "REFERENCE" ? next.replaceMode ?? p.replaceMode : "NONE", title: p.title,
       referenceVideoId: next.referenceVideoId !== undefined ? next.referenceVideoId || null : p.referenceVideoId,
       ruleVersionId: next.creatorId !== undefined && next.creatorId !== p.creatorId ? null : ruleVersionId.value });
-    if (!isCurrentPage(sourcePath, ownerId)) return;
+    if (!isCurrentPage(sourcePath, ownerId)) return false;
     await wb.refreshDetail();
     void wb.refreshEstimate();
+    return isCurrentPage(sourcePath, ownerId);
   } catch (error) {
     if (isCurrentPage(sourcePath, ownerId)) toast.error(errorMessage(error));
+    return false;
   } finally { selectionBusy.value = false; }
+}
+
+function openReferencePicker(): void {
+  if (selectionBusy.value || sending.value) return;
+  referencePickerOpen.value = true;
+  if (!ui.sidePanelOpen) ui.toggleSidePanel();
+}
+
+function closeReferencePicker(): void {
+  if (!selectionBusy.value && !sending.value) referencePickerOpen.value = false;
+}
+
+async function chooseReference(id: number): Promise<void> {
+  if (id <= 0) return;
+  if (await changeSetup({ referenceVideoId: id })) referencePickerOpen.value = false;
 }
 
 function openConfirmation(planId: number, stage: GenerationStage = "IMAGES", shotId: number | null = null): void {
@@ -370,8 +390,8 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
                    @continue-video="continueVideo"
                    @discard-rest="discardRest" @compose="compose" @adjust="text = text || '这一版需要调整：'" @open-work="(id) => router.push(`/works/${id}`)">
         <template v-if="mode === 'REFERENCE' && project" #top>
-          <ReferenceBrief :reference-video-id="referenceVideoId" :replace-mode="project.replaceMode" @replace="(r) => changeSetup({ replaceMode: r })"
-                          @change-reference="!ui.sidePanelOpen && ui.toggleSidePanel()" />
+          <ReferenceBrief :key="`${ownerId}:${referenceAnalysisRevision}`" :reference-video-id="referenceVideoId" :replace-mode="project.replaceMode" :busy="selectionBusy || sending" @replace="(r) => changeSetup({ replaceMode: r })"
+                          @change-reference="openReferencePicker" />
         </template>
         <template #empty>
           <ContentTransition :view-key="creatorId ?? 'none'" preserve fill>
@@ -396,8 +416,10 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
                       @model-change="selectModel" />
       </div>
     </section>
-    <SidePanel v-if="ui.sidePanelOpen" :creator="creator" :mode="mode" :selections="selections" :reference-video-id="referenceVideoId"
-               :rule-version-id="ruleVersionId" :selection-busy="selectionBusy || sending" @toggle="toggleSelection" @pick-reference="(id) => changeSetup({ referenceVideoId: id })" />
+    <SidePanel v-if="ui.sidePanelOpen" :key="ownerId ?? 'anonymous'" :creator="creator" :mode="mode" :selections="selections" :reference-video-id="referenceVideoId"
+               :rule-version-id="ruleVersionId" :selection-busy="selectionBusy || sending" :picking-reference="referencePickerOpen"
+               :model-id="modelId" :model-supports-images="Boolean(currentTextModel?.acceptsImages && currentTextModel.priceReady)"
+               @toggle="toggleSelection" @pick-reference="chooseReference" @change-reference="openReferencePicker" @cancel-reference="closeReferencePicker" @reference-analyzed="referenceAnalysisRevision++" />
     <ConfirmGenerateDialog :open="confirmPlanId !== null" :plan-id="confirmPlanId" :shot-id="confirmShotId" :stage="confirmStage" @close="confirmPlanId = null" @confirmed="generated" />
     <CandidateEditDialog :open="editCandidate !== null" :candidate="editCandidate" :mode="editMode" :project-id="projectId" :owner-id="ownerId"
                          :text-model="currentTextModel" :effort="effort" @close="editCandidate = null" @submitted="candidateSubmitted" />

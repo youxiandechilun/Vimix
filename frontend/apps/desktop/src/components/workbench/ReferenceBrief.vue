@@ -1,19 +1,27 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onScopeDispose, ref, watch } from "vue";
 import VIcon from "@/components/common/VIcon.vue";
 import ReplaceModeBar from "./ReplaceModeBar.vue";
 import { referenceApi } from "@/api/modules";
+import { useSession } from "@/stores/session";
 import type { ReferenceVideo, ReplaceMode } from "@/types/content";
 import { duration } from "@/utils/format";
 
 /** UI-05：参考视频复刻会话顶部的参考卡片：所选参考、保留与修改范围、替换子模式。 */
-const props = defineProps<{ referenceVideoId: number | null; replaceMode: ReplaceMode }>();
+const props = defineProps<{ referenceVideoId: number | null; replaceMode: ReplaceMode; busy?: boolean }>();
 const emit = defineEmits<{ replace: [mode: ReplaceMode]; changeReference: [] }>();
 const video = ref<ReferenceVideo | null>(null);
+const session = useSession();
+let request = 0;
+onScopeDispose(() => { request++; });
 
-watch(() => props.referenceVideoId, async (id) => {
-  video.value = id ? await referenceApi.get(id).catch(() => null) : null;
-}, { immediate: true });
+watch([() => props.referenceVideoId, () => session.profile?.id], async ([id, owner]) => {
+  const current = ++request;
+  video.value = null;
+  if (!id || owner === undefined) return;
+  const result = await referenceApi.get(id).catch(() => null);
+  if (current === request) video.value = result;
+}, { immediate: true, flush: "sync" });
 
 const change = computed(() => ({ NONE: "主题与文案", PERSON: "出镜人物", PRODUCT: "商品与结尾", BOTH: "人物与商品" })[props.replaceMode]);
 const ANALYSIS: Record<string, string> = { DONE: "已分析", PARTIAL: "部分分析", RUNNING: "分析中", FAILED: "分析失败", NONE: "未分析" };
@@ -22,13 +30,13 @@ const ANALYSIS: Record<string, string> = { DONE: "已分析", PARTIAL: "部分�
 <template>
   <div class="brief">
     <div v-if="!referenceVideoId" class="card ref empty-ref"><VIcon name="link" />尚未选择参考视频
-      <button type="button" class="link-btn" @click="emit('changeReference')">选择参考 <VIcon name="arrow-right" :size="14" /></button></div>
+      <button type="button" class="link-btn" :disabled="busy" @click="emit('changeReference')">选择参考 <VIcon name="arrow-right" :size="14" /></button></div>
     <div v-else class="card ref">
       <span class="cover"><img v-if="video?.coverUrl" :src="video.coverUrl" :alt="video.title" /><small v-if="video?.durationMs">{{ duration(video.durationMs) }}</small></span>
       <div class="grow meta"><strong class="ellipsis">{{ video?.title ?? "参考视频" }}</strong>
         <span class="muted">{{ video?.sourceAuthorName ?? "" }}<span class="st" :class="{ ok: video?.analysisStatus === 'DONE' }">
           <VIcon :name="video?.analysisStatus === 'DONE' ? 'check-circle' : 'info'" :size="14" />{{ ANALYSIS[video?.analysisStatus ?? "NONE"] }}</span></span></div>
-      <button type="button" class="link-btn" @click="emit('changeReference')">更换参考 <VIcon name="arrow-right" :size="14" /></button>
+      <button type="button" class="link-btn" :disabled="busy" @click="emit('changeReference')">更换参考 <VIcon name="arrow-right" :size="14" /></button>
     </div>
     <div class="chips"><span class="chip">保留：镜头节奏与结构</span><span class="chip">修改：{{ change }}</span></div>
     <ReplaceModeBar :value="replaceMode" @change="(m) => emit('replace', m)" />

@@ -175,7 +175,7 @@ public class AgentToolService {
             }
             var view = analyses.latest(unit.userId(), referenceId);
             if (view == null) {
-                return ToolReply.ok("该参考视频尚无分析版本，需要先在参考视频库主动发起分析。");
+                return ToolReply.ok("该参考视频尚无分析版本，请在当前工作台右侧点击‘分析视频’，完成后可在本会话继续复刻。不能仅凭标题或发布描述推测视频内容。");
             }
             items.add(analysisItem(unit, view.row(), view.report()));
         }

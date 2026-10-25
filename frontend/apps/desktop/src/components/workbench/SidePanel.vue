@@ -17,8 +17,9 @@ import { dateOnly, duration } from "@/utils/format";
  * 明确“加入”才进入当前创作，不整库注入；选择不分析、不生成、不扣积分。上下可拖动调整高度。
  */
 const props = defineProps<{ creator: Creator | null; mode: "SAME_STYLE" | "REFERENCE"; selections: Selection[];
-  referenceVideoId: number | null; ruleVersionId: number | null; selectionBusy?: boolean }>();
-const emit = defineEmits<{ toggle: [type: string, id: number, selected: boolean]; pickReference: [id: number] }>();
+  referenceVideoId: number | null; ruleVersionId: number | null; selectionBusy?: boolean; pickingReference?: boolean;
+  modelId?: number | null; modelSupportsImages?: boolean }>();
+const emit = defineEmits<{ toggle: [type: string, id: number, selected: boolean]; pickReference: [id: number]; changeReference: []; cancelReference: []; referenceAnalyzed: [] }>();
 const router = useRouter();
 const tab = ref<"videos" | "copy" | "rules">("videos");
 const { videos, transcripts, rules, loading, errors, load } = useCreatorMaterials(computed(() => props.creator?.id ?? null));
@@ -73,7 +74,8 @@ function onKeyResize(event: KeyboardEvent): void {
       <PageTransition>
       <div :key="`${mode}:${creator?.id ?? 'none'}`" class="top-content">
       <ReferenceSection v-if="mode === 'REFERENCE'" :reference-video-id="referenceVideoId" :creator="creator"
-                        :selection-busy="selectionBusy" @pick="pickReference" />
+                        :selection-busy="selectionBusy" :picking="pickingReference" :model-id="modelId" :model-supports-images="modelSupportsImages" @pick="pickReference"
+                        @change-reference="emit('changeReference')" @cancel="emit('cancelReference')" @analysis-completed="emit('referenceAnalyzed')" />
       <template v-else-if="creator">
         <div class="head"><h2 class="section-title">博主资料</h2><VIcon name="search" class="muted" /></div>
         <div class="creator">

@@ -137,7 +137,7 @@ export const referenceApi = {
   analysis: (id: number) => http.get<{ row: AnalysisRow; report: AnalysisReport }>(`/api/v1/analyses/${id}`),
   editAnalysis: (id: number, contentType: string | null, summary: string, report: AnalysisReport) =>
     http.put<{ row: AnalysisRow; report: AnalysisReport }>(`/api/v1/analyses/${id}`, { contentType, summary, report }),
-  task: (id: number) => http.get<TaskRow>(`/api/v1/tasks/${id}`),
+  task: (id: number, signal?: AbortSignal) => http.get<TaskRow>(`/api/v1/tasks/${id}`, signal),
   frames: (id: number, at: number[]) =>
     http.get<{ atMs: number; url: string }[]>(`/api/v1/references/${id}/frames?${at.map((t) => `at=${t.toFixed(3)}`).join("&")}`),
 };

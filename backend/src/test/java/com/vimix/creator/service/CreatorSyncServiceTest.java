@@ -73,7 +73,7 @@ class CreatorSyncServiceTest {
     }
     private PostPage page(String video, long cursor, boolean more) {
         return new PostPage(List.of(new VideoItem(video, "creator", "博主", video, 100L, 1000L,
-                1L, 1L, 1L, 1L, null, null, 0)), cursor, more, true, false);
+                1L, 1L, 1L, 1L, null, null, 0, List.of())), cursor, more, true, false);
     }
     private void fivePages() {
         for (int i = 0; i < 5; i++) when(source.posts("creator", i * 100L, 18, session))

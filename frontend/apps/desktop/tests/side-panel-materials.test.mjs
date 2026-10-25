@@ -12,6 +12,7 @@ after(() => server.close());
 const { default: SidePanel } = await server.ssrLoadModule('/src/components/workbench/SidePanel.vue');
 const { default: TranscriptPreviewDialog } = await server.ssrLoadModule('/src/components/workbench/TranscriptPreviewDialog.vue');
 const { useCreatorMaterials } = await server.ssrLoadModule('/src/components/workbench/use-creator-materials.ts');
+const { useSession } = await server.ssrLoadModule('/src/stores/session.ts');
 const { asrTranscriptText } = await server.ssrLoadModule('/src/components/workbench/transcript-text.ts');
 const { creatorApi, referenceApi, assetApi, parseCreatorTranscripts } = await server.ssrLoadModule('/src/api/modules.ts');
 const transcript = { referenceVideoId: 11, analysisId: 51, title: '视频来源标题', versionNo: 2, text: '真实的口播第一句。\n这是语音转写的第二句。', truncated: false };
@@ -34,8 +35,9 @@ function reads(context, transcripts = [transcript]) {
 async function mount(context, extra = {}) {
   reads(context);
   const events = [];
+  const pinia = createPinia(); useSession(pinia).profile = { id: 8792 };
   const view = await mountComponent(context, SidePanel, { creator: { id: 3, nickname: '示例博主', tags: [], avatarUrl: null }, mode: 'SAME_STYLE',
-    selections: [], referenceVideoId: null, ruleVersionId: null, onToggle: (...args) => events.push(args), ...extra }, { plugins: [createPinia(), await router()] });
+    selections: [], referenceVideoId: null, ruleVersionId: null, onToggle: (...args) => events.push(args), ...extra }, { plugins: [pinia, await router()] });
   return { view, events };
 }
 

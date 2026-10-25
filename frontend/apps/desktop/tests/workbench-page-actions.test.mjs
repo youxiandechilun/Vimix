@@ -48,8 +48,8 @@ async function mount(context, options = {}) {
   context.mock.method(creatorApi, 'list', async () => creators);
   context.mock.method(creatorApi, 'rules', async () => rules);
   context.mock.method(creatorApi, 'transcripts', async () => []);
-  context.mock.method(referenceApi, 'list', async () => ({ list: [video], total: 1 }));
-  context.mock.method(referenceApi, 'get', async () => video);
+  context.mock.method(referenceApi, 'list', async () => ({ list: options.videos ?? [video], total: (options.videos ?? [video]).length }));
+  context.mock.method(referenceApi, 'get', async id => (options.videos ?? [video]).find(item => item.id === id) ?? video);
   context.mock.method(referenceApi, 'analyses', async () => ({ versions: [], latestTask: null }));
   context.mock.method(assetApi, 'list', async () => ({ list: [], total: 0 }));
   context.mock.method(assetApi, 'get', async () => uploaded);
@@ -197,4 +197,80 @@ test('移除主参考后页面同步清除主参考显示，保留其他资料�
   assert.ok(labeled(state.view, '移除创作规则 规则甲 · v2'));
   assert.match(textOf(state.view.host), /尚未选择参考视频/);
   assert.equal(labeled(state.view, '对话输入').props.value, '移除主参考保留输入');
+});
+
+test('顶部与右栏更换参考共用选择状态，右栏已打开也可更换，取消保留原参考和输入', async context => {
+  const initial = detail(8, { mode: 'REFERENCE', referenceVideoId: 11, selections: [choice('REFERENCE', 11)] });
+  const state = await mount(context, { initial });
+  await type(state.view, '更换前保留这段文字');
+  let buttons = state.view.nodes().filter(node => node.tag === 'button' && textOf(node).trim() === '更换参考');
+  assert.equal(buttons.length, 2);
+  await click(buttons[0]);
+  assert.ok(button(state.view, '取消更换'));
+  assert.ok(labeled(state.view, '参考视频链接'));
+  assert.deepEqual(state.calls.setup, []);
+  assert.ok(labeled(state.view, '移除参考视频 视频甲'));
+  await click(button(state.view, '取消更换'));
+  buttons = state.view.nodes().filter(node => node.tag === 'button' && textOf(node).trim() === '更换参考');
+  await click(buttons[1]);
+  assert.ok(button(state.view, '取消更换'));
+  await click(button(state.view, '取消更换'));
+  assert.deepEqual(state.calls.setup, []);
+  assert.equal(labeled(state.view, '对话输入').props.value, '更换前保留这段文字');
+  assert.equal(labeled(state.view, '参考视频链接'), undefined);
+});
+
+test('新参考保存失败保留旧参考及选择区，重试成功才替换；提交中禁止取消和重复选择', async context => {
+  const pending = deferred();
+  const videos = [video, { ...video, id: 12, title: '视频乙' }];
+  let attempts = 0;
+  const initial = detail(8, { mode: 'REFERENCE', referenceVideoId: 11, selections: [choice('REFERENCE', 11)] });
+  const state = await mount(context, { initial, videos, setup: async () => {
+    attempts++;
+    if (attempts === 1) return pending.promise;
+    const updated = detail(8, { mode: 'REFERENCE', referenceVideoId: 12, selections: [choice('REFERENCE', 12)] });
+    state.snapshots.set(8, updated);
+    return updated;
+  } });
+  await type(state.view, '保存失败也不能丢');
+  await click(button(state.view, '更换参考'));
+  const candidate = state.view.nodes().find(node => node.tag === 'button' && String(node.props.class ?? '') === 'pick' && textOf(node).includes('视频乙'));
+  await click(candidate);
+  assert.equal(state.calls.setup[0][1].referenceVideoId, 12);
+  assert.equal(button(state.view, '取消更换').props.disabled, true);
+  assert.equal(candidate.props.disabled, true);
+  candidate.props.onClick();
+  assert.equal(state.calls.setup.length, 1);
+  assert.ok(labeled(state.view, '移除参考视频 视频甲'));
+  pending.reject(new Error('参考保存失败，请重试'));
+  await settle(); await settle();
+  assert.deepEqual(state.errors, ['参考保存失败，请重试']);
+  assert.ok(labeled(state.view, '移除参考视频 视频甲'));
+  assert.ok(button(state.view, '取消更换'));
+  await click(candidate);
+  await settle(); await settle();
+  assert.equal(state.calls.setup.length, 2);
+  assert.equal(labeled(state.view, '参考视频链接'), undefined);
+  assert.equal(labeled(state.view, '移除参考视频 视频甲'), undefined);
+  assert.ok(labeled(state.view, '移除参考视频 视频乙'));
+  assert.equal(labeled(state.view, '对话输入').props.value, '保存失败也不能丢');
+});
+
+test('新建复刻页更换参考不清空旧参数或切为同风格，选定后只更新草稿来源', async context => {
+  const videos = [video, { ...video, id: 12, title: '视频乙' }];
+  const state = await mount(context, { path: '/workbench/new?reference=11', videos });
+  await type(state.view, '新建页参考草稿');
+  await click(button(state.view, '更换参考'));
+  assert.equal(state.router.currentRoute.value.query.reference, '11');
+  assert.ok(button(state.view, '取消更换'));
+  await click(button(state.view, '取消更换'));
+  assert.equal(state.router.currentRoute.value.query.reference, '11');
+  await click(button(state.view, '更换参考'));
+  await click(state.view.nodes().find(node => node.tag === 'button' && String(node.props.class ?? '') === 'pick' && textOf(node).includes('视频乙')));
+  await settle(); await settle();
+  assert.equal(state.router.currentRoute.value.query.reference, '12');
+  assert.match(labeled(state.view, '对话输入').props.placeholder, /保留和修改/);
+  assert.equal(labeled(state.view, '对话输入').props.value, '新建页参考草稿');
+  assert.deepEqual(state.calls.setup, []);
+  assert.deepEqual(state.calls.create, []);
 });

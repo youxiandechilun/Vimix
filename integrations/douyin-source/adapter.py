@@ -5,12 +5,10 @@ from __future__ import annotations
 import re
 import json
 import asyncio
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-import httpx
 from f2.apps.douyin.crawler import DouyinCrawler
 from f2.apps.douyin.filter import (
     PostCommentFilter,
@@ -25,17 +23,10 @@ from f2.exceptions.api_exceptions import (
     APIConnectionError, APINotFoundError, APIRateLimitError, APITimeoutError, APIUnauthorizedError,
 )
 from guest_session import GuestSession
+from media_download import download as download_media, media_urls
+from source_errors import SourceError
 
 URL_PATTERN = re.compile(r"https?://[^\s，。]+")
-MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024
-
-
-@dataclass
-class SourceError(Exception):
-    code: str
-    message: str
-    retryable: bool = False
-    verification_url: str | None = None
 
 
 def _text(value: Any) -> str | None:
@@ -243,6 +234,7 @@ class F2Adapter:
             "likeCount": _int(d.digg_count), "commentCount": _int(d.comment_count),
             "shareCount": _int(d.share_count), "collectCount": _int(d.collect_count),
             "coverUrl": _first_url(d.cover), "playUrl": _first_url(d.video_play_addr),
+            "playUrls": media_urls(d.video_play_addr),
             "awemeType": _int(d.aweme_type), "guest": kwargs["_guest"],
         }
 
@@ -275,38 +267,11 @@ class F2Adapter:
         return self._comment_page(page, comment_id, cursor, kwargs["_guest"])
 
     async def download(self, body: dict, target: Path) -> dict:
-        url = str(body.get("url") or "")
-        if not url.startswith("https://") and not url.startswith("http://"):
-            raise SourceError("BAD_REQUEST", "媒体地址无效")
         headers = dict(ClientConfManager.client().get("headers") or {})
-        headers["Referer"] = "https://www.douyin.com/"
         if body.get("userAgent"):
             headers["User-Agent"] = str(body["userAgent"])[:300]
-        host = (urlsplit(url).hostname or "").lower()
-        if body.get("cookie") and url.startswith("https://") and (host == "douyin.com" or host.endswith(".douyin.com")):
-            headers["Cookie"] = str(body["cookie"])
-        size = 0
-        try:
-            async with httpx.AsyncClient(follow_redirects=True, timeout=60, headers=headers, trust_env=False) as client:
-                async with client.stream("GET", url) as response:
-                    if response.status_code != 200:
-                        raise SourceError("MEDIA_UNAVAILABLE", f"媒体下载失败（HTTP {response.status_code}）", True)
-                    with target.open("wb") as fh:
-                        async for chunk in response.aiter_bytes(64 * 1024):
-                            size += len(chunk)
-                            if size > MAX_DOWNLOAD_BYTES:
-                                raise SourceError("MEDIA_TOO_LARGE", "媒体超过下载上限")
-                            fh.write(chunk)
-        except SourceError:
-            target.unlink(missing_ok=True)
-            raise
-        except httpx.HTTPError as exc:
-            target.unlink(missing_ok=True)
-            raise SourceError("MEDIA_UNAVAILABLE", "媒体下载失败", True) from exc
-        if size == 0:
-            target.unlink(missing_ok=True)
-            raise SourceError("MEDIA_UNAVAILABLE", "媒体为空")
-        return {"path": str(target), "sizeBytes": size}
+        urls = media_urls(body.get("urls") if "urls" in body else body.get("url"))
+        return await download_media(urls, target, headers, body.get("cookie"))
 
     @staticmethod
     def _video_from_post(row: dict) -> dict:
@@ -315,6 +280,7 @@ class F2Adapter:
             "authorName": _text(row.get("nickname")), "desc": _text(row.get("desc")) or "",
             "createTime": _int(row.get("create_time")), "durationMs": _int(row.get("video_duration")),
             "coverUrl": _first_url(row.get("cover")), "playUrl": _first_url(row.get("video_play_addr")),
+            "playUrls": media_urls(row.get("video_play_addr")),
             "awemeType": _int(row.get("aweme_type")),
         }
 

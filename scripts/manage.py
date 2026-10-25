@@ -6,6 +6,7 @@
   check                                       后端编译测试、前端类型检查与构建、宿主类型检查
   check backend                               后端编译与回归测试
   check host                                  宿主类型检查、编译与 SDK 接入回归测试
+  check source                                抖音源服务与媒体下载回归测试
   check admin                                 后台回归测试、类型检查与构建
   check desktop                               客户端回归测试、类型检查与构建
   check frontend                              客户端与后台回归测试、类型检查与构建
@@ -183,6 +184,11 @@ def main(argv: list[str]) -> int:
             print(f"{name:8} {'运行中 pid=' + str(pid) if pid else '未运行'}")
         return 0
     if command == "check":
+        if rest == ["source"]:
+            return run_steps([
+                ("抖音源服务与下载回归测试", [str(VENV_PY), "-m", "unittest", "discover", "-p", "test_*.py"],
+                 ROOT / "integrations" / "douyin-source"),
+            ])
         if rest == ["host"]:
             return run_steps([
                 ("宿主类型检查", [tool("npm"), "run", "check"], ROOT / "agent-host"),
