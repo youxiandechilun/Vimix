@@ -33,7 +33,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * 媒体供应商共用的 HTTP 细节：密钥解析、提交语义（4xx 明确失败、5xx／网络中断结果未知）、受限下载与按方案时长截取。
+ * 媒体供应商共用的 HTTP 细节：密钥解析、提交语义（4xx 明确失败、5xx／网络中断默认结果未知）、受限下载与按方案时长截取。
  * 各适配只负责自己的请求／响应形状。
  */
 final class MediaHttp {
@@ -132,7 +132,7 @@ final class MediaHttp {
         JsonNode parsed = parse(response.body());
         int code = response.statusCode();
         if (code >= 500) {
-            throw new UnknownResultException("供应商服务异常（HTTP " + code + "）：" + errorText(parsed, code), null);
+            throw new MediaSubmissionException(code, parsed);
         }
         if (code >= 400) {
             throw new IllegalStateException("供应商拒绝请求（HTTP " + code + "）：" + errorText(parsed, code));
@@ -145,7 +145,8 @@ final class MediaHttp {
 
     private JsonNode parse(String body) {
         try {
-            return json.readTree(body);
+            JsonNode parsed = json.readTree(body);
+            return parsed == null ? json.createObjectNode() : parsed;
         } catch (RuntimeException ex) {
             return json.createObjectNode();
         }

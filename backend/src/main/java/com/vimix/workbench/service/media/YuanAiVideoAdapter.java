@@ -48,15 +48,43 @@ public class YuanAiVideoAdapter implements MediaAdapter {
         fields.put("aspect_ratio", input.aspectRatio() == null ? "9:16" : input.aspectRatio());
         fields.put("resolution", "480p");
         String path = apiPath(input.model(), "/videos");
-        JsonNode result = input.inputImage() == null
-                ? http.post(input.model(), path, fields)
-                : http.postMultipart(input.model(), path, fields, List.of(Map.entry("input_reference", input.inputImage())));
+        JsonNode result;
+        try {
+            result = input.inputImage() == null
+                    ? http.post(input.model(), path, fields)
+                    : http.postMultipart(input.model(), path, fields, List.of(Map.entry("input_reference", input.inputImage())));
+        } catch (MediaSubmissionException ex) {
+            if (!accountRejectedBeforeAdmission(ex)) throw ex;
+            throw new IllegalStateException("视频服务没有可用生成账号，未受理本次请求，请稍后重试");
+        }
         String taskId = text(result, "task_id");
         if (taskId.isBlank()) taskId = text(result, "id");
         if (!validTaskId(taskId)) {
             throw new UnknownResultException("视频服务已响应但没有有效原始任务 ID，需核对上游记录，不能重新提交", null);
         }
         return new Submission(taskId, null);
+    }
+
+    private static boolean accountRejectedBeforeAdmission(MediaSubmissionException ex) {
+        JsonNode error = ex.body().path("error");
+        JsonNode message = error.isString() ? error : error.path("message");
+        // 只处理已知的创建前账号分配拒绝，不从缺失任务号或其他 5xx 推断失败。
+        return ex.statusCode() == 503 && message.isString()
+                && "No eligible Grok media accounts".equals(message.asString()) && !hasAdmissionEvidence(ex.body());
+    }
+
+    private static boolean hasAdmissionEvidence(JsonNode node) {
+        if (node.isObject()) {
+            for (String field : List.of("task_id", "taskId", "job_id", "jobId", "id", "status", "video_url", "result_url", "url",
+                    "task", "result", "results", "output", "outputs", "output_url", "video", "created_at", "progress")) {
+                JsonNode value = node.path(field);
+                if (!value.isMissingNode() && !value.isNull() && (!value.isString() || !value.asString().isBlank())) return true;
+            }
+        }
+        for (JsonNode child : node) {
+            if (hasAdmissionEvidence(child)) return true;
+        }
+        return false;
     }
 
     @Override
