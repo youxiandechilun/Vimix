@@ -323,13 +323,69 @@ class AdminCatalogDeletionMysqlTest {
             sql("INSERT INTO business_task (id,user_id,task_type,status,idempotency_key,created_at,updated_at)"
                     + " VALUES (54,54,'GENERATE','UNKNOWN','waived-task',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
             sql("INSERT INTO task_authorization (task_id,media_kind,authorization_id) VALUES (54,'IMAGE',54)");
-            sql("INSERT INTO task_step (task_id,step_no,step_type,status,provider_code) VALUES (54,1,'IMAGE','UNKNOWN','model:54')");
+            sql("INSERT INTO task_step (id,task_id,step_no,step_type,status,provider_code,provider_task_id)"
+                    + " VALUES (54,54,1,'IMAGE','UNKNOWN','model:54','original-provider-task')");
+            sql("UPDATE media_delivery_unit SET task_step_id = 54 WHERE authorization_id = 54");
             var deletion = new AdminCatalogDeletionService(mapper, mock(AdminAuthService.class));
-            assertThrows(BusinessException.class, () -> deletion.deleteModel(admin, 54, "待核不能失去配置"));
+            assertFalse(mapper.modelHasActiveWork(54));
+            assertTrue(mapper.modelHasRecoverableUnknownWork(54));
+            var error = assertThrows(BusinessException.class, () -> deletion.deleteModel(admin, 54, null));
+            assertTrue(error.getMessage().contains("供应商任务号"));
+            assertFalse(error.getMessage().contains("正在执行"));
+            sql("DELETE FROM task_authorization WHERE task_id = 54");
+            assertTrue(mapper.modelHasRecoverableUnknownWork(54)); // 媒体交付账本也保护可查询的原任务。
             sql("UPDATE media_delivery_unit SET status = 'WAIVED' WHERE authorization_id = 54");
             sql("UPDATE billing_authorization SET status = 'RELEASED' WHERE id = 54");
             deletion.deleteModel(admin, 54, "已确认结果");
             assertTrue(mapper.lockModel(54).isEmpty());
+        });
+    }
+
+    @Test
+    void unknownMediaWithoutProviderTaskIdCanBeDeletedWithoutChangingItsUnsettledBills() {
+        rollback(() -> {
+            model(55);
+            sql("INSERT INTO user_account (id,nickname,created_at,updated_at) VALUES (55,'无任务号待核',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
+            sql("INSERT INTO billing_authorization (id,user_id,idempotency_key,purpose,model_config_id,price_version_id,max_micro,status,created_at,updated_at)"
+                    + " VALUES (55,55,'unknown-no-id','GENERATION',55,55,1000000,'RECONCILING',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
+            sql("INSERT INTO business_task (id,user_id,task_type,status,idempotency_key,created_at,updated_at)"
+                    + " VALUES (55,55,'GENERATE','UNKNOWN','no-id-task',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
+            sql("INSERT INTO task_authorization (task_id,media_kind,authorization_id) VALUES (55,'IMAGE',55)");
+            sql("INSERT INTO task_step (id,task_id,step_no,step_type,status,provider_code) VALUES (55,55,1,'IMAGE','UNKNOWN','model:55')");
+            sql("INSERT INTO media_delivery_unit (authorization_id,unit_key,task_step_id,model_code,unit_price_micro,status,created_at,updated_at)"
+                    + " VALUES (55,'no-id-media',55,'model-55',1000000,'UNKNOWN',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3)),"
+                    + " (55,'unlinked-media',NULL,'model-55',1000000,'UNKNOWN',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
+            assertFalse(mapper.modelHasActiveWork(55));
+            assertFalse(mapper.modelHasRecoverableUnknownWork(55));
+            sql("UPDATE task_step SET provider_task_id = '   ' WHERE id = 55");
+            assertFalse(mapper.modelHasRecoverableUnknownWork(55));
+            new AdminCatalogDeletionService(mapper, mock(AdminAuthService.class)).deleteModel(admin, 55, null);
+            assertTrue(mapper.lockModel(55).isEmpty());
+            assertEquals(1L, scalar("SELECT COUNT(*) FROM billing_authorization WHERE id = 55 AND status = 'RECONCILING'"
+                    + " AND settled_text_micro = 0 AND settled_media_micro = 0 AND max_micro = 1000000"));
+            assertEquals(2L, scalar("SELECT COUNT(*) FROM media_delivery_unit WHERE authorization_id = 55 AND status = 'UNKNOWN'"));
+            assertEquals(1L, scalar("SELECT COUNT(*) FROM task_step WHERE id = 55 AND status = 'UNKNOWN'"));
+            assertEquals(1L, scalar("SELECT COUNT(*) FROM model_price_version WHERE model_config_id = 55"));
+            assertEquals("model-55", new SqlSessionTemplate(factory).getMapper(BillingMapper.class).modelCode(55).orElseThrow());
+        });
+    }
+
+    @Test
+    void agentTimeoutIsDistinctFromAnOrdinaryHistoricalUnknownResult() {
+        rollback(() -> {
+            model(56);
+            sql("INSERT INTO user_account (id,nickname,created_at,updated_at) VALUES (56,'单元待核',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
+            sql("INSERT INTO business_task (id,user_id,task_type,status,error_code,idempotency_key,model_config_id,created_at,updated_at)"
+                    + " VALUES (56,56,'ANALYSIS','UNKNOWN','UNIT_STALE','stale-agent',56,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
+            assertFalse(mapper.modelHasActiveWork(56));
+            assertTrue(mapper.modelHasUnconfirmedAgentWork(56));
+            var deletion = new AdminCatalogDeletionService(mapper, mock(AdminAuthService.class));
+            var error = assertThrows(BusinessException.class, () -> deletion.deleteModel(admin, 56, null));
+            assertTrue(error.getMessage().contains("原 Agent 单元"));
+            assertTrue(mapper.lockModel(56).isPresent());
+            sql("UPDATE business_task SET status = 'FAILED', error_code = 'UNIT_FAILED' WHERE id = 56");
+            deletion.deleteModel(admin, 56, null);
+            assertTrue(mapper.lockModel(56).isEmpty());
         });
     }
 

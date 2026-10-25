@@ -30,8 +30,9 @@ public class AdminCatalogDeletionController {
     }
 
     @DeleteMapping("/models/{id}")
-    public ApiResponse<Void> deleteModel(AdminPrincipal admin, @PathVariable long id, @RequestBody DeleteRequest body) {
-        service.deleteModel(admin, id, body.reason());
+    public ApiResponse<Void> deleteModel(AdminPrincipal admin, @PathVariable long id,
+            @RequestBody(required = false) DeleteRequest body) {
+        service.deleteModel(admin, id, null);
         return ApiResponse.ok(null);
     }
 }

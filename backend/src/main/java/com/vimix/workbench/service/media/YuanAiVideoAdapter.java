@@ -54,7 +54,7 @@ public class YuanAiVideoAdapter implements MediaAdapter {
         String taskId = text(result, "task_id");
         if (taskId.isBlank()) taskId = text(result, "id");
         if (!validTaskId(taskId)) {
-            throw new UnknownResultException("YuanAI 已响应但没有有效原始任务 ID，需核对上游记录，不能重新提交", null);
+            throw new UnknownResultException("视频服务已响应但没有有效原始任务 ID，需核对上游记录，不能重新提交", null);
         }
         return new Submission(taskId, null);
     }
@@ -73,7 +73,7 @@ public class YuanAiVideoAdapter implements MediaAdapter {
             return new Poll("RUNNING", null, null);
         }
         if (reply.status() >= 400) {
-            return new Poll("UNKNOWN", null, "YuanAI 查询失败：" + errorText(reply.body(), reply.status()));
+            return new Poll("UNKNOWN", null, "视频服务查询失败：" + errorText(reply.body(), reply.status()));
         }
         JsonNode result = reply.body().path("data").path("data").isObject()
                 ? reply.body().path("data").path("data") : reply.body();
@@ -81,9 +81,9 @@ public class YuanAiVideoAdapter implements MediaAdapter {
         if (status.isBlank()) status = text(reply.body(), "status").toLowerCase(Locale.ROOT);
         if (List.of("queued", "in_progress").contains(status)) return new Poll("RUNNING", null, null);
         if ("failed".equals(status)) {
-            return new Poll("FAILED", null, "YuanAI 生成失败：" + errorText(result, 0));
+            return new Poll("FAILED", null, "视频服务生成失败：" + errorText(result, 0));
         }
-        if (!"completed".equals(status)) return new Poll("UNKNOWN", null, "YuanAI 返回未知任务状态：" + status);
+        if (!"completed".equals(status)) return new Poll("UNKNOWN", null, "视频服务返回未知任务状态：" + status);
         Path file = input.workDir().resolve("yuanai-" + originalTaskId + ".mp4");
         String content = http.baseUrl(input.model()).replaceAll("/+$", "")
                 + apiPath(input.model(), "/videos/" + originalTaskId + "/content");
@@ -105,36 +105,36 @@ public class YuanAiVideoAdapter implements MediaAdapter {
             }
             if (!mp4) {
                 Files.deleteIfExists(file);
-                return new Poll("UNKNOWN", null, "YuanAI 任务已完成，但下载内容不是 MP4，请按原任务核实");
+                return new Poll("UNKNOWN", null, "视频服务任务已完成，但下载内容不是 MP4，请按原任务核实");
             }
             return new Poll("SUCCEEDED", http.trimToPlan(file, input.durationMs()), null);
         } catch (MediaHttp.DownloadException ex) {
             if (ex.statusCode() >= 500 || List.of(408, 429).contains(ex.statusCode())) {
-                return new Poll("RUNNING", null, "YuanAI 结果下载暂未完成，将按原任务重试");
+                return new Poll("RUNNING", null, "视频服务结果下载暂未完成，将按原任务重试");
             }
-            return new Poll("UNKNOWN", null, "YuanAI 任务已完成，但下载返回 HTTP " + ex.statusCode() + "，需按原任务核实");
+            return new Poll("UNKNOWN", null, "视频服务任务已完成，但下载返回 HTTP " + ex.statusCode() + "，需按原任务核实");
         } catch (IOException ex) {
             // 已知任务已成功，下载可按原 ID 重试，绝不再次 POST。
-            return new Poll("RUNNING", null, "YuanAI 结果下载暂未完成，将按原任务重试");
+            return new Poll("RUNNING", null, "视频服务结果下载暂未完成，将按原任务重试");
         }
     }
 
     private void validate(Input input) {
         if (!supports(input.model()) || input.kind() != Kind.VIDEO) {
-            throw new IllegalStateException("YuanAI 视频协议只能用于真实视频模型");
+            throw new IllegalStateException("该视频接口只能用于真实视频模型");
         }
         if (input.inputVideo() != null) {
-            throw new IllegalStateException("YuanAI 当前已验证接口不支持视频输入，请选择图生视频");
+            throw new IllegalStateException("该视频接口不支持视频输入，请选择图生视频");
         }
         int max = input.model().maxDurationSeconds() == null ? 6 : Math.min(6, input.model().maxDurationSeconds());
         if (input.durationMs() <= 0 || input.durationMs() > max * 1000) {
-            throw new IllegalStateException("YuanAI 当前视频协议要求每镜时长为 1～" + max + " 秒，请先调整方案");
+            throw new IllegalStateException("该视频接口要求每镜时长为 1～" + max + " 秒，请先调整方案");
         }
         if (input.aspectRatio() != null && !ASPECT_RATIOS.contains(input.aspectRatio())) {
-            throw new IllegalStateException("YuanAI 不支持该画面比例");
+            throw new IllegalStateException("该视频接口不支持该画面比例");
         }
         if (!input.referenceImages().isEmpty()) {
-            throw new IllegalStateException("YuanAI 当前已验证协议仅支持一张首帧，请将其他外观参考合入审核图片");
+            throw new IllegalStateException("该视频接口仅支持一张首帧，请将其他外观参考合入审核图片");
         }
     }
 

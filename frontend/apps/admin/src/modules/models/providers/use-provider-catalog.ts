@@ -3,13 +3,13 @@ import { ApiError, errorMessage, getToken, isCancelled } from '@/api';
 import { discoverModels } from '../catalog/api';
 import type { DiscoveredModel } from '../catalog/catalog';
 import type { ModelConnection, ModelView } from '../types';
-import { parseProviderModelIds, providerProtocols } from './provider-form';
-import type { ProviderCatalogOptions } from './provider-form';
+import { catalogProtocols, normalizeCatalogProtocol, parseProviderModelIds, providerProtocols } from './provider-form';
+import type { ModelCatalogProtocol, ProviderCatalogOptions } from './provider-form';
 
 /** 目录只保留候选的 ID 和名称，保存能力与启用状态由独立模型表单负责。 */
 export function useProviderCatalog(provider: () => ModelConnection | null, models: () => readonly ModelView[]) {
   const entries = ref<DiscoveredModel[]>([]);
-  const catalogProtocol = ref('openai-completions');
+  const catalogProtocol = ref<ModelCatalogProtocol>('openai-models');
   const catalogLoading = ref(false);
   const catalogError = ref<string | null>(null);
   const catalogTraceId = ref('');
@@ -22,6 +22,7 @@ export function useProviderCatalog(provider: () => ModelConnection | null, model
   let request: AbortController | null = null;
   let revision = 0;
   let disposed = false;
+  let draftSeed: Pick<ProviderCatalogOptions, 'kind' | 'protocol'> = { kind: 'TEXT', protocol: 'openai-completions' };
 
   function cancelRead(): void {
     revision++;
@@ -31,6 +32,7 @@ export function useProviderCatalog(provider: () => ModelConnection | null, model
   watch(catalogProtocol, () => { cancelRead(); catalogError.value = null; catalogTraceId.value = ''; }, { flush: 'sync' });
   function reset(): void {
     cancelRead(); entries.value = []; catalogError.value = null; catalogTraceId.value = ''; catalogTruncated.value = false;
+    draftSeed = { kind: 'TEXT', protocol: 'openai-completions' };
   }
   function addCandidate(modelId: string): void {
     const ids = parseProviderModelIds(modelId);
@@ -44,21 +46,25 @@ export function useProviderCatalog(provider: () => ModelConnection | null, model
     reset();
     const owned = models().find(row => row.model.connectionId === provider()?.id && !row.model.isDev);
     const protocol = options?.protocol ?? owned?.model.protocol ?? 'openai-completions';
-    catalogProtocol.value = providerProtocols.some(row => row.value === protocol) ? protocol : 'openai-completions';
+    const generation = providerProtocols.find(row => row.value === protocol);
+    if (generation) draftSeed = { kind: options?.kind ?? owned?.model.kind ?? generation.kind, protocol: generation.value };
+    catalogProtocol.value = normalizeCatalogProtocol(draftSeed.protocol);
     for (const id of options?.modelIds ?? []) {
       if (!models().some(row => row.model.connectionId === provider()?.id && row.model.modelId === id)) addCandidate(id);
     }
   }
   function removeCandidate(modelId: string): void { entries.value = entries.value.filter(row => row.modelId !== modelId); }
   function draftOptions(): ProviderCatalogOptions {
-    const option = providerProtocols.find(row => row.value === catalogProtocol.value);
-    return { kind: option?.kind ?? 'TEXT', protocol: option?.value ?? 'openai-completions', modelIds: [] };
+    return { ...draftSeed, modelIds: [] };
   }
-  async function discover(protocol = catalogProtocol.value): Promise<boolean> {
+  async function discover(protocol: string = catalogProtocol.value): Promise<boolean> {
     const connection = provider();
     if (!connection || disposed) return false;
-    if (!providerProtocols.some(row => row.value === protocol)) { catalogError.value = '请选择模型列表接口'; catalogTraceId.value = ''; return false; }
-    catalogProtocol.value = protocol;
+    if (!catalogProtocols.some(row => row.value === protocol) && !providerProtocols.some(row => row.value === protocol)) {
+      catalogError.value = '请选择模型列表接口'; catalogTraceId.value = ''; return false;
+    }
+    const directoryProtocol = normalizeCatalogProtocol(protocol);
+    catalogProtocol.value = directoryProtocol;
     cancelRead();
     const current = revision; const token = getToken();
     const controller = new AbortController(); request = controller;
@@ -66,7 +72,7 @@ export function useProviderCatalog(provider: () => ModelConnection | null, model
       && token === getToken() && connection.id === provider()?.id && connection.baseUrl === provider()?.baseUrl;
     catalogLoading.value = true; catalogError.value = null; catalogTraceId.value = '';
     try {
-      const result = await discoverModels({ baseUrl: connection.baseUrl, apiKey: '', connectionId: connection.id, protocol }, controller.signal);
+      const result = await discoverModels({ baseUrl: connection.baseUrl, apiKey: '', connectionId: connection.id, protocol: directoryProtocol }, controller.signal);
       if (!isCurrent()) return false;
       const merged = new Map(entries.value.map(row => [row.modelId, row]));
       for (const row of result.models) merged.set(row.modelId, row);

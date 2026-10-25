@@ -75,8 +75,10 @@ public class ModelCatalogHttpClient {
         var found = new LinkedHashMap<String, DiscoveredModel>();
         long deadline = System.nanoTime() + timeout.toNanos();
         String cursor = null;
-        boolean anthropic = "anthropic-messages".equals(protocol);
+        boolean anthropic = "anthropic-models".equals(protocol) || "anthropic-messages".equals(protocol);
         String catalogBase = baseUrl.replaceAll("/+$", "");
+        boolean directoryProtocol = "openai-models".equals(protocol) || "anthropic-models".equals(protocol);
+        if (directoryProtocol && URI.create(catalogBase).getPath().isEmpty()) catalogBase += "/v1";
         if ("yuanai-video".equals(protocol) && !catalogBase.endsWith("/v1")) catalogBase += "/v1";
         for (int page = 0; page < MAX_PAGES; page++) {
             String address = catalogBase + "/models" + (anthropic ? "?limit=100" : "");

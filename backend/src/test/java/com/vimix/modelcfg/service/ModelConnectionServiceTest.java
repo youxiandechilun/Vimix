@@ -93,6 +93,36 @@ class ModelConnectionServiceTest {
         verify(mapper).refreshModels(7, "改名", connection.baseUrl(), null, clock.instant());
     }
 
+    @Test void billingOnlyHistoryAllowsReplacingCredentialsWithoutTouchingItsBillingState() {
+        when(mapper.lock(7)).thenReturn(Optional.of(connection));
+        when(mapper.find(7)).thenReturn(Optional.of(connection));
+        when(mapper.lockModels(7)).thenReturn(java.util.List.of(12L));
+        when(vault.encrypt(eq("7"), eq("corrected-key"), anyBoolean())).thenReturn("corrected-cipher");
+        service.save(admin, new ConnectionInput(7, "共享服务", connection.baseUrl(), "corrected-key", "修正原凭据"));
+        verify(work).modelHasActiveWork(12);
+        verify(work).modelHasRecoverableUnknownWork(12);
+        verify(work).modelHasUnconfirmedAgentWork(12);
+        verify(mapper).update(7, "共享服务", connection.baseUrl(), null, "corrected-cipher", clock.instant());
+    }
+
+    @Test void originalProviderTaskAndStaleAgentStillProtectTheOriginalRoute() {
+        when(mapper.lock(7)).thenReturn(Optional.of(connection));
+        when(mapper.lockModels(7)).thenReturn(java.util.List.of(12L));
+        when(work.modelHasRecoverableUnknownWork(12)).thenReturn(true);
+        var media = assertThrows(BusinessException.class, () -> service.save(admin,
+                new ConnectionInput(7, "共享服务", connection.baseUrl(), "new-key", "更换Key")));
+        assertTrue(media.getMessage().contains("原任务号"));
+        assertFalse(media.getMessage().contains("正在执行"));
+        when(work.modelHasRecoverableUnknownWork(12)).thenReturn(false);
+        when(work.modelHasUnconfirmedAgentWork(12)).thenReturn(true);
+        var stale = assertThrows(BusinessException.class, () -> service.save(admin,
+                new ConnectionInput(7, "共享服务", "https://other.example/v1", "new-key", "更换路由")));
+        assertTrue(stale.getMessage().contains("原 Agent 单元超时后尚未确认结束"));
+        verify(mapper, never()).update(anyLong(), anyString(), anyString(), any(), any(), any());
+        verify(vault, never()).encrypt(anyString(), anyString(), anyBoolean());
+        verifyNoInteractions(audit);
+    }
+
     @Test void repeatingTheSameKeyDoesNotRefreshVersionsOrRejectActiveWork() {
         when(mapper.lock(7)).thenReturn(Optional.of(connection));
         when(vault.decrypt("7", "encrypted-key")).thenReturn("same-key");

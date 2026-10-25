@@ -68,10 +68,8 @@ public class ModelConnectionService {
         boolean keyChanged = !key.isEmpty() && (previous == null || !sameKey(previous, key));
         if (previous != null) {
             List<Long> linked = mapper.lockModels(id);
-            if ((urlChanged || keyChanged) && linked.stream().anyMatch(model ->
-                    work.modelHasActiveWork(model) || mapper.modelHasPendingBilling(model))) {
-                throw new BusinessException(ErrorCode.CONFLICT,
-                        "该供应商仍有正在执行或结果待核实的任务，请待任务结束或完成对账后修改 URL 或 API Key");
+            if (urlChanged || keyChanged) {
+                for (long model : linked) requireRouteChangeAllowed(model);
             }
             if (!urlChanged && !keyChanged && Objects.equals(name, previous.displayName())) return view(previous);
         }
@@ -123,6 +121,21 @@ public class ModelConnectionService {
         boolean configured = c.secretCiphertext() != null && !c.secretCiphertext().isBlank()
                 || secrets.isLegacyKeyConfigured(c.apiKeyEnv());
         return new ConnectionView(c.id(), c.displayName(), c.baseUrl(), configured, mapper.modelCount(c.id()), c.updatedAt());
+    }
+
+    private void requireRouteChangeAllowed(long modelId) {
+        if (work.modelHasActiveWork(modelId)) {
+            throw new BusinessException(ErrorCode.CONFLICT,
+                    "该供应商仍有正在执行的任务，请待任务结束后修改 URL 或 API Key");
+        }
+        if (work.modelHasRecoverableUnknownWork(modelId)) {
+            throw new BusinessException(ErrorCode.CONFLICT,
+                    "该供应商有需要按原任务号核实的媒体结果，请完成核实后修改 URL 或 API Key");
+        }
+        if (work.modelHasUnconfirmedAgentWork(modelId)) {
+            throw new BusinessException(ErrorCode.CONFLICT,
+                    "该供应商的原 Agent 单元超时后尚未确认结束，请确认原单元结束后修改 URL 或 API Key");
+        }
     }
 
     /** 同一 Key 的重复输入不重加密、不改变版本，也不误拦截正在运行的任务。 */

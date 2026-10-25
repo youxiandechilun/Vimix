@@ -73,7 +73,7 @@ test('目录 ID 不推测能力，保存前逐个校验类型、协议和实际�
   assert.equal(configurationIssue(video), null);
 });
 
-test('YuanAI 视频由显式协议选择配置，不由 Grok 名称猜测；不能声明整段视频输入', () => {
+test('6 秒视频接口由显式协议选择配置，不由 Grok 名称猜测；不能声明整段视频输入', () => {
   const draft = discoveredModelDraft({ modelId: 'grok-imagine-video-6s', displayName: 'Grok' }, 'VIDEO');
   assert.equal(draft.protocol, 'openai-video');
   assert.equal(draft.inputTypes, null);
@@ -83,7 +83,7 @@ test('YuanAI 视频由显式协议选择配置，不由 Grok 名称猜测；不�
   assert.equal(configured.supportsCancel, false);
   assert.equal(configurationIssue(configured), null);
   for (const invalid of [{ inputTypes: 'text,image,video' }, { maxDurationSeconds: 15 }, { supportsCancel: true }]) {
-    assert.match(configurationIssue({ ...configured, ...invalid }), /YuanAI/);
+    assert.match(configurationIssue({ ...configured, ...invalid }), /视频接口/);
   }
 });
 

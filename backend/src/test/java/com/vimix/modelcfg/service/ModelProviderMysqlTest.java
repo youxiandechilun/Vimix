@@ -216,10 +216,13 @@ class ModelProviderMysqlTest {
     @Test void unknownMediaBlocksSupplierMutationUntilSettledHistoryAllowsIt() {
         var provider = supplier("待核供应商"); var model = add(provider.id(), "VIDEO", "unknown-video");
         long authorization = authorization(model.id(), "RECONCILING", "unknown");
-        jdbc.update("INSERT INTO media_delivery_unit(authorization_id,unit_key,model_code,unit_price_micro,status,created_at,updated_at)"
-                + " VALUES(?,?,?,1000000,'UNKNOWN',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))", authorization, "unknown-unit", model.code());
-        assertThrows(BusinessException.class, () -> tx.executeWithoutResult(s -> providers.save(admin,
+        long step = unknownTask(model.id(), authorization, "original-task");
+        jdbc.update("INSERT INTO media_delivery_unit(authorization_id,unit_key,task_step_id,model_code,unit_price_micro,status,created_at,updated_at)"
+                + " VALUES(?,?,?,?,1000000,'UNKNOWN',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))", authorization, "unknown-unit", step, model.code());
+        var error = assertThrows(BusinessException.class, () -> tx.executeWithoutResult(s -> providers.save(admin,
                 new ConnectionInput(provider.id(), provider.displayName(), provider.baseUrl(), "rotated-key", "换Key"))));
+        assertTrue(error.getMessage().contains("原任务号"));
+        assertFalse(error.getMessage().contains("正在执行"));
         jdbc.update("UPDATE media_delivery_unit SET status='DELIVERED' WHERE authorization_id=?", authorization);
         jdbc.update("UPDATE billing_authorization SET status='SETTLED' WHERE id=?", authorization);
         tx.executeWithoutResult(s -> providers.save(admin,
@@ -227,11 +230,37 @@ class ModelProviderMysqlTest {
         assertEquals("rotated-key", storedKey(provider.id()));
     }
 
-    @Test void transcriptionAwaitingReconciliationAlsoBlocksSupplierMutation() {
+    @Test void transcriptionAwaitingReconciliationNeedsNoOldProviderCredential() {
         var provider = supplier("转写待核供应商"); var model = add(provider.id(), "TRANSCRIPTION", "unknown-transcription");
-        authorization(model.id(), "RECONCILING", "transcription-awaiting");
-        assertEquals(ErrorCode.CONFLICT, assertThrows(BusinessException.class, () -> tx.executeWithoutResult(s ->
-                providers.save(admin, new ConnectionInput(provider.id(), provider.displayName(), provider.baseUrl(), "rotated-key", "更换Key")))).code());
+        long authorization = authorization(model.id(), "RECONCILING", "transcription-awaiting");
+        tx.executeWithoutResult(s -> providers.save(admin,
+                new ConnectionInput(provider.id(), provider.displayName(), provider.baseUrl(), "rotated-key", "更换Key")));
+        assertEquals("rotated-key", storedKey(provider.id()));
+        assertEquals("RECONCILING", jdbc.queryForObject("SELECT status FROM billing_authorization WHERE id=?", String.class, authorization));
+    }
+
+    @Test void unknownMediaWithNoOriginalTaskIdAllowsCredentialCorrectionAndRetainsPendingBilling() {
+        var provider = supplier("历史待核供应商"); var model = add(provider.id(), "VIDEO", "unknown-no-id-video");
+        long authorization = authorization(model.id(), "RECONCILING", "unknown-no-id");
+        long step = unknownTask(model.id(), authorization, null);
+        jdbc.update("INSERT INTO media_delivery_unit(authorization_id,unit_key,task_step_id,model_code,unit_price_micro,status,created_at,updated_at)"
+                + " VALUES(?,?,?,?,1000000,'UNKNOWN',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))", authorization, "no-id-unit", step, model.code());
+        tx.executeWithoutResult(s -> providers.save(admin,
+                new ConnectionInput(provider.id(), provider.displayName(), provider.baseUrl(), "corrected-key", "修正凭据")));
+        assertEquals("corrected-key", storedKey(provider.id()));
+        assertEquals("RECONCILING", jdbc.queryForObject("SELECT status FROM billing_authorization WHERE id=?", String.class, authorization));
+        assertEquals("UNKNOWN", jdbc.queryForObject("SELECT status FROM media_delivery_unit WHERE authorization_id=?", String.class, authorization));
+        assertEquals("UNKNOWN", jdbc.queryForObject("SELECT status FROM task_step WHERE id=?", String.class, step));
+    }
+
+    @Test void agentTimeoutProtectsCredentialsWithoutClaimingTheOriginalUnitIsStillRunning() {
+        var provider = supplier("单元待核供应商"); var model = add(provider.id(), "TEXT", "stale-text");
+        long authorization = authorization(model.id(), "RECONCILING", "stale-agent");
+        jdbc.update("INSERT INTO business_task(user_id,task_type,status,error_code,idempotency_key,model_config_id,authorization_id,created_at,updated_at)"
+                + " VALUES(1,'ANALYSIS','UNKNOWN','UNIT_STALE','stale-agent-task',?,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))", model.id(), authorization);
+        var error = assertThrows(BusinessException.class, () -> tx.executeWithoutResult(s -> providers.save(admin,
+                new ConnectionInput(provider.id(), provider.displayName(), provider.baseUrl(), "rotated-key", "更换Key"))));
+        assertTrue(error.getMessage().contains("原 Agent 单元超时后尚未确认结束"));
         assertEquals("fixture-provider-key", storedKey(provider.id()));
     }
 
@@ -338,5 +367,16 @@ class ModelProviderMysqlTest {
         jdbc.update("INSERT INTO billing_authorization(user_id,idempotency_key,purpose,model_config_id,price_version_id,max_micro,status,created_at,updated_at)"
                 + " VALUES(1,?,'GENERATE',?,0,1000000,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))", key, model, status);
         return jdbc.queryForObject("SELECT id FROM billing_authorization WHERE idempotency_key=?", Long.class, key);
+    }
+
+    private long unknownTask(long model, long authorization, String providerTaskId) {
+        String key = "task-" + authorization;
+        jdbc.update("INSERT INTO business_task(user_id,task_type,status,idempotency_key,model_config_id,created_at,updated_at)"
+                + " VALUES(1,'GENERATE','UNKNOWN',?,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))", key, model);
+        long task = jdbc.queryForObject("SELECT id FROM business_task WHERE idempotency_key=?", Long.class, key);
+        jdbc.update("INSERT INTO task_authorization(task_id,media_kind,authorization_id) VALUES(?,'VIDEO',?)", task, authorization);
+        jdbc.update("INSERT INTO task_step(task_id,step_no,step_type,status,provider_code,provider_task_id) VALUES(?,1,'VIDEO','UNKNOWN',?,?)",
+                task, "model:" + model, providerTaskId);
+        return jdbc.queryForObject("SELECT id FROM task_step WHERE task_id=?", Long.class, task);
     }
 }

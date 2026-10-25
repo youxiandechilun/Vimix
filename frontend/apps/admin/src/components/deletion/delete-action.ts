@@ -8,8 +8,8 @@ export function deleteReasonError(reason: string): string | null {
   return null;
 }
 
-/** 同一次确认只提交一次；失败保留原因和服务端说明，允许原地重试。 */
-export function createDeleteAction(remove: (reason: string) => Promise<void>) {
+/** 同一次确认只提交一次；失败保留服务端说明，允许原地重试。 */
+export function createDeleteAction(remove: (reason: string) => Promise<void>, options: { requireReason?: boolean } = {}) {
   const reason = ref("");
   const validationError = ref<string | null>(null);
   const failure = ref<string | null>(null);
@@ -18,7 +18,7 @@ export function createDeleteAction(remove: (reason: string) => Promise<void>) {
 
   async function submit(): Promise<boolean> {
     if (busy.value || completed.value) return false;
-    validationError.value = deleteReasonError(reason.value);
+    validationError.value = options.requireReason === false ? null : deleteReasonError(reason.value);
     if (validationError.value) return false;
     busy.value = true;
     failure.value = null;

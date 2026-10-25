@@ -61,6 +61,14 @@ class ModelCatalogDiscoveryServiceTest {
         verifyNoInteractions(mapper, vault, secrets);
     }
 
+    @Test void independentDirectoryProtocolsAreAcceptedWithoutChangingModelConfiguration() {
+        for (String protocol : new String[] { "openai-models", "anthropic-models" }) {
+            service.discover(admin, new DiscoverInput("https://relay.example/v1", "fixture-key", null, protocol));
+            verify(http).discover("https://relay.example/v1", "fixture-key", protocol);
+        }
+        verifyNoInteractions(mapper, vault, secrets);
+    }
+
     @Test void explicitYuanAiProtocolUsesSuppliedCredentialWithoutInferringFromModelName() {
         service.discover(admin, new DiscoverInput("https://yuanai.example/v1/", "fixture-key", null, "yuanai-video"));
         verify(http).discover("https://yuanai.example/v1", "fixture-key", "yuanai-video");

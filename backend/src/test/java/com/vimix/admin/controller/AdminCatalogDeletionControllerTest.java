@@ -34,13 +34,23 @@ class AdminCatalogDeletionControllerTest {
         }
         verify(service).deletePlanVersion(admin, 7, "清理误建记录");
         verify(service).deletePackageVersion(admin, 7, "清理误建记录");
-        verify(service).deleteModel(admin, 7, "清理误建记录");
+        verify(service).deleteModel(admin, 7, null);
+    }
+
+    @Test
+    void modelDeletionAcceptsAnEmptyObjectOrNoBody() throws Exception {
+        mvc.perform(delete("/api/admin/models/7").requestAttr(AuthInterceptor.ADMIN_ATTR, admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.code").value("OK"));
+        mvc.perform(delete("/api/admin/models/7").requestAttr(AuthInterceptor.ADMIN_ATTR, admin)
+                .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.code").value("OK"));
+        verify(service, times(2)).deleteModel(admin, 7, null);
     }
 
     @Test
     void conflictAndForbiddenAreExposedAsStableBusinessResponses() throws Exception {
         doThrow(new BusinessException(ErrorCode.CONFLICT, "该模型仍有正在执行的任务，请待任务结束后删除"))
-                .when(service).deleteModel(admin, 7, "清理");
+                .when(service).deleteModel(admin, 7, null);
         mvc.perform(delete("/api/admin/models/7").requestAttr(AuthInterceptor.ADMIN_ATTR, admin)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"清理\"}"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CONFLICT"))
