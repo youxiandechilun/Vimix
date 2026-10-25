@@ -136,7 +136,7 @@ class PlanFeedbackConcurrencyMysqlTest extends SdkBillingMysqlFixture {
 
     private PlanService service(ProjectMapper lockingProjects) {
         var clock = Clock.systemUTC();
-        var projectService = new ProjectService(projects, mock(CreatorService.class), mock(ReferenceService.class), clock);
+        var projectService = new ProjectService(projects, mock(CreatorService.class), mock(ReferenceService.class), clock, generationInputs);
         var target = new PlanService(planRows, projectService, mock(AssetService.class), clock, lockingProjects);
         var proxy = new ProxyFactory(target); proxy.setProxyTargetClass(true);
         proxy.addAdvice(new TransactionInterceptor(manager, new AnnotationTransactionAttributeSource()));

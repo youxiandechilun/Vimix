@@ -6,6 +6,8 @@ import com.vimix.common.web.GeneratedId;
 import com.vimix.creator.service.CreatorService;
 import com.vimix.creator.service.ReferenceService;
 import com.vimix.workbench.mapper.ProjectMapper;
+import com.vimix.workbench.mapper.GenerationInputMapper;
+import com.vimix.workbench.mapper.GenerationInputMapper.InputRow;
 import com.vimix.workbench.model.WorkbenchRows.ProjectRow;
 import com.vimix.workbench.model.WorkbenchRows.SelectionRow;
 import java.time.Clock;
@@ -37,12 +39,15 @@ public class ProjectService {
     private final CreatorService creators;
     private final ReferenceService references;
     private final Clock clock;
+    private final GenerationInputMapper generationInputs;
 
-    public ProjectService(ProjectMapper mapper, CreatorService creators, ReferenceService references, Clock clock) {
+    public ProjectService(ProjectMapper mapper, CreatorService creators, ReferenceService references, Clock clock,
+            GenerationInputMapper generationInputs) {
         this.mapper = mapper;
         this.creators = creators;
         this.references = references;
         this.clock = clock;
+        this.generationInputs = generationInputs;
     }
 
     public List<ProjectRow> list(long userId) {
@@ -145,9 +150,23 @@ public class ProjectService {
         lock(userId, id);
         if (mapper.hasUnfinishedWork(userId, id)) {
             throw new BusinessException(ErrorCode.CONFLICT,
-                    "聊天中仍有进行中或结果待核实的任务，请等待任务结束或完成核实后再删除");
+                    "聊天中仍有进行中的任务，请等待任务结束后再删除");
         }
+        preserveRecoveryInputs(userId, id);
         if (mapper.delete(userId, id) != 1) throw BusinessException.notFound();
+    }
+
+    /** 聊天删除不结束对账；旧任务在方案移除后仍能按原供应商任务查询。 */
+    private void preserveRecoveryInputs(long userId, long projectId) {
+        Instant now = clock.instant();
+        for (var input : generationInputs.legacyRecoveryInputs(userId, projectId)) {
+            if (input.modelId() == null || input.prompt() == null || input.durationMs() == null || input.shotNo() == null) {
+                throw new BusinessException(ErrorCode.CONFLICT,
+                        "待核实媒体任务的原始输入不完整，暂时无法删除聊天，请先在后台完成结果核实");
+            }
+            generationInputs.insert(new InputRow(input.stepId(), input.stage(), input.modelId(), input.prompt(),
+                    input.durationMs(), input.shotNo(), null, null, null, "[]", now));
+        }
     }
 
     public void touch(long id) {

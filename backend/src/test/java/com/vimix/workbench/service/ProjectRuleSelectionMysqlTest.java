@@ -100,7 +100,7 @@ class ProjectRuleSelectionMysqlTest extends ProjectConversationMysqlFixture {
         var failing = mock(ProjectMapper.class, delegatesTo(projects));
         doThrow(new IllegalStateException("fixture-selection-failure")).when(failing)
                 .addSelection(eq(project.id()), eq("RULE"), eq(second.versionId()), any());
-        var target = proxy(new ProjectService(failing, mock(CreatorService.class), mock(ReferenceService.class), clock), ProjectService.class);
+        var target = proxy(new ProjectService(failing, mock(CreatorService.class), mock(ReferenceService.class), clock, generationInputs), ProjectService.class);
         assertThrows(IllegalStateException.class, () -> target.select(owner, project.id(), "RULE", second.versionId(), true));
         assertRule(owner, project.id(), first.versionId());
     }
@@ -202,7 +202,7 @@ class ProjectRuleSelectionMysqlTest extends ProjectConversationMysqlFixture {
         var failing = mock(ProjectMapper.class, delegatesTo(projects));
         doThrow(new IllegalStateException("fixture-reference-failure")).when(failing)
                 .updateReferenceSelection(eq(project.id()), isNull(), any());
-        var target = proxy(new ProjectService(failing, mock(CreatorService.class), mock(ReferenceService.class), clock), ProjectService.class);
+        var target = proxy(new ProjectService(failing, mock(CreatorService.class), mock(ReferenceService.class), clock, generationInputs), ProjectService.class);
         assertThrows(IllegalStateException.class, () -> target.select(owner, project.id(), "REFERENCE", reference, false));
         assertEquals(reference, projectService.get(owner, project.id()).referenceVideoId());
         assertEquals(List.of(reference), referenceIds(owner, project.id()));

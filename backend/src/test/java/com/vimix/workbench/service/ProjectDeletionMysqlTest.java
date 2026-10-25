@@ -9,6 +9,7 @@ import com.vimix.common.web.GeneratedId;
 import com.vimix.creator.service.CreatorService;
 import com.vimix.creator.service.ReferenceService;
 import com.vimix.workbench.mapper.ProjectMapper;
+import com.vimix.workbench.mapper.GenerationInputMapper.InputRow;
 import com.vimix.workbench.model.WorkbenchRows.TaskRow;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -26,15 +27,15 @@ import org.mockito.AdditionalAnswers;
 @EnabledIfEnvironmentVariable(named = "VIMIX_SDK_BILLING_TEST_JDBC_URL", matches = ".+")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ProjectDeletionMysqlTest extends ProjectConversationMysqlFixture {
-    @ParameterizedTest @ValueSource(strings = {"QUEUED", "RUNNING", "CANCEL_REQUESTED", "UNKNOWN"})
-    void everyTaskTypeBlocksDeletionWhileExecutionOrReconciliationIsUnfinished(String state) {
+    @ParameterizedTest @ValueSource(strings = {"QUEUED", "RUNNING", "CANCEL_REQUESTED"})
+    void everyTaskTypeBlocksDeletionWhileExecutionIsUnfinished(String state) {
         long owner=user();
         for(String type:List.of("CHAT","ANALYSIS","DISTILL","GENERATE","REDO_SHOT","COMPOSE")) {
             var project=project(owner); service.archive(owner,project.id(),true);
             long task=task(owner,project.id(),type,state); var before=tasks.find(task).orElseThrow();
             var error=assertThrows(BusinessException.class,() -> projectService.delete(owner,project.id()));
             assertEquals(ErrorCode.CONFLICT,error.code(),type+":"+state);
-            assertEquals("聊天中仍有进行中或结果待核实的任务，请等待任务结束或完成核实后再删除",error.getMessage());
+            assertEquals("聊天中仍有进行中的任务，请等待任务结束后再删除",error.getMessage());
             assertTrue(projects.find(owner,project.id()).isPresent());
             assertTrue(conversations.archive(owner,project.id()).isPresent());
             assertEquals(before,tasks.find(task).orElseThrow());
@@ -44,7 +45,7 @@ class ProjectDeletionMysqlTest extends ProjectConversationMysqlFixture {
     @Test void unfinishedStepOrAgentUnitStillBlocksDeletionWhenParentStatusIsAlreadyTerminal() {
         long owner=user(); var stepProject=project(owner); var unitProject=project(owner);
         long stepTask=task(owner,stepProject.id(),"GENERATE","PARTIAL");
-        jdbc.update("INSERT INTO task_step(task_id,step_no,step_type,status) VALUES (?,1,'VIDEO','UNKNOWN')",stepTask);
+        jdbc.update("INSERT INTO task_step(task_id,step_no,step_type,status) VALUES (?,1,'VIDEO','RUNNING')",stepTask);
         long unitTask=task(owner,unitProject.id(),"CHAT","SUCCEEDED");
         jdbc.update("INSERT INTO agent_unit(unit_id,user_id,task_id,project_id,purpose,token_hash,status,created_at)"
                 + " VALUES (?,?,?,?,'CHAT','fixture-only','STARTING',UTC_TIMESTAMP(3))",key(),owner,unitTask,unitProject.id());
@@ -62,6 +63,101 @@ class ProjectDeletionMysqlTest extends ProjectConversationMysqlFixture {
                 () -> projectService.delete(owner,project.id())).code());
         assertEquals(1,count("project_message",project.id()));
         assertTrue(conversations.archive(owner,project.id()).isPresent());
+    }
+
+    @Test void staleAgentResultStillBlocksDeletionBecauseItsLateCompletionCanPublishIntoTheChat() {
+        long owner=user(); var project=project(owner); long task=task(owner,project.id(),"CHAT","UNKNOWN");
+        tasks.updateStatus(task,"UNKNOWN","UNIT_STALE","等待原单元结果",clock.instant());
+        jdbc.update("INSERT INTO agent_unit(unit_id,user_id,task_id,project_id,purpose,token_hash,status,cleaned,created_at)"
+                + " VALUES (?,?,?,?,'CHAT','fixture-only','FAILED',0,UTC_TIMESTAMP(3))",key(),owner,task,project.id());
+        service.archive(owner,project.id(),true);
+        assertEquals(ErrorCode.CONFLICT,assertThrows(BusinessException.class,
+                () -> projectService.delete(owner,project.id())).code());
+        assertTrue(projects.find(owner,project.id()).isPresent());
+        assertTrue(conversations.archive(owner,project.id()).isPresent());
+        assertEquals("UNKNOWN",tasks.find(task).orElseThrow().status());
+    }
+
+    @Test void unknownResultsWithoutProviderIdsCanBeDeletedWithoutChangingTasksBillingOrReservations() {
+        long owner=user(); var project=project(owner); long task=task(owner,project.id(),"GENERATE","UNKNOWN");
+        long authorization=pendingAuthorization(owner,project.id(),task,"VIDEO");
+        jdbc.update("INSERT INTO task_step(task_id,step_no,step_type,status,finished_at)"
+                + " VALUES (?,1,'VIDEO','UNKNOWN',UTC_TIMESTAMP(3))",task);
+        userTasks.insertEntry(owner,task);
+        long step=tasks.steps(task).getFirst().id();
+        jdbc.update("INSERT INTO media_delivery_unit(authorization_id,unit_key,task_step_id,model_code,unit_price_micro,"
+                + "status,created_at,updated_at) VALUES (?,?,?,'fixture-model',100,'UNKNOWN',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))",
+                authorization,key(),step);
+        jdbc.update("INSERT INTO credit_account(user_id,balance_micro,reserved_micro,updated_at)"
+                + " VALUES (?,1000,100,UTC_TIMESTAMP(3))",owner);
+        jdbc.update("INSERT INTO credit_ledger(event_key,user_id,entry_type,amount_micro,balance_after_micro,available_after_micro,"
+                + " authorization_id,operator,created_at) VALUES (?,?,'RESERVE',100,1000,900,?,'TEST',UTC_TIMESTAMP(3))",
+                key(),owner,authorization);
+        service.archive(owner,project.id(),true);
+        var taskBefore=tasks.find(task).orElseThrow(); var stepsBefore=tasks.steps(task);
+        var authorizationBefore=jdbc.queryForList("SELECT * FROM billing_authorization WHERE id=?",authorization);
+        var mediaBefore=jdbc.queryForList("SELECT * FROM media_delivery_unit WHERE authorization_id=?",authorization);
+        var accountBefore=jdbc.queryForList("SELECT * FROM credit_account WHERE user_id=?",owner);
+        var ledgerBefore=jdbc.queryForList("SELECT * FROM credit_ledger WHERE user_id=?",owner);
+        projectService.delete(owner,project.id());
+        assertTrue(projects.find(owner,project.id()).isEmpty());
+        assertTrue(conversations.archive(owner,project.id()).isEmpty());
+        assertEquals(taskBefore,tasks.find(task).orElseThrow()); assertEquals(stepsBefore,tasks.steps(task));
+        assertEquals(authorizationBefore,jdbc.queryForList("SELECT * FROM billing_authorization WHERE id=?",authorization));
+        assertEquals(mediaBefore,jdbc.queryForList("SELECT * FROM media_delivery_unit WHERE authorization_id=?",authorization));
+        assertEquals(accountBefore,jdbc.queryForList("SELECT * FROM credit_account WHERE user_id=?",owner));
+        assertEquals(ledgerBefore,jdbc.queryForList("SELECT * FROM credit_ledger WHERE user_id=?",owner));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM task_media_input WHERE step_id=?",Integer.class,stepsBefore.getFirst().id()));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM user_task_entry WHERE task_id=?",Integer.class,task));
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"IMAGE","VIDEO"})
+    void legacyUnknownProviderTaskRetainsItsPollingInputAfterTheChatAndPlanAreRemoved(String kind) {
+        long owner=user(); var project=project(owner); long plan=plan(project.id(),1);
+        long task=task(owner,project.id(),"GENERATE","UNKNOWN");
+        jdbc.update("UPDATE business_task SET plan_version_id=? WHERE id=?",plan,task);
+        long authorization=pendingAuthorization(owner,project.id(),task,kind);
+        long shot=plans.shots(plan).getFirst().id(); long step=unknownProviderStep(task,shot,1,kind);
+        var taskBefore=tasks.find(task).orElseThrow(); var stepBefore=tasks.steps(task);
+        var authorizationBefore=jdbc.queryForList("SELECT * FROM billing_authorization WHERE id=?",authorization);
+        projectService.delete(owner,project.id());
+        assertTrue(projects.find(owner,project.id()).isEmpty()); assertTrue(plans.find(plan).isEmpty());
+        InputRow input=generationInputs.find(step).orElseThrow();
+        assertEquals("IMAGE".equals(kind)?"IMAGES":"VIDEOS",input.stage());
+        assertEquals(1,input.modelId()); assertEquals("图片提示词",input.prompt());
+        assertEquals(3000,input.durationMs()); assertEquals(1,input.shotNo());
+        assertNull(input.inputObjectId()); assertNull(input.inputKind()); assertNull(input.sourceCandidateId());
+        assertEquals(0,json.readTree(input.referenceObjectIds()).size());
+        assertEquals(taskBefore,tasks.find(task).orElseThrow()); assertEquals(stepBefore,tasks.steps(task));
+        assertEquals(authorizationBefore,jdbc.queryForList("SELECT * FROM billing_authorization WHERE id=?",authorization));
+    }
+
+    @Test void existingFrozenInputIsKeptExactlyAsSubmittedInsteadOfBeingReplacedFromThePlan() {
+        long owner=user(); var project=project(owner); long plan=plan(project.id(),1);
+        long task=task(owner,project.id(),"REDO_SHOT","UNKNOWN");
+        jdbc.update("UPDATE business_task SET plan_version_id=? WHERE id=?",plan,task);
+        pendingAuthorization(owner,project.id(),task,"VIDEO");
+        long step=unknownProviderStep(task,plans.shots(plan).getFirst().id(),1);
+        generationInputs.insert(new InputRow(step,"VIDEOS",1,"提交时的原始提示词",8000,9,null,null,null,"[]",clock.instant()));
+        var before=generationInputs.find(step).orElseThrow();
+        projectService.delete(owner,project.id());
+        assertEquals(before,generationInputs.find(step).orElseThrow());
+        assertTrue(plans.find(plan).isEmpty());
+    }
+
+    @Test void missingLegacyPollingInputRejectsDeletionAndRollsBackEarlierSnapshotCopies() {
+        long owner=user(); var project=project(owner); long plan=plan(project.id(),1);
+        long task=task(owner,project.id(),"GENERATE","UNKNOWN");
+        jdbc.update("UPDATE business_task SET plan_version_id=? WHERE id=?",plan,task);
+        pendingAuthorization(owner,project.id(),task,"VIDEO");
+        long valid=unknownProviderStep(task,plans.shots(plan).getFirst().id(),1);
+        unknownProviderStep(task,null,2); service.archive(owner,project.id(),true);
+        var error=assertThrows(BusinessException.class,() -> projectService.delete(owner,project.id()));
+        assertEquals(ErrorCode.CONFLICT,error.code());
+        assertEquals("待核实媒体任务的原始输入不完整，暂时无法删除聊天，请先在后台完成结果核实",error.getMessage());
+        assertTrue(generationInputs.find(valid).isEmpty()); assertTrue(plans.find(plan).isPresent());
+        assertTrue(projects.find(owner,project.id()).isPresent()); assertTrue(conversations.archive(owner,project.id()).isPresent());
+        assertEquals(2,tasks.steps(task).size());
     }
 
     @Test void completedChatDeletionCascadesOnlyChatContentAndPreservesExecutionBillingAndSavedWork() {
@@ -128,7 +224,7 @@ class ProjectDeletionMysqlTest extends ProjectConversationMysqlFixture {
         var deleteRows=mock(ProjectMapper.class,AdditionalAnswers.delegatesTo(projects));
         doAnswer(call -> { var row=projects.lock(project.id()); locked.countDown(); await(release); return row; })
                 .when(deleteRows).lock(project.id());
-        var deleting=proxy(new ProjectService(deleteRows,mock(CreatorService.class),mock(ReferenceService.class),clock),ProjectService.class);
+        var deleting=proxy(new ProjectService(deleteRows,mock(CreatorService.class),mock(ReferenceService.class),clock,generationInputs),ProjectService.class);
         var createRows=mock(ProjectMapper.class,AdditionalAnswers.delegatesTo(projects));
         doAnswer(call -> { attempted.countDown(); return projects.lock(project.id()); }).when(createRows).lock(project.id());
         var creating=creation(createRows); String key=key();
@@ -157,7 +253,7 @@ class ProjectDeletionMysqlTest extends ProjectConversationMysqlFixture {
         var creating=creation(createRows); String key=key();
         var deleteRows=mock(ProjectMapper.class,AdditionalAnswers.delegatesTo(projects));
         doAnswer(call -> { attempted.countDown(); return projects.lock(project.id()); }).when(deleteRows).lock(project.id());
-        var deleting=proxy(new ProjectService(deleteRows,mock(CreatorService.class),mock(ReferenceService.class),clock),ProjectService.class);
+        var deleting=proxy(new ProjectService(deleteRows,mock(CreatorService.class),mock(ReferenceService.class),clock,generationInputs),ProjectService.class);
         try(var pool=Executors.newFixedThreadPool(2)) {
             var creation=pool.submit(() -> creating.create(new GeneratedId(),draft(owner,project.id(),key),clock.instant()));
             try {
@@ -180,7 +276,7 @@ class ProjectDeletionMysqlTest extends ProjectConversationMysqlFixture {
         var deleteRows=mock(ProjectMapper.class,AdditionalAnswers.delegatesTo(projects));
         doAnswer(call -> { var row=projects.lock(project.id()); projectLocked.countDown(); return row; })
                 .when(deleteRows).lock(project.id());
-        var deleting=proxy(new ProjectService(deleteRows,mock(CreatorService.class),mock(ReferenceService.class),clock),ProjectService.class);
+        var deleting=proxy(new ProjectService(deleteRows,mock(CreatorService.class),mock(ReferenceService.class),clock,generationInputs),ProjectService.class);
         try(var pool=Executors.newFixedThreadPool(2)) {
             var completing=pool.submit(() -> transaction().executeWithoutResult(ignored -> {
                 tasks.updateStatus(task,"SUCCEEDED",null,null,clock.instant()); taskLocked.countDown(); await(projectLocked);
@@ -198,6 +294,25 @@ class ProjectDeletionMysqlTest extends ProjectConversationMysqlFixture {
 
     private TaskCreationService creation(ProjectMapper rows) {
         return new TaskCreationService(tasks,userTasks,rows,transaction());
+    }
+
+    private long pendingAuthorization(long user,long project,long task,String kind) {
+        String key=key();
+        jdbc.update("INSERT INTO billing_authorization(user_id,idempotency_key,purpose,project_id,model_config_id,price_version_id,"
+                + "max_micro,status,created_at,updated_at) VALUES (?,?,?,?,1,1,100,'RECONCILING',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))",
+                user,key,kind,project);
+        long id=jdbc.queryForObject("SELECT id FROM billing_authorization WHERE user_id=? AND idempotency_key=?",Long.class,user,key);
+        tasks.insertTaskAuthorization(task,kind,id); return id;
+    }
+
+    private long unknownProviderStep(long task,Long shot,int number) {
+        return unknownProviderStep(task,shot,number,"VIDEO");
+    }
+
+    private long unknownProviderStep(long task,Long shot,int number,String kind) {
+        jdbc.update("INSERT INTO task_step(task_id,step_no,step_type,shot_id,status,provider_task_id,finished_at)"
+                + " VALUES (?,?,?,?,'UNKNOWN',?,UTC_TIMESTAMP(3))",task,number,kind,shot,"fixture-provider-"+number);
+        return jdbc.queryForObject("SELECT id FROM task_step WHERE task_id=? AND step_no=?",Long.class,task,number);
     }
 
     private TaskRow draft(long user,Long project,String key) {
