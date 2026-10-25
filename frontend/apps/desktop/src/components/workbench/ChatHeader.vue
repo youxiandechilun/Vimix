@@ -4,7 +4,8 @@ import VIcon from "@/components/common/VIcon.vue";
 import type { PlanSummary } from "@/types/content";
 
 /** 中央顶部：面包屑与方案状态、两种主模式切换（显示当前来源）、右辅助栏开关与更多操作。 */
-defineProps<{ crumbs: string[]; plan: PlanSummary | null; mode: "SAME_STYLE" | "REFERENCE"; panelOpen: boolean; hasProject: boolean }>();
+defineProps<{ crumbs: string[]; plan: PlanSummary | null; mode: "SAME_STYLE" | "REFERENCE"; panelOpen: boolean; hasProject: boolean;
+  deleting?: boolean; deleteDisabled?: boolean }>();
 const emit = defineEmits<{ mode: [mode: "SAME_STYLE" | "REFERENCE"]; togglePanel: []; openPlan: []; repeat: []; remove: []; saveScript: [] }>();
 const menu = ref(false);
 const root = ref<HTMLElement | null>(null);
@@ -25,18 +26,18 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onDoc));
       </button>
     </div>
     <div class="actions no-drag" ref="root">
-      <button type="button" class="mode" :class="{ on: mode === 'SAME_STYLE' }" :aria-pressed="mode === 'SAME_STYLE'" @click="emit('mode', 'SAME_STYLE')">
+      <button type="button" class="mode" :disabled="deleting" :class="{ on: mode === 'SAME_STYLE' }" :aria-pressed="mode === 'SAME_STYLE'" @click="emit('mode', 'SAME_STYLE')">
         <VIcon name="play" :size="20" />同风格创作</button>
-      <button type="button" class="mode" :class="{ on: mode === 'REFERENCE' }" :aria-pressed="mode === 'REFERENCE'" @click="emit('mode', 'REFERENCE')">
+      <button type="button" class="mode" :disabled="deleting" :class="{ on: mode === 'REFERENCE' }" :aria-pressed="mode === 'REFERENCE'" @click="emit('mode', 'REFERENCE')">
         <VIcon name="link" :size="20" />参考视频复刻</button>
       <button type="button" class="icon" :aria-pressed="panelOpen" :aria-label="panelOpen ? '隐藏辅助栏' : '展开辅助栏'" @click="emit('togglePanel')">
         <VIcon name="panel" :size="18" /></button>
       <button type="button" class="icon plain" aria-label="更多操作" :aria-expanded="menu" @click="menu = !menu"><VIcon name="more" :size="20" :stroke="3" /></button>
       <div v-if="menu" class="menu">
-        <button type="button" :disabled="!hasProject" @click="menu = false; emit('repeat')"><VIcon name="refresh" />生成流程</button>
-        <button type="button" :disabled="!plan" @click="menu = false; emit('openPlan')"><VIcon name="file" />文案与分镜</button>
-        <button type="button" :disabled="!plan" @click="menu = false; emit('saveScript')"><VIcon name="download" />保存最终文案到作品库</button>
-        <button type="button" class="danger" :disabled="!hasProject" @click="menu = false; emit('remove')"><VIcon name="trash" />删除本会话</button>
+        <button type="button" :disabled="!hasProject || deleting" @click="menu = false; emit('repeat')"><VIcon name="refresh" />生成流程</button>
+        <button type="button" :disabled="!plan || deleting" @click="menu = false; emit('openPlan')"><VIcon name="file" />文案与分镜</button>
+        <button type="button" :disabled="!plan || deleting" @click="menu = false; emit('saveScript')"><VIcon name="download" />保存最终文案到作品库</button>
+        <button type="button" class="danger" :disabled="!hasProject || deleting || deleteDisabled" @click="menu = false; emit('remove')"><VIcon name="trash" />{{ deleting ? '删除中…' : '删除本会话' }}</button>
       </div>
     </div>
   </header>

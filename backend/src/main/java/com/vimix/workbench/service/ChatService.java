@@ -130,24 +130,36 @@ public class ChatService implements CompletionHandler {
         Instant now = clock.instant();
         record Created(long agentMessageId, TaskRow task) {
         }
-        Created created = transactions.execute(status -> {
-            // 分叉持有相同项目锁：只能复制完整已结束轮次，不能在检查后插入半轮对话。
-            projectMapper.lock(projectId).filter(p -> p.userId() == userId).orElseThrow(BusinessException::notFound);
-            GeneratedId userMessage = new GeneratedId();
-            projectMapper.insertMessage(userMessage, projectId, "USER", "TEXT", text, null, req.clientMessageId(), "DONE", now);
-            GeneratedId agentMessage = new GeneratedId();
-            projectMapper.insertMessage(agentMessage, projectId, "AGENT", "TEXT", "", null, null, "RUNNING", now);
-            GeneratedId taskKey = new GeneratedId();
-            taskCreation.create(taskKey, new TaskRow(0, userId, projectId, agentMessage.value(), "CHAT", "RUNNING",
-                    "chat:" + projectId + ":" + req.clientMessageId(), feedback.planVersionId(), project.referenceVideoId(), auth.id(),
-                    resolved.model().id(), resolved.price().id(), null, null, null, null, null, null,
-                    resolved.model().isDev(), now, now), now);
-            // 单图反馈来自独立弹窗，不能清除用户尚未发送的主输入草稿。
-            if (req.candidateId() == null) projectMapper.updateDraft(userId, projectId, null);
-            projectMapper.updateTextModel(userId, projectId, resolved.model().id(), effort);
-            projects.touch(projectId);
-            return new Created(agentMessage.value(), tasks.find(taskKey.value()).orElseThrow());
-        });
+        Created created;
+        try {
+            created = transactions.execute(status -> {
+                // 分叉和删除持有相同项目锁，不能在检查后插入半轮对话。
+                projectMapper.lock(projectId).filter(p -> p.userId() == userId).orElseThrow(BusinessException::notFound);
+                GeneratedId userMessage = new GeneratedId();
+                projectMapper.insertMessage(userMessage, projectId, "USER", "TEXT", text, null, req.clientMessageId(), "DONE", now);
+                GeneratedId agentMessage = new GeneratedId();
+                projectMapper.insertMessage(agentMessage, projectId, "AGENT", "TEXT", "", null, null, "RUNNING", now);
+                GeneratedId taskKey = new GeneratedId();
+                taskCreation.create(taskKey, new TaskRow(0, userId, projectId, agentMessage.value(), "CHAT", "RUNNING",
+                        "chat:" + projectId + ":" + req.clientMessageId(), feedback.planVersionId(), project.referenceVideoId(), auth.id(),
+                        resolved.model().id(), resolved.price().id(), null, null, null, null, null, null,
+                        resolved.model().isDev(), now, now), now);
+                // 单图反馈来自独立弹窗，不能清除用户尚未发送的主输入草稿。
+                if (req.candidateId() == null) projectMapper.updateDraft(userId, projectId, null);
+                projectMapper.updateTextModel(userId, projectId, resolved.model().id(), effort);
+                projects.touch(projectId);
+                return new Created(agentMessage.value(), tasks.find(taskKey.value()).orElseThrow());
+            });
+        } catch (RuntimeException ex) {
+            // 创建事务失败时模型尚未启动；共享幂等授权已有任务时不能释放另一请求正在使用的预算。
+            transactions.executeWithoutResult(ignored -> {
+                projectMapper.lock(projectId);
+                if (tasks.findByKey(userId, "chat:" + projectId + ":" + req.clientMessageId()).isEmpty()) {
+                    billing.releaseUnused(auth.id());
+                }
+            });
+            throw ex;
+        }
         try {
             if (preparation.inputs().isEmpty()) {
                 start(project, created.task(), created.agentMessageId(), resolved, effort, text, feedback);

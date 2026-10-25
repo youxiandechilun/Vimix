@@ -179,7 +179,7 @@ class UserTaskDeletionMysqlTest extends SdkBillingMysqlFixture {
         assertTrue(userTasks.findOwned(owner.userId(), key.value()).isPresent());
         var failedEntries = mock(UserTaskMapper.class);
         when(failedEntries.insertEntry(eq(owner.userId()), anyLong())).thenThrow(new DataIntegrityViolationException("fixture"));
-        var failing = new TaskCreationService(tasks, failedEntries, new TransactionTemplate(manager));
+        var failing = new TaskCreationService(tasks, failedEntries, projects, new TransactionTemplate(manager));
         var failedKey = new GeneratedId();
         assertThrows(DataIntegrityViolationException.class,
                 () -> failing.create(failedKey, draft(owner.userId(), "entry-failed", now), now));

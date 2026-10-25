@@ -218,6 +218,6 @@ abstract class SdkBillingMysqlFixture {
     }
 
     protected TaskCreationService taskCreation() {
-        return new TaskCreationService(tasks, userTasks, new TransactionTemplate(manager));
+        return new TaskCreationService(tasks, userTasks, projects, new TransactionTemplate(manager));
     }
 }

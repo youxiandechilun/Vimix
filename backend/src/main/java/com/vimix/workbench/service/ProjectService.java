@@ -140,9 +140,14 @@ public class ProjectService {
         if (next != null) mapper.addSelection(projectId, "REFERENCE", next, now);
     }
 
+    @Transactional
     public void delete(long userId, long id) {
-        get(userId, id);
-        mapper.delete(userId, id);
+        lock(userId, id);
+        if (mapper.hasUnfinishedWork(userId, id)) {
+            throw new BusinessException(ErrorCode.CONFLICT,
+                    "聊天中仍有进行中或结果待核实的任务，请等待任务结束或完成核实后再删除");
+        }
+        if (mapper.delete(userId, id) != 1) throw BusinessException.notFound();
     }
 
     public void touch(long id) {

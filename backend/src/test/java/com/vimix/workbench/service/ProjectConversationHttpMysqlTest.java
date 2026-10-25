@@ -39,6 +39,28 @@ class ProjectConversationHttpMysqlTest extends ProjectConversationMysqlFixture {
     @TempDir Path serverRoot;
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
 
+    @Test void archivedChatDeletionRequiresOwnershipAndRejectsUnfinishedWorkBeforeRemovingTheChat() throws Exception {
+        long owner=user(), other=user(); var project=project(owner);
+        long task=task(owner,project.id(),"GENERATE","UNKNOWN"); service.archive(owner,project.id(),true);
+        try(var server=server(owner,other)) {
+            String path="/"+project.id();
+            assertEquals(401,request(server,"DELETE",path,null,null).statusCode());
+            assertEquals(404,request(server,"DELETE",path,null,"other").statusCode());
+            var conflict=request(server,"DELETE",path,null,"owner");
+            assertEquals(409,conflict.statusCode()); assertEquals("CONFLICT",json.readTree(conflict.body()).path("code").asString());
+            assertEquals("聊天中仍有进行中或结果待核实的任务，请等待任务结束或完成核实后再删除",
+                    json.readTree(conflict.body()).path("message").asString());
+            assertEquals(1,data(request(server,"GET","/archived",null,"owner")).path("total").asInt());
+            assertEquals(project.id(),data(request(server,"GET",path,null,"owner")).path("project").path("id").asLong());
+            tasks.updateStatus(task,"FAILED",null,null,clock.instant());
+            assertTrue(data(request(server,"DELETE",path,null,"owner")).isNull());
+            assertEquals(0,data(request(server,"GET","/archived",null,"owner")).path("total").asInt());
+            assertEquals(404,request(server,"GET",path,null,"owner").statusCode());
+            assertEquals(404,request(server,"DELETE",path,null,"owner").statusCode());
+            assertEquals("FAILED",tasks.find(task).orElseThrow().status());
+        }
+    }
+
     @Test void authenticationAndOwnershipAreEnforcedForEveryWriteAndArchivedListing() throws Exception {
         long owner = user(), other = user(); var source = project(owner);
         try (var server = server(owner, other)) {
