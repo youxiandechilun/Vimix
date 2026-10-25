@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.vimix.admin.service.AdminAuthService;
+import com.vimix.admin.mapper.AdminCatalogDeletionMapper;
 import com.vimix.common.auth.AdminPrincipal;
 import com.vimix.common.config.SecretResolver;
 import com.vimix.common.web.BusinessException;
@@ -25,7 +26,8 @@ class ModelConnectionServiceTest {
     private final SecretResolver secrets = mock(SecretResolver.class);
     private final AdminAuthService audit = mock(AdminAuthService.class);
     private final Clock clock = Clock.fixed(Instant.parse("2026-10-20T00:00:00Z"), ZoneOffset.UTC);
-    private final ModelConnectionService service = new ModelConnectionService(mapper, vault, secrets, audit, clock);
+    private final AdminCatalogDeletionMapper work = mock(AdminCatalogDeletionMapper.class);
+    private final ModelConnectionService service = new ModelConnectionService(mapper, vault, secrets, audit, clock, work);
     private final AdminPrincipal admin = new AdminPrincipal(1, "管理员", Set.of("models"));
     private final ConnectionRow connection = new ConnectionRow(7, "共享服务", "https://relay.example/v1", null, "encrypted-key", null);
 
@@ -50,10 +52,10 @@ class ModelConnectionServiceTest {
     void blankKeyOnEditKeepsStoredSecretAndRefreshesAllLinkedModels() {
         when(mapper.lock(7)).thenReturn(Optional.of(connection));
         when(mapper.find(7)).thenReturn(Optional.of(connection));
-        service.save(admin, new ConnectionInput(7, "共享服务", "https://relay.example/v1/", "", "调整地址"));
+        service.save(admin, new ConnectionInput(7, "已改名服务", "https://relay.example/v1/", "", "调整名称"));
         verify(vault, never()).encrypt(anyString(), anyString(), anyBoolean());
-        verify(mapper).update(7, "共享服务", "https://relay.example/v1", null, "encrypted-key", clock.instant());
-        verify(mapper).refreshModels(7, "共享服务", "https://relay.example/v1", null, clock.instant());
+        verify(mapper).update(7, "已改名服务", "https://relay.example/v1", null, "encrypted-key", clock.instant());
+        verify(mapper).refreshModels(7, "已改名服务", "https://relay.example/v1", null, clock.instant());
     }
 
     @Test
@@ -68,7 +70,36 @@ class ModelConnectionServiceTest {
         assertFalse(json.contains("secretCiphertext"));
         assertFalse(input.toString().contains("private-model-key"));
         verify(mapper).update(7, "共享服务", connection.baseUrl(), null, "new-encrypted-value", clock.instant());
-        verify(audit).audit(1L, "MODEL_CONNECTION_SAVE", "model_connection", "7", "更新凭据", "连接信息及凭据已更新");
+        verify(audit).audit(1L, "MODEL_CONNECTION_SAVE", "model_connection", "7", "更新凭据", "供应商信息及凭据已更新");
+    }
+
+    @Test void addressChangeRequiresAnExplicitKeyBeforeAnyModelOrCredentialIsChanged() {
+        when(mapper.lock(7)).thenReturn(Optional.of(connection));
+        assertThrows(BusinessException.class, () -> service.save(admin,
+                new ConnectionInput(7, "共享服务", "https://other.example/v1", "", "换地址")));
+        verify(mapper, never()).update(anyLong(), anyString(), anyString(), any(), any(), any());
+        verifyNoInteractions(vault, work);
+    }
+
+    @Test void activeWorkRejectsCredentialChangeButAllowsOnlyRenaming() {
+        when(mapper.lock(7)).thenReturn(Optional.of(connection));
+        when(mapper.find(7)).thenReturn(Optional.of(connection));
+        when(mapper.lockModels(7)).thenReturn(java.util.List.of(11L, 12L));
+        when(work.modelHasActiveWork(12)).thenReturn(true);
+        assertThrows(BusinessException.class, () -> service.save(admin,
+                new ConnectionInput(7, "共享服务", connection.baseUrl(), "new-key", "换密钥")));
+        verify(mapper, never()).update(anyLong(), anyString(), anyString(), any(), any(), any());
+        service.save(admin, new ConnectionInput(7, "改名", connection.baseUrl(), "", "改名"));
+        verify(mapper).refreshModels(7, "改名", connection.baseUrl(), null, clock.instant());
+    }
+
+    @Test void repeatingTheSameKeyDoesNotRefreshVersionsOrRejectActiveWork() {
+        when(mapper.lock(7)).thenReturn(Optional.of(connection));
+        when(vault.decrypt("7", "encrypted-key")).thenReturn("same-key");
+        service.save(admin, new ConnectionInput(7, "共享服务", connection.baseUrl(), "same-key", "重复提交"));
+        verify(mapper, never()).refreshModels(anyLong(), anyString(), anyString(), any(), any());
+        verify(vault, never()).encrypt(anyString(), anyString(), anyBoolean());
+        verifyNoInteractions(work, audit);
     }
 
     @Test

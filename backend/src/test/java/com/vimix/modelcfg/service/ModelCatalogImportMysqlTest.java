@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.vimix.admin.service.AdminAuthService;
+import com.vimix.admin.mapper.AdminCatalogDeletionMapper;
 import com.vimix.admin.service.AdminModelService;
 import com.vimix.admin.service.AdminModelService.PriceInput;
 import com.vimix.common.auth.AdminPrincipal;
@@ -97,7 +98,7 @@ class ModelCatalogImportMysqlTest {
         var properties = new VimixProperties("local", directory.toString(), 24, 24, "t", "k", "p", "http://h", "http://s", "http://b", null, 0);
         vault = new ModelSecretVault(properties); audit = mock(AdminAuthService.class);
         var secrets = new SecretResolver(properties);
-        var connectionService = new ModelConnectionService(connections, vault, secrets, audit, Clock.systemUTC());
+        var connectionService = new ModelConnectionService(connections, vault, secrets, audit, Clock.systemUTC(), mock(AdminCatalogDeletionMapper.class));
         var adminModels = new AdminModelService(models, audit, Clock.systemUTC(), connectionService);
         service = new ModelCatalogImportService(connectionService, connections, session.getMapper(ModelCatalogImportMapper.class),
                 models, adminModels, vault, secrets, Clock.systemUTC());
@@ -208,7 +209,7 @@ class ModelCatalogImportMysqlTest {
         verify(audit, never()).audit(anyLong(), eq("MODEL_CONNECTION_SAVE"), any(), any(), any(), any());
     }
 
-    @Test void explicitKeyAndNameChangesStillRefreshBoundModelVersions() {
+    @Test void importingModelsCannotChangeTheExistingSupplierCredentialsOrName() {
         var first = save(0, List.of(model("existing-text", 8000), transcriptionModel("existing-asr")));
         long connectionId = first.connection().id(), transcriptionId = first.models().get(1).model().id();
         Instant original = Instant.parse("2025-01-01T00:00:00Z");
@@ -217,13 +218,17 @@ class ModelCatalogImportMysqlTest {
                 new ConnectionInput(connectionId, "重命名服务", "https://service.example/v1", "", null))) {
             jdbc.update("UPDATE model_connection SET updated_at='2025-01-01 00:00:00' WHERE id=?", connectionId);
             jdbc.update("UPDATE model_config SET updated_at='2025-01-01 00:00:00' WHERE connection_id=?", connectionId);
-            var imported = transactions.execute(status -> service.importModels(admin,
-                    new ImportInput(changed, List.of(model("existing-text", 8000)), "更新服务配置")));
-            assertNotEquals(original, imported.connection().updatedAt());
-            assertNotEquals(original, models.find(transcriptionId).orElseThrow().updatedAt());
+            assertThrows(BusinessException.class, () -> transactions.execute(status -> service.importModels(admin,
+                    new ImportInput(changed, List.of(model("existing-text", 8000)), "更新服务配置"))));
+            assertEquals(original, connections.find(connectionId).orElseThrow().updatedAt());
+            assertEquals(original, models.find(transcriptionId).orElseThrow().updatedAt());
         }
-        assertEquals("rotated-test-key", vault.decrypt(String.valueOf(connectionId), connections.find(connectionId).orElseThrow().secretCiphertext()));
-        assertEquals("重命名服务", models.find(transcriptionId).orElseThrow().provider());
+        assertEquals("test-import-key", vault.decrypt(String.valueOf(connectionId), connections.find(connectionId).orElseThrow().secretCiphertext()));
+        assertEquals("测试服务", models.find(transcriptionId).orElseThrow().provider());
+        var idOnly = transactions.execute(status -> service.importModels(admin, new ImportInput(
+                new ConnectionInput(connectionId, null, null, null, null), List.of(model("id-only-added", 16000)), "新增模型")));
+        assertEquals(1, idOnly.createdCount());
+        assertEquals(original, idOnly.connection().updatedAt());
     }
 
     @Test void repeatedHostLegacyKeyKeepsConnectionAndUnselectedModelVersion() throws Exception {

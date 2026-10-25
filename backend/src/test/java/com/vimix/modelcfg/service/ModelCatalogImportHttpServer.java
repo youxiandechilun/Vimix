@@ -4,7 +4,10 @@ import static org.mockito.Mockito.*;
 
 import com.vimix.account.service.SessionService;
 import com.vimix.admin.controller.ModelCatalogImportController;
+import com.vimix.admin.controller.AdminController;
 import com.vimix.admin.service.AdminAuthService;
+import com.vimix.admin.service.AdminModelService;
+import com.vimix.modelcfg.controller.AdminModelConnectionController;
 import com.vimix.common.auth.AdminPrincipal;
 import com.vimix.common.auth.AuthInterceptor;
 import com.vimix.common.auth.PrincipalArgumentResolver;
@@ -43,6 +46,11 @@ final class ModelCatalogImportHttpServer implements AutoCloseable {
 
     static ModelCatalogImportHttpServer start(Path root, ModelCatalogImportService service,
             TransactionTemplate transactions) throws Exception {
+        return start(root, service, null, null, transactions);
+    }
+
+    static ModelCatalogImportHttpServer start(Path root, ModelCatalogImportService service,
+            ModelConnectionService connections, AdminModelService models, TransactionTemplate transactions) throws Exception {
         Files.createDirectories(root);
         var authentication = mock(AdminAuthService.class);
         when(authentication.authenticate("models-admin")).thenReturn(new AdminPrincipal(1, "测试管理员", Set.of("models")));
@@ -58,6 +66,10 @@ final class ModelCatalogImportHttpServer implements AutoCloseable {
         new AnnotatedBeanDefinitionReader(context).register(HttpConfiguration.class);
         context.registerBean(ModelCatalogImportController.class,
                 () -> new ModelCatalogImportController(mock(ModelCatalogDiscoveryService.class), transactional));
+        if (connections != null) context.registerBean(AdminModelConnectionController.class,
+                () -> new AdminModelConnectionController(transactional(connections, transactions)));
+        if (models != null) context.registerBean(AdminController.class,
+                () -> new AdminController(authentication, null, null, transactional(models, transactions), null, null));
         context.registerBean(GlobalExceptionHandler.class);
         context.registerBean(WebConfig.class, () -> new WebConfig(new AuthInterceptor(mock(SessionService.class),
                 authentication, mock(VimixProperties.class)), new PrincipalArgumentResolver()));
@@ -69,9 +81,21 @@ final class ModelCatalogImportHttpServer implements AutoCloseable {
     }
 
     HttpResponse<String> post(String json, String token) throws Exception {
-        var request = HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(20)).header("Content-Type", "application/json");
+        return send("POST", "/api/admin/models/import", json, token);
+    }
+
+    HttpResponse<String> send(String method, String path, String json, String token) throws Exception {
+        var request = HttpRequest.newBuilder(endpoint.resolve(path)).timeout(Duration.ofSeconds(20)).header("Content-Type", "application/json");
         if (token != null) request.header("Authorization", "Bearer " + token);
-        return client.send(request.POST(HttpRequest.BodyPublishers.ofString(json)).build(), HttpResponse.BodyHandlers.ofString());
+        return client.send(request.method(method, json == null ? HttpRequest.BodyPublishers.noBody()
+                : HttpRequest.BodyPublishers.ofString(json)).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> T transactional(T service, TransactionTemplate transactions) {
+        var proxy = new ProxyFactory(service);
+        proxy.addAdvice(new TransactionInterceptor(transactions.getTransactionManager(), new AnnotationTransactionAttributeSource()));
+        return (T) proxy.getProxy();
     }
 
     @EnableWebMvc

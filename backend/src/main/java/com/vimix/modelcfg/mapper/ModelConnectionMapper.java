@@ -31,6 +31,15 @@ public interface ModelConnectionMapper {
     @Select("SELECT " + COLUMNS + " FROM model_connection WHERE id = #{id} FOR SHARE")
     Optional<ConnectionRow> share(long id);
 
+    /** 供应商变更先锁父记录，再按固定顺序锁其模型，与新授权的模型共享锁串行。 */
+    @Select("SELECT id FROM model_config WHERE connection_id = #{id} ORDER BY id FOR UPDATE")
+    List<Long> lockModels(long id);
+
+    /** 转写或文字待核也不能更换凭据；该保护不改变历史模型删除的规则。 */
+    @Select("SELECT EXISTS(SELECT 1 FROM billing_authorization WHERE model_config_id = #{modelId}"
+            + " AND status NOT IN ('SETTLED','RELEASED'))")
+    boolean modelHasPendingBilling(long modelId);
+
     @Insert("INSERT INTO model_connection (display_name, base_url, created_at, updated_at) VALUES (#{name}, #{url}, #{now}, #{now})")
     @Options(useGeneratedKeys = true, keyProperty = "key.id")
     int insert(@Param("key") GeneratedId key, @Param("name") String name, @Param("url") String url, @Param("now") Instant now);

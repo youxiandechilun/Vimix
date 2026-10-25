@@ -14,6 +14,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
+import java.util.Objects;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -56,19 +57,21 @@ public class AdminModelService {
         return save(admin, input, reason, null);
     }
 
-    /** 直接填写 URL / Key 时，连接与模型在同一事务内保存。 */
+    /** 模型只维护自身配置；供应商凭据统一由供应商入口管理。 */
     @Transactional
     public ModelView save(AdminPrincipal admin, ModelRow input, String reason, ConnectionInput connection) {
         admin.require("models");
-        if (connection != null) {
-            if (input.isDev()) throw new BusinessException(ErrorCode.BAD_REQUEST, "开发模拟模型不能填写真实接口");
-            var saved = connections.save(admin, new ConnectionInput(connection.id(), connection.displayName(),
-                    connection.baseUrl(), connection.apiKey(), reason));
-            input = connections.bind(input, saved.id());
-        } else {
-            input = connections.bind(input);
-        }
+        if (input == null || input.id() < 0) throw new BusinessException(ErrorCode.BAD_REQUEST, "模型配置无效");
+        if (connection != null) throw new BusinessException(ErrorCode.BAD_REQUEST,
+                "请在供应商管理中修改 URL 和 API Key，模型配置不能新建或修改供应商");
         validate(input);
+        ModelRow previous = input.id() == 0 ? null : mapper.find(input.id()).orElseThrow(BusinessException::notFound);
+        if (previous != null) requireSameOwner(previous, input);
+        else if (!input.isDev() && input.connectionId() == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请先新增供应商，再为供应商添加模型");
+        }
+        // 与供应商更新和导入保持同一锁顺序：供应商共享锁，再模型写锁。
+        input = connections.bind(input);
         Instant now = clock.instant();
         long id;
         if (input.id() == 0) {
@@ -79,12 +82,20 @@ public class AdminModelService {
             mapper.insert(key, input, now);
             id = key.value();
         } else {
-            mapper.lockForUpdate(input.id()).orElseThrow(BusinessException::notFound);
+            requireSameOwner(mapper.lockForUpdate(input.id()).orElseThrow(BusinessException::notFound), input);
             mapper.update(input, now);
             id = input.id();
         }
         audit.audit(admin.adminId(), "MODEL_SAVE", "model", String.valueOf(id), reason, input.code() + " " + input.protocol());
         return new ModelView(mapper.find(id).orElseThrow(), mapper.prices(id));
+    }
+
+    private static void requireSameOwner(ModelRow previous, ModelRow input) {
+        if (!Objects.equals(previous.connectionId(), input.connectionId()) || !Objects.equals(previous.kind(), input.kind())
+                || previous.isDev() != input.isDev()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST,
+                    "既有模型的所属供应商、类型和开发状态不能修改，请在相应供应商和类型下另行添加模型");
+        }
     }
 
     @Transactional

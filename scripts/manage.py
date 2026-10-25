@@ -195,14 +195,14 @@ def main(argv: list[str]) -> int:
             ])
         if rest == ["frontend"]:
             return run_steps([
-                ("后台回归测试", ["node", "--test"], ROOT / "frontend" / "apps" / "admin"),
+                ("后台回归测试", ["node", "--test", "--test-concurrency=2"], ROOT / "frontend" / "apps" / "admin"),
                 ("客户端回归测试", ["node", "--test", "--test-concurrency=2"], ROOT / "frontend" / "apps" / "desktop"),
                 ("前端类型检查", [tool("pnpm"), "-r", "typecheck"], ROOT / "frontend"),
                 ("前端构建", [tool("pnpm"), "-r", "build"], ROOT / "frontend"),
             ])
         if rest == ["admin"]:
             return run_steps([
-                ("后台回归测试", ["node", "--test"], ROOT / "frontend" / "apps" / "admin"),
+                ("后台回归测试", ["node", "--test", "--test-concurrency=2"], ROOT / "frontend" / "apps" / "admin"),
                 ("后台类型检查", [tool("pnpm"), "--filter", "@vimix/admin", "typecheck"], ROOT / "frontend"),
                 ("后台构建", [tool("pnpm"), "--filter", "@vimix/admin", "build"], ROOT / "frontend"),
             ])

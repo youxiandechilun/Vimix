@@ -10,6 +10,7 @@ import { useSession } from "@/stores/session";
 import TaskFiltersForm from "./components/TaskFilters.vue";
 import TaskTable from "./components/TaskTable.vue";
 import TaskActivityDialog from "./components/TaskActivityDialog.vue";
+import TaskDeleteDialog from "./components/TaskDeleteDialog.vue";
 import { canRetryTask } from "./task-display";
 import { parseTaskFilters, taskFilterRoute, taskFiltersActive, taskListQuery, type TaskFilters } from "./task-filter";
 import { useTaskList } from "./use-task-list";
@@ -111,11 +112,6 @@ function requestCancel(tasks: typeof chosenTasks.value): void {
         </div>
       </div>
       <p v-if="retryMessage" class="retry-message" role="status">{{ retryMessage }}</p>
-      <div v-if="deletion.pending.value.length" class="delete-confirm" role="group" aria-label="确认删除任务记录">
-        <div><strong>删除 {{ deletion.pending.value.length }} 条任务记录？</strong><p>只删除列表记录，报告和账单保留。<span v-if="deletion.skippedCount.value">另 {{ deletion.skippedCount.value }} 条任务尚未结束或待核实，将保留。</span></p></div>
-        <div class="confirm-actions"><button type="button" class="btn sm" :disabled="busy" @click="deletion.dismiss">保留</button>
-          <button type="button" class="btn sm danger" :disabled="busy" @click="deletion.confirm">{{ deletion.busy.value ? '删除中…' : '确认删除' }}</button></div>
-      </div>
       <details v-if="results.length" class="action-results" open>
         <summary role="status">操作结果：{{ successCount }} 项成功，{{ results.length - successCount }} 项未完成</summary>
         <ul><li v-for="result in results" :key="result.id" :class="{ failed: !result.success }"><strong>#{{ result.id }} {{ result.title }}</strong><span>{{ result.message }}</span></li></ul>
@@ -125,6 +121,8 @@ function requestCancel(tasks: typeof chosenTasks.value): void {
       <CollectionPagination v-model="page" v-model:page-size="pageSize" :total="total" :loading="loading" label="任务列表分页" />
     </section>
     <TaskActivityDialog :task-id="activityId" @close="activityId = null" />
+    <TaskDeleteDialog :tasks="deletion.pending.value" :skipped-count="deletion.skippedCount.value" :busy="deletion.busy.value"
+      @close="deletion.dismiss" @confirm="deletion.confirm" />
   </div>
 </template>
 
@@ -140,10 +138,6 @@ function requestCancel(tasks: typeof chosenTasks.value): void {
 .retry-model :deep(label) { flex-wrap: nowrap; font-size: 12px; color: var(--muted); gap: 10px; white-space: nowrap; }
 .retry-model :deep(select) { height: 32px; font-size: 12px; border-radius: 7px; }
 .retry-message { margin: 0 0 12px; font-size: 13px; color: var(--text-2); line-height: 1.6; }
-.delete-confirm { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 12px 14px; margin-bottom: 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; }
-.delete-confirm strong { font-weight: 500; }
-.delete-confirm p { margin: 5px 0 0; color: var(--muted); line-height: 1.6; }
-.confirm-actions { display: flex; align-items: center; gap: 8px; }
 .selection-count { color: var(--muted); font-size: 12px; }
 .auto-refresh { display: inline-flex; align-items: center; gap: 8px; position: relative; color: var(--text-2); font-size: 13px; cursor: pointer; }
 .auto-refresh input { position: absolute; width: 32px; height: 20px; opacity: 0; }

@@ -145,7 +145,7 @@ class AdminCatalogDeletionMysqlTest {
         var vault = mock(ModelSecretVault.class);
         when(vault.encrypt(anyString(), anyString(), anyBoolean())).thenReturn("encrypted-fixture");
         var connections = new ModelConnectionService(session.getMapper(ModelConnectionMapper.class), vault,
-                mock(SecretResolver.class), audit, Clock.systemUTC());
+                mock(SecretResolver.class), audit, Clock.systemUTC(), mapper);
         return new AdminModelService(session.getMapper(ModelMapper.class), audit, Clock.systemUTC(), connections);
     }
 
@@ -155,17 +155,14 @@ class AdminCatalogDeletionMysqlTest {
     }
 
     @Test
-    void modelAndInlineCredentialsAreSavedTogetherWithoutASeparateConnectionStep() {
+    void modelConfigurationCannotCreateAnInlineSupplier() {
         rollback(() -> {
-            var saved = modelService().save(admin, directModel("inline-model", 32000), "直接添加模型",
-                    new ConnectionInput(0, "模型接口", "http://127.0.0.1:19999/v1", "test-key", null));
-            assertNotNull(saved.model().connectionId());
-            assertEquals("http://127.0.0.1:19999/v1", saved.model().baseUrl());
-            assertNull(saved.model().reasoningEfforts());
-            var connection = new SqlSessionTemplate(factory).getMapper(ModelConnectionMapper.class)
-                    .find(saved.model().connectionId()).orElseThrow();
-            assertEquals("encrypted-fixture", connection.secretCiphertext());
-            assertNull(saved.model().apiKeyEnv());
+            var connections = new SqlSessionTemplate(factory).getMapper(ModelConnectionMapper.class);
+            int count = connections.list().size();
+            assertThrows(BusinessException.class, () -> modelService().save(admin, directModel("inline-model", 32000), "直接添加模型",
+                    new ConnectionInput(0, "模型接口", "http://127.0.0.1:19999/v1", "test-key", null)));
+            assertEquals(count, connections.list().size());
+            assertTrue(new SqlSessionTemplate(factory).getMapper(ModelMapper.class).findByCode("inline-model").isEmpty());
         });
     }
 
