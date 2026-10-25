@@ -215,6 +215,6 @@ export function useProviderModelWorkflow(pageKind: () => ModelKind | '', session
   return { ...resource, dialog, listState, pending, openModels, openProvider, openLocal, closeList, finishChild,
     providerSaved, openModel, openDraft, modelSaved, changeModels, requestDeleteProvider,
     removeProvider, removeModel, providerDeleted, reset, candidates: catalog.candidates,
-    catalogLoading: catalog.catalogLoading, catalogError: catalog.catalogError, catalogTruncated: catalog.catalogTruncated,
+    catalogLoading: catalog.catalogLoading, catalogError: catalog.catalogError, catalogTraceId: catalog.catalogTraceId, catalogTruncated: catalog.catalogTruncated,
     catalogProtocol: catalog.catalogProtocol, discoverCatalog, addCandidate, removeCandidate };
 }

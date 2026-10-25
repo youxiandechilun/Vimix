@@ -26,7 +26,7 @@ const appliedKeyword = ref('');
 const currentPage = ref(1);
 const pageSize = ref(10);
 const { data, loading, error, reload, dialog, listState, pending, openModels, openProvider, openLocal, closeList,
-  candidates, catalogLoading, catalogError, catalogTruncated, catalogProtocol, discoverCatalog, addCandidate, removeCandidate,
+  candidates, catalogLoading, catalogError, catalogTraceId, catalogTruncated, catalogProtocol, discoverCatalog, addCandidate, removeCandidate,
   finishChild, providerSaved, openModel, openDraft, modelSaved, changeModels, requestDeleteProvider,
   removeProvider, removeModel, providerDeleted } = useProviderModelWorkflow(() => '', () => admin.token);
 const summaries = computed(() => data.value ? summarizeProviders(data.value) : []);
@@ -69,7 +69,7 @@ async function closeModels(): Promise<void> {
     <AdminPagination v-model:current-page="currentPage" v-model:page-size="pageSize" :total="filtered.length" :disabled="loading || pending !== null" />
     <LocalModelsPanel :disabled="pending !== null || dialog !== null" @open="openLocal" />
     <ProviderModelsDialog v-if="dialog?.kind === 'models'" :provider="dialog.provider" :models="data?.models ?? []" v-model:state="listState" :loading="loading" :error="error" :pending="pending !== null"
-      :candidates="candidates" :catalog-loading="catalogLoading" :catalog-error="catalogError" :catalog-truncated="catalogTruncated" v-model:catalog-protocol="catalogProtocol"
+      :candidates="candidates" :catalog-loading="catalogLoading" :catalog-error="catalogError" :catalog-trace-id="catalogTraceId" :catalog-truncated="catalogTruncated" v-model:catalog-protocol="catalogProtocol"
       @close="closeModels" @reload="reload" @discover="discoverCatalog" @manual="addCandidate" @remove-candidate="removeCandidate" @configure-draft="openDraft"
       @edit="openModel($event, 'edit')" @price="openModel($event, 'price')" @delete="openModel($event, 'deleteModel')" @status="changeModels" />
     <ProviderFormDialog v-else-if="dialog?.kind === 'provider'" :initial="dialog.provider" @close="dialog = null; reload()" @saved="providerSaved" />
