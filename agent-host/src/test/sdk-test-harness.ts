@@ -39,6 +39,7 @@ interface BackendFaults {
   denyAuthorization: boolean;
   failRecords: boolean;
   failResults: boolean;
+  failStreams: boolean;
 }
 
 async function filesUnder(directory: string): Promise<string[]> {
@@ -80,7 +81,7 @@ export async function harness(context: TestContext, modelHandler: ModelHandler) 
   }));
   const callbacks: { pathname: string; body: JsonObject }[] = [];
   const results: { body: JsonObject; remainingFiles: string[] }[] = [];
-  const faults: BackendFaults = { denyAuthorization: false, failRecords: false, failResults: false };
+  const faults: BackendFaults = { denyAuthorization: false, failRecords: false, failResults: false, failStreams: false };
   let beforeResultReply: (() => Promise<void>) | undefined;
   let beforeToolReply: (() => Promise<void>) | undefined;
   let runner: UnitRunner | undefined;
@@ -111,6 +112,26 @@ export async function harness(context: TestContext, modelHandler: ModelHandler) 
       assert.deepEqual(body, {});
       await beforeToolReply?.();
       data = { content: [{ type: "text", text: "本机夹具项目：青瓷杯" }], isError: false };
+    } else if (pathname.endsWith("/chat-stream")) {
+      assert.deepEqual(Object.keys(body).sort(), ["messages", "progressText", "sequence"]);
+      assert.ok(typeof body.sequence === "number" && Number.isSafeInteger(body.sequence) && body.sequence > 0);
+      assert.ok(Array.isArray(body.messages) && body.messages.length <= 64);
+      let total = 0;
+      for (const value of body.messages) {
+        const message = object(value);
+        assert.deepEqual(Object.keys(message).sort(), ["sdkMessageId", "text"]);
+        assert.equal(typeof message.sdkMessageId, "string");
+        assert.equal(typeof message.text, "string");
+        assert.ok(String(message.text).length <= 65_536);
+        total += String(message.text).length;
+      }
+      assert.ok(total <= 262_144);
+      assert.ok(body.progressText === null || typeof body.progressText === "string");
+      if (faults.failStreams) {
+        response.writeHead(503, { "Content-Type": "application/json" });
+        response.end(JSON.stringify({ message: "本机测试草稿传输失败" }));
+        return;
+      }
     } else if (pathname.endsWith("/result")) {
       results.push({ body, remainingFiles: await filesUnder(unitsRoot) });
       await beforeResultReply?.();

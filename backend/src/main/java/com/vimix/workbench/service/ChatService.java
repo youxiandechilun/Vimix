@@ -62,6 +62,7 @@ public class ChatService implements CompletionHandler {
     private final ProjectMapper projectMapper;
     private final TaskMapper tasks;
     private final TaskCreationService taskCreation;
+    private final ChatStreamService chatStreams;
     private final ModelCatalogService catalog;
     private final BillingService billing;
     private final AgentUnitService units;
@@ -77,12 +78,14 @@ public class ChatService implements CompletionHandler {
     public ChatService(ProjectService projects, ProjectBriefService briefs, ProjectMapper projectMapper, TaskMapper tasks, ModelCatalogService catalog,
             BillingService billing, AgentUnitService units, AssetService assets, StorageService storage,
             TransactionTemplate transactions, @Lazy RepeatConfigService repeatConfigs, JsonMapper json, Clock clock,
-            ChatAudioService audio, @Qualifier("jobExecutor") Executor executor, TaskCreationService taskCreation) {
+            ChatAudioService audio, @Qualifier("jobExecutor") Executor executor, TaskCreationService taskCreation,
+            ChatStreamService chatStreams) {
         this.projects = projects;
         this.briefs = briefs;
         this.projectMapper = projectMapper;
         this.tasks = tasks;
         this.taskCreation = taskCreation;
+        this.chatStreams = chatStreams;
         this.catalog = catalog;
         this.billing = billing;
         this.units = units;
@@ -179,6 +182,7 @@ public class ChatService implements CompletionHandler {
             tasks.updateStatus(task.id(), "FAILED", code, detail, clock.instant());
             projectMapper.updateMessage(messageId, "未能开始：" + detail, "FAILED", null);
         });
+        tasks.find(task.id()).ifPresent(chatStreams::finished);
     }
 
     @EventListener(ApplicationReadyEvent.class)

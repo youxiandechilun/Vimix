@@ -1,99 +1,120 @@
-import { computed, onBeforeUnmount, ref, watch, type Ref } from "vue";
+import { computed, onScopeDispose, ref, watch, type Ref } from "vue";
 import { assetApi, modelApi, workbenchApi } from "@/api/modules";
+import { useSession } from "@/stores/session";
 import type { KindPreference } from "@/types/api";
 import type { Asset, ContextEstimate, MessageView, ProjectDetail } from "@/types/content";
+import { useWorkbenchStream } from "./use-workbench-stream";
 
-/**
- * 工作台会话状态：项目、选用资料、消息与任务卡；仅在存在运行中的任务时轮询，离开时取消请求。
- * 消息与任务状态以服务端为准，客户端不保存完整资源副本。
- */
-export function useWorkbench(projectId: Ref<number | null>) {
+/** 会话快照与临时流分离，账号/项目/页面切换后取消读取并忽略旧响应。 */
+export function useWorkbench(projectId: Ref<number | null>, ownerId?: Ref<number | null>) {
+  const session = ownerId ? null : useSession();
+  const identity = ownerId ?? computed(() => session?.profile?.id ?? null);
   const detail = ref<ProjectDetail | null>(null);
-  const messages = ref<MessageView[]>([]);
+  const snapshots = ref<MessageView[]>([]);
   const estimate = ref<ContextEstimate | null>(null);
   const textPref = ref<KindPreference | null>(null);
   const selectedAssets = ref<Asset[]>([]);
   const loading = ref(false);
   let timer: ReturnType<typeof setTimeout> | null = null;
-  let controller: AbortController | null = null;
+  let messagesController: AbortController | null = null;
+  let contextController = new AbortController();
+  let generation = 0;
+  let messageVersion = 0;
+  let modelVersion = 0;
+  let detailVersion = 0;
+  let estimateVersion = 0;
+  let assetsVersion = 0;
+  let active = true;
 
-  const running = computed(() => messages.value.some((m) => m.status === "RUNNING"
-    || (m.task && ["QUEUED", "RUNNING", "CANCEL_REQUESTED"].includes(m.task.status))));
+  const running = computed(() => snapshots.value.some(message => message.status === "RUNNING"
+    || (message.task && ["QUEUED", "RUNNING", "CANCEL_REQUESTED"].includes(message.task.status))));
+  const { messages } = useWorkbenchStream(projectId, identity, snapshots, refreshMessages, async () => {
+    await Promise.all([refreshDetail(), refreshEstimate()]);
+  });
+  const current = (expected: number): boolean => active && expected === generation && identity.value !== null;
 
   async function loadModels(): Promise<void> {
-    const prefs = await modelApi.preferences();
-    textPref.value = prefs.find((p) => p.kind === "TEXT") ?? null;
+    const expected = generation; const request = ++modelVersion;
+    const prefs = await modelApi.preferences(contextController.signal);
+    if (current(expected) && request === modelVersion) textPref.value = prefs.find(pref => pref.kind === "TEXT") ?? null;
   }
 
   async function selectTextModel(modelId: number | null, reasoningEffort: string | null): Promise<void> {
-    textPref.value = await modelApi.update("TEXT", modelId, reasoningEffort);
+    const expected = generation; const request = ++modelVersion;
+    const preference = await modelApi.update("TEXT", modelId, reasoningEffort);
+    if (!current(expected) || request !== modelVersion) return;
+    textPref.value = preference;
     await refreshEstimate();
   }
 
   async function refreshSelectedAssets(): Promise<void> {
-    const ids = (detail.value?.selections ?? []).filter((s) => s.itemType === "ASSET").map((s) => s.itemId);
-    if (!ids.length) {
-      selectedAssets.value = [];
-      return;
-    }
-    const all = await Promise.all(ids.map((id) => assetApi.get(id).then((d) => d.asset).catch(() => null)));
-    selectedAssets.value = all.filter((a): a is Asset => a !== null);
+    const expected = generation; const request = ++assetsVersion;
+    const ids = (detail.value?.selections ?? []).filter(selection => selection.itemType === "ASSET").map(selection => selection.itemId);
+    if (!ids.length) { selectedAssets.value = []; return; }
+    const all = await Promise.all(ids.map(id => assetApi.get(id).then(value => value.asset).catch(() => null)));
+    if (current(expected) && request === assetsVersion) selectedAssets.value = all.filter((asset): asset is Asset => asset !== null);
   }
 
   async function refreshMessages(): Promise<void> {
-    if (!projectId.value) return;
-    controller?.abort();
-    controller = new AbortController();
+    const id = projectId.value;
+    if (id === null || identity.value === null || !active) return;
+    messagesController?.abort();
+    const controller = new AbortController(); messagesController = controller;
+    const expected = generation; const request = ++messageVersion;
     try {
-      messages.value = await workbenchApi.messages(projectId.value, controller.signal);
-    } catch {
-      // 轮询失败保留现有内容，下次重试
-    }
-    schedule();
+      const result = await workbenchApi.messages(id, controller.signal);
+      if (current(expected) && request === messageVersion && !controller.signal.aborted) snapshots.value = result;
+    } catch { /* 读取失败保留快照，下一轮只重读GET。 */ }
+    if (current(expected) && request === messageVersion) schedule();
   }
 
   function schedule(): void {
     if (timer) clearTimeout(timer);
-    timer = running.value ? setTimeout(() => void refreshMessages(), 2000) : null;
+    timer = active && running.value ? setTimeout(() => { void refreshMessages(); }, 2_000) : null;
   }
 
   async function refreshDetail(): Promise<void> {
-    if (!projectId.value) return;
-    detail.value = await workbenchApi.get(projectId.value);
+    const id = projectId.value;
+    if (id === null || identity.value === null || !active) return;
+    const expected = generation; const request = ++detailVersion;
+    const result = await workbenchApi.get(id, contextController.signal);
+    if (!current(expected) || request !== detailVersion) return;
+    detail.value = result;
     await refreshSelectedAssets();
   }
 
   async function refreshEstimate(): Promise<void> {
-    if (!projectId.value) {
-      estimate.value = null;
-      return;
-    }
-    estimate.value = await workbenchApi.context(projectId.value).catch(() => null);
+    const id = projectId.value;
+    if (id === null || identity.value === null || !active) { estimate.value = null; return; }
+    const expected = generation; const request = ++estimateVersion;
+    const result = await workbenchApi.context(id, contextController.signal).catch(() => null);
+    if (current(expected) && request === estimateVersion) estimate.value = result;
   }
 
   async function load(): Promise<void> {
+    const expected = generation;
+    if (!current(expected)) return;
     loading.value = true;
     try {
-      await loadModels();
-      if (projectId.value) {
-        await Promise.all([refreshDetail(), refreshMessages(), refreshEstimate()]);
-      } else {
-        detail.value = null;
-        messages.value = [];
-        selectedAssets.value = [];
-        estimate.value = null;
-      }
-    } finally {
-      loading.value = false;
-    }
+      await Promise.all([loadModels(), refreshDetail(), refreshMessages(), refreshEstimate()]);
+    } catch { /* 保留已有快照，手动返回或后台GET可继续读取。 */ }
+    finally { if (current(expected)) loading.value = false; }
   }
 
-  watch(projectId, () => void load(), { immediate: true });
-  watch(running, schedule);
-
-  onBeforeUnmount(() => {
+  watch([projectId, identity], () => {
+    generation++;
+    contextController.abort(); contextController = new AbortController();
+    messagesController?.abort();
     if (timer) clearTimeout(timer);
-    controller?.abort();
+    timer = null;
+    detail.value = null; snapshots.value = []; selectedAssets.value = []; estimate.value = null; textPref.value = null; loading.value = false;
+    void load();
+  }, { immediate: true, flush: "sync" });
+  watch(running, schedule);
+  onScopeDispose(() => {
+    active = false; generation++;
+    if (timer) clearTimeout(timer);
+    contextController.abort(); messagesController?.abort();
   });
 
   return { detail, messages, estimate, textPref, selectedAssets, loading, running, load, refreshDetail, refreshMessages,

@@ -4,7 +4,7 @@ import type { ContextEstimate } from "@/types/content";
 
 /**
  * 上下文用量环：悬停或聚焦展示估算比例、token、声明容量与最近一次请求的供应商 usage。
- * 未知用量仅显示底环，详细说明保留在无障碍标签与浮层中。
+ * 未知用量仅显示底环，浮层保留用量数值。
  */
 const props = defineProps<{ estimate: ContextEstimate | null }>();
 const show = ref(false);
@@ -30,7 +30,6 @@ const dash = computed(() => `${Math.round((ratio.value ?? 0) * 75.4)} 75.4`);
         <dt>最近请求</dt>
         <dd>{{ estimate.lastRequest ? `输入 ${estimate.lastRequest.inputTokens ?? "未知"} · 输出 ${estimate.lastRequest.outputTokens ?? "未知"}（供应商报告）` : "暂无" }}</dd>
       </dl>
-      <p>{{ estimate.basis }}</p>
     </div>
   </div>
 </template>
@@ -47,5 +46,4 @@ const dash = computed(() => `${Math.round((ratio.value ?? 0) * 75.4)} 75.4`);
 dl { display: grid; grid-template-columns: 70px 1fr; gap: 6px 10px; margin: 0; }
 dt { color: var(--muted); }
 dd { margin: 0; }
-p { margin: 10px 0 0; color: var(--muted); line-height: 1.5; }
 </style>

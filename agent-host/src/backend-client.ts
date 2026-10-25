@@ -1,6 +1,6 @@
 import type { HostConfig } from "./config.js";
 import type { BillingCharge, BillingOutcome } from "@local/agent-foundation";
-import type { UnitResult } from "./contracts.js";
+import type { ChatStreamSnapshot, UnitResult } from "./contracts.js";
 
 /** 宿主回调 Spring Boot 内部接口；业务身份由单元令牌在后端解析，模型参数不能自报身份。 */
 export interface ToolReply {
@@ -42,6 +42,10 @@ export class BackendClient {
   async result(result: UnitResult, unitToken: string): Promise<void> {
     await this.post(`/internal/agent/units/${encodeURIComponent(result.unitId)}/result`, unitToken, result,
       AbortSignal.timeout(10_000));
+  }
+
+  async chatStream(unitId: string, unitToken: string, snapshot: ChatStreamSnapshot, signal: AbortSignal): Promise<void> {
+    await this.post(`/internal/agent/units/${encodeURIComponent(unitId)}/chat-stream`, unitToken, snapshot, signal);
   }
 
   async authorizeBilling(unitId: string, unitToken: string, charge: BillingCharge, signal?: AbortSignal): Promise<void> {

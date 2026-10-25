@@ -32,7 +32,7 @@ const toast = useToast();
 const ui = useUi();
 const handleShortfall = useShortfall();
 const projectId = computed(() => (route.params.projectId ? Number(route.params.projectId) : null));
-const wb = useWorkbench(projectId);
+const wb = useWorkbench(projectId, computed(() => session.profile?.id ?? null));
 useReturnRefresh(wb.load);
 
 const project = computed(() => wb.detail.value?.project ?? null);
@@ -348,6 +348,6 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
 
 <style scoped>
 .wb { display: flex; height: 100%; }
-.center { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.bottom { width: 100%; max-width: 1016px; margin-inline: auto; padding: 0 28px 24px; display: flex; flex-direction: column; gap: 10px; }
+.center { --conversation-width: 1016px; --conversation-gutter: 28px; flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.bottom { width: 100%; max-width: var(--conversation-width); margin-inline: auto; padding: 0 var(--conversation-gutter) 24px; display: flex; flex-direction: column; gap: 10px; }
 </style>

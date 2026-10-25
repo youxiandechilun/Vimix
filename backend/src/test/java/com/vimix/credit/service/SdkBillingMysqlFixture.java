@@ -22,6 +22,8 @@ import com.vimix.workbench.mapper.ProjectMapper;
 import com.vimix.workbench.mapper.UserTaskMapper;
 import com.vimix.workbench.model.WorkbenchRows.AgentUnitRow;
 import com.vimix.workbench.service.TaskCreationService;
+import com.vimix.workbench.service.ChatStreamHub;
+import com.vimix.workbench.service.ChatStreamService;
 import java.io.Reader;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -65,6 +67,8 @@ abstract class SdkBillingMysqlFixture {
     protected BillingService billing;
     protected SdkBillingService service;
     protected ModelCatalogService catalog;
+    protected ChatStreamHub chatStreamHub;
+    protected ChatStreamService chatStreams;
 
     @BeforeAll
     void fixture() throws Exception {
@@ -105,6 +109,8 @@ abstract class SdkBillingMysqlFixture {
         analysisSubmissions = session.getMapper(AnalysisSubmissionMapper.class);
         references = session.getMapper(ReferenceMapper.class);
         userTasks = session.getMapper(UserTaskMapper.class);
+        chatStreamHub = new ChatStreamHub(Clock.systemUTC());
+        chatStreams = new ChatStreamService(projects, tasks, chatStreamHub);
         manager = new DataSourceTransactionManager(source);
         catalog = mock(ModelCatalogService.class);
         when(catalog.model(99)).thenReturn(SdkBillingPolicyTest.model());
@@ -116,6 +122,7 @@ abstract class SdkBillingMysqlFixture {
 
     @AfterAll
     void cleanup() throws Exception {
+        if (chatStreamHub != null) chatStreamHub.close();
         if (control != null && database.matches("vimix_sdk_billing_test_[a-f0-9]{32}")) {
             try (Connection c = control.getConnection(); Statement s = c.createStatement()) {
                 s.execute("DROP DATABASE IF EXISTS " + database);
@@ -131,11 +138,12 @@ abstract class SdkBillingMysqlFixture {
 
     protected AgentUnitService units(AgentUnitService.CompletionHandler handler) {
         return new AgentUnitService(mock(AgentHostClient.class), tasks, billing, List.of(handler), Clock.systemUTC(),
-                mock(SecretResolver.class), manager);
+                mock(SecretResolver.class), manager, chatStreams);
     }
 
     protected AgentUnitService units(AgentHostClient host) {
-        return new AgentUnitService(host, tasks, billing, List.of(), Clock.systemUTC(), mock(SecretResolver.class), manager);
+        return new AgentUnitService(host, tasks, billing, List.of(), Clock.systemUTC(), mock(SecretResolver.class), manager,
+                chatStreams);
     }
 
     protected AgentUnitRow unit(long max) {

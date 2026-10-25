@@ -1,4 +1,4 @@
-import { http, request } from "./http";
+import { http, openEventStream, request } from "./http";
 import type {
   AuthOptions, Channel, CreditOverview, KindPreference, LedgerEntry, LoginResult, MembershipView, ModelKind, Order,
   PageResult, Profile, Purpose, SendResult, UserSetting,
@@ -174,7 +174,7 @@ export const workbenchApi = {
   projects: () => http.get<Project[]>("/api/v1/projects"),
   create: (setup: { creatorId: number | null; mode: string; replaceMode?: string; title?: string; referenceVideoId?: number | null; ruleVersionId?: number | null }) =>
     http.post<ProjectDetail>("/api/v1/projects", setup),
-  get: (id: number) => http.get<ProjectDetail>(`/api/v1/projects/${id}`),
+  get: (id: number, signal?: AbortSignal) => http.get<ProjectDetail>(`/api/v1/projects/${id}`, signal),
   setup: (id: number, setup: { creatorId: number | null; mode: string; replaceMode: string; title: string; referenceVideoId: number | null; ruleVersionId: number | null }) =>
     http.put<ProjectDetail>(`/api/v1/projects/${id}/setup`, setup),
   draft: (id: number, draft: string) => http.put<null>(`/api/v1/projects/${id}/draft`, { draft }),
@@ -182,9 +182,10 @@ export const workbenchApi = {
     http.post<Selection[]>(`/api/v1/projects/${id}/selections`, { itemType, itemId, selected }),
   remove: (id: number) => http.del<null>(`/api/v1/projects/${id}`),
   messages: (id: number, signal?: AbortSignal) => http.get<MessageView[]>(`/api/v1/projects/${id}/messages`, signal),
+  stream: (id: number, signal: AbortSignal) => openEventStream(`/api/v1/projects/${id}/messages/stream`, signal),
   send: (id: number, body: { text: string; clientMessageId: string; textModelId: number | null; reasoningEffort: string | null; maxPoints: number }) =>
     http.post<MessageView[]>(`/api/v1/projects/${id}/messages`, body),
-  context: (id: number) => http.get<ContextEstimate>(`/api/v1/projects/${id}/context`),
+  context: (id: number, signal?: AbortSignal) => http.get<ContextEstimate>(`/api/v1/projects/${id}/context`, signal),
   plan: (id: number) => http.get<PlanDetail>(`/api/v1/plans/${id}`),
   editPlan: (id: number, draft: unknown) => http.put<PlanDetail>(`/api/v1/plans/${id}`, draft),
   quote: (id: number) => http.get<Quote>(`/api/v1/plans/${id}/quote`),
