@@ -143,9 +143,9 @@ public class ReferenceService {
         ensureCover(userId, row, item.coverUrl(), session);
         ObjectRow object;
         try {
-            object = media.fetchRequired(userId, item.playUrl(), MediaKind.VIDEO, session);
+            object = media.fetchRequiredUrls(userId, item.playUrls(), MediaKind.VIDEO, session);
         } catch (SourceFailure | BusinessException ex) {
-            mapper.updateMedia(id, null, item.playUrl() == null ? "UNAVAILABLE" : "FAILED", null);
+            mapper.updateMedia(id, null, item.playUrls().isEmpty() ? "UNAVAILABLE" : "FAILED", null);
             throw new BusinessException(ErrorCode.SOURCE_UNAVAILABLE, "作品媒体获取失败：" + ex.getMessage());
         }
         mapper.updateMedia(id, object.id(), "FETCHED", object.durationMs());

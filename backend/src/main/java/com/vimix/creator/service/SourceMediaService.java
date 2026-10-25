@@ -12,6 +12,7 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
+import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -46,12 +47,17 @@ public class SourceMediaService {
 
     /** 分析必须取得真实媒体；保留数据源的连接、认证和下载失败原因供任务展示。 */
     public ObjectRow fetchRequired(long userId, String url, MediaKind expected, SourceSession session) {
-        if (url == null || url.isBlank()) {
+        return fetchRequiredUrls(userId, url == null || url.isBlank() ? List.of() : List.of(url), expected, session);
+    }
+
+    /** 同一源媒体的备用地址作为一个下载请求，取得真实完整文件后才入库。 */
+    public ObjectRow fetchRequiredUrls(long userId, List<String> urls, MediaKind expected, SourceSession session) {
+        if (urls == null || urls.isEmpty()) {
             throw new SourceFailure("MEDIA_UNAVAILABLE", "作品未提供视频文件，可能为图集或当前不可见", false);
         }
         Path downloaded = null;
         try {
-            downloaded = client.download(url, session);
+            downloaded = client.downloadUrls(urls, session);
             StorageService.Staged staged;
             try (InputStream in = Files.newInputStream(downloaded)) {
                 staged = storage.stage(in, MAX_REFERENCE_BYTES);

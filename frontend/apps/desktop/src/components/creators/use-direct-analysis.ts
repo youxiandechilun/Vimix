@@ -81,5 +81,5 @@ export function useDirectAnalysis(videos: Ref<ReferenceVideo[]>, modelId: Ref<nu
     }
   }
 
-  return { busy, message, lockedModelId, start };
+  return { busy, message, lockedModelId, transcriptionNotice, start };
 }

@@ -1,5 +1,7 @@
 """使用实际 F2 Filter 验证缺失字段、头像与内嵌回复，不调用外网。"""
 import unittest
+import asyncio
+from unittest.mock import AsyncMock, Mock, patch
 
 from f2.apps.douyin.filter import PostCommentFilter, PostCommentReplyFilter
 from adapter import F2Adapter, SourceError
@@ -7,6 +9,21 @@ from f2.exceptions.api_exceptions import APIRateLimitError, APIUnauthorizedError
 
 
 class CommentMappingTest(unittest.TestCase):
+    def test_video_details_keep_all_native_same_quality_backup_addresses(self):
+        urls = ["https://v3.douyinvod.com/original", "https://v5.zjcdn.com/original"]
+        crawler = Mock()
+        crawler.fetch_post_detail = AsyncMock(return_value={"status_code": 0, "aweme_detail": {
+            "aweme_id": "same-original", "video": {"play_addr": {"url_list": urls}},
+        }})
+        context = Mock()
+        context.__aenter__ = AsyncMock(return_value=crawler)
+        context.__aexit__ = AsyncMock(return_value=None)
+        with patch("adapter.DouyinCrawler", return_value=context), patch("adapter.PostDetail"):
+            detail = asyncio.run(F2Adapter().video_detail({"awemeId": "same-original", "cookie": "sessionid=test"}))
+        self.assertEqual(detail["playUrl"], urls[0])
+        self.assertEqual(detail["playUrls"], urls)
+        self.assertEqual(F2Adapter._video_from_post({"video_play_addr": urls})["playUrls"], urls)
+
     def test_missing_user_does_not_shift_following_authors_or_dates(self):
         raw = {"comments": [
             {"cid": "1", "text": "第一条", "create_time": 100},

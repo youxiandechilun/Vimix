@@ -14,18 +14,22 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /** 预览按需转发字节范围，不等待完整下载；分析仍使用已校验的本地媒体文件。 */
 @Service
 public class ReferencePlaybackService {
     public record Playback(String url, boolean local, Instant expiresAt) {}
     record Key(long userId, long videoId) {}
-    record Ticket(String token, Key key, URI upstream, Instant createdAt, Instant expiresAt) {}
+    record Ticket(String token, Key key, List<URI> upstreams, Instant createdAt, Instant expiresAt) {}
     public record Stream(HttpResponse<InputStream> response) implements AutoCloseable {
         @Override public void close() throws IOException { response.body().close(); }
     }
@@ -33,6 +37,10 @@ public class ReferencePlaybackService {
     private static final Duration RESOLVE_TTL = Duration.ofMinutes(10);
     private static final Duration TICKET_TTL = Duration.ofHours(2);
     private static final int MAX_TICKETS = 256;
+    private static final int MAX_UPSTREAMS = 3;
+    private static final Duration OPEN_BUDGET = Duration.ofSeconds(30);
+    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(8);
+    private static final Logger log = LoggerFactory.getLogger(ReferencePlaybackService.class);
     private final Map<Key, Ticket> resolved = new ConcurrentHashMap<>();
     private final Map<String, Ticket> tickets = new ConcurrentHashMap<>();
     private final ReferenceService references;
@@ -69,9 +77,17 @@ public class ReferencePlaybackService {
             com.vimix.creator.model.SourceDtos.VideoItem item;
             try { item=source.video(row.sourceVideoId(),session); }
             catch (SourceClient.SourceFailure ex) { throw new BusinessException(ErrorCode.SOURCE_UNAVAILABLE,ex.getMessage()); }
-            if (item.playUrl()==null) throw new BusinessException(ErrorCode.SOURCE_UNAVAILABLE,"这条作品暂未提供可播放的视频，可打开原视频查看");
-            URI uri=mediaUri(item.playUrl());
-            Ticket created=new Ticket(UUID.randomUUID().toString().replace("-",""),k,uri,now,now.plus(TICKET_TTL));
+            if (item.playUrls().isEmpty()) throw new BusinessException(ErrorCode.SOURCE_UNAVAILABLE,"这条作品暂未提供可播放的视频，可打开原视频查看");
+            List<URI> upstreams=new ArrayList<>();
+            for(String candidate:item.playUrls()) {
+                try {
+                    URI uri=mediaUri(candidate);
+                    if(!upstreams.contains(uri)) upstreams.add(uri);
+                } catch(BusinessException ignored) { /* 非受控源地址不进入播放请求。 */ }
+                if(upstreams.size()==MAX_UPSTREAMS) break;
+            }
+            if(upstreams.isEmpty()) throw new BusinessException(ErrorCode.SOURCE_UNAVAILABLE,"视频预览地址无效");
+            Ticket created=new Ticket(UUID.randomUUID().toString().replace("-",""),k,List.copyOf(upstreams),now,now.plus(TICKET_TTL));
             tickets.put(created.token(),created);
             return created;
         });
@@ -83,34 +99,58 @@ public class ReferencePlaybackService {
         if (ticket==null || !ticket.expiresAt().isAfter(clock.instant())) throw BusinessException.notFound();
         if (range!=null && !range.matches("bytes=(?:[0-9]+-[0-9]*|-[0-9]+)"))
             throw new BusinessException(ErrorCode.BAD_REQUEST,"视频字节范围无效");
-        URI uri=ticket.upstream();
+        long deadline=System.nanoTime()+OPEN_BUDGET.toNanos();
+        for(URI candidate:ticket.upstreams()) {
+            try {
+                Stream stream=openCandidate(candidate,range,head,deadline);
+                if(stream!=null) return stream;
+            } catch(IOException ex) {
+                if(Thread.currentThread().isInterrupted()) throw ex;
+                // 异常正文可能含签名地址，日志仅保留域名和类型。
+                log.warn("预览连接失败 host={} type={}",candidate.getHost(),ex.getClass().getSimpleName());
+            }
+        }
+        throw new BusinessException(ErrorCode.SOURCE_UNAVAILABLE,"视频预览暂不可用，已尝试原视频的备用地址，请稍后重试");
+    }
+
+    /** 仅在响应体交给客户端之前切换地址；开始播放后的读取错误不会自动重放。 */
+    private Stream openCandidate(URI uri,String range,boolean head,long deadline) throws IOException {
         for(int redirect=0;redirect<5;redirect++) {
-            HttpRequest.Builder request=HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(20))
+            long remaining=deadline-System.nanoTime();
+            if(remaining<=0) throw new BusinessException(ErrorCode.SOURCE_UNAVAILABLE,"视频预览连接超时，请稍后重试");
+            HttpRequest.Builder request=HttpRequest.newBuilder(uri)
+                    .timeout(Duration.ofNanos(Math.min(remaining,REQUEST_TIMEOUT.toNanos())))
                     .header("Referer","https://www.douyin.com/").header("Accept-Encoding","identity");
             if(range!=null) request.header("Range",range);
             if(head) request.method("HEAD",HttpRequest.BodyPublishers.noBody()); else request.GET();
             HttpResponse<InputStream> response;
             try { response=http.send(request.build(),HttpResponse.BodyHandlers.ofInputStream()); }
             catch(InterruptedException ex) { Thread.currentThread().interrupt(); throw new IOException("预览请求已取消"); }
+            if(response.statusCode()==429) {
+                try(var body=response.body()) {
+                    throw new BusinessException(ErrorCode.SOURCE_UNAVAILABLE,"视频请求过于频繁，请稍后重试");
+                }
+            }
             if(java.util.Set.of(301,302,303,307,308).contains(response.statusCode())) {
                 try(var body=response.body()) {
                     String location=response.headers().firstValue("Location").orElseThrow(() -> new IOException("预览地址暂不可用"));
-                    uri=mediaUri(uri.resolve(location).toString());
+                    try { uri=mediaUri(uri.resolve(location).toString()); }
+                    catch(IllegalArgumentException | BusinessException ignored) { return null; }
                 }
                 continue;
             }
             if(response.statusCode()!=200 && response.statusCode()!=206 && response.statusCode()!=416) {
                 response.body().close();
-                throw new BusinessException(ErrorCode.SOURCE_UNAVAILABLE,"视频预览地址暂不可用，请重试");
+                return null;
             }
             String mime=response.headers().firstValue("Content-Type").orElse("video/mp4").toLowerCase(java.util.Locale.ROOT);
             if(response.statusCode()!=416 && !mime.startsWith("video/") && !mime.startsWith("application/octet-stream")) {
                 response.body().close();
-                throw new BusinessException(ErrorCode.SOURCE_UNAVAILABLE,"上游暂未返回视频内容，请重试");
+                return null;
             }
             return new Stream(response);
         }
-        throw new BusinessException(ErrorCode.SOURCE_UNAVAILABLE,"视频预览地址重定向过多，请重试");
+        return null;
     }
 
     static URI mediaUri(String value) {
