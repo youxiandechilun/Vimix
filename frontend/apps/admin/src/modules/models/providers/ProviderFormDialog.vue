@@ -68,7 +68,7 @@ async function save(discover: boolean): Promise<void> {
       <p v-if="initial?.modelCount" class="form-hint">保存后，该供应商的 {{ initial.modelCount }} 个模型共用更新后的地址与密钥，模型各自的协议、能力、价格和启停状态继续保留。</p>
     </el-form>
     <template #footer>
-      <el-button :disabled="saving || closing" @click="close">{{ unconfirmed ? '关闭并核对列表' : '取消' }}</el-button>
+      <el-button :disabled="saving || closing" @click="close">{{ unconfirmed ? '关闭并核对供应商' : '取消' }}</el-button>
       <el-button :disabled="unconfirmed || closing" :loading="saving" @click="save(false)">保存供应商</el-button>
       <el-button type="primary" :disabled="unconfirmed || closing" :loading="saving" @click="save(true)">保存并获取模型</el-button>
     </template>

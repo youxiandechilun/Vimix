@@ -28,7 +28,6 @@ export const navigation: NavigationGroup[] = [
     { path: "/usage-records", title: "使用记录", permission: "credits", icon: Notebook, component: () => import("./pages/UsageRecordsPage.vue") },
   ] },
   { key: "models", title: "模型管理", icon: Connection, items: [
-    { path: "/model-providers", title: "供应商", permission: "models", icon: Connection, component: () => import("./pages/ProvidersPage.vue") },
     { path: "/models/text", title: "文本模型", permission: "models", icon: Connection, modelKind: "TEXT", component: () => import("./pages/ModelsPage.vue") },
     { path: "/models/image", title: "图片模型", permission: "models", icon: Connection, modelKind: "IMAGE", component: () => import("./pages/ModelsPage.vue") },
     { path: "/models/video", title: "视频模型", permission: "models", icon: Connection, modelKind: "VIDEO", component: () => import("./pages/ModelsPage.vue") },

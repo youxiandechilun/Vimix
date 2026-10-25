@@ -151,13 +151,13 @@ async function save(): Promise<void> {
         </section>
         <section v-if="configuration" ref="editorRef" class="form-section model-editor">
           <div class="editor-heading"><h3>配置所选模型</h3><el-select :model-value="editingId" aria-label="正在配置的模型" @change="configure"><el-option v-for="id in selected" :key="id" :value="id" :label="id" /></el-select></div>
-          <p class="form-hint">{{ configuration.id ? '该模型已添加，沿用已保存的名称和能力。这里可调整价格和启停；其他配置请在供应商模型列表中编辑。' : '模型目录只提供 ID，请分别填写每个模型的类型、协议与能力。' }}</p>
+          <p class="form-hint">{{ configuration.id ? '该模型已添加，沿用已保存的名称和能力。这里可调整价格和启停；其他配置请在当前模型列表中编辑。' : '模型目录只提供 ID，请分别填写每个模型的类型、协议与能力。' }}</p>
           <el-form-item label="模型名称"><el-input v-model="configuration.displayName" maxlength="64" :disabled="Boolean(configuration.id) || saving || unconfirmed || !canUseCatalog" /></el-form-item>
           <ImportModelCapabilities :key="editingId ?? ''" :model-value="configuration" :locked="Boolean(configuration.id) || saving || unconfirmed || !canUseCatalog" @update:model-value="setConfiguration" />
           <ImportModelPrice v-if="price" :key="`${editingId}:price`" :model-value="price" :kind="configuration.kind" :enabled="configuration.enabled" :retained="hasRetainedPrice(configuration, price)" @update:model-value="setPrice" />
           <el-form-item label="保存后的状态"><el-switch v-model="configuration.enabled" inline-prompt active-text="启用" inactive-text="停用" /></el-form-item>
         </section>
-        <p class="form-hint">每个模型分别设置类型、协议、价格和启用状态。新模型默认停用；启用前请先填写它的独立价格。已有多个配置的同名 ID 请在供应商模型列表中分别编辑。</p>
+        <p class="form-hint">每个模型分别设置类型、协议、价格和启用状态。新模型默认停用；启用前请先填写它的独立价格。已有多个配置的同名 ID 请在当前模型列表中分别编辑。</p>
       </template>
     </el-form>
     <template #footer><el-button :disabled="saving" @click="close">{{ unconfirmed ? '关闭并核对列表' : '取消' }}</el-button><el-button type="primary" :disabled="!result || !selected.size || selected.size > 200 || fetching || unconfirmed || !canUseCatalog" :loading="saving" @click="save">{{ selected.size ? `保存 ${selected.size} 个模型` : '保存模型' }}</el-button></template>
