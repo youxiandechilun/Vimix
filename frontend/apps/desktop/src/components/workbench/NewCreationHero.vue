@@ -8,7 +8,7 @@ import type { Creator, RuleView } from "@/types/content";
 
 /** UI-03：新建创作的空状态；切换博主与规则只改变来源，不分析、不生成、不扣积分。 */
 const props = defineProps<{ creators: Creator[]; creatorId: number | null; ruleVersionId: number | null; mode: "SAME_STYLE" | "REFERENCE"; disabled?: boolean }>();
-const emit = defineEmits<{ creator: [id: number | null]; rule: [versionId: number | null]; suggest: [] }>();
+const emit = defineEmits<{ creator: [id: number | null]; rule: [versionId: number | null]; suggest: []; viewCreator: [] }>();
 const router = useRouter();
 const rules = ref<RuleView[]>([]);
 const rulesLoading = ref(false);
@@ -83,7 +83,7 @@ watch(() => props.mode, () => { open.value = null; });
     </div>
     </div>
     <div class="links">
-      <button type="button" class="link-btn" :disabled="!creator" @click="creator && router.push(`/creators/${creator.id}`)">查看博主资料 <VIcon name="arrow-right" :size="16" /></button>
+      <button type="button" class="link-btn" :disabled="!creator" @click="creator && emit('viewCreator')">查看博主资料 <VIcon name="arrow-right" :size="16" /></button>
       <span class="bar" />
       <button type="button" class="link-btn" @click="emit('suggest')">推荐选题 <VIcon name="arrow-right" :size="16" /></button>
     </div>

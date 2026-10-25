@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ContentTransition from "@/components/common/ContentTransition.vue";
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import ChatHeader from "@/components/workbench/ChatHeader.vue";
 import ChatComposer from "@/components/workbench/ChatComposer.vue";
@@ -72,8 +72,11 @@ const currentTextModel = computed(() => wb.textPref.value?.options.find(m => m.i
 watch(candidateScope, () => { editCandidate.value = null; confirmPlanId.value = null; }, { flush: "sync" });
 const repeatOpen = ref(false);
 const referencePickerOpen = ref(false);
+const creatorProfileOpen = ref(false);
+let creatorProfileReturnFocus: HTMLElement | null = null;
 const referenceAnalysisRevision = ref(0);
 watch(candidateScope, () => { referencePickerOpen.value = false; }, { flush: "sync" });
+watch(candidateScope, () => { creatorProfileOpen.value = false; creatorProfileReturnFocus = null; }, { flush: "sync" });
 watch(candidateScope, () => { deleteVersion++; deletingProject.value = false; }, { flush: "sync" });
 let pageActive = true;
 onBeforeUnmount(() => { pageActive = false; deleteVersion++; });
@@ -84,6 +87,7 @@ function isCurrentPage(path: string, ownerId: number | undefined): boolean {
 
 const mode = computed<ProjectMode>(() => project.value?.mode ?? draftMode.value);
 const creatorId = computed(() => (project.value ? project.value.creatorId : draftCreatorId.value));
+watch(creatorId, () => { creatorProfileOpen.value = false; creatorProfileReturnFocus = null; }, { flush: "sync" });
 const creator = computed(() => library.creator(creatorId.value) ?? null);
 const selections = computed(() => wb.detail.value?.selections ?? []);
 const ruleVersionId = computed(() => project.value
@@ -277,8 +281,26 @@ async function changeSetup(next: { mode?: ProjectMode; replaceMode?: ReplaceMode
 
 function openReferencePicker(): void {
   if (selectionBusy.value || sending.value || deletingProject.value) return;
+  creatorProfileOpen.value = false;
   referencePickerOpen.value = true;
   if (!ui.sidePanelOpen) ui.toggleSidePanel();
+}
+
+function openCreatorProfile(): void {
+  if (!creatorId.value || session.profile === null) return;
+  if (!creatorProfileOpen.value) creatorProfileReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  creatorProfileOpen.value = true;
+  if (!ui.sidePanelOpen) ui.toggleSidePanel();
+}
+
+async function closeCreatorProfile(): Promise<void> {
+  const target = creatorProfileReturnFocus;
+  const path = route.fullPath;
+  const owner = session.profile?.id;
+  creatorProfileOpen.value = false;
+  creatorProfileReturnFocus = null;
+  await nextTick();
+  if (isCurrentPage(path, owner) && target?.getClientRects().length) target.focus();
 }
 
 function closeReferencePicker(): void {
@@ -423,7 +445,7 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
         <template #empty>
           <ContentTransition :view-key="creatorId ?? 'none'" preserve fill>
             <NewCreationHero :creators="library.creators" :creator-id="creatorId" :rule-version-id="ruleVersionId" :mode="mode" :disabled="selectionBusy || deletingProject"
-                           @creator="(id) => changeSetup({ creatorId: id })" @rule="chooseRule"
+                           @creator="(id) => changeSetup({ creatorId: id })" @rule="chooseRule" @view-creator="openCreatorProfile"
                            @suggest="text = '请根据这个博主的风格推荐 3 个适合我的选题方向，每个说明亮点。'">
             <template v-if="!project" #reference-options>
               <ReplaceModeBar :value="draftReplaceMode" compact @change="(r) => changeSetup({ replaceMode: r })" />
@@ -444,9 +466,10 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
       </div>
     </section>
     <SidePanel v-if="ui.sidePanelOpen" :key="ownerId ?? 'anonymous'" :creator="creator" :mode="mode" :selections="selections" :reference-video-id="referenceVideoId"
-               :rule-version-id="ruleVersionId" :selection-busy="selectionBusy || sending || deletingProject" :picking-reference="referencePickerOpen"
+               :rule-version-id="ruleVersionId" :selection-busy="selectionBusy || sending || deletingProject" :picking-reference="referencePickerOpen" :creator-profile-open="creatorProfileOpen"
                :model-id="modelId" :model-supports-images="Boolean(currentTextModel?.acceptsImages && currentTextModel.priceReady)"
-               @toggle="toggleSelection" @pick-reference="chooseReference" @change-reference="openReferencePicker" @cancel-reference="closeReferencePicker" @reference-analyzed="referenceAnalysisRevision++" />
+               @toggle="toggleSelection" @pick-reference="chooseReference" @change-reference="openReferencePicker" @cancel-reference="closeReferencePicker" @reference-analyzed="referenceAnalysisRevision++"
+               @view-creator="openCreatorProfile" @close-creator-profile="closeCreatorProfile" />
     <ConfirmGenerateDialog :open="confirmPlanId !== null" :plan-id="confirmPlanId" :shot-id="confirmShotId" :stage="confirmStage" @close="confirmPlanId = null" @confirmed="generated" />
     <CandidateEditDialog :open="editCandidate !== null" :candidate="editCandidate" :mode="editMode" :project-id="projectId" :owner-id="ownerId"
                          :text-model="currentTextModel" :effort="effort" @close="editCandidate = null" @submitted="candidateSubmitted" />
