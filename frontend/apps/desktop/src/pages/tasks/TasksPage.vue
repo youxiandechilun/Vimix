@@ -103,7 +103,7 @@ function requestCancel(tasks: typeof chosenTasks.value): void {
         <div class="bulk-actions">
           <button type="button" class="btn sm" :disabled="busy || !retryCount" @click="retry(chosenTasks)"><VIcon name="refresh" :size="15" />重试{{ retryCount ? `（${retryCount}）` : '' }}</button>
           <button type="button" class="btn sm" :disabled="busy || !cancelCount" @click="requestCancel(chosenTasks)"><VIcon name="close" :size="15" />取消{{ cancelCount ? `（${cancelCount}）` : '' }}</button>
-          <button type="button" class="btn sm danger" :disabled="busy || !deleteCount" :title="selected.size && !deleteCount ? '任务进行中或结果待核实，暂不能删除' : '删除选中的已结束任务记录'" @click="requestDelete(chosenTasks)"><VIcon name="trash" :size="15" />删除{{ deleteCount ? `（${deleteCount}）` : '' }}</button>
+          <button type="button" class="btn sm danger" :disabled="busy || !deleteCount" :title="selected.size && !deleteCount ? '任务尚未结束，暂不能删除' : '删除选中的列表记录'" @click="requestDelete(chosenTasks)"><VIcon name="trash" :size="15" />删除{{ deleteCount ? `（${deleteCount}）` : '' }}</button>
           <span v-if="selected.size" class="selection-count">已选 {{ selected.size }} 项</span>
         </div>
         <div class="list-controls">

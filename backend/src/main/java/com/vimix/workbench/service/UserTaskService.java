@@ -11,6 +11,7 @@ import com.vimix.workbench.model.UserTaskModels.UserTaskView;
 import com.vimix.workbench.model.UserTaskModels.TaskListQuery;
 import com.vimix.workbench.model.UserTaskModels.UserTaskActivity;
 import com.vimix.workbench.model.UserTaskModels.UserTaskStepView;
+import com.vimix.workbench.model.UserTaskModels.UserTaskStepRow;
 import java.time.Instant;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -53,14 +54,14 @@ public class UserTaskService {
                     case "CANCELLED" -> "已取消";
                     case "PARTIAL" -> "部分完成";
                     default -> stepName(step.stepType());
-                }, error(row.taskType(), step.status(), step.errorCode(), step.internalErrorMessage()),
+                }, stepError(row.taskType(), step),
                 step.startedAt(), step.finishedAt())).toList();
         return new UserTaskActivity(view(row), steps, safeErrorCode(row.errorCode()));
     }
 
     /** 仅删除用户任务列表记录；执行、报告及计费历史保持独立生命周期。 */
     public void delete(long userId, long taskId) {
-        if (mapper.deleteFinishedEntry(userId, taskId) == 1) return;
+        if (mapper.deleteRemovableEntry(userId, taskId) == 1) return;
         mapper.findOwned(userId, taskId).orElseThrow(BusinessException::notFound);
         throw new BusinessException(ErrorCode.CONFLICT, "任务尚未结束，暂时不能删除，请等待任务结束后再试");
     }
@@ -130,6 +131,14 @@ public class UserTaskService {
         var scheduled = RECOVERING.matcher(text);
         return scheduled.matches() && Integer.parseInt(scheduled.group(1)) <= Integer.parseInt(scheduled.group(2))
                 ? text : null;
+    }
+
+    private static String stepError(String taskType, UserTaskStepRow step) {
+        if ("UNKNOWN".equals(step.status()) && Set.of("IMAGE", "VIDEO").contains(step.stepType())
+                && !step.providerTaskRecorded()) {
+            return "未取得上游任务号，无法自动查询，请联系管理员核实原请求";
+        }
+        return error(taskType, step.status(), step.errorCode(), step.internalErrorMessage());
     }
 
     private static String stepName(String type) {

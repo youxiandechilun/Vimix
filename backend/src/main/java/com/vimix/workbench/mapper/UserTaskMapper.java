@@ -70,6 +70,7 @@ public interface UserTaskMapper {
     Optional<UserTaskRow> findOwned(@Param("userId") long userId, @Param("id") long id);
 
     @Select("SELECT s.id, s.step_no, s.step_type, s.status, s.error_code, s.error_message AS internal_error_message,"
+            + " (s.provider_task_id IS NOT NULL AND TRIM(s.provider_task_id) != '') AS provider_task_recorded,"
             + " s.started_at, s.finished_at FROM task_step s JOIN business_task t ON t.id = s.task_id"
             + " JOIN user_task_entry entry ON entry.task_id = t.id AND entry.user_id = t.user_id"
             + " WHERE t.user_id = #{userId} AND t.id = #{id} ORDER BY s.step_no, s.id")
@@ -78,12 +79,12 @@ public interface UserTaskMapper {
     @Insert("INSERT INTO user_task_entry (task_id, user_id) VALUES (#{taskId}, #{userId})")
     int insertEntry(@Param("userId") long userId, @Param("taskId") long taskId);
 
-    /** 条件删除与任务状态更新使用同一行锁，不能删除执行中或结果待确认的任务条目。 */
+    /** 只移除列表条目；待核实任务的执行与计费记录保留，执行中的任务仍受状态条件保护。 */
     @Delete("DELETE entry FROM user_task_entry entry JOIN business_task t"
             + " ON t.id = entry.task_id AND t.user_id = entry.user_id"
             + " WHERE entry.user_id = #{userId} AND entry.task_id = #{id}"
-            + " AND t.status IN ('SUCCEEDED','FAILED','PARTIAL','CANCELLED')")
-    int deleteFinishedEntry(@Param("userId") long userId, @Param("id") long id);
+            + " AND t.status IN ('SUCCEEDED','FAILED','PARTIAL','CANCELLED','UNKNOWN')")
+    int deleteRemovableEntry(@Param("userId") long userId, @Param("id") long id);
 
     default List<UserTaskRow> list(long userId, String status, String type, int limit, long offset) {
         return listFiltered(userId, new TaskListQuery(status, type, null, null, null, null), limit, offset);
