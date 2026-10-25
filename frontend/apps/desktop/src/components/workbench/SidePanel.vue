@@ -6,6 +6,7 @@ import { useRouter } from "vue-router";
 import UserAvatar from "@/components/common/UserAvatar.vue";
 import VIcon from "@/components/common/VIcon.vue";
 import ReferenceSection from "./ReferenceSection.vue";
+import CreatorProfilePanel from "./CreatorProfilePanel.vue";
 import AssetGrid from "./AssetGrid.vue";
 import TranscriptList from './TranscriptList.vue';
 import { useCreatorMaterials } from './use-creator-materials';
@@ -18,8 +19,9 @@ import { dateOnly, duration } from "@/utils/format";
  */
 const props = defineProps<{ creator: Creator | null; mode: "SAME_STYLE" | "REFERENCE"; selections: Selection[];
   referenceVideoId: number | null; ruleVersionId: number | null; selectionBusy?: boolean; pickingReference?: boolean;
-  modelId?: number | null; modelSupportsImages?: boolean }>();
-const emit = defineEmits<{ toggle: [type: string, id: number, selected: boolean]; pickReference: [id: number]; changeReference: []; cancelReference: []; referenceAnalyzed: [] }>();
+  modelId?: number | null; modelSupportsImages?: boolean; creatorProfileOpen?: boolean }>();
+const emit = defineEmits<{ toggle: [type: string, id: number, selected: boolean]; pickReference: [id: number]; changeReference: []; cancelReference: []; referenceAnalyzed: [];
+  viewCreator: []; closeCreatorProfile: [] }>();
 const router = useRouter();
 const tab = ref<"videos" | "copy" | "rules">("videos");
 const { videos, transcripts, rules, loading, errors, load } = useCreatorMaterials(computed(() => props.creator?.id ?? null));
@@ -71,6 +73,8 @@ function onKeyResize(event: KeyboardEvent): void {
   <aside ref="panel" class="side" aria-label="创作资料">
     <section class="top card" :style="{ flexBasis: split * 100 + '%' }">
       <div class="top-stack">
+      <CreatorProfilePanel v-if="creatorProfileOpen" :creator="creator" @back="emit('closeCreatorProfile')" />
+      <div class="materials-view" :hidden="creatorProfileOpen" :inert="creatorProfileOpen" :aria-hidden="creatorProfileOpen || undefined">
       <PageTransition>
       <div :key="`${mode}:${creator?.id ?? 'none'}`" class="top-content">
       <ReferenceSection v-if="mode === 'REFERENCE'" :reference-video-id="referenceVideoId" :creator="creator"
@@ -84,7 +88,7 @@ function onKeyResize(event: KeyboardEvent): void {
             <div class="name ellipsis">{{ creator.nickname }}</div>
             <div class="muted ellipsis">{{ [creator.category, ...creator.tags].filter(Boolean).join(" · ") || "未分类" }}</div>
           </div>
-          <button type="button" class="link-btn small" @click="router.push(`/creators/${creator.id}`)">查看博主资料 <VIcon name="arrow-right" :size="15" /></button>
+          <button type="button" class="link-btn small" @click="emit('viewCreator')">查看博主资料 <VIcon name="arrow-right" :size="15" /></button>
         </div>
         <div class="tabs" role="tablist">
           <button v-for="t in ([['videos', '已分析视频'], ['copy', '视频文案'], ['rules', '创作规则']] as const)" :key="t[0]" type="button" role="tab"
@@ -131,6 +135,7 @@ function onKeyResize(event: KeyboardEvent): void {
       </div>
       </PageTransition>
       </div>
+      </div>
     </section>
     <div class="handle" role="separator" aria-orientation="horizontal" aria-label="调整上下分区高度" tabindex="0"
          @pointerdown="startDrag" @keydown="onKeyResize"><span /></div>
@@ -145,6 +150,8 @@ function onKeyResize(event: KeyboardEvent): void {
 .card { border-radius: 14px; box-shadow: none; display: flex; flex-direction: column; min-height: 0; padding: 16px 18px; }
 .top { flex-grow: 0; flex-shrink: 0; }
 .top-stack { position: relative; flex: 1; min-height: 0; }
+.materials-view { height: 100%; min-height: 0; }
+.materials-view[hidden] { display: none; }
 .top-content { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .bottom { flex: 1; }
 .head { display: flex; align-items: center; justify-content: space-between; }

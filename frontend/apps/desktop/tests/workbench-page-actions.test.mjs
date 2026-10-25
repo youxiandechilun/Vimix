@@ -274,3 +274,25 @@ test('新建复刻页更换参考不清空旧参数或切为同风格，选定�
   assert.deepEqual(state.calls.setup, []);
   assert.deepEqual(state.calls.create, []);
 });
+
+test('查看博主资料的两个入口只打开右栏，返回恢复焦点、页签和输入，会话路径不变', async context => {
+  const reads = [];
+  context.mock.method(creatorApi, 'get', async id => { reads.push(id); return { creator: { ...creators[0], signature: '只读博主简介' }, syncJobs: [], series: [] }; });
+  const state = await mount(context); useUi().sidePanelOpen = false;
+  await type(state.view, '浏览资料时继续保留输入');
+  for (const source of ['首页', '侧栏']) {
+    if (source === '侧栏') await click(button(state.view, '视频文案'));
+    const entry = state.view.nodes().find(node => node.tag === 'button' && textOf(node).trim() === '查看博主资料'
+      && (source === '首页' || String(node.props.class).includes('small')));
+    entry.focus(); await click(entry); await settle();
+    assert.match(textOf(state.view.host), /只读博主简介/);
+    assert.equal(document.activeElement.tag, 'h2');
+    assert.equal(state.router.currentRoute.value.fullPath, '/workbench/8');
+    await click(button(state.view, '返回创作资料')); await settle();
+    assert.equal(document.activeElement, entry);
+    assert.equal(labeled(state.view, '对话输入').props.value, '浏览资料时继续保留输入');
+    if (source === '侧栏') assert.equal(button(state.view, '视频文案').props['aria-selected'], true);
+  }
+  assert.deepEqual(reads, [3, 3]);
+  for (const action of ['create', 'setup', 'select', 'send', 'upload']) assert.deepEqual(state.calls[action], []);
+});
