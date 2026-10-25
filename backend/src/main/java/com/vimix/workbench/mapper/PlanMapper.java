@@ -34,6 +34,10 @@ public interface PlanMapper {
     @Select("SELECT " + COLUMNS + " FROM plan_version WHERE project_id = #{projectId} ORDER BY version_no DESC LIMIT 1")
     Optional<PlanRow> latest(@Param("projectId") long projectId);
 
+    /** 保存持有项目行锁后读取当前最新版本，不使用外层事务可能已有的旧快照。 */
+    @Select("SELECT " + COLUMNS + " FROM plan_version WHERE project_id = #{projectId} ORDER BY version_no DESC LIMIT 1 FOR UPDATE")
+    Optional<PlanRow> latestForUpdate(@Param("projectId") long projectId);
+
     @Select("SELECT COALESCE(MAX(version_no), 0) FROM plan_version WHERE project_id = #{projectId}")
     int maxVersion(@Param("projectId") long projectId);
 

@@ -5,6 +5,7 @@ import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
 import com.vimix.common.web.GeneratedId;
 import com.vimix.workbench.mapper.PlanMapper;
+import com.vimix.workbench.mapper.ProjectMapper;
 import com.vimix.workbench.model.WorkbenchRows.PlanRow;
 import com.vimix.workbench.model.WorkbenchRows.ShotAssetRow;
 import com.vimix.workbench.model.WorkbenchRows.ShotRow;
@@ -46,12 +47,14 @@ public class PlanService {
     private final ProjectService projects;
     private final AssetService assets;
     private final Clock clock;
+    private final ProjectMapper projectMapper;
 
-    public PlanService(PlanMapper mapper, ProjectService projects, AssetService assets, Clock clock) {
+    public PlanService(PlanMapper mapper, ProjectService projects, AssetService assets, Clock clock, ProjectMapper projectMapper) {
         this.mapper = mapper;
         this.projects = projects;
         this.assets = assets;
         this.clock = clock;
+        this.projectMapper = projectMapper;
     }
 
     public List<PlanRow> versions(long userId, long projectId) {
@@ -80,12 +83,23 @@ public class PlanService {
      */
     @Transactional
     public PlanDetail save(long userId, long projectId, PlanDraft draft, String author, Long basedOnPlanId, boolean isDev) {
-        projects.get(userId, projectId);
+        return save(userId, projectId, draft, author, basedOnPlanId, isDev, null);
+    }
+
+    /** 单图优化要求来源仍为最新；所有保存都持有同一项目锁，比较与写入不可被其他保存穿插。 */
+    @Transactional
+    public PlanDetail save(long userId, long projectId, PlanDraft draft, String author, Long basedOnPlanId, boolean isDev,
+            Long expectedLatestPlanId) {
+        projectMapper.lock(projectId).filter(p -> p.userId() == userId).orElseThrow(BusinessException::notFound);
+        PlanRow latest = mapper.latestForUpdate(projectId).orElse(null);
+        if (expectedLatestPlanId != null && (latest == null || latest.id() != expectedLatestPlanId)) {
+            throw new BusinessException(ErrorCode.VERSION_CONFLICT, "方案已更新，请基于最新方案重新发起图片优化；本轮未保存旧方案");
+        }
         if (draft.shots() == null || draft.shots().isEmpty() || draft.shots().size() > 20) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "方案需包含 1—20 个镜头");
         }
         List<ShotRow> previous = basedOnPlanId == null ? List.of() : mapper.shots(basedOnPlanId);
-        int version = mapper.maxVersion(projectId) + 1;
+        int version = latest == null ? 1 : latest.versionNo() + 1;
         GeneratedId key = new GeneratedId();
         Instant now = clock.instant();
         mapper.insert(key, new PlanRow(0, projectId, version, "DRAFT", clip(draft.title(), 100, "未命名方案"),

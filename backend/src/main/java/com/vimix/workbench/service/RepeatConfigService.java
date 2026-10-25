@@ -16,7 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 重复任务“按此配置直接出片”：只能由用户主动开启，并明确模型、积分上限与暂停条件。
- * 方案保存后若报价在上限内、能力与素材满足则自动提交；否则在原会话暂停并说明原因。
+ * 配置仅保留历史查询；生成必须经过方案、图片两个用户确认步骤。
  */
 @Service
 public class RepeatConfigService {
@@ -54,6 +54,9 @@ public class RepeatConfigService {
     @Transactional
     public RepeatConfigRow save(long userId, long projectId, RepeatRequest r) {
         projects.get(userId, projectId);
+        if (r.enabled()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请先确认方案生成图片，检查图片后再确认生成视频，已停用自动出片");
+        }
         Long planId = r.planVersionId();
         if (planId == null) {
             var latest = plans.latest(projectId);
@@ -72,7 +75,7 @@ public class RepeatConfigService {
         return find(projectId);
     }
 
-    /** Agent 新保存方案后调用：仅在用户已开启时尝试；任何超出配置的情况暂停并返回原因。 */
+    /** 旧自动出片配置同样暂停，不因历史开启状态跳过用户审核。 */
     public void maybeAutoGenerate(long userId, long projectId, long planId) {
         String noticeKey = "auto-plan-paused:" + planId;
         if (generation.submission(userId, planId, "auto-" + planId) != null
@@ -81,22 +84,6 @@ public class RepeatConfigService {
         if (config == null || !config.enabled()) {
             return;
         }
-        String reason;
-        try {
-            Quote quote = generation.quote(userId, planId, config.imageModelId(), config.videoModelId());
-            if (!quote.blockers().isEmpty()) {
-                reason = "素材或模型能力不满足：" + String.join("；", quote.blockers());
-            } else if (quote.totalMicro() > config.maxMicro()) {
-                reason = "预计消耗 " + quote.totalMicro() / CreditModels.MICRO + " 积分，超过已设上限 "
-                        + config.maxMicro() / CreditModels.MICRO + " 积分";
-            } else {
-                generation.confirm(userId, planId, new ConfirmRequest("auto-" + planId, config.imageModelId(),
-                        config.videoModelId(), quote.totalMicro()));
-                return;
-            }
-        } catch (BusinessException ex) {
-            reason = ex.getMessage();
-        }
-        mapper.insertNoticeOnce(projectId, noticeKey, "已暂停直接出片：" + reason + "。请确认后手动开始。", clock.instant());
+        mapper.insertNoticeOnce(projectId, noticeKey, "方案已准备好，请先确认细节并生成图片，检查图片后再确认生成视频。", clock.instant());
     }
 }

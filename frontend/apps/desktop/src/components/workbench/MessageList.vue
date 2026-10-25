@@ -11,11 +11,13 @@ import { chatTime } from "@/utils/format";
 
 /** 用户消息靠右、Agent 回复靠左；执行状态与错误不冒充已完成回复。 */
 const props = defineProps<{ messages: MessageView[]; userName: string; userAvatar: string | null; latestPlanId: number | null;
-  focusMessageId: number | null }>();
+  focusMessageId: number | null; candidateBusyIds?: number[] }>();
 const emit = defineEmits<{
   openPlan: [planId: number]; confirmPlan: [planId: number]; cancelTask: [task: TaskView];
   save: [c: CandidateView]; discard: [c: CandidateView]; select: [c: CandidateView, selected: boolean];
   discardRest: [task: TaskView]; compose: []; adjust: []; openWork: [workId: number];
+  restore: [c: CandidateView]; restoreAll: [cs: CandidateView[]]; modify: [c: CandidateView]; optimize: [c: CandidateView];
+  chooseImage: [c: CandidateView]; continueVideo: [task: TaskView];
 }>();
 const scroller = ref<HTMLElement | null>(null);
 const content = ref<HTMLElement | null>(null);
@@ -94,9 +96,12 @@ function workId(m: MessageView): number | null {
           <div v-if="m.kind === 'TEXT' && m.chatTask?.isDev && m.status !== 'RUNNING'" class="dev-note"><span class="tag dev">开发模拟模型</span>非真实模型回复</div>
           <PlanCard v-if="m.kind === 'PLAN' && m.plan" :plan="m.plan" :latest="m.plan.id === latestPlanId"
                     @open="emit('openPlan', m.plan.id)" @confirm="emit('confirmPlan', m.plan.id)" />
-          <TaskCard v-if="m.kind === 'TASK' && m.task" :task="m.task" @cancel="emit('cancelTask', m.task)"
+          <TaskCard v-if="m.kind === 'TASK' && m.task" :task="m.task" :candidate-busy-ids="candidateBusyIds" @cancel="emit('cancelTask', m.task)"
                     @save="(c) => emit('save', c)" @discard="(c) => emit('discard', c)" @select="(c, v) => emit('select', c, v)"
-                    @discard-rest="emit('discardRest', m.task)" @compose="emit('compose')" @adjust="emit('adjust')" />
+                    @discard-rest="emit('discardRest', m.task)" @compose="emit('compose')" @adjust="emit('adjust')"
+                    @restore="c => emit('restore', c)" @restore-all="cs => emit('restoreAll', cs)"
+                    @modify="c => emit('modify', c)" @optimize="c => emit('optimize', c)"
+                    @choose-image="c => emit('chooseImage', c)" @continue-video="emit('continueVideo', m.task)" />
           <button v-if="m.kind === 'NOTICE' && workId(m)" type="button" class="work-link card" @click="emit('openWork', workId(m)!)">
             <VIcon name="play" :size="22" /><span class="grow">{{ m.content.split("（")[0] }}</span>
             <span class="link-btn">查看作品库 <VIcon name="arrow-right" :size="16" /></span>

@@ -1,0 +1,108 @@
+package com.vimix.agent.service;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import com.vimix.agent.mapper.AgentTranscriptMapper;
+import com.vimix.analysis.service.AnalysisService;
+import com.vimix.analysis.service.MediaEvidenceService;
+import com.vimix.analysis.service.RuleService;
+import com.vimix.analysis.service.TranscriptService;
+import com.vimix.asset.service.StorageService;
+import com.vimix.creator.service.CommentService;
+import com.vimix.creator.service.ReferenceService;
+import com.vimix.modelcfg.service.ModelCatalogService;
+import com.vimix.workbench.mapper.TaskMapper;
+import com.vimix.workbench.model.WorkbenchRows.AgentUnitRow;
+import com.vimix.workbench.model.WorkbenchRows.PlanRow;
+import com.vimix.workbench.model.WorkbenchRows.ShotRow;
+import com.vimix.workbench.model.WorkbenchRows.TaskRow;
+import com.vimix.workbench.service.ElementCanvasService;
+import com.vimix.workbench.service.PlanService;
+import com.vimix.workbench.service.PlanService.PlanDetail;
+import com.vimix.workbench.service.ProjectBriefService;
+import com.vimix.workbench.service.ProjectBriefService.Brief;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
+
+/** project_get 返回完整最新方案；来源过时的单图优化不能覆盖另一轮新方案。 */
+class CandidateFeedbackToolTest {
+    private final TaskMapper tasks = mock(TaskMapper.class);
+    private final ProjectBriefService briefs = mock(ProjectBriefService.class);
+    private final PlanService plans = mock(PlanService.class);
+    private final JsonMapper json = JsonMapper.builder().build();
+    private final AgentToolService service = new AgentToolService(tasks, briefs, plans, mock(AnalysisService.class),
+            mock(RuleService.class), mock(ReferenceService.class), mock(MediaEvidenceService.class),
+            mock(CommentService.class), mock(StorageService.class), mock(ModelCatalogService.class), json,
+            mock(TranscriptService.class), mock(ElementCanvasService.class), mock(AgentTranscriptMapper.class));
+
+    @BeforeEach
+    void prepare() {
+        when(tasks.find(300)).thenReturn(Optional.of(new TaskRow(300, 7, 3L, 102L, "CHAT", "RUNNING", "key", 30L,
+                null, 40L, 1L, 2L, null, null, "unit", "run", null, null, false, Instant.EPOCH, Instant.EPOCH)));
+        when(briefs.brief(7, 3)).thenReturn(new Brief(3, "STYLE", "NONE", "项目", null, null, null, null,
+                List.of(), null, null, List.of(), List.of(), "方案标题", 1, "CONFIRMED", "事实约束"));
+    }
+
+    @Test
+    void projectGetContainsCompleteLatestScriptShotsAndAssetLinks() {
+        var latest = plan(30);
+        when(plans.latest(3)).thenReturn(latest);
+        when(plans.detail(7, 30)).thenReturn(detail(latest));
+        var reply = service.handle(unit(null), "vimix_project_get", json.createObjectNode());
+        assertFalse(reply.isError());
+        var data = json.readTree(reply.content().getFirst().text());
+        assertEquals("完整脚本文字", data.path("latestPlanDetail").path("plan").path("scriptText").asText());
+        assertEquals("必须保留的第二镜头", data.path("latestPlanDetail").path("shots").get(1).path("prompt").asText());
+        assertEquals(200, data.path("latestPlanDetail").path("shotAssets").path("302").get(0).asLong());
+    }
+
+    @Test
+    void newerPlanFromAnotherRoundBlocksOldFeedbackSave() {
+        when(plans.latest(3)).thenReturn(plan(40));
+        var reply = service.handle(unit(null), "vimix_plan_save", planArgs());
+        assertTrue(reply.isError());
+        assertTrue(reply.content().getFirst().text().contains("方案已在本轮优化期间更新"));
+        verify(plans, never()).save(anyLong(), anyLong(), any(), anyString(), any(), anyBoolean(), any());
+        verify(tasks, never()).unitSaved(anyString(), any(), any(), any());
+    }
+
+    @Test
+    void matchingSourceOrThisUnitsOwnDraftCanBeSavedAsNewDraft() {
+        when(plans.latest(3)).thenReturn(plan(30));
+        when(plans.save(eq(7L), eq(3L), any(), eq("AGENT"), eq(30L), eq(false), eq(30L))).thenReturn(detail(plan(31)));
+        var first = service.handle(unit(null), "vimix_plan_save", planArgs());
+        assertFalse(first.isError());
+        verify(tasks).unitSaved("unit", 31L, null, null);
+        when(plans.latest(3)).thenReturn(plan(31));
+        when(plans.save(eq(7L), eq(3L), any(), eq("AGENT"), eq(31L), eq(false), eq(31L))).thenReturn(detail(plan(32)));
+        var second = service.handle(unit(31L), "vimix_plan_save", planArgs());
+        assertFalse(second.isError());
+        assertTrue(second.content().getFirst().text().contains("生成需用户确认，尚未开始"));
+    }
+
+    private tools.jackson.databind.JsonNode planArgs() {
+        return json.readTree("{\"title\":\"优化方案\",\"script\":\"完整脚本\",\"shots\":[{\"durationSec\":3,"
+                + "\"visual\":\"优化后的画面\",\"method\":\"IMAGE_TO_VIDEO\",\"prompt\":\"调亮背景\",\"assetIds\":[100]}]}");
+    }
+    private static PlanDetail detail(PlanRow plan) {
+        return new PlanDetail(plan, List.of(
+                new ShotRow(301, plan.id(), 1, 3000, "目标画面", "第一镜口播", "字幕", "音效", "IMAGE_TO_VIDEO", "目标提示词", null, false),
+                new ShotRow(302, plan.id(), 2, 3000, "第二镜画面", "第二镜口播", "字幕2", "音乐", "IMAGE_TO_VIDEO", "必须保留的第二镜头", null, false)),
+                Map.of(301L, List.of(100L), 302L, List.of(200L)));
+    }
+    private static PlanRow plan(long id) {
+        return new PlanRow(id, 3, 1, "DRAFT", "方案标题", "主题", "完整脚本文字", "声音", "字幕", "保留", "修改",
+                "AGENT", false, Instant.EPOCH, null);
+    }
+    private static AgentUnitRow unit(Long savedPlan) {
+        return new AgentUnitRow("unit", 7, 300, 3L, "CHAT", "hash", "RUNNING", null, null, savedPlan, null, null,
+                102L, "run", false, null, Instant.EPOCH, null);
+    }
+}

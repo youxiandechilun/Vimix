@@ -13,6 +13,7 @@ import com.vimix.work.model.WorkRows.WorkRow;
 import com.vimix.work.service.WorkService;
 import com.vimix.work.service.WorkService.SaveCommand;
 import com.vimix.workbench.mapper.ProjectMapper;
+import com.vimix.workbench.mapper.GenerationReviewMapper;
 import com.vimix.workbench.mapper.TaskMapper;
 import com.vimix.workbench.model.WorkbenchRows.CandidateRow;
 import com.vimix.workbench.model.WorkbenchRows.PlanRow;
@@ -22,10 +23,11 @@ import java.time.Instant;
 import java.util.List;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 临时候选：选中参与合成不续期、不入库；明确保存才进入作品库（先持久化成功再记 savedAt）；
- * 丢弃即失效并清理无依赖临时文件；到期自动清理。
+ * 丢弃后在原保留期内可找回，不续期；到期自动清理无依赖文件。
  */
 @Service
 public class CandidateService {
@@ -43,10 +45,12 @@ public class CandidateService {
     private final StorageService storage;
     private final VimixProperties properties;
     private final Clock clock;
+    private final CandidateMediaAccess media;
+    private final GenerationReviewMapper review;
 
     public CandidateService(TaskMapper tasks, ProjectMapper projectMapper, ProjectService projects, PlanService plans,
             CreatorService creators, ReferenceService references, WorkService works, StorageService storage,
-            VimixProperties properties, Clock clock) {
+            VimixProperties properties, Clock clock, CandidateMediaAccess media, GenerationReviewMapper review) {
         this.tasks = tasks;
         this.projectMapper = projectMapper;
         this.projects = projects;
@@ -57,19 +61,42 @@ public class CandidateService {
         this.storage = storage;
         this.properties = properties;
         this.clock = clock;
+        this.media = media;
+        this.review = review;
     }
 
     public CandidateRow get(long userId, long id) {
         return tasks.candidate(userId, id).orElseThrow(BusinessException::notFound);
     }
 
+    @Transactional
     public CandidateRow discard(long userId, long id) {
-        CandidateRow c = get(userId, id);
+        CandidateRow c = tasks.lockCandidate(userId, id).orElseThrow(BusinessException::notFound);
         if ("AVAILABLE".equals(c.status()) || "PENDING".equals(c.status())) {
-            tasks.transitionCandidate(id, c.status(), "DISCARDED");
-            if (c.objectId() != null) {
-                storage.deleteIfUnreferenced(c.objectId());
+            if (tasks.discardCandidate(userId, id, c.status()) != 1) throw new BusinessException(ErrorCode.CONFLICT);
+            review.clearCandidate(id);
+        }
+        return get(userId, id);
+    }
+
+    /** 在原始截止时刻之前找回；不恢复选中状态、不续期，也不创建任何计费记录。 */
+    @Transactional
+    public CandidateRow restore(long userId, long id) {
+        CandidateRow c = tasks.lockCandidate(userId, id).orElseThrow(BusinessException::notFound);
+        if ("AVAILABLE".equals(c.status())) {
+            media.resolve(userId, id);
+            return c;
+        }
+        var recovery = media.recovery(c);
+        if (!recovery.canRestore()) throw new BusinessException(ErrorCode.CANDIDATE_EXPIRED,
+                recovery.reason() == null ? "当前候选状态不能找回" : recovery.reason());
+        if (tasks.restoreCandidate(userId, id, clock.instant()) != 1) {
+            CandidateRow current = tasks.lockCandidate(userId, id).orElseThrow(BusinessException::notFound);
+            if ("AVAILABLE".equals(current.status())) {
+                media.resolve(userId, id);
+                return current;
             }
+            throw new BusinessException(ErrorCode.CONFLICT, "候选状态或保留期限已变化，请刷新后重试");
         }
         return get(userId, id);
     }
@@ -95,7 +122,7 @@ public class CandidateService {
                     c.id(), c.isDev()));
         }
         c = requireAvailable(userId, id);
-        ObjectRow persistent = c.objectId() == null ? null : storage.copyTo(storage.object(c.objectId()), Scope.PERSISTENT);
+        ObjectRow persistent = c.objectId() == null ? null : storage.copyTo(media.resolve(userId, id), Scope.PERSISTENT);
         ProjectRow project = projects.get(userId, c.projectId());
         Group group = group(userId, project);
         WorkRow work = works.save(new SaveCommand(userId, c.kind(), titleFor(project, c), persistent, c.textContent(),

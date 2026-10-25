@@ -35,7 +35,11 @@ public interface StorageMapper {
     /** 业务对象对该文件的有效引用数；为 0 时才允许物理删除。 */
     @Select("SELECT (SELECT COUNT(*) FROM asset WHERE object_id = #{id})"
             + " + (SELECT COUNT(*) FROM final_work WHERE object_id = #{id} AND status NOT IN ('PURGED','USER_DELETED','MOVED'))"
-            + " + (SELECT COUNT(*) FROM candidate WHERE object_id = #{id} AND status IN ('PENDING','AVAILABLE'))"
+            + " + (SELECT COUNT(*) FROM candidate WHERE object_id = #{id} AND status IN ('PENDING','AVAILABLE','DISCARDED'))"
+            + " + (SELECT COUNT(*) FROM task_media_input mi JOIN task_step ms ON ms.id = mi.step_id"
+            + " JOIN business_task mt ON mt.id = ms.task_id"
+            + " WHERE mt.status IN ('QUEUED','RUNNING','CANCEL_REQUESTED','UNKNOWN')"
+            + " AND (mi.input_object_id = #{id} OR JSON_CONTAINS(mi.reference_object_ids, CAST(#{id} AS JSON))))"
             + " + (SELECT COUNT(*) FROM user_account WHERE avatar_object_id = #{id})"
             + " + (SELECT COUNT(*) FROM creator WHERE avatar_object_id = #{id})"
             + " + (SELECT COUNT(*) FROM reference_comment WHERE author_avatar_object_id = #{id})"

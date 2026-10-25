@@ -103,7 +103,7 @@ abstract class ChatStreamHttpFixture extends SdkBillingMysqlFixture {
         when(sessions.authenticate("other")).thenReturn(new CurrentUser(other));
         var properties = mock(VimixProperties.class); when(properties.internalToken()).thenReturn("internal-fixture");
         var chat = new ChatService(null, null, projects, tasks, null, billing, null, null, null,
-                new TransactionTemplate(manager), null, json, Clock.systemUTC(), null, Runnable::run, taskCreation(), chatStreams);
+                new TransactionTemplate(manager), null, json, Clock.systemUTC(), null, Runnable::run, taskCreation(), chatStreams, null);
         AgentUnitService units = units(chat);
         var tomcat = new Tomcat(); tomcat.setBaseDir(serverRoot.toString()); tomcat.setPort(0);
         tomcat.getConnector().setProperty("address", "127.0.0.1");

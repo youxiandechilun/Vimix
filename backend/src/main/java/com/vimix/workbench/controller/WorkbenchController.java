@@ -48,7 +48,7 @@ public class WorkbenchController {
     }
 
     public record SendMessageRequest(@NotBlank @Size(max = 8000) String text, @NotBlank @Size(max = 64) String clientMessageId,
-            Long textModelId, @Size(max = 16) String reasoningEffort, Long maxPoints) {
+            Long textModelId, @Size(max = 16) String reasoningEffort, Long maxPoints, Long candidateId) {
     }
 
     public record KeyRequest(@NotBlank @Size(max = 64) String idempotencyKey) {
@@ -135,7 +135,7 @@ public class WorkbenchController {
     public ApiResponse<List<MessageView>> send(CurrentUser user, @PathVariable long id,
             @Valid @RequestBody SendMessageRequest r) {
         chat.send(user.userId(), id, new SendRequest(r.text(), r.clientMessageId(), r.textModelId(), r.reasoningEffort(),
-                r.maxPoints()));
+                r.maxPoints(), r.candidateId()));
         return ApiResponse.ok(views.messages(id));
     }
 
@@ -163,7 +163,13 @@ public class WorkbenchController {
     @PostMapping("/candidates/{id}/discard")
     public ApiResponse<CandidateView> discard(CurrentUser user, @PathVariable long id) {
         candidates.discard(user.userId(), id);
-        return ApiResponse.ok(null);
+        return ApiResponse.ok(views.candidate(user.userId(), id));
+    }
+
+    @PostMapping("/candidates/{id}/restore")
+    public ApiResponse<CandidateView> restore(CurrentUser user, @PathVariable long id) {
+        candidates.restore(user.userId(), id);
+        return ApiResponse.ok(views.candidate(user.userId(), id));
     }
 
     @PostMapping("/candidates/{id}/select")

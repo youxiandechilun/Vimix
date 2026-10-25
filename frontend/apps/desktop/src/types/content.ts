@@ -407,6 +407,11 @@ export interface CandidateView {
   url: string | null;
   status: "PENDING" | "AVAILABLE" | "DISCARDED" | "EXPIRED" | "SAVED";
   selectedForCompose: boolean;
+  planVersionId: number | null;
+  shotId: number | null;
+  canRestore: boolean;
+  restoreUnavailableReason: string | null;
+  selectedForVideo: boolean;
   expiresAt: IsoTime;
   isDev: boolean;
 }
@@ -414,6 +419,8 @@ export interface CandidateView {
 export interface TaskView {
   id: number;
   taskType: string;
+  planVersionId: number | null;
+  generationStage: GenerationStage | null;
   status: string;
   progressDone: number | null;
   progressTotal: number | null;
@@ -471,14 +478,18 @@ export interface QuoteLine {
   source: string;
 }
 
+export type GenerationStage = "IMAGES" | "VIDEOS";
+export interface ImageSelection { shotId: number; candidateId: number }
+
 export interface Quote {
   planVersionId: number;
+  stage: GenerationStage;
   lines: QuoteLine[];
   totalMicro: MicroString;
   availableMicro: MicroString;
   shortfallMicro: MicroString;
   blockers: string[];
-  units: { stepNo: number; stepType: string; shotNo: number; method: string }[];
+  units: { stepNo: number; stepType: string; shotNo: number; shotId: number; method: string; inputCandidateId: number | null }[];
 }
 
 export interface ContextEstimate {

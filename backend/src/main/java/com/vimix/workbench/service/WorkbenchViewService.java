@@ -1,7 +1,6 @@
 package com.vimix.workbench.service;
 
-import com.vimix.asset.service.StorageService;
-import com.vimix.work.service.WorkService;
+import com.vimix.workbench.mapper.GenerationReviewMapper;
 import com.vimix.workbench.mapper.ProjectMapper;
 import com.vimix.workbench.mapper.TaskMapper;
 import com.vimix.workbench.model.WorkbenchRows.CandidateRow;
@@ -33,11 +32,13 @@ public class WorkbenchViewService {
     }
 
     public record CandidateView(long id, String kind, String title, Integer shotNo, String url, String status,
-            boolean selectedForCompose, Instant expiresAt, boolean isDev) {
+            boolean selectedForCompose, Instant expiresAt, boolean isDev, Long planVersionId, Long shotId,
+            boolean canRestore, String restoreUnavailableReason, boolean selectedForVideo) {
     }
 
     public record TaskView(long id, String taskType, String status, Integer progressDone, Integer progressTotal,
-            String errorMessage, String progressText, List<StepView> steps, List<CandidateView> candidates, boolean isDev) {
+            String errorMessage, String progressText, List<StepView> steps, List<CandidateView> candidates, boolean isDev,
+            Long planVersionId, String generationStage) {
     }
 
     public record MessageView(long id, String role, String kind, String content, String status, Instant createdAt,
@@ -47,20 +48,20 @@ public class WorkbenchViewService {
     private final ProjectMapper projectMapper;
     private final TaskMapper tasks;
     private final PlanService plans;
-    private final StorageService storage;
+    private final CandidateMediaAccess media;
     private final JsonMapper json;
     private final Clock clock;
-    private final WorkService works;
+    private final GenerationReviewMapper review;
 
-    public WorkbenchViewService(ProjectMapper projectMapper, TaskMapper tasks, PlanService plans, StorageService storage,
-            JsonMapper json, Clock clock, WorkService works) {
+    public WorkbenchViewService(ProjectMapper projectMapper, TaskMapper tasks, PlanService plans, CandidateMediaAccess media,
+            JsonMapper json, Clock clock, GenerationReviewMapper review) {
         this.projectMapper = projectMapper;
         this.tasks = tasks;
         this.plans = plans;
-        this.storage = storage;
+        this.media = media;
         this.json = json;
         this.clock = clock;
-        this.works = works;
+        this.review = review;
     }
 
     public List<MessageView> messages(long projectId) {
@@ -87,7 +88,7 @@ public class WorkbenchViewService {
         if ("CHAT".equals(t.taskType())) progress = ChatProgressText.safe(progress);
         return new TaskView(t.id(), t.taskType(), t.status(), t.progressDone(), t.progressTotal(), t.errorMessage(),
                 progress, steps.stream().map(s -> new StepView(s.stepNo(), s.stepType(), shotNos.get(s.id()), s.status(),
-                        s.errorMessage())).toList(), candidates, t.isDev());
+                        s.errorMessage())).toList(), candidates, t.isDev(), t.planVersionId(), generationStage(steps));
     }
 
     private MessageView view(MessageRow m, TaskRow chatTask) {
@@ -109,15 +110,27 @@ public class WorkbenchViewService {
         return planSummary(plans.planRow(planId));
     }
 
+    public CandidateView candidate(long userId, long id) {
+        return candidate(tasks.candidate(userId, id).orElseThrow(com.vimix.common.web.BusinessException::notFound),
+                clock.instant());
+    }
+
     private CandidateView candidate(CandidateRow c, Instant now) {
         boolean live = ("AVAILABLE".equals(c.status()) || "PENDING".equals(c.status())) && c.expiresAt().isAfter(now);
         String status = live ? c.status() : ("AVAILABLE".equals(c.status()) ? "EXPIRED" : c.status());
-        String url = live ? storage.signedUrl(c.objectId()) : null;
-        if ("SAVED".equals(c.status())) {
-            url = works.savedFromCandidate(c.userId(), c.id()).filter(w -> w.objectId() != null)
-                    .map(w -> storage.signedUrl(w.objectId())).orElse(null);
-        }
-        return new CandidateView(c.id(), c.kind(), c.title(), c.shotNo(), url,
-                status, c.selectedForCompose(), c.expiresAt(), c.isDev());
+        var context = tasks.candidateContext(c.userId(), c.id()).orElse(new TaskMapper.CandidateContext(null, null));
+        var recovery = media.recovery(c);
+        boolean selected = context.shotId() != null && ("AVAILABLE".equals(status) || "SAVED".equals(status))
+                && review.selectedCandidate(context.shotId()).filter(id -> id == c.id()).isPresent();
+        return new CandidateView(c.id(), c.kind(), c.title(), c.shotNo(), media.previewUrl(c), status,
+                c.selectedForCompose(), c.expiresAt(), c.isDev(), context.planVersionId(), context.shotId(),
+                recovery.canRestore(), recovery.reason(), selected);
+    }
+
+    private static String generationStage(List<StepRow> steps) {
+        if (steps.isEmpty()) return null;
+        if (steps.stream().allMatch(s -> "IMAGE".equals(s.stepType()))) return "IMAGES";
+        if (steps.stream().allMatch(s -> "VIDEO".equals(s.stepType()))) return "VIDEOS";
+        return null;
     }
 }

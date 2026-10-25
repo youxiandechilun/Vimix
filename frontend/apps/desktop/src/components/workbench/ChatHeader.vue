@@ -33,7 +33,7 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onDoc));
         <VIcon name="panel" :size="18" /></button>
       <button type="button" class="icon plain" aria-label="更多操作" :aria-expanded="menu" @click="menu = !menu"><VIcon name="more" :size="20" :stroke="3" /></button>
       <div v-if="menu" class="menu">
-        <button type="button" :disabled="!hasProject" @click="menu = false; emit('repeat')"><VIcon name="refresh" />重复任务配置</button>
+        <button type="button" :disabled="!hasProject" @click="menu = false; emit('repeat')"><VIcon name="refresh" />生成流程</button>
         <button type="button" :disabled="!plan" @click="menu = false; emit('openPlan')"><VIcon name="file" />文案与分镜</button>
         <button type="button" :disabled="!plan" @click="menu = false; emit('saveScript')"><VIcon name="download" />保存最终文案到作品库</button>
         <button type="button" class="danger" :disabled="!hasProject" @click="menu = false; emit('remove')"><VIcon name="trash" />删除本会话</button>

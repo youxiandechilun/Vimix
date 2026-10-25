@@ -128,6 +128,28 @@ public interface TaskMapper {
     @Select("SELECT " + CANDIDATE_COLUMNS + " FROM candidate WHERE id = #{id} AND user_id = #{userId}")
     Optional<CandidateRow> candidate(@Param("userId") long userId, @Param("id") long id);
 
+    @Select("SELECT " + CANDIDATE_COLUMNS + " FROM candidate WHERE id = #{id} AND user_id = #{userId} FOR UPDATE")
+    Optional<CandidateRow> lockCandidate(@Param("userId") long userId, @Param("id") long id);
+
+    /** 由真实任务、步骤和方案关联确定镜头；禁止仅凭重复的 shot_no 推导。 */
+    record CandidateContext(Long planVersionId, Long shotId) { }
+
+    @Select("SELECT p.id AS plan_version_id, ps.id AS shot_id FROM candidate c"
+            + " JOIN business_task t ON t.id = c.task_id AND t.user_id = c.user_id AND t.project_id = c.project_id"
+            + " LEFT JOIN plan_version p ON p.id = t.plan_version_id AND p.project_id = c.project_id"
+            + " LEFT JOIN task_step s ON s.id = c.step_id AND s.task_id = t.id"
+            + " LEFT JOIN plan_shot ps ON ps.id = s.shot_id AND ps.plan_version_id = p.id"
+            + " WHERE c.id = #{id} AND c.user_id = #{userId}")
+    Optional<CandidateContext> candidateContext(@Param("userId") long userId, @Param("id") long id);
+
+    @Update("UPDATE candidate SET status = 'DISCARDED', selected_for_compose = 0"
+            + " WHERE id = #{id} AND user_id = #{userId} AND status = #{expected}")
+    int discardCandidate(@Param("userId") long userId, @Param("id") long id, @Param("expected") String expected);
+
+    @Update("UPDATE candidate SET status = 'AVAILABLE', selected_for_compose = 0"
+            + " WHERE id = #{id} AND user_id = #{userId} AND status = 'DISCARDED' AND expires_at > #{now}")
+    int restoreCandidate(@Param("userId") long userId, @Param("id") long id, @Param("now") Instant now);
+
     @Select("SELECT " + CANDIDATE_COLUMNS + " FROM candidate WHERE project_id = #{projectId} AND selected_for_compose = 1"
             + " AND status = 'AVAILABLE' AND kind = 'VIDEO' AND expires_at > #{now} ORDER BY shot_no, id")
     List<CandidateRow> selectedForCompose(@Param("projectId") long projectId, @Param("now") Instant now);
@@ -152,7 +174,7 @@ public interface TaskMapper {
     @Update("UPDATE candidate SET status = 'AVAILABLE' WHERE task_id = #{taskId} AND status = 'PENDING'")
     int publishCandidates(@Param("taskId") long taskId);
 
-    @Select("SELECT " + CANDIDATE_COLUMNS + " FROM candidate WHERE status IN ('PENDING','AVAILABLE') AND expires_at <= #{now}"
+    @Select("SELECT " + CANDIDATE_COLUMNS + " FROM candidate WHERE status IN ('PENDING','AVAILABLE','DISCARDED') AND expires_at <= #{now}"
             + " LIMIT #{limit}")
     List<CandidateRow> expired(@Param("now") Instant now, @Param("limit") int limit);
 

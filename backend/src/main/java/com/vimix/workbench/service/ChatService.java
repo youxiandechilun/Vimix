@@ -51,7 +51,10 @@ public class ChatService implements CompletionHandler {
     private static final long MAX_IMAGE_BYTES = 5L * 1024 * 1024;
 
     public record SendRequest(String text, String clientMessageId, Long textModelId, String reasoningEffort,
-            Long maxPoints) {
+            Long maxPoints, Long candidateId) {
+        public SendRequest(String text, String clientMessageId, Long textModelId, String reasoningEffort, Long maxPoints) {
+            this(text, clientMessageId, textModelId, reasoningEffort, maxPoints, null);
+        }
     }
 
     public record PlanCard(long planVersionId) {
@@ -73,13 +76,14 @@ public class ChatService implements CompletionHandler {
     private final JsonMapper json;
     private final Clock clock;
     private final ChatAudioService audio;
+    private final CandidateFeedbackContextService candidateFeedback;
     private final Executor executor;
 
     public ChatService(ProjectService projects, ProjectBriefService briefs, ProjectMapper projectMapper, TaskMapper tasks, ModelCatalogService catalog,
             BillingService billing, AgentUnitService units, AssetService assets, StorageService storage,
             TransactionTemplate transactions, @Lazy RepeatConfigService repeatConfigs, JsonMapper json, Clock clock,
             ChatAudioService audio, @Qualifier("jobExecutor") Executor executor, TaskCreationService taskCreation,
-            ChatStreamService chatStreams) {
+            ChatStreamService chatStreams, CandidateFeedbackContextService candidateFeedback) {
         this.projects = projects;
         this.briefs = briefs;
         this.projectMapper = projectMapper;
@@ -96,6 +100,7 @@ public class ChatService implements CompletionHandler {
         this.json = json;
         this.clock = clock;
         this.audio = audio;
+        this.candidateFeedback = candidateFeedback;
         this.executor = executor;
     }
 
@@ -116,6 +121,7 @@ public class ChatService implements CompletionHandler {
         if (effort != null && !resolved.model().efforts().contains(effort)) {
             throw new BusinessException(ErrorCode.CAPABILITY_UNSUPPORTED, "当前模型不支持所选思考强度");
         }
+        var feedback = candidateFeedback.prepare(userId, projectId, req.candidateId(), resolved.model().acceptsImages());
         long points = req.maxPoints() == null ? DEFAULT_TURN_POINTS : Math.max(1, Math.min(req.maxPoints(), 500));
         var preparation = audio.prepare(userId, projectId);
         AuthorizationRow auth = billing.authorize(new AuthorizationRequest(userId, "chat:" + projectId + ":"
@@ -131,24 +137,25 @@ public class ChatService implements CompletionHandler {
             projectMapper.insertMessage(agentMessage, projectId, "AGENT", "TEXT", "", null, null, "RUNNING", now);
             GeneratedId taskKey = new GeneratedId();
             taskCreation.create(taskKey, new TaskRow(0, userId, projectId, agentMessage.value(), "CHAT", "RUNNING",
-                    "chat:" + projectId + ":" + req.clientMessageId(), null, project.referenceVideoId(), auth.id(),
+                    "chat:" + projectId + ":" + req.clientMessageId(), feedback.planVersionId(), project.referenceVideoId(), auth.id(),
                     resolved.model().id(), resolved.price().id(), null, null, null, null, null, null,
                     resolved.model().isDev(), now, now), now);
-            projectMapper.updateDraft(userId, projectId, null);
+            // 单图反馈来自独立弹窗，不能清除用户尚未发送的主输入草稿。
+            if (req.candidateId() == null) projectMapper.updateDraft(userId, projectId, null);
             projectMapper.updateTextModel(userId, projectId, resolved.model().id(), effort);
             projects.touch(projectId);
             return new Created(agentMessage.value(), tasks.find(taskKey.value()).orElseThrow());
         });
         try {
             if (preparation.inputs().isEmpty()) {
-                start(project, created.task(), created.agentMessageId(), resolved, effort, text);
+                start(project, created.task(), created.agentMessageId(), resolved, effort, text, feedback);
             } else {
                 projectMapper.updateMessage(created.agentMessageId(), "正在转写所选音频，完成后交给文字模型…", "RUNNING", null);
                 executor.execute(() -> {
                     try {
                         String content = audio.text(userId, text, preparation,
                                 () -> tasks.find(created.task().id()).map(t -> !"RUNNING".equals(t.status())).orElse(true));
-                        start(project, created.task(), created.agentMessageId(), resolved, effort, content);
+                        start(project, created.task(), created.agentMessageId(), resolved, effort, content, feedback);
                     } catch (RuntimeException ex) {
                         failed(created.task(), created.agentMessageId(), ex);
                     }
@@ -159,14 +166,17 @@ public class ChatService implements CompletionHandler {
         }
     }
 
-    private void start(ProjectRow project, TaskRow task, long messageId, Resolved resolved, String effort, String text) {
+    private void start(ProjectRow project, TaskRow task, long messageId, Resolved resolved, String effort, String text,
+            CandidateFeedbackContextService.Context feedback) {
         if (tasks.find(task.id()).map(t -> !"RUNNING".equals(t.status())).orElse(true)) {
             throw new BusinessException(ErrorCode.CONFLICT, "本轮已停止，不再启动文字模型");
         }
         InlineSkill ruleSkill = briefs.ruleSkill(project.userId(), project.id());
         units.start(new StartRequest(project.userId(), task, project.id(), "CHAT", null, project.creatorId(),
-                messageId, resolved.model(), effort, instructions(project, ruleSkill), text,
-                images(project.userId(), project.id(), resolved.model().acceptsImages()), List.of("vimix-reference-recreation"),
+                messageId, resolved.model(), effort, instructions(project, ruleSkill),
+                feedback.text().isEmpty() ? text : text + "\n\n" + feedback.text(),
+                images(project.userId(), project.id(), resolved.model().acceptsImages(), feedback.images()),
+                List.of("vimix-reference-recreation"),
                 ruleSkill == null ? List.of() : List.of(ruleSkill),
                 List.of("vimix_project_get", "vimix_plan_save", "vimix_analysis_get"), 12));
     }
@@ -223,18 +233,20 @@ public class ChatService implements CompletionHandler {
     @Override
     public void afterComplete(AgentUnitRow unit, UnitResult result) {
         if ("completed".equals(result.status()) && unit.savedPlanId() != null && unit.projectId() != null) {
+            // 带来源方案的 CHAT 是单图优化，只保存草稿，不能触发连续生成。
+            if (tasks.find(unit.taskId()).map(t -> t.planVersionId() != null).orElse(true)) return;
             repeatConfigs.maybeAutoGenerate(unit.userId(), unit.projectId(), unit.savedPlanId());
         }
     }
 
     /** 已选图片素材作为真实图像输入（仅当模型声明支持看图且单图不超过 5 MiB）。 */
-    private List<UnitImage> images(long userId, long projectId, boolean acceptsImages) {
+    private List<UnitImage> images(long userId, long projectId, boolean acceptsImages, List<UnitImage> priorityImages) {
         if (!acceptsImages) {
             return List.of();
         }
         List<Long> ids = projects.selections(userId, projectId).stream().filter(s -> "ASSET".equals(s.itemType()))
                 .map(s -> s.itemId()).toList();
-        List<UnitImage> images = new ArrayList<>();
+        List<UnitImage> images = new ArrayList<>(priorityImages);
         for (AssetListRow asset : assets.byIds(userId, ids)) {
             if (!"IMAGE".equals(asset.assetType()) || asset.objectId() == null || images.size() >= 4
                     || asset.sizeBytes() == null || asset.sizeBytes() > MAX_IMAGE_BYTES) {
