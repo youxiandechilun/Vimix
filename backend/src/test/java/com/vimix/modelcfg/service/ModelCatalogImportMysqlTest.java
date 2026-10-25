@@ -384,6 +384,48 @@ class ModelCatalogImportMysqlTest {
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM model_config", Integer.class));
     }
 
+    @Test void createOnlyHttpConflictPreservesExistingModelAndRollsBackEarlierNewRows() throws Exception {
+        var first = save(0, List.of(enabled(model("existing", 8000), true)),
+                List.of(price("existing", "TEXT", "openai-completions", textPrice("0.5", "原价格"))));
+        long connectionId = first.connection().id(), modelId = first.models().getFirst().model().id();
+        var before = models.find(modelId).orElseThrow();
+        var pricesBefore = models.prices(modelId);
+        var input = new ImportInput(new ConnectionInput(connectionId, null, null, null, null),
+                List.of(model("new-before-conflict", 16000), model("existing", 128000)), "配置新模型",
+                List.of(price("existing", "TEXT", "openai-completions", textPrice("9", "不应覆盖"))), true);
+        try (var server = ModelCatalogImportHttpServer.start(directory.resolve("http-create-only"), service, transactions)) {
+            var response = server.post(JsonMapper.builder().build().writeValueAsString(input), "models-admin");
+            assertEquals(409, response.statusCode(), response.body());
+            assertTrue(response.body().contains("该模型已添加"));
+        }
+        assertEquals(before, models.find(modelId).orElseThrow());
+        assertEquals(pricesBefore, models.prices(modelId));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM model_config", Integer.class));
+    }
+
+    @Test void concurrentCreateOnlyRequestsSaveOneModelAndRejectTheOtherWithoutUpdates() throws Exception {
+        long connectionId = save(0, List.of(model("initial", 8000))).connection().id();
+        CountDownLatch start = new CountDownLatch(1);
+        var input = new ImportInput(new ConnectionInput(connectionId, null, null, null, null),
+                List.of(model("new-single", 16000)), "配置新模型", List.of(), true);
+        var attempt = (java.util.concurrent.Callable<Boolean>) () -> {
+            start.await();
+            try { transactions.execute(status -> service.importModels(admin, input)); return true; }
+            catch (BusinessException error) {
+                assertEquals(com.vimix.common.web.ErrorCode.CONFLICT, error.code());
+                return false;
+            }
+        };
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var one = pool.submit(attempt); var two = pool.submit(attempt);
+            start.countDown();
+            assertNotEquals(one.get(15, TimeUnit.SECONDS), two.get(15, TimeUnit.SECONDS));
+        }
+        assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM model_config", Integer.class));
+        assertFalse(models.list("TEXT", false).stream().filter(row -> row.modelId().equals("new-single"))
+                .findFirst().orElseThrow().enabled());
+    }
+
     private String httpBody(List<ModelRow> selected, List<ImportPrice> prices) {
         return JsonMapper.builder().build().writeValueAsString(new ImportInput(
                 new ConnectionInput(0, "HTTP测试服务", "https://service.example/v1", "http-test-key", null),

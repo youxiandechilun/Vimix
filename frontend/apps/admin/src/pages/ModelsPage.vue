@@ -7,7 +7,6 @@ import DeleteRecordDialog from '@/components/deletion/DeleteRecordDialog.vue';
 import PageState from '@/components/PageState.vue';
 import ModelFormDialog from '@/modules/models/ModelFormDialog.vue';
 import PriceFormDialog from '@/modules/models/PriceFormDialog.vue';
-import CatalogImportDialog from '@/modules/models/catalog/CatalogImportDialog.vue';
 import LocalModelsDialog from '@/modules/models/local/LocalModelsDialog.vue';
 import LocalModelsPanel from '@/modules/models/local/LocalModelsPanel.vue';
 import ProviderFormDialog from '@/modules/models/providers/ProviderFormDialog.vue';
@@ -26,8 +25,9 @@ const keyword = ref('');
 const appliedKeyword = ref('');
 const currentPage = ref(1);
 const pageSize = ref(10);
-const { data, loading, error, reload, dialog, listState, pending, openModels, openProvider, openLocal, openCatalog,
-  finishChild, providerSaved, catalogSaved, openModel, modelSaved, changeModels, requestDeleteProvider,
+const { data, loading, error, reload, dialog, listState, pending, openModels, openProvider, openLocal, closeList,
+  candidates, catalogLoading, catalogError, catalogTruncated, catalogProtocol, discoverCatalog, addCandidate, removeCandidate,
+  finishChild, providerSaved, openModel, openDraft, modelSaved, changeModels, requestDeleteProvider,
   removeProvider, removeModel, providerDeleted } = useProviderModelWorkflow(() => '', () => admin.token);
 const summaries = computed(() => data.value ? summarizeProviders(data.value) : []);
 const filtered = computed(() => summaries.value.filter(row => providerMatches(row, appliedKeyword.value)));
@@ -42,7 +42,7 @@ function showModels(provider: ModelConnection, event: MouseEvent): void {
   openModels(provider);
 }
 async function closeModels(): Promise<void> {
-  dialog.value = null;
+  closeList();
   await nextTick();
   if (modelsTrigger?.isConnected) modelsTrigger.focus();
 }
@@ -68,9 +68,12 @@ async function closeModels(): Promise<void> {
     </PageState>
     <AdminPagination v-model:current-page="currentPage" v-model:page-size="pageSize" :total="filtered.length" :disabled="loading || pending !== null" />
     <LocalModelsPanel :disabled="pending !== null || dialog !== null" @open="openLocal" />
-    <ProviderModelsDialog v-if="dialog?.kind === 'models'" :provider="dialog.provider" :models="data?.models ?? []" v-model:state="listState" :loading="loading" :error="error" :pending="pending !== null" @close="closeModels" @reload="reload" @catalog="openCatalog" @edit="openModel($event, 'edit')" @price="openModel($event, 'price')" @delete="openModel($event, 'deleteModel')" @status="changeModels" />
+    <ProviderModelsDialog v-if="dialog?.kind === 'models'" :provider="dialog.provider" :models="data?.models ?? []" v-model:state="listState" :loading="loading" :error="error" :pending="pending !== null"
+      :candidates="candidates" :catalog-loading="catalogLoading" :catalog-error="catalogError" :catalog-truncated="catalogTruncated" v-model:catalog-protocol="catalogProtocol"
+      @close="closeModels" @reload="reload" @discover="discoverCatalog" @manual="addCandidate" @remove-candidate="removeCandidate" @configure-draft="openDraft"
+      @edit="openModel($event, 'edit')" @price="openModel($event, 'price')" @delete="openModel($event, 'deleteModel')" @status="changeModels" />
     <ProviderFormDialog v-else-if="dialog?.kind === 'provider'" :initial="dialog.provider" @close="dialog = null; reload()" @saved="providerSaved" />
-    <CatalogImportDialog v-else-if="dialog?.kind === 'catalog'" :kind="dialog.modelKind" :provider="dialog.provider" :initial-protocol="dialog.options.protocol" :model-ids="dialog.options.modelIds" @close="finishChild" @saved="catalogSaved" />
+    <ModelFormDialog v-else-if="dialog?.kind === 'draft'" mode="create" :provider="dialog.provider" :draft="dialog.draft" @close="finishChild" @saved="modelSaved" />
     <ModelFormDialog v-else-if="dialog?.kind === 'edit'" :initial="dialog.model" @close="finishChild" @saved="modelSaved" />
     <PriceFormDialog v-else-if="dialog?.kind === 'price'" :model="dialog.model" @close="finishChild" @saved="modelSaved" />
     <DeleteRecordDialog v-else-if="dialog?.kind === 'deleteProvider'" title="删除空供应商" :object-name="dialog.provider.displayName" impact="删除该供应商的地址与凭据配置。只有名下没有模型的供应商才可删除。" :remove="removeProvider" @close="dialog = null" @deleted="providerDeleted" />
