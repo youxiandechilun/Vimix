@@ -8,13 +8,10 @@ import com.vimix.common.config.SecretResolver;
 import com.vimix.common.config.VimixProperties;
 import com.vimix.modelcfg.model.ModelRows.ModelRow;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
@@ -51,6 +48,7 @@ public class ArkMediaAdapter implements MediaAdapter {
 
     @Override
     public Poll poll(Input input, String providerTaskId) {
+        if (!MediaResponses.validTaskId(providerTaskId)) return new Poll("UNKNOWN", null, "原始任务 ID 无效，无法查询");
         MediaHttp.Reply reply;
         try {
             reply = http.get(input.model(), "/contents/generations/tasks/" + providerTaskId);
@@ -61,14 +59,16 @@ public class ArkMediaAdapter implements MediaAdapter {
         if (reply.status() == 404) {
             return new Poll("UNKNOWN", null, "供应商未找到该任务（" + providerTaskId + "），需人工核实");
         }
-        if (reply.status() < 0 || reply.status() >= 500 || reply.status() == 429) {
+        if (MediaResponses.transientStatus(reply.status())) {
             return new Poll("RUNNING", null, null); // 暂时性错误：继续按原任务查询
         }
         JsonNode body = reply.body();
         if (reply.status() >= 400) {
             return new Poll("UNKNOWN", null, "查询失败：" + errorText(body, reply.status()));
         }
-        String status = text(body, "status").toLowerCase(Locale.ROOT);
+        Poll failure = MediaResponses.failurePoll(body);
+        if (failure != null) return failure;
+        String status = MediaResponses.status(body);
         switch (status) {
             case "queued", "running" -> {
                 return new Poll("RUNNING", null, null);
@@ -81,14 +81,11 @@ public class ArkMediaAdapter implements MediaAdapter {
                 Path file = input.workDir().resolve("ark-" + providerTaskId + ".mp4");
                 try {
                     http.download(url, file, null);
+                    MediaResultFiles.validateVideo(file);
                     return new Poll("SUCCEEDED", http.trimToPlan(file, input.durationMs()), null);
                 } catch (IOException ex) {
-                    // 远端已成功：下载失败不能当作未交付，保留待核实（可按原任务再次下载）
-                    return new Poll("UNKNOWN", null, "结果下载失败：" + ex.getMessage());
+                    return MediaResultFiles.downloadFailure(ex);
                 }
-            }
-            case "failed", "cancelled", "expired" -> {
-                return new Poll("FAILED", null, "供应商任务" + status + "：" + errorText(body, 0));
             }
             default -> {
                 return new Poll("UNKNOWN", null, "未知任务状态：" + status);
@@ -106,22 +103,8 @@ public class ArkMediaAdapter implements MediaAdapter {
             body.put("image", dataUri(input.inputImage()));
         }
         JsonNode result = http.post(input.model(), "/images/generations", body);
-        JsonNode first = result.path("data").path(0);
-        String url = text(first, "url");
         Path file = input.workDir().resolve("ark-" + UUID.randomUUID().toString().substring(0, 8) + ".png");
-        try {
-            if (!url.isBlank()) {
-                http.download(url, file, null);
-            } else if (!text(first, "b64_json").isBlank()) {
-                Files.write(file, Base64.getDecoder().decode(text(first, "b64_json")));
-            } else {
-                throw new IllegalStateException("供应商未返回图片：" + errorText(result, 0));
-            }
-        } catch (IOException ex) {
-            // 图片接口同步扣费：已返回成功但下载失败时按未知处理，避免重复生成
-            throw new UnknownResultException("图片已生成但下载失败：" + ex.getMessage(), null);
-        }
-        return new Submission(text(result, "id").isBlank() ? null : text(result, "id"), file);
+        return MediaResultFiles.image(http, result, file);
     }
 
     private Submission submitVideo(Input input) {
@@ -145,8 +128,8 @@ public class ArkMediaAdapter implements MediaAdapter {
         body.put("model", input.model().modelId());
         body.put("content", content);
         JsonNode result = http.post(input.model(), "/contents/generations/tasks", body);
-        String id = text(result, "id");
-        if (id.isBlank()) {
+        String id = MediaResponses.taskId(result);
+        if (id == null) {
             throw new UnknownResultException("提交后未返回任务 ID：" + errorText(result, 0), null);
         }
         return new Submission(id, null);

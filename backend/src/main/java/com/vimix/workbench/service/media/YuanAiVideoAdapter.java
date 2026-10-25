@@ -7,8 +7,6 @@ import com.vimix.common.config.SecretResolver;
 import com.vimix.common.config.VimixProperties;
 import com.vimix.modelcfg.model.ModelRows.ModelRow;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -48,43 +46,14 @@ public class YuanAiVideoAdapter implements MediaAdapter {
         fields.put("aspect_ratio", input.aspectRatio() == null ? "9:16" : input.aspectRatio());
         fields.put("resolution", "480p");
         String path = apiPath(input.model(), "/videos");
-        JsonNode result;
-        try {
-            result = input.inputImage() == null
-                    ? http.post(input.model(), path, fields)
-                    : http.postMultipart(input.model(), path, fields, List.of(Map.entry("input_reference", input.inputImage())));
-        } catch (MediaSubmissionException ex) {
-            if (!accountRejectedBeforeAdmission(ex)) throw ex;
-            throw new IllegalStateException("视频服务没有可用生成账号，未受理本次请求，请稍后重试");
-        }
-        String taskId = text(result, "task_id");
-        if (taskId.isBlank()) taskId = text(result, "id");
+        JsonNode result = input.inputImage() == null
+                ? http.post(input.model(), path, fields)
+                : http.postMultipart(input.model(), path, fields, List.of(Map.entry("input_reference", input.inputImage())));
+        String taskId = MediaResponses.taskId(result);
         if (!validTaskId(taskId)) {
             throw new UnknownResultException("视频服务已响应但没有有效原始任务 ID，需核对上游记录，不能重新提交", null);
         }
         return new Submission(taskId, null);
-    }
-
-    private static boolean accountRejectedBeforeAdmission(MediaSubmissionException ex) {
-        JsonNode error = ex.body().path("error");
-        JsonNode message = error.isString() ? error : error.path("message");
-        // 只处理已知的创建前账号分配拒绝，不从缺失任务号或其他 5xx 推断失败。
-        return ex.statusCode() == 503 && message.isString()
-                && "No eligible Grok media accounts".equals(message.asString()) && !hasAdmissionEvidence(ex.body());
-    }
-
-    private static boolean hasAdmissionEvidence(JsonNode node) {
-        if (node.isObject()) {
-            for (String field : List.of("task_id", "taskId", "job_id", "jobId", "id", "status", "video_url", "result_url", "url",
-                    "task", "result", "results", "output", "outputs", "output_url", "video", "created_at", "progress")) {
-                JsonNode value = node.path(field);
-                if (!value.isMissingNode() && !value.isNull() && (!value.isString() || !value.asString().isBlank())) return true;
-            }
-        }
-        for (JsonNode child : node) {
-            if (hasAdmissionEvidence(child)) return true;
-        }
-        return false;
     }
 
     @Override
@@ -97,21 +66,18 @@ public class YuanAiVideoAdapter implements MediaAdapter {
             Thread.currentThread().interrupt();
             return new Poll("UNKNOWN", null, "查询被中断，保留原始任务待核实");
         }
-        if (reply.status() < 0 || reply.status() == 429 || reply.status() >= 500) {
+        if (MediaResponses.transientStatus(reply.status())) {
             return new Poll("RUNNING", null, null);
         }
         if (reply.status() >= 400) {
             return new Poll("UNKNOWN", null, "视频服务查询失败：" + errorText(reply.body(), reply.status()));
         }
-        JsonNode result = reply.body().path("data").path("data").isObject()
-                ? reply.body().path("data").path("data") : reply.body();
-        String status = text(result, "status").toLowerCase(Locale.ROOT);
-        if (status.isBlank()) status = text(reply.body(), "status").toLowerCase(Locale.ROOT);
-        if (List.of("queued", "in_progress").contains(status)) return new Poll("RUNNING", null, null);
-        if ("failed".equals(status)) {
-            return new Poll("FAILED", null, "视频服务生成失败：" + errorText(result, 0));
-        }
-        if (!"completed".equals(status)) return new Poll("UNKNOWN", null, "视频服务返回未知任务状态：" + status);
+        Poll failure = MediaResponses.failurePoll(reply.body());
+        if (failure != null) return failure;
+        JsonNode result = MediaResponses.result(reply.body());
+        String status = MediaResponses.status(reply.body());
+        if (MediaResponses.RUNNING.contains(status)) return new Poll("RUNNING", null, null);
+        if (!MediaResponses.SUCCEEDED.contains(status)) return new Poll("UNKNOWN", null, "视频服务返回未知任务状态：" + status);
         Path file = input.workDir().resolve("yuanai-" + originalTaskId + ".mp4");
         String content = http.baseUrl(input.model()).replaceAll("/+$", "")
                 + apiPath(input.model(), "/videos/" + originalTaskId + "/content");
@@ -125,25 +91,10 @@ public class YuanAiVideoAdapter implements MediaAdapter {
                 // 文档允许独立媒体 URL；绝不携带 API 密钥。
                 http.download(mediaUrl, file, null);
             }
-            // 不把 HTTP 200 的 JSON 错误页当作视频交付，也不因此释放已完成任务的预占。
-            boolean mp4;
-            try (var bytes = Files.newInputStream(file)) {
-                byte[] header = bytes.readNBytes(12);
-                mp4 = header.length >= 12 && "ftyp".equals(new String(header, 4, 4, StandardCharsets.US_ASCII));
-            }
-            if (!mp4) {
-                Files.deleteIfExists(file);
-                return new Poll("UNKNOWN", null, "视频服务任务已完成，但下载内容不是 MP4，请按原任务核实");
-            }
+            MediaResultFiles.validateVideo(file);
             return new Poll("SUCCEEDED", http.trimToPlan(file, input.durationMs()), null);
-        } catch (MediaHttp.DownloadException ex) {
-            if (ex.statusCode() >= 500 || List.of(408, 429).contains(ex.statusCode())) {
-                return new Poll("RUNNING", null, "视频服务结果下载暂未完成，将按原任务重试");
-            }
-            return new Poll("UNKNOWN", null, "视频服务任务已完成，但下载返回 HTTP " + ex.statusCode() + "，需按原任务核实");
         } catch (IOException ex) {
-            // 已知任务已成功，下载可按原 ID 重试，绝不再次 POST。
-            return new Poll("RUNNING", null, "视频服务结果下载暂未完成，将按原任务重试");
+            return MediaResultFiles.downloadFailure(ex);
         }
     }
 

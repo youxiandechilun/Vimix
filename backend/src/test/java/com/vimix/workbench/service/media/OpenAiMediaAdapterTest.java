@@ -280,7 +280,7 @@ class OpenAiMediaAdapterTest {
     @Test
     void clientErrorOnSubmitIsFailed() {
         submitStatus = 400;
-        IllegalStateException ex = assertThrows(IllegalStateException.class,
+        MediaAdapter.RejectedException ex = assertThrows(MediaAdapter.RejectedException.class,
                 () -> adapter().submit(input(model("openai-video", 15), Kind.VIDEO, 5000, null)));
         assertTrue(ex.getMessage().contains("HTTP 400"));
     }

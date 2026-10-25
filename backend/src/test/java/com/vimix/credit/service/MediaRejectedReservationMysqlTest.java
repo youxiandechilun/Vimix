@@ -17,6 +17,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 class MediaRejectedReservationMysqlTest extends SdkBillingMysqlFixture {
     private static final long IMAGE_CHARGED = 36_000_000L;
     private static final long VIDEO_RESERVED = 270_000_000L;
+    private static final long ALREADY_FAILED_VIDEO = 30_000_000L;
     private static final long OTHER_RESERVED = 59_902_989L;
 
     @Test
@@ -54,7 +55,8 @@ class MediaRejectedReservationMysqlTest extends SdkBillingMysqlFixture {
         assertEquals(8, billing.mediaUnits(video.id()).stream().filter(u -> "UNKNOWN".equals(u.status())).count());
         var before = credits.account(owner.userId()).orElseThrow();
         assertEquals(1_000_000_000L - IMAGE_CHARGED, before.balanceMicro());
-        assertEquals(VIDEO_RESERVED + OTHER_RESERVED, before.reservedMicro());
+        // 已明确失败的一条先释放30；其余8条仍未知，保留240等待核实。
+        assertEquals(VIDEO_RESERVED - ALREADY_FAILED_VIDEO + OTHER_RESERVED, before.reservedMicro());
 
         // 使用与本次人工核实相同的真实 Mapper、计费服务及事务，不改账户或账本余额。
         new TransactionTemplate(manager).executeWithoutResult(ignored -> {
@@ -73,7 +75,7 @@ class MediaRejectedReservationMysqlTest extends SdkBillingMysqlFixture {
 
         var after = credits.account(owner.userId()).orElseThrow();
         assertEquals(before.balanceMicro(), after.balanceMicro());
-        assertEquals(before.availableMicro() + VIDEO_RESERVED, after.availableMicro());
+        assertEquals(before.availableMicro() + VIDEO_RESERVED - ALREADY_FAILED_VIDEO, after.availableMicro());
         assertEquals(OTHER_RESERVED, after.reservedMicro());
         assertEquals(settledImage, billing.authorization(image.id()));
         assertEquals(other, billing.authorization(other.id()));
@@ -89,7 +91,7 @@ class MediaRejectedReservationMysqlTest extends SdkBillingMysqlFixture {
                 + " FROM reservation_allocation WHERE authorization_id=" + other.id()));
         var batch = credits.batches(owner.userId()).getFirst();
         assertEquals(IMAGE_CHARGED, batch.usedMicro()); assertEquals(OTHER_RESERVED, batch.reservedMicro());
-        assertEquals(1, scalar("SELECT COUNT(*) FROM credit_ledger WHERE authorization_id=" + video.id() + " AND entry_type='RELEASE'"));
+        assertEquals(2, scalar("SELECT COUNT(*) FROM credit_ledger WHERE authorization_id=" + video.id() + " AND entry_type='RELEASE'"));
         assertEquals(VIDEO_RESERVED, scalar("SELECT SUM(amount_micro) FROM credit_ledger WHERE authorization_id=" + video.id() + " AND entry_type='RELEASE'"));
         assertEquals(0, scalar("SELECT COUNT(*) FROM credit_ledger WHERE authorization_id=" + video.id() + " AND entry_type='SETTLE'"));
         long ledgerCount = credits.ledgerCount(owner.userId(), null);

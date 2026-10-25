@@ -104,6 +104,10 @@ public interface TaskMapper {
     @Select("SELECT " + STEP_COLUMNS + " FROM task_step WHERE task_id = #{taskId} ORDER BY step_no")
     List<StepRow> steps(@Param("taskId") long taskId);
 
+    /** 调用方先锁计费授权、任务，再读取最新步骤，避免并发核实使用旧快照。 */
+    @Select("SELECT " + STEP_COLUMNS + " FROM task_step WHERE task_id = #{taskId} ORDER BY step_no FOR UPDATE")
+    List<StepRow> lockSteps(@Param("taskId") long taskId);
+
     @Insert("INSERT INTO task_step (task_id, step_no, step_type, shot_id, status, provider_code) VALUES"
             + " (#{taskId}, #{stepNo}, #{type}, #{shotId}, 'QUEUED', #{provider})")
     @Options(useGeneratedKeys = true, keyProperty = "key.id")
@@ -116,6 +120,12 @@ public interface TaskMapper {
             + " finished_at = IF(#{status} IN ('SUCCEEDED','FAILED','UNKNOWN','CANCELLED'), #{now}, finished_at) WHERE id = #{id}")
     int updateStep(@Param("id") long id, @Param("status") String status, @Param("providerTaskId") String providerTaskId,
             @Param("errorCode") String errorCode, @Param("errorMessage") String errorMessage, @Param("now") Instant now);
+
+    /** 后续核实只补充证据，首次进入UNKNOWN的时间是截止依据，不随重试延后。 */
+    @Update("UPDATE task_step SET provider_task_id=COALESCE(#{providerTaskId},provider_task_id),"
+            + "error_code=#{errorCode},error_message=#{errorMessage} WHERE id=#{id} AND status='UNKNOWN'")
+    int updateUnknownEvidence(@Param("id") long id,@Param("providerTaskId") String providerTaskId,
+            @Param("errorCode") String errorCode,@Param("errorMessage") String errorMessage);
 
     @Update("UPDATE task_step SET status = #{status}, started_at = COALESCE(started_at, IF(#{status} = 'RUNNING', #{now}, NULL)),"
             + " finished_at = IF(#{status} = 'SUCCEEDED', #{now}, finished_at)"
@@ -222,6 +232,8 @@ public interface TaskMapper {
     @Select("SELECT authorization_id FROM task_authorization WHERE task_id = #{taskId} AND media_kind = #{kind}")
     Optional<Long> taskAuthorization(@Param("taskId") long taskId, @Param("kind") String kind);
 
-    @Select("SELECT " + COLUMNS + " FROM business_task WHERE task_type IN ('GENERATE','REDO_SHOT') AND status IN ('QUEUED','RUNNING')")
+    @Select("SELECT " + COLUMNS + " FROM business_task WHERE task_type IN ('GENERATE','REDO_SHOT')"
+            + " AND (status IN ('QUEUED','RUNNING') OR (status='UNKNOWN' AND EXISTS (SELECT 1 FROM task_step s"
+            + " WHERE s.task_id=business_task.id AND s.status IN ('QUEUED','RUNNING'))))")
     List<TaskRow> unfinishedGeneration();
 }

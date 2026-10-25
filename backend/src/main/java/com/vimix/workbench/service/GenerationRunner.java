@@ -5,7 +5,6 @@ import com.vimix.asset.model.StorageRows.ObjectRow;
 import com.vimix.asset.model.StorageRows.Scope;
 import com.vimix.asset.service.StorageService;
 import com.vimix.common.config.VimixProperties;
-import com.vimix.common.web.GeneratedId;
 import com.vimix.credit.service.BillingService;
 import com.vimix.modelcfg.model.ModelRows.ModelRow;
 import com.vimix.modelcfg.service.ModelCatalogService;
@@ -27,11 +26,12 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
@@ -46,7 +46,6 @@ public class GenerationRunner {
     private static final Duration POLL_LIMIT = Duration.ofMinutes(20);
 
     private final TaskMapper tasks;
-    private final ProjectMapper projectMapper;
     private final PlanService plans;
     private final GenerationInputMapper inputMapper;
     private final GenerationInputService inputs;
@@ -57,12 +56,15 @@ public class GenerationRunner {
     private final VimixProperties properties;
     private final Executor executor;
     private final Clock clock;
+    private final MediaTaskCompletionService completion;
+    private final Set<Long> recovering = ConcurrentHashMap.newKeySet();
+    private final Set<Long> interruptedRuns = ConcurrentHashMap.newKeySet();
 
     public GenerationRunner(TaskMapper tasks, ProjectMapper projectMapper, PlanService plans, GenerationInputMapper inputMapper,
             ModelCatalogService catalog, List<MediaAdapter> adapters, GenerationInputService inputs, StorageService storage,
-            BillingService billing, VimixProperties properties, @Qualifier("jobExecutor") Executor executor, Clock clock) {
+            BillingService billing, VimixProperties properties, @Qualifier("jobExecutor") Executor executor, Clock clock,
+            MediaTaskCompletionService completion) {
         this.tasks = tasks;
-        this.projectMapper = projectMapper;
         this.plans = plans;
         this.inputMapper = inputMapper;
         this.catalog = catalog;
@@ -73,17 +75,31 @@ public class GenerationRunner {
         this.properties = properties;
         this.executor = executor;
         this.clock = clock;
+        this.completion = completion;
     }
 
     public void start(long taskId) {
-        executor.execute(() -> {
+        try { executor.execute(() -> {
             try {
                 run(taskId);
             } catch (RuntimeException ex) {
                 log.error("生成任务执行异常 task={}", taskId, ex);
-                tasks.updateStatus(taskId, "UNKNOWN", "RUNNER_ERROR", "任务执行中断，已保留待核", clock.instant());
+                interrupt(taskId);
             }
-        });
+        }); } catch (RuntimeException rejected) {
+            log.error("生成任务未能进入执行队列 task={}",taskId,rejected);
+            interrupt(taskId);
+        }
+    }
+
+    public void interrupt(long taskId) {
+        interruptedRuns.add(taskId);
+        try { completion.interrupted(taskId); interruptedRuns.remove(taskId); }
+        catch (RuntimeException ex) { log.error("媒体中断结算暂未完成，将自动重试 task={}",taskId,ex); }
+    }
+
+    public void retryInterrupted() {
+        for (long id:interruptedRuns) interrupt(id);
     }
 
     private void run(long taskId) {
@@ -93,114 +109,102 @@ public class GenerationRunner {
         List<StepRow> steps = tasks.steps(taskId);
         Path workDir = properties.dataPath().resolve("temporary").resolve("generation").resolve(String.valueOf(taskId));
         int done = 0;
-        int succeeded = 0;
-        int unknown = 0;
         try {
             Files.createDirectories(workDir);
             for (StepRow step : steps) {
                 InputRow unit = inputMapper.find(step.id()).orElse(null);
-                String status = "QUEUED".equals(step.status()) ? execute(task, step, unit, workDir)
-                        : "RUNNING".equals(step.status()) ? "UNKNOWN" : step.status();
+                if ("QUEUED".equals(step.status())) execute(task, step, unit, workDir);
                 done++;
-                if ("SUCCEEDED".equals(status)) {
-                    succeeded++;
-                } else if ("UNKNOWN".equals(status)) {
-                    unknown++;
-                }
                 tasks.updateProgress(taskId, done, steps.size(), clock.instant());
             }
         } catch (IOException ex) {
             log.error("生成工作目录不可用 task={}", taskId, ex);
+            completion.interrupted(taskId);
         } finally {
             deleteQuietly(workDir);
         }
-        for (String kind : List.of("IMAGE", "VIDEO")) {
-            tasks.taskAuthorization(taskId, kind).ifPresent(billing::finalizeAuthorization);
-        }
-        String finalStatus = unknown > 0 ? "UNKNOWN" : succeeded == steps.size() ? "SUCCEEDED" : succeeded > 0 ? "PARTIAL" : "FAILED";
-        tasks.updateStatus(taskId, finalStatus, "FAILED".equals(finalStatus) ? "GENERATION_FAILED" : null,
-                "FAILED".equals(finalStatus) ? "全部生成单位失败，未交付的单位未扣积分" : null, clock.instant());
-        projectMapper.updateStatus(task.projectId(), succeeded > 0 ? "REVIEWING" : "PLAN_READY", clock.instant());
-        if (!"UNKNOWN".equals(finalStatus)) inputs.releaseCompletedInputs(steps);
+        completion.complete(taskId);
     }
 
     private String execute(TaskRow task, StepRow step, InputRow unit, Path workDir) {
-        Instant now = clock.instant();
-        String unitKey = "task:" + task.id() + ":step:" + step.stepNo();
         Long authId = tasks.taskAuthorization(task.id(), step.stepType()).orElse(null);
         if (unit == null || authId == null) {
-            tasks.updateStep(step.id(), "FAILED", null, "INPUT_SNAPSHOT_MISSING", "该任务缺少已确认的媒体输入，请重新审核后单独重做", now);
-            if (authId != null) billing.recordMediaUnit(authId, unitKey, step.id(), "FAILED");
+            completion.finish(task.id(),step.id(),"FAILED",null,"INPUT_SNAPSHOT_MISSING","该任务缺少已确认的媒体输入，请重新审核后单独重做");
             return "FAILED";
         }
         ModelRow model = catalog.model(billing.authorization(authId).modelConfigId());
         MediaAdapter adapter = adapters.stream().filter(a -> a.supports(model)).findFirst().orElse(null);
         if (adapter == null) {
-            tasks.updateStep(step.id(), "FAILED", null, "ADAPTER_MISSING", "该模型尚未接入供应商适配", now);
-            billing.recordMediaUnit(authId, unitKey, step.id(), "FAILED");
+            completion.finish(task.id(),step.id(),"FAILED",null,"ADAPTER_MISSING","该模型尚未接入供应商适配");
             return "FAILED";
         }
-        tasks.updateStep(step.id(), "RUNNING", null, null, null, now);
+        if (!completion.begin(task.id(),step.id())) return "CANCELLED";
+        String providerTaskId = null;
+        boolean requestStarted = false;
         try {
             Input input = inputs.input(task.userId(), unit, model, Kind.valueOf(step.stepType()), workDir);
-            MediaAdapter.Submission submission = adapter.submit(input);
-            tasks.updateStep(step.id(), "RUNNING", submission.providerTaskId(), null, null, clock.instant());
+            requestStarted = true;
+            MediaAdapter.Submission submission = submitWithRetry(adapter,input);
+            providerTaskId = submission.providerTaskId();
+            if (!completion.submitted(task.id(),step.id(),providerTaskId)) return "CANCELLED";
             Path result = submission.resultFile();
             if (result == null) {
                 MediaAdapter.Poll poll = pollUntilDone(adapter, input, submission.providerTaskId());
                 if ("UNKNOWN".equals(poll.status())) {
-                    tasks.updateStep(step.id(), "UNKNOWN", null, "RESULT_UNKNOWN", poll.error(), clock.instant());
-                    billing.recordMediaUnit(authId, unitKey, step.id(), "UNKNOWN");
+                    completion.finish(task.id(),step.id(),"UNKNOWN",providerTaskId,"RESULT_UNKNOWN",poll.error());
                     return "UNKNOWN";
                 }
                 if (!"SUCCEEDED".equals(poll.status()) || poll.resultFile() == null) {
-                    tasks.updateStep(step.id(), "FAILED", null, "PROVIDER_FAILED", poll.error(), clock.instant());
-                    billing.recordMediaUnit(authId, unitKey, step.id(), "FAILED");
+                    completion.finish(task.id(),step.id(),"FAILED",providerTaskId,
+                            poll.errorCode()==null ? "PROVIDER_FAILED" : poll.errorCode(),poll.error());
                     return "FAILED";
                 }
                 result = poll.resultFile();
             }
-            deliver(task, step, unit.shotNo(), model, result, authId, unitKey);
+            deliver(task, step, unit.shotNo(), model, result);
             return "SUCCEEDED";
         } catch (MediaAdapter.UnknownResultException ex) {
             log.warn("生成单位结果未知 task={} step={}：{}", task.id(), step.stepNo(), ex.getMessage());
-            tasks.updateStep(step.id(), "UNKNOWN", ex.providerTaskId(), "RESULT_UNKNOWN",
-                    ex.getMessage() == null ? "结果未知，待核实" : ex.getMessage().substring(0, Math.min(ex.getMessage().length(), 300)),
-                    clock.instant());
-            billing.recordMediaUnit(authId, unitKey, step.id(), "UNKNOWN");
+            completion.finish(task.id(),step.id(),"UNKNOWN",ex.providerTaskId()==null ? providerTaskId : ex.providerTaskId(),
+                    "RESULT_UNKNOWN",ex.getMessage());
             return "UNKNOWN";
+        } catch (MediaAdapter.RejectedException ex) {
+            completion.finish(task.id(),step.id(),"FAILED",null,ex.errorCode(),ex.getMessage());
+            return "FAILED";
         } catch (RuntimeException ex) {
             log.warn("生成单位失败 task={} step={}：{}", task.id(), step.stepNo(), ex.getMessage());
-            tasks.updateStep(step.id(), "FAILED", null, "PROVIDER_FAILED",
-                    ex.getMessage() == null ? "生成失败" : ex.getMessage().substring(0, Math.min(ex.getMessage().length(), 300)),
-                    clock.instant());
-            billing.recordMediaUnit(authId, unitKey, step.id(), "FAILED");
-            return "FAILED";
+            String status=requestStarted ? "UNKNOWN" : "FAILED";
+            completion.finish(task.id(),step.id(),status,providerTaskId,
+                    requestStarted ? "RESULT_UNKNOWN" : "PROVIDER_FAILED",
+                    requestStarted ? "上游请求或本地交付暂未确认，将按原请求核实" : "生成输入或服务配置不可用");
+            return status;
         }
     }
 
     /** 结果入库为 24 小时候选，并按成功单位结算。 */
-    private ObjectRow deliver(TaskRow task, StepRow step, int shotNo, ModelRow model, Path result, long authId, String unitKey) {
+    private ObjectRow deliver(TaskRow task, StepRow step, int shotNo, ModelRow model, Path result) {
         ObjectRow object = persistCandidate(task.userId(), result, Kind.valueOf(step.stepType()));
         Instant generated = clock.instant();
-        tasks.insertCandidate(new GeneratedId(), new CandidateRow(0, task.userId(), task.projectId(), task.id(),
+        boolean accepted=completion.deliver(new CandidateRow(0, task.userId(), task.projectId(), task.id(),
                 step.id(), shotNo, step.stepType(), "镜头" + shotNo + ("IMAGE".equals(step.stepType()) ? ".png" : ".mp4"),
                 object.id(), null, "AVAILABLE", false, model.isDev(), generated,
                 generated.plus(Duration.ofHours(properties.candidateTtlHours()))));
-        tasks.updateStep(step.id(), "SUCCEEDED", null, null, null, generated);
-        billing.recordMediaUnit(authId, unitKey, step.id(), "DELIVERED");
+        if (!accepted) storage.deleteIfUnreferenced(object.id());
         return object;
     }
 
     /**
      * 结果未知的单位按原供应商任务继续查询（不重新提交）：成功则补交付并结算，失败则不扣费，
-     * 仍无法确认则保留预占等待对账。只处理两天内的单位，更早的交由后台计费对账人工处理。
+     * 仍无法确认的单位由独立watchdog按期限释放；不重新创建供应商任务。
      */
-    @Scheduled(fixedDelay = 600_000L, initialDelay = 120_000L)
     public void recoverUnknown() {
-        for (StepRow step : inputMapper.closedUnknownSteps(50)) recoverSafely(step);
+        for (StepRow step : inputMapper.closedUnknownSteps(50)) completion.closeReconciled(step.taskId(),step.id());
         for (StepRow step : tasks.unknownMediaSteps(clock.instant().minus(Duration.ofDays(2)), 50)) {
-            recoverSafely(step);
+            if (recovering.size()>=2) break;
+            if (!recovering.add(step.id())) continue;
+            try {
+                executor.execute(() -> { try { recoverSafely(step); } finally { recovering.remove(step.id()); } });
+            } catch (RuntimeException ex) { recovering.remove(step.id()); log.warn("媒体复查排队失败 step={}",step.id()); }
         }
     }
 
@@ -218,7 +222,7 @@ public class GenerationRunner {
         var authorization = billing.authorization(authId);
         // 人工结束核实不代表供应商生成失败；终止本地等待并释放活动输入引用。
         if (List.of("SETTLED", "RELEASED").contains(authorization.status())) {
-            if (inputMapper.closeUnknownStep(step.id(), clock.instant()) == 1) refreshTaskStatus(task);
+            completion.closeReconciled(task.id(),step.id());
             return;
         }
         if (step.shotId() == null) return;
@@ -228,7 +232,6 @@ public class GenerationRunner {
         var shot = frozen == null ? plans.detail(task.userId(), task.planVersionId()).shots().stream()
                 .filter(s -> s.id() == step.shotId()).findFirst().orElse(null) : null;
         if (adapter == null || (frozen == null && shot == null)) return;
-        String unitKey = "task:" + task.id() + ":step:" + step.stepNo();
         Path workDir = properties.dataPath().resolve("temporary").resolve("recovery").resolve(String.valueOf(step.id()));
         try {
             Files.createDirectories(workDir);
@@ -242,19 +245,18 @@ public class GenerationRunner {
                     if (poll.resultFile() == null) {
                         return;
                     }
-                    deliver(task, step, frozen == null ? shot.shotNo() : frozen.shotNo(), model, poll.resultFile(), authId, unitKey);
+                    deliver(task, step, frozen == null ? shot.shotNo() : frozen.shotNo(), model, poll.resultFile());
                     log.info("未知结果已确认交付 task={} step={}", task.id(), step.stepNo());
                 }
                 case "FAILED" -> {
-                    tasks.updateStep(step.id(), "FAILED", null, "PROVIDER_FAILED", poll.error(), clock.instant());
-                    billing.recordMediaUnit(authId, unitKey, step.id(), "FAILED");
+                    completion.finish(task.id(),step.id(),"FAILED",step.providerTaskId(),
+                            poll.errorCode()==null ? "PROVIDER_FAILED" : poll.errorCode(),poll.error());
                 }
                 default -> {
                     return; // 仍在运行或仍不明：保留待核
                 }
             }
-            billing.finalizeAuthorization(authId);
-            refreshTaskStatus(task);
+            completion.complete(task.id());
         } catch (IOException ex) {
             log.warn("复查工作目录不可用 step={}", step.id());
         } finally {
@@ -262,19 +264,18 @@ public class GenerationRunner {
         }
     }
 
-    private void refreshTaskStatus(TaskRow task) {
-        List<StepRow> steps = tasks.steps(task.id());
-        if (steps.stream().anyMatch(s -> List.of("UNKNOWN", "RUNNING", "QUEUED").contains(s.status()))) {
-            return;
+    private MediaAdapter.Submission submitWithRetry(MediaAdapter adapter, Input input) {
+        for (int attempt=1;;attempt++) {
+            try { return adapter.submit(input); }
+            catch (MediaAdapter.RejectedException ex) {
+                if (!ex.retryable() || attempt>=3 || Thread.currentThread().isInterrupted()) throw ex;
+                try { Thread.sleep(attempt*1000L); }
+                catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new MediaAdapter.RejectedException("PROVIDER_UNAVAILABLE","已停止等待，上游未受理请求");
+                }
+            }
         }
-        long ok = steps.stream().filter(s -> "SUCCEEDED".equals(s.status())).count();
-        boolean closed = steps.stream().anyMatch(s -> "RECONCILIATION_CLOSED".equals(s.errorCode()));
-        String status = ok == steps.size() ? "SUCCEEDED" : ok > 0 ? "PARTIAL" : closed ? "CANCELLED" : "FAILED";
-        tasks.updateStatus(task.id(), status, closed ? "RECONCILIATION_CLOSED" : "FAILED".equals(status) ? "GENERATION_FAILED" : null,
-                closed ? "管理员已结束结果核实，未确认的结果不会重新提交"
-                        : "FAILED".equals(status) ? "全部生成单位失败，未交付的单位未扣积分" : null, clock.instant());
-        projectMapper.updateStatus(task.projectId(), ok > 0 ? "REVIEWING" : "PLAN_READY", clock.instant());
-        inputs.releaseCompletedInputs(steps);
     }
 
     private MediaAdapter.Poll pollUntilDone(MediaAdapter adapter, Input input, String providerTaskId) {

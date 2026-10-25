@@ -136,7 +136,7 @@ public class UserTaskService {
     private static String stepError(String taskType, UserTaskStepRow step) {
         if ("UNKNOWN".equals(step.status()) && Set.of("IMAGE", "VIDEO").contains(step.stepType())
                 && !step.providerTaskRecorded()) {
-            return "未取得上游任务号，无法自动查询，请联系管理员核实原请求";
+            return "未取得上游任务号，正在核实；超过期限未交付将自动结束并释放积分";
         }
         return error(taskType, step.status(), step.errorCode(), step.internalErrorMessage());
     }
@@ -160,6 +160,11 @@ public class UserTaskService {
         String execution = AnalysisExecutionError.taskMessage(taskType, code, internalDetail);
         if (execution != null) return execution;
         return switch (code) {
+            case "CONTENT_REJECTED" -> "上游内容审核未通过，本次未交付，未扣积分；请调整素材或描述后重试";
+            case "PROVIDER_REJECTED" -> "上游拒绝了本次生成，未交付单位未扣积分";
+            case "PROVIDER_UNAVAILABLE" -> "上游暂时不可用，有限重试后仍未受理，未扣积分";
+            case "MEDIA_RECONCILIATION_EXPIRED" -> "超过核实期限仍未交付，已自动结束并释放未交付单位的积分";
+            case "MEDIA_NOT_SUBMITTED" -> "执行已中断，本单位尚未提交，未扣积分";
             case "PREPARATION_INTERRUPTED" -> "服务重启中断了准备过程，文字模型未启动，已释放文字预算，请重新提交";
             case "UNIT_STALE" -> "模型结果暂未确认，正在等待原任务结果，请勿重复提交";
             default -> "UNKNOWN".equals(status) ? "结果待确认，请勿重复提交" : knownError(code);
@@ -169,7 +174,8 @@ public class UserTaskService {
     private static String safeErrorCode(String code) {
         if (code == null) return null;
         if (Set.of("PREPARATION_INTERRUPTED", "PREPARATION_CANCELLED", "UNIT_STALE", "RUNNER_ERROR", "GENERATION_FAILED",
-                "COMPOSE_FAILED", "PLAN_CHANGED", "ADAPTER_MISSING", "RESULT_UNKNOWN").contains(code)) return code;
+                "COMPOSE_FAILED", "PLAN_CHANGED", "ADAPTER_MISSING", "RESULT_UNKNOWN", "CONTENT_REJECTED",
+                "PROVIDER_REJECTED", "PROVIDER_UNAVAILABLE", "MEDIA_RECONCILIATION_EXPIRED", "MEDIA_NOT_SUBMITTED").contains(code)) return code;
         if (AnalysisPreparationError.messageForCode(code) != null) return code;
         try { return AnalysisExecutionError.valueOf(code).name(); }
         catch (IllegalArgumentException ignored) { /* 检查业务错误白名单。 */ }

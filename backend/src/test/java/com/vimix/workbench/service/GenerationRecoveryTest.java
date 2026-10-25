@@ -1,5 +1,6 @@
 package com.vimix.workbench.service;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -23,10 +24,35 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class GenerationRecoveryTest {
+    @Test
+    void rejectedExecutorImmediatelyCompletesInterruptionWithoutRunningProviderWork() {
+        var tasks = mock(TaskMapper.class); var completion = mock(MediaTaskCompletionService.class);
+        var runner = rejectingRunner(tasks, completion);
+        assertDoesNotThrow(() -> runner.start(74L));
+        verify(completion).interrupted(74L);
+        verifyNoInteractions(tasks);
+    }
+
+    @Test
+    void failedInterruptionIsRetriedAndSuccessfulRetryIsRemovedFromPendingSet() {
+        var tasks = mock(TaskMapper.class); var completion = mock(MediaTaskCompletionService.class);
+        doThrow(new IllegalStateException("数据库暂不可写")).doNothing().when(completion).interrupted(74L);
+        var runner = rejectingRunner(tasks, completion);
+        assertDoesNotThrow(() -> runner.start(74L));
+        verify(completion).interrupted(74L);
+        assertDoesNotThrow(runner::retryInterrupted);
+        verify(completion, times(2)).interrupted(74L);
+        runner.retryInterrupted();
+        verify(completion, times(2)).interrupted(74L);
+        verifyNoInteractions(tasks);
+    }
+
     @Test
     void frozenUnknownMediaStillPollsOriginalProviderAndSettlesAfterChatAndPlanDeletion(@TempDir Path dataDir) {
         var tasks = mock(TaskMapper.class); var projects = mock(ProjectMapper.class);
@@ -36,8 +62,7 @@ class GenerationRecoveryTest {
         var storage = mock(StorageService.class); var properties = mock(VimixProperties.class);
         var task = mock(TaskRow.class); var authorization = mock(AuthorizationRow.class); var model = mock(ModelRow.class);
         var step = new StepRow(3, 2, 1, "VIDEO", 4L, "UNKNOWN", "model:99", "provider-task", null, null, null, null);
-        var failed = new StepRow(3, 2, 1, "VIDEO", 4L, "FAILED", "model:99", "provider-task",
-                "PROVIDER_FAILED", "供应商确认生成失败", null, null);
+        var completion = mock(MediaTaskCompletionService.class);
         var frozen = new InputRow(3, "VIDEOS", 99, "用户确认时冻结的提示词", 6000, 8,
                 null, null, null, "[]", Instant.parse("2026-10-25T00:00:00Z"));
         Path workDir = dataDir.resolve("temporary").resolve("recovery").resolve("3");
@@ -56,22 +81,19 @@ class GenerationRecoveryTest {
         when(properties.dataPath()).thenReturn(dataDir);
         when(inputs.input(7, frozen, model, Kind.VIDEO, workDir)).thenReturn(input);
         when(adapter.poll(input, "provider-task")).thenReturn(new MediaAdapter.Poll("FAILED", null, "供应商确认生成失败"));
-        when(tasks.steps(2)).thenReturn(List.of(failed));
         var runner = new GenerationRunner(tasks, projects, plans, mapper, catalog, List.of(adapter), inputs,
-                storage, billing, properties, Runnable::run, Clock.systemUTC());
+                storage, billing, properties, Runnable::run, Clock.systemUTC(), completion);
 
         runner.recoverUnknown();
 
         verify(inputs).input(eq(7L), same(frozen), same(model), eq(Kind.VIDEO), eq(workDir));
         verify(adapter).poll(same(input), eq("provider-task"));
         verify(adapter, never()).submit(any());
-        verify(tasks).updateStep(eq(3L), eq("FAILED"), isNull(), eq("PROVIDER_FAILED"), eq("供应商确认生成失败"), any());
-        var completion = inOrder(billing, tasks, projects, inputs);
-        completion.verify(billing).recordMediaUnit(9L, "task:2:step:1", 3L, "FAILED");
-        completion.verify(billing).finalizeAuthorization(9L);
-        completion.verify(tasks).updateStatus(eq(2L), eq("FAILED"), eq("GENERATION_FAILED"), anyString(), any());
-        completion.verify(projects).updateStatus(eq(11L), eq("PLAN_READY"), any());
-        completion.verify(inputs).releaseCompletedInputs(List.of(failed));
+        var order = inOrder(completion);
+        order.verify(completion).finish(2L, 3L, "FAILED", "provider-task", "PROVIDER_FAILED", "供应商确认生成失败");
+        order.verify(completion).complete(2L);
+        verify(tasks, never()).updateStep(anyLong(), anyString(), any(), any(), any(), any());
+        verify(billing, never()).recordMediaUnit(anyLong(), anyString(), any(), anyString());
         verifyNoInteractions(plans, storage);
     }
 
@@ -79,6 +101,7 @@ class GenerationRecoveryTest {
     void settledOrWaivedMediaIsNotSentToProviderAgainAfterConfigurationDeletion() {
         var tasks = mock(TaskMapper.class); var billing = mock(BillingService.class);
         var catalog = mock(ModelCatalogService.class); var plans = mock(PlanService.class);
+        var completion = mock(MediaTaskCompletionService.class);
         var task = mock(TaskRow.class); var authorization = mock(AuthorizationRow.class);
         var step = new StepRow(3, 2, 1, "VIDEO", 4L, "UNKNOWN", "model:99", "provider-task", null, null, null, null);
         when(tasks.unknownMediaSteps(any(), anyInt())).thenReturn(List.of(step));
@@ -88,19 +111,21 @@ class GenerationRecoveryTest {
         when(billing.authorization(9)).thenReturn(authorization);
         var runner = new GenerationRunner(tasks, mock(ProjectMapper.class), plans, mock(GenerationInputMapper.class),
                 catalog, List.of(), mock(GenerationInputService.class), mock(StorageService.class), billing,
-                mock(VimixProperties.class), Runnable::run, Clock.systemUTC());
+                mock(VimixProperties.class), Runnable::run, Clock.systemUTC(), completion);
         for (String terminal : List.of("SETTLED", "RELEASED")) {
             when(authorization.status()).thenReturn(terminal);
             runner.recoverUnknown();
         }
         verifyNoInteractions(catalog, plans);
+        verify(completion, times(2)).closeReconciled(2L, 3L);
         verify(billing, never()).recordMediaUnit(anyLong(), anyString(), any(), anyString());
     }
 
     @Test
-    void closedAuthorizationDoesNotFinalizeTaskWhileAnotherStepIsQueued() {
+    void closedUnknownStepsAreForwardedToTransactionalCompletionWithoutProviderCalls() {
         var tasks = mock(TaskMapper.class); var billing = mock(BillingService.class);
         var mapper = mock(GenerationInputMapper.class); var inputs = mock(GenerationInputService.class);
+        var completion = mock(MediaTaskCompletionService.class);
         var task = mock(TaskRow.class); var authorization = mock(AuthorizationRow.class);
         var closed = new StepRow(3, 2, 1, "IMAGE", 4L, "UNKNOWN", "model:99", null, null, null, null, null);
         var cancelled = new StepRow(3, 2, 1, "IMAGE", 4L, "CANCELLED", "model:99", null,
@@ -114,10 +139,18 @@ class GenerationRecoveryTest {
         when(tasks.steps(2)).thenReturn(List.of(cancelled, queued));
         var runner = new GenerationRunner(tasks, mock(ProjectMapper.class), mock(PlanService.class), mapper,
                 mock(ModelCatalogService.class), List.of(), inputs, mock(StorageService.class), billing,
-                mock(VimixProperties.class), Runnable::run, Clock.systemUTC());
+                mock(VimixProperties.class), Runnable::run, Clock.systemUTC(), completion);
         runner.recoverUnknown();
+        verify(completion).closeReconciled(2L, 3L);
         verify(tasks, never()).updateStatus(anyLong(), anyString(), any(), any(), any());
         verify(inputs, never()).releaseCompletedInputs(any());
         verify(billing, never()).recordMediaUnit(anyLong(), anyString(), any(), anyString());
+    }
+
+    private GenerationRunner rejectingRunner(TaskMapper tasks, MediaTaskCompletionService completion) {
+        Executor rejected = command -> { throw new RejectedExecutionException("测试队列已满"); };
+        return new GenerationRunner(tasks, mock(ProjectMapper.class), mock(PlanService.class), mock(GenerationInputMapper.class),
+                mock(ModelCatalogService.class), List.of(), mock(GenerationInputService.class), mock(StorageService.class),
+                mock(BillingService.class), mock(VimixProperties.class), rejected, Clock.systemUTC(), completion);
     }
 }

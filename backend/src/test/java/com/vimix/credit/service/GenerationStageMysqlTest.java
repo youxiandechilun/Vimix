@@ -16,6 +16,7 @@ import com.vimix.common.auth.PrincipalArgumentResolver;
 import com.vimix.common.config.WebConfig;
 import com.vimix.common.web.GlobalExceptionHandler;
 import com.vimix.common.config.VimixProperties;
+import com.vimix.common.config.MediaRecoveryProperties;
 import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
 import com.vimix.modelcfg.model.ModelRows.Kind;
@@ -32,6 +33,7 @@ import com.vimix.workbench.service.GenerationPlanner;
 import com.vimix.workbench.service.GenerationReviewService;
 import com.vimix.workbench.service.GenerationReviewService.ImageSelection;
 import com.vimix.workbench.service.GenerationRunner;
+import com.vimix.workbench.service.MediaTaskCompletionService;
 import com.vimix.workbench.service.GenerationService;
 import com.vimix.workbench.service.GenerationService.ConfirmRequest;
 import com.vimix.workbench.service.PlanService;
@@ -208,7 +210,7 @@ class GenerationStageMysqlTest extends SdkBillingMysqlFixture {
             throw new MediaAdapter.UnknownResultException("本机模拟结果未知", "original-provider-task");
         });
         var actual = new GenerationRunner(tasks, projects, plans, generationInputs, catalog, List.of(adapter), inputs,
-                storage, billing, properties, Runnable::run, clock);
+                storage, billing, properties, Runnable::run, clock, completion());
         actual.start(task.id()); actual.start(task.id());
         assertEquals("UNKNOWN", tasks.find(task.id()).orElseThrow().status());
         assertEquals("original-provider-task", tasks.steps(task.id()).get(0).providerTaskId());
@@ -225,7 +227,7 @@ class GenerationStageMysqlTest extends SdkBillingMysqlFixture {
         var adapter = mock(MediaAdapter.class); when(adapter.supports(any())).thenReturn(true);
         when(adapter.submit(any())).thenThrow(new MediaAdapter.UnknownResultException("本机模拟未知", "old-provider-task"));
         var actual = new GenerationRunner(tasks, projects, plans, generationInputs, catalog, List.of(adapter), inputs,
-                storage, billing, properties, Runnable::run, clock);
+                storage, billing, properties, Runnable::run, clock, completion());
         actual.start(task.id());
         long authorizationId = tasks.taskAuthorization(task.id(), "VIDEO").orElseThrow();
         sql("UPDATE task_step SET finished_at='2020-01-01 00:00:00' WHERE task_id=" + task.id());
@@ -263,6 +265,11 @@ class GenerationStageMysqlTest extends SdkBillingMysqlFixture {
             assertEquals(200, imageQuote.statusCode(), imageQuote.body());
             assertEquals("IMAGE", json.readTree(imageQuote.body()).get("data").get("units").get(0).get("stepType").asString());
         }
+    }
+
+    private MediaTaskCompletionService completion() {
+        return new MediaTaskCompletionService(tasks, projects, billing, inputs, mock(AdminAuthService.class),
+                new TransactionTemplate(manager), clock, new MediaRecoveryProperties(10, 30));
     }
 
     private record Fixture(long user, long plan, long shot, long candidate, long object) {}

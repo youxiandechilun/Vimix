@@ -8,13 +8,10 @@ import com.vimix.common.config.SecretResolver;
 import com.vimix.common.config.VimixProperties;
 import com.vimix.modelcfg.model.ModelRows.ModelRow;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
@@ -35,11 +32,6 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @Component
 public class OpenAiMediaAdapter implements MediaAdapter {
-
-    private static final List<String> RUNNING = List.of("queued", "pending", "in_progress", "processing", "running", "submitted",
-            "not_start", "in_queue");
-    private static final List<String> SUCCEEDED = List.of("done", "completed", "succeeded", "success");
-    private static final List<String> FAILED = List.of("failed", "failure", "cancelled", "canceled", "expired", "error");
 
     /** /images/edits 一次最多带的输入图（主图 + 参考图）。 */
     static final int MAX_EDIT_IMAGES = 4;
@@ -84,21 +76,8 @@ public class OpenAiMediaAdapter implements MediaAdapter {
             body.put("n", 1);
             result = http.post(input.model(), "/images/generations", body);
         }
-        JsonNode first = result.path("data").path(0);
         Path file = input.workDir().resolve("oai-" + UUID.randomUUID().toString().substring(0, 8) + ".png");
-        try {
-            if (!text(first, "b64_json").isBlank()) {
-                Files.write(file, Base64.getDecoder().decode(text(first, "b64_json")));
-            } else if (!text(first, "url").isBlank()) {
-                http.download(text(first, "url"), file, null);
-            } else {
-                throw new IllegalStateException("供应商未返回图片：" + errorText(result, 0));
-            }
-        } catch (IOException | IllegalArgumentException ex) {
-            // 图片接口同步扣费：已返回成功但结果无法落盘时按未知处理，避免重复生成
-            throw new UnknownResultException("图片已生成但保存失败：" + ex.getMessage(), null);
-        }
-        return new Submission(text(result, "id").isBlank() ? null : text(result, "id"), file);
+        return MediaResultFiles.image(http, result, file);
     }
 
     private Submission submitVideo(Input input) {
@@ -123,8 +102,8 @@ public class OpenAiMediaAdapter implements MediaAdapter {
             body.put("reference_images", references);
         }
         JsonNode result = http.post(input.model(), "/videos", body);
-        String id = text(result, "task_id").isBlank() ? text(result, "id") : text(result, "task_id");
-        if (id.isBlank()) {
+        String id = MediaResponses.taskId(result);
+        if (id == null) {
             throw new UnknownResultException("提交后未返回任务 ID：" + errorText(result, 0), null);
         }
         return new Submission(id, null);
@@ -132,6 +111,7 @@ public class OpenAiMediaAdapter implements MediaAdapter {
 
     @Override
     public Poll poll(Input input, String providerTaskId) {
+        if (!MediaResponses.validTaskId(providerTaskId)) return new Poll("UNKNOWN", null, "原始任务 ID 无效，无法查询");
         MediaHttp.Reply reply;
         try {
             reply = http.get(input.model(), "/videos/" + providerTaskId);
@@ -142,29 +122,21 @@ public class OpenAiMediaAdapter implements MediaAdapter {
         if (reply.status() == 404) {
             return new Poll("UNKNOWN", null, "供应商未找到该任务（" + providerTaskId + "），需人工核实");
         }
-        if (reply.status() < 0 || reply.status() >= 500 || reply.status() == 429) {
+        if (MediaResponses.transientStatus(reply.status())) {
             return new Poll("RUNNING", null, null); // 暂时性错误：继续按原任务查询
         }
         JsonNode body = reply.body();
         if (reply.status() >= 400) {
             return new Poll("UNKNOWN", null, "查询失败：" + errorText(body, reply.status()));
         }
-        JsonNode inner = body.path("data").path("data").isObject() ? body.path("data").path("data") : body;
-        String status = text(inner, "status").toLowerCase(Locale.ROOT);
-        if (status.isBlank()) {
-            status = text(body, "status").toLowerCase(Locale.ROOT);
-        }
-        if (RUNNING.contains(status)) {
+        Poll failure = MediaResponses.failurePoll(body);
+        if (failure != null) return failure;
+        JsonNode inner = MediaResponses.result(body);
+        String status = MediaResponses.status(body);
+        if (MediaResponses.RUNNING.contains(status)) {
             return new Poll("RUNNING", null, null);
         }
-        if (FAILED.contains(status)) {
-            String reason = errorText(inner, 0);
-            if ("无错误详情".equals(reason) && !text(body.path("data"), "fail_reason").isBlank()) {
-                reason = text(body.path("data"), "fail_reason");
-            }
-            return new Poll("FAILED", null, "供应商任务" + status + "：" + reason);
-        }
-        if (!SUCCEEDED.contains(status)) {
+        if (!MediaResponses.SUCCEEDED.contains(status)) {
             return new Poll("UNKNOWN", null, "未知任务状态：" + status);
         }
         String url = firstUrl(inner);
@@ -177,10 +149,10 @@ public class OpenAiMediaAdapter implements MediaAdapter {
                 String base = http.baseUrl(input.model()).replaceAll("/+$", "");
                 http.download(base + "/videos/" + providerTaskId + "/content", file, input.model());
             }
+            MediaResultFiles.validateVideo(file);
             return new Poll("SUCCEEDED", http.trimToPlan(file, input.durationMs()), null);
         } catch (IOException ex) {
-            // 远端已成功：下载失败不能当作未交付，保留待核实（可按原任务再次下载）
-            return new Poll("UNKNOWN", null, "结果下载失败：" + ex.getMessage());
+            return MediaResultFiles.downloadFailure(ex);
         }
     }
 

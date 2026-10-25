@@ -242,8 +242,10 @@ class YuanAiVideoAdapterTest {
             submitReply = "{\"error\":" + error + "}";
             for (Input in : List.of(input(3000, null), input(3000, first))) {
                 int before = submits.get();
-                IllegalStateException failure = assertThrows(IllegalStateException.class, () -> adapter().submit(in));
+                var failure = assertThrows(MediaAdapter.RejectedException.class, () -> adapter().submit(in));
                 assertTrue(failure.getMessage().contains("未受理"));
+                assertEquals("PROVIDER_UNAVAILABLE", failure.errorCode());
+                assertTrue(failure.retryable());
                 assertEquals(before + 1, submits.get());
             }
         }
@@ -311,8 +313,13 @@ class YuanAiVideoAdapterTest {
 
     @Test void rejectedCreationIsDefinitiveAndNotRetried() {
         submitStatus = 400;
-        assertThrows(IllegalStateException.class, () -> adapter().submit(input(3000, null)));
+        submitReply = "{\"error\":{\"code\":\"invalid_request_error\",\"message\":\"invalid seconds\"}}";
+        assertThrows(MediaAdapter.RejectedException.class, () -> adapter().submit(input(3000, null)));
         assertEquals(1, submits.get());
+        submitReply = "{\"id\":\"task_accepted\",\"status\":\"queued\"}";
+        var unknown = assertThrows(MediaAdapter.UnknownResultException.class, () -> adapter().submit(input(3000, null)));
+        assertEquals("task_accepted", unknown.providerTaskId());
+        assertEquals(2, submits.get());
     }
 
     @Test void invalidOriginalTaskIdCannotChangePollingPath() {
