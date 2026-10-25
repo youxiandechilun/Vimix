@@ -18,7 +18,7 @@ function parsePrice(value: unknown): PriceRow {
   return {
     id: integer(row.id, 1), versionNo: integer(row.versionNo, 1), rateUncachedInput: nullable(row.rateUncachedInput, numeric),
     rateOutput: nullable(row.rateOutput, numeric), rateCacheRead: nullable(row.rateCacheRead, numeric), rateCacheWrite: nullable(row.rateCacheWrite, numeric),
-    unitPriceMicro: nullable(row.unitPriceMicro, micro), costEvidence: text(row.costEvidence), effectiveAt: instant(row.effectiveAt), enabled: boolean(row.enabled),
+    unitPriceMicro: nullable(row.unitPriceMicro, micro), costEvidence: nullable(row.costEvidence, text), effectiveAt: instant(row.effectiveAt), enabled: boolean(row.enabled),
   };
 }
 export function parseModelView(value: unknown): ModelView {

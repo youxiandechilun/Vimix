@@ -11,6 +11,7 @@ import com.vimix.asset.mapper.StorageMapper;
 import com.vimix.work.mapper.WorkMapper;
 import com.vimix.workbench.mapper.GenerationReviewMapper;
 import com.vimix.workbench.mapper.GenerationInputMapper;
+import com.vimix.workbench.mapper.MediaRecoveryMapper;
 import com.vimix.creator.mapper.ReferenceMapper;
 import com.vimix.common.config.SecretResolver;
 import com.vimix.credit.mapper.BillingMapper;
@@ -78,6 +79,7 @@ abstract class SdkBillingMysqlFixture {
     protected WorkMapper workRows;
     protected GenerationReviewMapper generationReviews;
     protected GenerationInputMapper generationInputs;
+    protected MediaRecoveryMapper mediaRecovery;
 
     @BeforeAll
     void fixture() throws Exception {
@@ -110,7 +112,7 @@ abstract class SdkBillingMysqlFixture {
         for (Class<?> mapper : List.of(BillingMapper.class, CreditMapper.class, SdkBillingMapper.class, TaskMapper.class,
                 ProjectMapper.class, AgentTranscriptMapper.class, AnalysisSubmissionMapper.class,
                 ReferenceMapper.class, UserTaskMapper.class, StorageMapper.class, WorkMapper.class,
-                GenerationReviewMapper.class, GenerationInputMapper.class)) {
+                GenerationReviewMapper.class, GenerationInputMapper.class, MediaRecoveryMapper.class)) {
             config.addMapper(mapper);
         }
         var session = new SqlSessionTemplate(new SqlSessionFactoryBuilder().build(config));
@@ -125,6 +127,7 @@ abstract class SdkBillingMysqlFixture {
         workRows = session.getMapper(WorkMapper.class);
         generationReviews = session.getMapper(GenerationReviewMapper.class);
         generationInputs = session.getMapper(GenerationInputMapper.class);
+        mediaRecovery = session.getMapper(MediaRecoveryMapper.class);
         chatStreamHub = new ChatStreamHub(Clock.systemUTC());
         chatStreams = new ChatStreamService(projects, tasks, chatStreamHub);
         manager = new DataSourceTransactionManager(source);

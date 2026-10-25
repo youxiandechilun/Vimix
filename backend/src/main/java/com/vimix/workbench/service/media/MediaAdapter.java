@@ -35,7 +35,30 @@ public interface MediaAdapter {
     }
 
     /** status: RUNNING / SUCCEEDED / FAILED / UNKNOWN */
-    record Poll(String status, Path resultFile, String error) {
+    record Poll(String status, Path resultFile, String error, String errorCode) {
+        public Poll(String status, Path resultFile, String error) {
+            this(status, resultFile, error, null);
+        }
+    }
+
+    /** 有明确拒绝或失败终态的请求；只有可证明未受理时才允许再次创建。 */
+    class RejectedException extends RuntimeException {
+        private final String errorCode;
+        private final boolean retryable;
+
+        public RejectedException(String errorCode, String message) {
+            this(errorCode, message, false);
+        }
+
+        public RejectedException(String errorCode, String message, boolean retryable) {
+            super(message);
+            this.errorCode = errorCode;
+            this.retryable = retryable;
+        }
+
+        public String errorCode() { return errorCode; }
+
+        public boolean retryable() { return retryable; }
     }
 
     /**

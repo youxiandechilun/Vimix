@@ -241,7 +241,7 @@ class UserTaskDeletionMysqlTest extends SdkBillingMysqlFixture {
             var response = request(http, "GET", "/api/v1/tasks/" + owner.taskId() + "/activity", "owner");
             var steps = data(response).get("steps");
             for (int index = 0; index < 3; index++) {
-                assertEquals("未取得上游任务号，无法自动查询，请联系管理员核实原请求",
+                assertEquals("未取得上游任务号，正在核实；超过期限未交付将自动结束并释放积分",
                         steps.get(index).get("errorMessage").asString());
             }
             for (int index : List.of(3, 4)) {

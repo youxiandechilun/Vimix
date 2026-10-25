@@ -10,6 +10,8 @@ import com.vimix.asset.model.StorageRows.ProbeResult;
 import com.vimix.asset.model.StorageRows.Scope;
 import com.vimix.asset.service.AssetService;
 import com.vimix.asset.service.StorageService;
+import com.vimix.admin.service.AdminAuthService;
+import com.vimix.common.config.MediaRecoveryProperties;
 import com.vimix.common.config.VimixProperties;
 import com.vimix.credit.model.CreditModels.AuthorizationRow;
 import com.vimix.credit.service.BillingService;
@@ -30,6 +32,7 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** 私有 MySQL 验证：聊天与方案删除后，原供应商任务仍能补交付并记录结算；不调用外部模型。 */
 @EnabledIfEnvironmentVariable(named = "VIMIX_SDK_BILLING_TEST_JDBC_URL", matches = ".+")
@@ -61,8 +64,10 @@ class ArchivedChatMediaRecoveryMysqlTest extends ProjectConversationMysqlFixture
         var catalog=mock(ModelCatalogService.class); var adapter=mock(MediaAdapter.class);
         var properties=mock(VimixProperties.class); var missingPlans=mock(PlanService.class);
         var auth=mock(AuthorizationRow.class); var model=mock(ModelRow.class);
+        when(auth.id()).thenReturn(authorization);
         when(auth.status()).thenReturn("RECONCILING"); when(auth.modelConfigId()).thenReturn(99L);
         when(billing.authorization(authorization)).thenReturn(auth);
+        when(billing.lockAuthorization(authorization)).thenReturn(auth);
         when(catalog.model(99)).thenReturn(model); when(model.id()).thenReturn(99L);
         when(adapter.supports(model)).thenReturn(true);
         when(adapter.poll(any(Input.class),eq(providerTask))).thenReturn(new MediaAdapter.Poll("SUCCEEDED",result,null));
@@ -75,8 +80,10 @@ class ArchivedChatMediaRecoveryMysqlTest extends ProjectConversationMysqlFixture
         when(storage.commit(owner,Scope.TEMPORARY,staged)).thenReturn(object);
         var inputs=new GenerationInputService(generationInputs,mock(AssetService.class),storage,
                 mock(CandidateMediaAccess.class),json,clock);
+        var completion=new MediaTaskCompletionService(tasks,projects,billing,inputs,mock(AdminAuthService.class),
+                new TransactionTemplate(manager),clock,new MediaRecoveryProperties(10,30));
         var runner=new GenerationRunner(tasks,projects,missingPlans,generationInputs,catalog,List.of(adapter),inputs,
-                storage,billing,properties,Runnable::run,clock);
+                storage,billing,properties,Runnable::run,clock,completion);
 
         runner.recoverUnknown();
 

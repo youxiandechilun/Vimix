@@ -114,14 +114,16 @@ public class BillingService {
     @Transactional
     public void recordMediaUnit(long authorizationId, String unitKey, Long stepId, String status) {
         AuthorizationRow auth = billingMapper.lock(authorizationId).orElseThrow(BusinessException::notFound);
+        if (closed(auth)) return;
         String modelCode = billingMapper.modelCode(auth.modelConfigId()).orElseThrow(BusinessException::notFound);
         Instant now = clock.instant();
         int inserted = billingMapper.insertMediaUnit(authorizationId, unitKey, stepId, modelCode,
                 auth.mediaUnitPriceMicro(), status, now);
+        requireMediaIdentity(auth, unitKey);
         boolean newlyDelivered = "DELIVERED".equals(status)
-                && (inserted == 1 || billingMapper.resolveMediaUnit(unitKey, status, now) == 1);
+                && (inserted == 1 || billingMapper.resolveMediaUnit(authorizationId, unitKey, status, now) == 1);
         if (inserted == 0 && !"DELIVERED".equals(status)) {
-            billingMapper.resolveMediaUnit(unitKey, status, now);
+            billingMapper.resolveMediaUnit(authorizationId, unitKey, status, now);
         }
         if (newlyDelivered) {
             long amount = Math.min(auth.mediaUnitPriceMicro(), auth.maxMicro() - auth.settledMicro());
@@ -131,16 +133,43 @@ public class BillingService {
         }
     }
 
+    /** 单个未知媒体由平台承担，不改变其他媒体或文本计量；可重复调用。 */
+    @Transactional
+    public boolean waiveMediaUnit(long authorizationId, String unitKey, Long stepId) {
+        AuthorizationRow auth = billingMapper.lock(authorizationId).orElseThrow(BusinessException::notFound);
+        if (closed(auth)) return false;
+        String modelCode = billingMapper.modelCode(auth.modelConfigId()).orElseThrow(BusinessException::notFound);
+        Instant now = clock.instant();
+        billingMapper.insertMediaUnit(authorizationId, unitKey, stepId, modelCode,
+                auth.mediaUnitPriceMicro(), "UNKNOWN", now);
+        requireMediaIdentity(auth, unitKey);
+        boolean changed = billingMapper.resolveMediaUnit(authorizationId, unitKey, "WAIVED", now) == 1;
+        releaseConfirmedMediaFailures(authorizationId);
+        return changed;
+    }
+
+    /** 阶段仍在执行时只释放明确失败／免除的份额，尚未记录的排队单位继续保有预算。 */
+    @Transactional
+    public void releaseConfirmedMediaFailures(long authorizationId) {
+        AuthorizationRow auth = billingMapper.lock(authorizationId).orElseThrow(BusinessException::notFound);
+        if (closed(auth) || auth.mediaUnits() <= 0 || !billingMapper.lockUsages(authorizationId).isEmpty()) return;
+        long failed = billingMapper.lockMediaUnits(authorizationId).stream()
+                .filter(u -> "FAILED".equals(u.status()) || "WAIVED".equals(u.status())).count();
+        long remaining = Math.max(0, auth.maxMicro() - auth.settledMicro());
+        long releasedBudget = mediaBudget(auth, failed, remaining);
+        release(auth, "media", remaining - releasedBudget, clock.instant());
+    }
+
     /** 终态结算：文本按累计精确值一次量化；有待核项时保留必要预占进入对账，否则释放剩余。 */
     @Transactional
     public AuthorizationRow finalizeAuthorization(long authorizationId) {
         AuthorizationRow auth = billingMapper.lock(authorizationId).orElseThrow(BusinessException::notFound);
-        if ("SETTLED".equals(auth.status()) || "RELEASED".equals(auth.status())) {
+        if (closed(auth)) {
             return auth;
         }
         Instant now = clock.instant();
-        List<UsageRow> usages = billingMapper.usages(authorizationId);
-        List<MediaUnitRow> units = billingMapper.mediaUnits(authorizationId);
+        List<UsageRow> usages = billingMapper.lockUsages(authorizationId);
+        List<MediaUnitRow> units = billingMapper.lockMediaUnits(authorizationId);
         boolean textPending = usages.stream().anyMatch(u -> !"COMPLETE".equals(u.integrity()) && !"WAIVED".equals(u.integrity()));
         boolean mediaPending = units.stream().anyMatch(u -> "UNKNOWN".equals(u.status()));
         BigDecimal exact = completeExact(usages);
@@ -151,8 +180,13 @@ public class BillingService {
         String status;
         if (textPending || mediaPending) {
             status = "RECONCILING";
+            if (!textPending) {
+                long unknown = units.stream().filter(u -> "UNKNOWN".equals(u.status())).count();
+                long remaining = Math.max(0, auth.maxMicro() - settledText - auth.settledMediaMicro());
+                release(auth, "pending", mediaBudget(auth, unknown, remaining), now);
+            }
         } else {
-            release(auth, "final", now);
+            release(auth, "final", 0, now);
             status = settledText + auth.settledMediaMicro() > 0 ? "SETTLED" : "RELEASED";
         }
         billingMapper.updateSettlement(authorizationId, status, settledText, auth.settledMediaMicro(), exact, now);
@@ -169,7 +203,7 @@ public class BillingService {
         if (!"RECONCILING".equals(auth.status()) && !"AWAITING_USAGE".equals(auth.status())) {
             throw new BusinessException(ErrorCode.CONFLICT, "该计费单元不在待对账状态");
         }
-        UsageRow row = billingMapper.usages(authorizationId).stream().filter(u -> u.id() == usageId).findFirst()
+        UsageRow row = billingMapper.lockUsages(authorizationId).stream().filter(u -> u.id() == usageId).findFirst()
                 .orElseThrow(BusinessException::notFound);
         var price = catalog.price(auth.priceVersionId());
         Normalized n = UsageNormalizer.normalize(row.protocol(),
@@ -203,10 +237,10 @@ public class BillingService {
     @Transactional
     public void releaseUnused(long authorizationId) {
         AuthorizationRow auth = billingMapper.lock(authorizationId).orElseThrow(BusinessException::notFound);
-        if (auth.settledMicro() == 0 && billingMapper.usages(authorizationId).isEmpty()
-                && billingMapper.mediaUnits(authorizationId).isEmpty()) {
+        if (auth.settledMicro() == 0 && billingMapper.lockUsages(authorizationId).isEmpty()
+                && billingMapper.lockMediaUnits(authorizationId).isEmpty()) {
             Instant now = clock.instant();
-            release(auth, "unused", now);
+            release(auth, "unused", 0, now);
             billingMapper.updateStatus(authorizationId, "RELEASED", now);
         } else {
             finalizeAuthorization(authorizationId);
@@ -265,13 +299,14 @@ public class BillingService {
         return amount - left;
     }
 
-    private void release(AuthorizationRow auth, String eventPrefix, Instant now) {
+    private void release(AuthorizationRow auth, String eventPrefix, long retainedMicro, Instant now) {
         AccountRow account = creditMapper.lockAccount(auth.userId()).orElseThrow();
         List<AllocationRow> allocations = billingMapper.lockAllocations(auth.id());
         creditMapper.lockBatches(allocations.stream().map(AllocationRow::batchId).toList());
         long available = account.availableMicro();
+        long left = Math.max(0, allocations.stream().mapToLong(AllocationRow::openMicro).sum() - retainedMicro);
         for (AllocationRow allocation : allocations) {
-            long open = allocation.openMicro();
+            long open = Math.min(left, allocation.openMicro());
             if (open <= 0) {
                 continue;
             }
@@ -279,10 +314,29 @@ public class BillingService {
             creditMapper.adjustBatch(allocation.batchId(), 0, -open, 0);
             creditMapper.adjustAccount(auth.userId(), 0, -open, 0, now);
             available += open;
-            creditMapper.insertLedger("auth:" + auth.id() + ":release:" + eventPrefix + ":b" + allocation.batchId(),
+            creditMapper.insertLedger("auth:" + auth.id() + ":release:" + eventPrefix + ":b" + allocation.batchId()
+                            + ":r" + (allocation.releasedMicro() + open),
                     auth.userId(), allocation.batchId(), "RELEASE", open, account.balanceMicro(), available,
                     auth.id(), null, "system", auth.purpose(), auth.isDev(), now);
+            left -= open;
         }
+    }
+
+    private void requireMediaIdentity(AuthorizationRow auth, String unitKey) {
+        billingMapper.lockMediaUnit(unitKey).ifPresent(row -> {
+            if (row.authorizationId() != auth.id())
+                throw new BusinessException(ErrorCode.CONFLICT, "媒体单位已绑定其他计费授权");
+        });
+    }
+
+    private static boolean closed(AuthorizationRow auth) {
+        return "SETTLED".equals(auth.status()) || "RELEASED".equals(auth.status());
+    }
+
+    /** 避免数量乘单价溢出，同时不超过授权尚未结算的部分。 */
+    private static long mediaBudget(AuthorizationRow auth, long units, long remaining) {
+        long price = auth.mediaUnitPriceMicro();
+        return price <= 0 || units <= 0 ? 0 : units > remaining / price ? remaining : units * price;
     }
 
     private static BigDecimal completeExact(List<UsageRow> usages) {

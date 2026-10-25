@@ -6,7 +6,6 @@ import com.vimix.modelcfg.model.ModelRows.ModelRow;
 import com.vimix.workbench.service.media.MediaAdapter.UnknownResultException;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.net.ProxySelector;
@@ -18,7 +17,6 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Base64;
@@ -40,7 +38,6 @@ final class MediaHttp {
 
     private static final Logger log = LoggerFactory.getLogger(MediaHttp.class);
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(180);
-    private static final long MAX_DOWNLOAD = 1024L * 1024 * 1024;
 
     /** 查询结果：status 为 HTTP 状态码，-1 表示网络异常（调用方按暂时性错误继续查询）。 */
     record Reply(int status, JsonNode body) {
@@ -63,11 +60,13 @@ final class MediaHttp {
     private final JsonMapper json;
     private final SecretResolver secrets;
     private final VimixProperties properties;
+    private final MediaDownload downloads;
 
     MediaHttp(JsonMapper json, SecretResolver secrets, VimixProperties properties) {
         this.json = json;
         this.secrets = secrets;
         this.properties = properties;
+        this.downloads = new MediaDownload(http, secrets, Duration.ofMinutes(3));
     }
 
     /** 提交：4xx（参数、额度、审核拒绝）明确失败不扣费；网络中断或 5xx 结果未知，不重试以免重复扣费。 */
@@ -79,7 +78,7 @@ final class MediaHttp {
         } catch (RuntimeException ex) {
             throw new IllegalStateException("请求构造失败：" + ex.getMessage());
         }
-        return submit(request);
+        return submit(request, model.protocol());
     }
 
     /** multipart/form-data 提交（如 OpenAI 图片编辑）；files 的值为本地受控文件，语义同 {@link #post}。 */
@@ -105,7 +104,7 @@ final class MediaHttp {
         }
         HttpRequest request = request(model, path).header("Content-Type", "multipart/form-data; boundary=" + boundary)
                 .POST(HttpRequest.BodyPublishers.ofByteArray(out.toByteArray())).build();
-        return submit(request);
+        return submit(request, model.protocol());
     }
 
     Reply get(ModelRow model, String path) throws InterruptedException {
@@ -119,7 +118,7 @@ final class MediaHttp {
         }
     }
 
-    private JsonNode submit(HttpRequest request) {
+    private JsonNode submit(HttpRequest request, String protocol) {
         HttpResponse<String> response;
         try {
             response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
@@ -130,16 +129,7 @@ final class MediaHttp {
             throw new UnknownResultException("提交被中断，无法确认供应商是否已受理", null);
         }
         JsonNode parsed = parse(response.body());
-        int code = response.statusCode();
-        if (code >= 500) {
-            throw new MediaSubmissionException(code, parsed);
-        }
-        if (code >= 400) {
-            throw new IllegalStateException("供应商拒绝请求（HTTP " + code + "）：" + errorText(parsed, code));
-        }
-        if (code < 200 || code >= 300) {
-            throw new UnknownResultException("供应商返回非成功状态（HTTP " + code + "），需核对是否受理，不能重新提交", null);
-        }
+        MediaResponses.checkSubmission(protocol, response.statusCode(), parsed);
         return parsed;
     }
 
@@ -162,64 +152,11 @@ final class MediaHttp {
 
     /** 下载结果；authModel 非空时附带该模型密钥（供应商结果需鉴权下载时）。 */
     void download(String url, Path target, ModelRow authModel) throws IOException {
-        URI uri;
-        try { uri = URI.create(url); }
-        catch (IllegalArgumentException ex) { throw new IOException("下载地址无效"); }
-        String authorization = null;
-        if (authModel != null) {
-            var credentials = secrets.forModel(authModel);
-            if (!sameOrigin(uri, URI.create(credentials.baseUrl()))) throw new IOException("鉴权下载地址不属于模型 API 入口");
-            authorization = "Bearer " + credentials.apiKey();
-        }
-        Path part = target.resolveSibling(target.getFileName() + ".part");
-        try {
-            for (int redirects = 0; redirects <= 5; redirects++) {
-                if (!List.of("http", "https").contains(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null) {
-                    throw new IOException("下载地址协议无效");
-                }
-                HttpRequest.Builder builder = HttpRequest.newBuilder(uri).timeout(Duration.ofMinutes(5)).GET();
-                if (authorization != null) builder.header("Authorization", authorization);
-                HttpResponse<InputStream> response = http.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
-                if (List.of(301, 302, 303, 307, 308).contains(response.statusCode())) {
-                    response.body().close();
-                    String location = response.headers().firstValue("Location").orElse("");
-                    if (location.isBlank() || redirects == 5) throw new IOException("下载重定向无效或过多");
-                    URI next;
-                    try { next = uri.resolve(location); }
-                    catch (IllegalArgumentException ex) { throw new IOException("下载重定向地址无效"); }
-                    if ("https".equalsIgnoreCase(uri.getScheme()) && !"https".equalsIgnoreCase(next.getScheme())) {
-                        throw new IOException("下载重定向不允许从 HTTPS 降级");
-                    }
-                    // 跨协议、主机或端口后不再发送密钥，即使后续又跳回 API 入口。
-                    if (!sameOrigin(uri, next)) authorization = null;
-                    uri = next;
-                    continue;
-                }
-                if (response.statusCode() != 200) {
-                    response.body().close();
-                    throw new DownloadException(response.statusCode());
-                }
-                try (InputStream in = response.body()) {
-                    long copied = Files.copy(new LimitedInputStream(in, MAX_DOWNLOAD), part, StandardCopyOption.REPLACE_EXISTING);
-                    if (copied == 0) throw new IOException("下载内容为空");
-                    Files.move(part, target, StandardCopyOption.REPLACE_EXISTING);
-                }
-                return;
-            }
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw new IOException("下载被中断");
-        } finally {
-            Files.deleteIfExists(part);
-        }
+        downloads.download(url, target, authModel, 1);
     }
 
-    private static boolean sameOrigin(URI left, URI right) {
-        return left.getScheme() != null && left.getScheme().equalsIgnoreCase(right.getScheme())
-                && left.getHost() != null && left.getHost().equalsIgnoreCase(right.getHost()) && port(left) == port(right);
-    }
-
-    private static int port(URI uri) { return uri.getPort() >= 0 ? uri.getPort() : "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80; }
+    /** 同步图片只能重读已返回的 URL；三个 GET 尝试共用三分钟整体预算。 */
+    void downloadImage(String url, Path target) throws IOException { downloads.download(url, target, null, 3); }
 
     /** 供应商按固定档位生成；超过方案时长 0.3 秒以上时重编码截取到方案时长，失败则保留原片。 */
     Path trimToPlan(Path file, int durationMs) {
@@ -230,9 +167,10 @@ final class MediaHttp {
         List<String> cmd = List.of(properties.ffmpegTool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-y", "-i", file.toString(),
                 "-t", String.format(Locale.ROOT, "%.2f", durationMs / 1000.0), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
                 "-movflags", "+faststart", out.toString());
+        Process process = null;
         try {
-            Process process = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-            process.getInputStream().readAllBytes();
+            process = new ProcessBuilder(cmd).redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD).start();
             if (process.waitFor(180, TimeUnit.SECONDS) && process.exitValue() == 0 && Files.size(out) > 0) {
                 return out;
             }
@@ -240,6 +178,8 @@ final class MediaHttp {
             log.warn("截取视频失败，保留原片：{}", ex.getMessage());
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
+        } finally {
+            if (process != null && process.isAlive()) process.destroyForcibly();
         }
         return file;
     }
@@ -260,7 +200,7 @@ final class MediaHttp {
 
     static String text(JsonNode node, String field) {
         JsonNode v = node == null ? null : node.get(field);
-        return v == null || v.isNull() ? "" : v.asString();
+        return v == null || !v.isString() ? "" : v.asString();
     }
 
     static String errorText(JsonNode body, int status) {
@@ -347,38 +287,4 @@ final class MediaHttp {
         }
     }
 
-    /** 下载大小上限，防止异常响应占满磁盘。 */
-    private static final class LimitedInputStream extends InputStream {
-        private final InputStream in;
-        private long left;
-
-        LimitedInputStream(InputStream in, long limit) {
-            this.in = in;
-            this.left = limit;
-        }
-
-        @Override
-        public int read() throws IOException {
-            if (left <= 0) {
-                throw new IOException("下载文件超过上限");
-            }
-            int b = in.read();
-            if (b >= 0) {
-                left--;
-            }
-            return b;
-        }
-
-        @Override
-        public int read(byte[] buf, int off, int len) throws IOException {
-            if (left <= 0) {
-                throw new IOException("下载文件超过上限");
-            }
-            int n = in.read(buf, off, (int) Math.min(len, left));
-            if (n > 0) {
-                left -= n;
-            }
-            return n;
-        }
-    }
 }

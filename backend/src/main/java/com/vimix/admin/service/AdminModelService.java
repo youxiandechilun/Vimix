@@ -20,7 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 模型路由、启停与价格版本。三文本协议走 SDK 原生 provider；图片／视频按适配器代码逐个接入。
- * 价格须附成本依据；新价格只影响此后的提交。新模型通过服务连接共享 URL 与凭据。
+ * 新价格只影响此后的提交。新模型通过服务连接共享 URL 与凭据。
  */
 @Service
 public class AdminModelService {
@@ -31,8 +31,7 @@ public class AdminModelService {
     }
 
     public record PriceInput(BigDecimal rateUncachedInput, BigDecimal rateOutput, BigDecimal rateCacheRead,
-            BigDecimal rateCacheWrite, Long unitPricePoints, BigDecimal unitPricePointsDecimal, String costEvidence,
-            String reason) {
+            BigDecimal rateCacheWrite, Long unitPricePoints, BigDecimal unitPricePointsDecimal, String reason) {
     }
 
     private final ModelMapper mapper;
@@ -111,9 +110,6 @@ public class AdminModelService {
     public ModelView addPrice(AdminPrincipal admin, long modelId, PriceInput in) {
         admin.require("models");
         ModelRow model = mapper.lockForUpdate(modelId).orElseThrow(BusinessException::notFound);
-        if (in.costEvidence() == null || in.costEvidence().isBlank()) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "请填写成本依据（真实成本测试记录）");
-        }
         Long unitMicro = null;
         if ("TEXT".equals(model.kind())) {
             for (BigDecimal rate : List.of(nz(in.rateUncachedInput()), nz(in.rateOutput()), nz(in.rateCacheRead()),
@@ -134,7 +130,7 @@ public class AdminModelService {
         Instant now = clock.instant();
         mapper.insertPrice(new PriceRow(0, modelId, version, "TEXT".equals(model.kind()) ? in.rateUncachedInput() : null,
                 "TEXT".equals(model.kind()) ? in.rateOutput() : null, "TEXT".equals(model.kind()) ? in.rateCacheRead() : null,
-                "TEXT".equals(model.kind()) ? in.rateCacheWrite() : null, unitMicro, in.costEvidence(), now, true, now),
+                "TEXT".equals(model.kind()) ? in.rateCacheWrite() : null, unitMicro, null, now, true, now),
                 admin.adminId(), now);
         audit.audit(admin.adminId(), "MODEL_PRICE", "model", String.valueOf(modelId), in.reason(), "price v" + version);
         return new ModelView(mapper.find(modelId).orElseThrow(), mapper.prices(modelId));

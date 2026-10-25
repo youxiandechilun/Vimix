@@ -86,6 +86,12 @@ public interface BillingMapper {
             + " WHERE authorization_id = #{authId} ORDER BY id")
     List<UsageRow> usages(@Param("authId") long authorizationId);
 
+    /** 先锁授权后读取当前计量，避免调用方先前的RR快照遗漏并发完成。 */
+    @Select("SELECT id, authorization_id, business_request_id, model_code, protocol, uncached_input_tokens, output_tokens,"
+            + " cache_read_tokens, cache_write_tokens, exact_points, integrity, created_at FROM usage_call"
+            + " WHERE authorization_id = #{authId} ORDER BY id FOR UPDATE")
+    List<UsageRow> lockUsages(@Param("authId") long authorizationId);
+
     /** 对账：补录有证据的 usage，保留原请求键与价格版本，只改写计量与完整性。 */
     @Update("UPDATE usage_call SET raw_input = #{rawInput}, raw_output = #{rawOutput}, raw_cache_read = #{rawCacheRead},"
             + " raw_cache_write = #{rawCacheWrite}, uncached_input_tokens = #{u.uncachedInputTokens}, output_tokens = #{u.outputTokens},"
@@ -110,12 +116,21 @@ public interface BillingMapper {
             @Param("status") String status, @Param("now") Instant now);
 
     @Update("UPDATE media_delivery_unit SET status = #{status}, updated_at = #{now} WHERE unit_key = #{unitKey}"
-            + " AND status = 'UNKNOWN'")
-    int resolveMediaUnit(@Param("unitKey") String unitKey, @Param("status") String status, @Param("now") Instant now);
+            + " AND authorization_id = #{authId} AND status = 'UNKNOWN'")
+    int resolveMediaUnit(@Param("authId") long authorizationId, @Param("unitKey") String unitKey,
+            @Param("status") String status, @Param("now") Instant now);
 
     @Select("SELECT id, authorization_id, unit_key, model_code, unit_price_micro, status FROM media_delivery_unit"
             + " WHERE authorization_id = #{authId} ORDER BY id")
     List<MediaUnitRow> mediaUnits(@Param("authId") long authorizationId);
+
+    @Select("SELECT id, authorization_id, unit_key, model_code, unit_price_micro, status FROM media_delivery_unit"
+            + " WHERE authorization_id = #{authId} ORDER BY id FOR UPDATE")
+    List<MediaUnitRow> lockMediaUnits(@Param("authId") long authorizationId);
+
+    @Select("SELECT id, authorization_id, unit_key, model_code, unit_price_micro, status FROM media_delivery_unit"
+            + " WHERE unit_key = #{unitKey} FOR UPDATE")
+    Optional<MediaUnitRow> lockMediaUnit(@Param("unitKey") String unitKey);
 
     @Select("SELECT " + AUTH_COLUMNS + " FROM billing_authorization WHERE status IN ('AWAITING_USAGE','RECONCILING')"
             + " ORDER BY id LIMIT #{limit}")

@@ -123,6 +123,8 @@ test("开发信箱只接受合法通道和时间，不将未知响应显示成�
 
 test("模型与价格按类型校验，并保留零费率和字符串微积分", () => {
   assert.equal(parseModelView({ model: textModel, prices: [textPrice] }).prices[0].rateUncachedInput, 0);
+  assert.equal(parseModelView({ model: textModel, prices: [{ ...textPrice, costEvidence: null }] }).prices[0].costEvidence, null);
+  assert.equal(parseModelView({ model: textModel, prices: [textPrice] }).prices[0].costEvidence, "真实价格记录", "历史依据原样保留，新增价格不再要求填写");
   const media = { model: { ...blankModel("IMAGE"), id: 2, code: "image-model", displayName: "图片模型", provider: "ark", modelId: "image", updatedAt: instant }, prices: [{ ...textPrice, rateUncachedInput: null, rateOutput: null, rateCacheRead: null, rateCacheWrite: null, unitPriceMicro: "9223372036854775807" }] };
   assert.equal(parseModelView(media).prices[0].unitPriceMicro, "9223372036854775807");
   assert.equal(parseModelView({ ...media, prices: [{ ...media.prices[0], unitPriceMicro: 1000000 }] }).prices[0].unitPriceMicro, "1000000");

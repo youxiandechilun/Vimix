@@ -127,7 +127,7 @@ class ArkMediaAdapterTest {
     @Test
     void clientErrorOnSubmitIsFailed() {
         submitStatus = 400;
-        IllegalStateException ex = assertThrows(IllegalStateException.class,
+        MediaAdapter.RejectedException ex = assertThrows(MediaAdapter.RejectedException.class,
                 () -> adapter().submit(input(model("ark-video", 10), Kind.VIDEO, 5000, null)));
         assertTrue(ex.getMessage().contains("HTTP 400"));
     }

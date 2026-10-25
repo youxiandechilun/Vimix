@@ -177,9 +177,6 @@ public class ModelCatalogImportService {
     }
 
     private static void validatePrice(String kind, PriceInput price) {
-        if (price.costEvidence() == null || price.costEvidence().isBlank() || price.costEvidence().length() > 500) {
-            throw bad("请填写成本依据，最多 500 个字");
-        }
         if (price.reason() != null && price.reason().length() > 500) throw bad("价格修改原因最多 500 个字");
         if ("TEXT".equals(kind)) {
             for (BigDecimal rate : new BigDecimal[] { price.rateUncachedInput(), price.rateOutput(),
@@ -202,7 +199,7 @@ public class ModelCatalogImportService {
     }
 
     private static boolean samePrice(PriceRow current, String kind, PriceInput input) {
-        if (current == null || !Objects.equals(current.costEvidence(), input.costEvidence())) return false;
+        if (current == null) return false;
         if (!"TEXT".equals(kind)) return Objects.equals(current.unitPriceMicro(), unitMicro(input));
         return sameDecimal(current.rateUncachedInput(), input.rateUncachedInput())
                 && sameDecimal(current.rateOutput(), input.rateOutput())
@@ -216,7 +213,7 @@ public class ModelCatalogImportService {
 
     private static PriceInput withReason(PriceInput input, String reason) {
         return new PriceInput(input.rateUncachedInput(), input.rateOutput(), input.rateCacheRead(), input.rateCacheWrite(),
-                input.unitPricePoints(), input.unitPricePointsDecimal(), input.costEvidence(),
+                input.unitPricePoints(), input.unitPricePointsDecimal(),
                 input.reason() == null || input.reason().isBlank() ? reason : input.reason());
     }
 
