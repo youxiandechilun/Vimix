@@ -6,6 +6,7 @@ import AdminPagination from '@/components/AdminPagination.vue';
 import DeleteRecordDialog from '@/components/deletion/DeleteRecordDialog.vue';
 import PageState from '@/components/PageState.vue';
 import ModelFormDialog from '@/modules/models/ModelFormDialog.vue';
+import ModelKindTag from '@/modules/models/ModelKindTag.vue';
 import PriceFormDialog from '@/modules/models/PriceFormDialog.vue';
 import LocalModelsDialog from '@/modules/models/local/LocalModelsDialog.vue';
 import LocalModelsPanel from '@/modules/models/local/LocalModelsPanel.vue';
@@ -64,7 +65,7 @@ async function closeModels(): Promise<void> {
         <el-table-column label="服务 URL" min-width="170"><template #default="{ row }"><el-tooltip :content="row.provider.baseUrl"><span class="provider-url cell-ellipsis">{{ row.provider.baseUrl }}</span></el-tooltip></template></el-table-column>
         <el-table-column label="API Key" width="88" align="center"><template #default="{ row }"><el-tag :type="row.provider.hasApiKey ? 'success' : 'warning'">{{ row.provider.hasApiKey ? '已配置' : '未配置' }}</el-tag></template></el-table-column>
         <el-table-column label="模型数" width="90" align="center"><template #default="{ row }">{{ row.totalCount }}</template></el-table-column>
-        <el-table-column label="已启用用途 / 模型" min-width="170"><template #default="{ row }"><el-tooltip v-if="row.enabledNames.length" :content="`${kindSummary(row.enabledKinds)} · ${row.enabledNames.join('、')}`" placement="top"><span class="cell-ellipsis enabled-names">{{ kindSummary(row.enabledKinds) }} · {{ row.enabledNames.join('、') }}</span></el-tooltip><span v-else class="provider-muted">暂无启用模型</span></template></el-table-column>
+        <el-table-column label="已启用用途 / 模型" min-width="220"><template #default="{ row }"><el-tooltip v-if="row.enabledNames.length" :content="`${kindSummary(row.enabledKinds)} · ${row.enabledNames.join('、')}`" placement="top"><div class="enabled-models"><div class="enabled-kinds"><ModelKindTag v-for="kind in row.enabledKinds" :key="kind" :kind="kind" with-icon :label="kind === 'TRANSCRIPTION' ? '音频' : undefined" /></div><span class="cell-ellipsis enabled-names">{{ row.enabledNames.join('、') }}</span></div></el-tooltip><span v-else class="provider-muted">暂无启用模型</span></template></el-table-column>
         <el-table-column label="操作" width="180" :fixed="isNarrow ? false : 'right'" align="center"><template #default="{ row }"><el-button link type="primary" :disabled="pending !== null" :aria-label="`查看${row.provider.displayName}的模型列表`" @click="showModels(row.provider, $event)">模型列表</el-button><el-button link type="primary" :disabled="pending !== null" :aria-label="`编辑供应商${row.provider.displayName}`" @click="openProvider(row.provider)">编辑</el-button><el-tooltip :disabled="row.totalCount === 0" content="请先删除该供应商下的全部模型"><span class="delete-action"><el-button link type="danger" :disabled="pending !== null || loading || row.totalCount > 0" :aria-label="`删除空供应商${row.provider.displayName}`" @click="requestDeleteProvider(row.provider)">删除</el-button></span></el-tooltip></template></el-table-column>
       </el-table>
     </PageState>
@@ -88,6 +89,9 @@ async function closeModels(): Promise<void> {
 .provider-name { font-weight: 500; }
 .provider-url { color: var(--el-text-color-regular); font-size: 13px; }
 .provider-muted, .enabled-names { color: var(--el-text-color-secondary); font-size: 13px; }
+.enabled-models { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.enabled-kinds { display: flex; flex-wrap: wrap; gap: 4px; flex: 0 0 auto; max-width: 50%; }
+.enabled-names { flex: 1; min-width: 0; }
 .cell-ellipsis { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .delete-action { display: inline-flex; margin-left: 10px; }
 .admin-pagination { margin-top: 20px; }
