@@ -58,7 +58,7 @@ async function save(): Promise<void> {
           <template v-if="!form.isDev">
             <el-form-item label="所属供应商"><el-input :model-value="form.provider" readonly /></el-form-item>
             <el-form-item label="服务 URL"><el-input :model-value="form.baseUrl ?? ''" readonly /></el-form-item>
-            <p class="form-field-wide form-hint">服务地址和 API Key 由所属供应商统一管理。模型的调用协议、能力、价格和启停状态分别配置。</p>
+            <p class="form-field-wide form-hint">服务地址和 API Key 可在模型页“获取模型”中选择供应商后编辑配置。模型的调用协议、能力、价格和启停状态分别配置。</p>
           </template>
           <el-form-item label="模型 ID" prop="modelId"><el-input v-model="form.modelId" maxlength="200" placeholder="填写服务商提供的模型 ID" :disabled="form.isDev" /></el-form-item>
           <el-form-item label="接口协议" prop="protocol"><el-select v-model="form.protocol" :disabled="form.isDev"><el-option v-for="value in protocolOptions" :key="value" :value="value" :label="protocolLabels[value] ?? value" /></el-select></el-form-item>

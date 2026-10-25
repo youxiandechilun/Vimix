@@ -1,7 +1,7 @@
 import { normalizeServiceUrl, serviceUrlError } from '../model-form';
 import type { ConnectionDraft, ModelConnection } from '../types';
 
-export const providerUnconfirmedMessage = '提交结果未确认，请关闭并刷新供应商列表核对，避免重复保存';
+export const providerUnconfirmedMessage = '提交结果未确认，请关闭后点击模型页的“获取模型”，在供应商选择处核对，避免重复保存';
 export function providerDraft(initial: ModelConnection | null): ConnectionDraft {
   return { id: initial?.id ?? 0, displayName: initial?.displayName ?? '', baseUrl: initial?.baseUrl ?? '', apiKey: '' };
 }

@@ -129,7 +129,7 @@ export function useCatalogImport(kind: ModelKind, discover: DiscoverModels, canE
     if (!canEdit()) throw new Error(importUnconfirmedMessage);
     const id = modelId.trim();
     if (!id || id.length > 200 || /[\u0000-\u001f\u007f]/.test(id)) throw new Error('请填写 1—200 个字符的有效模型 ID');
-    if (ambiguousIds.value.has(id)) throw new Error('此模型 ID 已有多个配置，请到供应商模型列表分别编辑');
+    if (ambiguousIds.value.has(id)) throw new Error('此模型 ID 已有多个配置，请到当前模型列表分别编辑');
     const existing = result.value?.models.find(row => row.modelId === id);
     const row = existing ?? { modelId: id, displayName: id };
     if (!existing) result.value = { models: [...(result.value?.models ?? []), row], truncated: result.value?.truncated ?? false };

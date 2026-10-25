@@ -2,7 +2,7 @@
 import TableSelection from "@/components/TableSelection.vue";
 import { useTableSelection } from "@/composables/use-table-selection";
 import { computed, onMounted, onScopeDispose, ref } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { useRoute } from "vue-router";
 import { ElMessage } from "element-plus";
 import { points, run } from "@/api";
 import PageState from "@/components/PageState.vue";
@@ -11,33 +11,21 @@ import { deleteModel, getModels, setModelEnabled } from "@/modules/models/api";
 import ModelFormDialog from "@/modules/models/ModelFormDialog.vue";
 import ModelKindTag from "@/modules/models/ModelKindTag.vue";
 import PriceFormDialog from "@/modules/models/PriceFormDialog.vue";
-import CatalogImportDialog from "@/modules/models/catalog/CatalogImportDialog.vue";
+import ModelProviderActions from "@/modules/models/providers/ModelProviderActions.vue";
 import { modelPriceUnits } from "@/modules/models/types";
 import { providerLabel } from "@/modules/models/model-form";
-import { getProviders } from "@/modules/models/providers/api";
-import { modelBelongsToPage, routeModelKind, routeProviderId } from "@/modules/models/model-list";
+import { modelBelongsToPage, routeModelKind } from "@/modules/models/model-list";
 import type { ModelKind, ModelRow, ModelView } from "@/modules/models/types";
 
 const route = useRoute();
-const router = useRouter();
 const pageKind = routeModelKind(route.meta.modelKind);
-const isProviderPage = route.meta.navigationPath === '/model-providers';
-const providerId = isProviderPage ? routeProviderId(route.params.id) : null;
 interface Filters { keyword: string; enabled: "" | "enabled" | "disabled" }
 const emptyFilters = (): Filters => ({ keyword: "", enabled: "" });
 const filters = ref<Filters>(emptyFilters());
 const applied = ref<Filters>(emptyFilters());
-const resource = useResource(async (signal) => {
-  const [models, providers] = await Promise.all([getModels(signal), isProviderPage ? getProviders(signal) : Promise.resolve([])]);
-  if (isProviderPage && (!providerId || !providers.some(item => item.id === providerId))) throw new Error('供应商不存在，请返回供应商列表核对');
-  return { models, provider: providers.find(item => item.id === providerId) ?? null };
-});
-const { data: resources, loading, error, reload } = resource;
-const data = computed({ get: () => resources.value?.models ?? null, set: (models: ModelView[] | null) => { if (resources.value && models) resources.value = { ...resources.value, models }; } });
-const provider = computed(() => resources.value?.provider ?? null);
-const title = computed(() => isProviderPage ? `${provider.value?.displayName ?? '供应商'} · 模型` : String(route.meta.title ?? '模型'));
+const { data, loading, error, reload } = useResource(getModels);
+const title = computed(() => String(route.meta.title ?? '模型'));
 const editing = ref<ModelRow | null>(null);
-const importing = ref(false);
 const pricing = ref<ModelView | null>(null);
 const pending = ref<string | null>(null);
 const editController = new AbortController();
@@ -45,7 +33,7 @@ onScopeDispose(() => { editController.abort(); });
 const shown = computed(() => (data.value ?? []).filter((row) => {
   const { model } = row;
   const keyword = applied.value.keyword.toLowerCase();
-  return modelBelongsToPage(row, pageKind, providerId)
+  return modelBelongsToPage(row, pageKind)
     && (!applied.value.enabled || model.enabled === (applied.value.enabled === "enabled"))
     && (!keyword || `${model.code} ${model.displayName} ${model.provider} ${model.modelId}`.toLowerCase().includes(keyword));
 }));
@@ -55,9 +43,6 @@ function closeEditing(): void {
 }
 function search(): void { applied.value = { ...filters.value, keyword: filters.value.keyword.trim() }; }
 function reset(): void { filters.value = emptyFilters(); search(); }
-function create(): void { if (provider.value) importing.value = true; else void router.push('/model-providers'); }
-async function imported(): Promise<void> { importing.value = false; await reload(); }
-async function closeImport(): Promise<void> { importing.value = false; await reload(); }
 
 async function edit(row: ModelView, price = false): Promise<void> {
   if (pending.value !== null) return;
@@ -102,8 +87,7 @@ const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableS
 
 <template>
   <div class="page">
-    <div class="page-head"><h2>{{ title }}</h2><div class="toolbar"><el-button v-if="isProviderPage" @click="router.push('/model-providers')">返回供应商</el-button><el-button :loading="loading" :disabled="pending !== null" @click="reload">刷新</el-button><el-button type="primary" :disabled="pending !== null || (isProviderPage && !provider)" @click="create">{{ isProviderPage ? '获取模型' : '管理供应商' }}</el-button></div></div>
-    <p v-if="provider" class="provider-address">{{ provider.baseUrl }}</p>
+    <div class="page-head"><h2>{{ title }}</h2><div class="toolbar"><el-button :loading="loading" :disabled="pending !== null" @click="reload">刷新</el-button><ModelProviderActions :kind="pageKind ?? 'TEXT'" :disabled="pending !== null" @changed="reload" /></div></div>
     <el-form inline @submit.prevent="search">
       <el-form-item label="模型"><el-input v-model="filters.keyword" clearable placeholder="搜索模型名称" @keyup.enter="search" /></el-form-item>
       <el-form-item label="状态"><el-select v-model="filters.enabled" clearable style="width: 130px"><el-option value="enabled" label="启用" /><el-option value="disabled" label="停用" /></el-select></el-form-item>
@@ -123,11 +107,6 @@ const { tableRef, selectedCount, onSelectionChange, clearSelection } = useTableS
       </el-table>
     </PageState>
     <ModelFormDialog v-if="editing" :initial="editing" @close="closeEditing" @saved="saved" />
-    <CatalogImportDialog v-if="importing && provider" :provider="provider" :kind="pageKind ?? 'TEXT'" @close="closeImport" @saved="imported" />
     <PriceFormDialog v-if="pricing" :model="pricing" @close="pricing = null" @saved="saved" />
   </div>
 </template>
-
-<style scoped>
-.provider-address { margin: -8px 0 20px; color: var(--el-text-color-secondary); overflow-wrap: anywhere; }
-</style>
