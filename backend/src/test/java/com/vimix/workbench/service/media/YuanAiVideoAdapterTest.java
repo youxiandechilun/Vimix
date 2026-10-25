@@ -234,6 +234,63 @@ class YuanAiVideoAdapterTest {
         assertEquals(1, submits.get());
     }
 
+    @Test void explicitAccountRejectionFailsOnceForJsonAndMultipart() throws Exception {
+        submitStatus = 503;
+        Path first = dir.resolve("approved.png");
+        Files.write(first, png);
+        for (String error : List.of("{\"message\":\"No eligible Grok media accounts\"}", "\"No eligible Grok media accounts\"")) {
+            submitReply = "{\"error\":" + error + "}";
+            for (Input in : List.of(input(3000, null), input(3000, first))) {
+                int before = submits.get();
+                IllegalStateException failure = assertThrows(IllegalStateException.class, () -> adapter().submit(in));
+                assertTrue(failure.getMessage().contains("未受理"));
+                assertEquals(before + 1, submits.get());
+            }
+        }
+    }
+
+    @Test void vague503AndNon503AccountErrorsStayUnknownWithoutReposting() {
+        submitStatus = 503;
+        for (String body : List.of("{}", "", "null", "not-json", "{\"message\":\"No eligible Grok media accounts\"}",
+                "{\"error\":\"temporarily unavailable\"}", "{\"error\":\"No eligible Grok media accounts; retry\"}",
+                "{\"error\":\" No eligible Grok media accounts\"}")) {
+            submitReply = body;
+            int before = submits.get();
+            assertThrows(MediaAdapter.UnknownResultException.class, () -> adapter().submit(input(3000, null)));
+            assertEquals(before + 1, submits.get());
+        }
+        submitStatus = 502;
+        submitReply = "{\"error\":\"No eligible Grok media accounts\"}";
+        assertThrows(MediaAdapter.UnknownResultException.class, () -> adapter().submit(input(3000, null)));
+        assertEquals(9, submits.get());
+    }
+
+    @Test void acceptanceEvidenceOverridesAccountRejectionAndRetainsKnownTaskIds() {
+        submitStatus = 503;
+        for (String evidence : List.of("\"status\":\"queued\"", "\"data\":{\"status\":\"completed\"}",
+                "\"video_url\":\"https://example.invalid/result.mp4\"", "\"id\":\"invalid/id\"", "\"progress\":0")) {
+            submitReply = "{\"error\":\"No eligible Grok media accounts\"," + evidence + "}";
+            assertThrows(MediaAdapter.UnknownResultException.class, () -> adapter().submit(input(3000, null)));
+        }
+        for (String evidence : List.of("\"task_id\":\"task_known\"", "\"taskId\":\"task_known\"", "\"id\":\"task_known\"",
+                "\"data\":{\"data\":{\"task_id\":\"task_known\"}}")) {
+            submitReply = "{\"error\":\"No eligible Grok media accounts\"," + evidence + "}";
+            var unknown = assertThrows(MediaAdapter.UnknownResultException.class, () -> adapter().submit(input(3000, null)));
+            assertEquals("task_known", unknown.providerTaskId());
+        }
+        assertEquals(9, submits.get());
+    }
+
+    @Test void accountRejectionRuleDoesNotApplyToOtherVideoProtocols() {
+        submitStatus = 503;
+        submitReply = "{\"error\":{\"message\":\"No eligible Grok media accounts\"}}";
+        VimixProperties props = new VimixProperties("local", dir.toString(), 24, 24, "t", "k", "p", "http://h", "http://s", "http://b", null, 0);
+        var adapter = new OpenAiMediaAdapter(JsonMapper.builder().build(), new SecretResolver(props), props);
+        var in = withModel(input(3000, null), model("grok-imagine-video-6s", "openai-video", "/v1", 6));
+        assertThrows(MediaAdapter.UnknownResultException.class, () -> adapter.submit(in));
+        assertEquals(1, submits.get());
+    }
+
     @Test void submitRedirectIsUnknownAndNeverRepostedAtTarget() {
         submitStatus = 307;
         assertThrows(MediaAdapter.UnknownResultException.class, () -> adapter().submit(input(3000, null)));
