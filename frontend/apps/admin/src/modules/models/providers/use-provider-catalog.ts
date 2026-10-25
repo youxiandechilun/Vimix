@@ -1,5 +1,5 @@
 import { computed, onScopeDispose, ref, watch } from 'vue';
-import { errorMessage, getToken, isCancelled } from '@/api';
+import { ApiError, errorMessage, getToken, isCancelled } from '@/api';
 import { discoverModels } from '../catalog/api';
 import type { DiscoveredModel } from '../catalog/catalog';
 import type { ModelConnection, ModelView } from '../types';
@@ -12,6 +12,7 @@ export function useProviderCatalog(provider: () => ModelConnection | null, model
   const catalogProtocol = ref('openai-completions');
   const catalogLoading = ref(false);
   const catalogError = ref<string | null>(null);
+  const catalogTraceId = ref('');
   const catalogTruncated = ref(false);
   const candidates = computed(() => {
     const id = provider()?.id;
@@ -27,9 +28,9 @@ export function useProviderCatalog(provider: () => ModelConnection | null, model
     request?.abort(); request = null;
     catalogLoading.value = false;
   }
-  watch(catalogProtocol, () => { cancelRead(); catalogError.value = null; }, { flush: 'sync' });
+  watch(catalogProtocol, () => { cancelRead(); catalogError.value = null; catalogTraceId.value = ''; }, { flush: 'sync' });
   function reset(): void {
-    cancelRead(); entries.value = []; catalogError.value = null; catalogTruncated.value = false;
+    cancelRead(); entries.value = []; catalogError.value = null; catalogTraceId.value = ''; catalogTruncated.value = false;
   }
   function addCandidate(modelId: string): void {
     const ids = parseProviderModelIds(modelId);
@@ -56,14 +57,14 @@ export function useProviderCatalog(provider: () => ModelConnection | null, model
   async function discover(protocol = catalogProtocol.value): Promise<boolean> {
     const connection = provider();
     if (!connection || disposed) return false;
-    if (!providerProtocols.some(row => row.value === protocol)) { catalogError.value = '请选择模型列表接口'; return false; }
+    if (!providerProtocols.some(row => row.value === protocol)) { catalogError.value = '请选择模型列表接口'; catalogTraceId.value = ''; return false; }
     catalogProtocol.value = protocol;
     cancelRead();
     const current = revision; const token = getToken();
     const controller = new AbortController(); request = controller;
     const isCurrent = (): boolean => !disposed && current === revision && !controller.signal.aborted
       && token === getToken() && connection.id === provider()?.id && connection.baseUrl === provider()?.baseUrl;
-    catalogLoading.value = true; catalogError.value = null;
+    catalogLoading.value = true; catalogError.value = null; catalogTraceId.value = '';
     try {
       const result = await discoverModels({ baseUrl: connection.baseUrl, apiKey: '', connectionId: connection.id, protocol }, controller.signal);
       if (!isCurrent()) return false;
@@ -72,11 +73,14 @@ export function useProviderCatalog(provider: () => ModelConnection | null, model
       entries.value = [...merged.values()]; catalogTruncated.value = result.truncated;
       return true;
     } catch (cause: unknown) {
-      if (isCurrent() && !isCancelled(cause)) catalogError.value = errorMessage(cause);
+      if (isCurrent() && !isCancelled(cause)) {
+        catalogError.value = cause instanceof ApiError ? cause.message : errorMessage(cause);
+        catalogTraceId.value = cause instanceof ApiError ? cause.traceId : '';
+      }
     } finally { if (current === revision) { catalogLoading.value = false; request = null; } }
     return false;
   }
   onScopeDispose(() => { disposed = true; reset(); });
-  return { candidates, catalogProtocol, catalogLoading, catalogError, catalogTruncated,
+  return { candidates, catalogProtocol, catalogLoading, catalogError, catalogTraceId, catalogTruncated,
     begin, reset, cancelRead, discover, addCandidate, removeCandidate, draftOptions };
 }

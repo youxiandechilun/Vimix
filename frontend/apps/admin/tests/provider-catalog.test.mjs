@@ -62,11 +62,14 @@ test('目录失败保留手动候选，原列表仍可读取；成功重试在�
     state.begin(); state.addCandidate('manual');
     globalThis.fetch = async () => Response.json({ code: 'BAD_REQUEST', message: '该上游不支持目录', data: null, traceId: 'catalog-list-error' }, { status: 400 });
     assert.equal(await state.discover(), false);
-    assert.match(state.catalogError.value, /不支持目录/);
+    assert.equal(state.catalogError.value, '该上游不支持目录');
+    assert.equal(state.catalogTraceId.value, 'catalog-list-error');
     assert.deepEqual(state.candidates.value.map(row => row.modelId), ['manual']);
+    assert.equal(saved.model.enabled, true);
     globalThis.fetch = async () => envelope({ models: [{ modelId: 'retry-new', displayName: '重试模型' }], truncated: false });
     assert.equal(await state.discover(), true);
     assert.equal(state.catalogError.value, null);
+    assert.equal(state.catalogTraceId.value, '');
     assert.deepEqual(state.candidates.value.map(row => row.modelId), ['manual', 'retry-new']);
   } finally { scope.stop(); globalThis.fetch = original; }
 });
@@ -111,5 +114,31 @@ test('模型列表关闭会取消正在获取的目录，迟到响应不能重�
     await reading;
     assert.equal(state.dialog.value, null);
     assert.deepEqual(state.candidates.value, []);
+  } finally { scope.stop(); globalThis.fetch = original; }
+});
+
+for (const leave of ['切换账号', '更换供应商']) test(`目录读取中${leave}，迟到失败不写入当前错误和请求标识`, async () => {
+  const original = globalThis.fetch;
+  const token = ref(null);
+  let finish;
+  globalThis.fetch = async (url) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith('/discover')) return await new Promise(resolve => { finish = resolve; });
+    return envelope(path.endsWith('/model-connections') ? [provider] : [saved]);
+  };
+  const scope = effectScope();
+  const state = scope.run(() => useProviderModelWorkflow(() => '', () => token.value));
+  try {
+    await state.reload(); state.openModels(provider);
+    const reading = state.discoverCatalog('openai-completions');
+    if (leave === '切换账号') token.value = 'isolated-second-account';
+    else { state.closeList(); state.openModels({ ...provider, id: 22, displayName: '另一个供应商' }); }
+    finish(Response.json({ code: 'MODEL_UNAVAILABLE', message: '旧连接失败', data: null, traceId: 'old-trace' }, { status: 503 }));
+    await reading;
+    assert.equal(state.catalogError.value, null);
+    assert.equal(state.catalogTraceId.value, '');
+    assert.deepEqual(state.candidates.value, []);
+    if (leave === '更换供应商') assert.equal(state.dialog.value.provider.id, 22);
+    else assert.equal(state.dialog.value, null);
   } finally { scope.stop(); globalThis.fetch = original; }
 });
