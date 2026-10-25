@@ -135,6 +135,27 @@ class ModelProviderMysqlTest {
         assertTrue(connections.find(provider.id()).isEmpty());
     }
 
+    @Test void realHttpPublishesFourKindsWithoutCostEvidenceAndPreservesHistoricalEvidence() throws Exception {
+        var provider = supplier("价格配置供应商");
+        try (var server = ModelCatalogImportHttpServer.start(directory.resolve("http-price-no-evidence"),
+                imports, providers, modelService, tx)) {
+            for (String kind : List.of("TEXT", "IMAGE", "VIDEO", "TRANSCRIPTION")) {
+                var model = add(provider.id(), kind, "price-" + kind.toLowerCase());
+                tx.executeWithoutResult(s -> modelService.addPrice(admin, model.id(), price(kind)));
+                jdbc.update("UPDATE model_price_version SET cost_evidence='历史依据' WHERE model_config_id=?", model.id());
+                String body = json.writeValueAsString(price(kind));
+                assertFalse(body.contains("costEvidence"));
+                var response = server.send("POST", "/api/admin/models/" + model.id() + "/prices", body, "models-admin");
+                assertEquals(200, response.statusCode(), response.body());
+                var actual = models.prices(model.id());
+                assertEquals(2, actual.size());
+                assertNull(actual.getFirst().costEvidence());
+                assertEquals("历史依据", actual.get(1).costEvidence());
+                assertTrue(json.readTree(response.body()).get("data").get("prices").get(0).get("costEvidence").isNull());
+            }
+        }
+    }
+
     @Test void fourKindsShareOneSupplierAndKeepIndependentProtocolsPricesAndSwitches() {
         var provider = supplier("四类供应商");
         var text = add(provider.id(), "TEXT", "text-one");
@@ -360,7 +381,7 @@ class ModelProviderMysqlTest {
 
     private static PriceInput price(String kind) {
         return new PriceInput(BigDecimal.ONE, BigDecimal.valueOf(2), BigDecimal.ZERO, BigDecimal.ZERO, null,
-                "TEXT".equals(kind) ? null : BigDecimal.valueOf(3), "隔离测试成本记录", "配置价格");
+                "TEXT".equals(kind) ? null : BigDecimal.valueOf(3), "配置价格");
     }
 
     private long authorization(long model, String status, String key) {

@@ -92,26 +92,27 @@ test('每模型独立价格，停用可不填价格，启用必须价格就绪�
   const second = { ...blankModel('VIDEO'), modelId: 'v2', enabled: false };
   assert.match(importPriceIssue(first, blankImportPrice()), /启用前/);
   assert.equal(importPriceIssue(second, blankImportPrice()), null);
-  const price = { ...blankImportPrice(), configured: true, unitPrice: 2.5, costEvidence: '上游价目表' };
+  const price = { ...blankImportPrice(), configured: true, unitPrice: 2.5 };
   assert.equal(importPriceIssue(first, price), null);
   const selected = selectedPrices([first, second], new Map([['v1', price], ['v2', blankImportPrice()]]));
   assert.equal(selected.length, 1);
   assert.equal(selected[0].modelId, 'v1');
-  assert.deepEqual(selected[0].price, { unitPricePointsDecimal: 2.5, costEvidence: '上游价目表', reason: catalogSaveReason });
+  assert.deepEqual(selected[0].price, { unitPricePointsDecimal: 2.5, reason: catalogSaveReason });
   assert.throws(() => selectedPrices([{ ...second, enabled: true }], new Map([['v1', price]])), /v2.*启用前/);
   selected[0].price.unitPricePointsDecimal = 99;
   assert.equal(price.unitPrice, 2.5);
 });
 
-test('文本价格须明确填写四项，零价允许，缺失、负数及无成本依据不能发布', () => {
+test('文本价格须明确填写四项，零价允许，不再要求成本说明或发送虚构依据', () => {
   const model = { ...blankModel('TEXT'), modelId: 't1', enabled: true };
-  const price = { ...blankImportPrice(), configured: true, costEvidence: '供应商价目表', rateUncachedInput: 0,
+  const price = { ...blankImportPrice(), configured: true, rateUncachedInput: 0,
     rateOutput: 1.5, rateCacheRead: 0, rateCacheWrite: 0 };
   assert.equal(importPriceIssue(model, price), null);
-  for (const patch of [{ rateOutput: null }, { rateCacheRead: -1 }, { costEvidence: '' }]) assert.ok(importPriceIssue(model, { ...price, ...patch }));
+  for (const patch of [{ rateOutput: null }, { rateCacheRead: -1 }]) assert.ok(importPriceIssue(model, { ...price, ...patch }));
   const [output] = selectedPrices([model], new Map([['t1', price]]));
   assert.equal(output.price.rateUncachedInput, 0);
   assert.equal(output.price.rateOutput, 1.5);
+  assert.equal(Object.hasOwn(output.price, 'costEvidence'), false);
 });
 
 function deferred() {
@@ -187,7 +188,7 @@ test('手动追加多个 ID 复用同一列表、逐项独立保存草稿，重�
   const state = scope.run(() => useCatalogImport('VIDEO', async () => ({ models, truncated: false })));
   state.addManualModel(' v-one ');
   state.configuration.value.enabled = true;
-  state.setPrice({ ...blankImportPrice(), configured: true, unitPrice: 1, costEvidence: 'V1价目' });
+  state.setPrice({ ...blankImportPrice(), configured: true, unitPrice: 1 });
   state.addManualModel('v-two');
   assert.equal(state.selected.value.size, 2);
   assert.equal(state.configuration.value.enabled, false);
@@ -301,7 +302,7 @@ test('未确认导入保留各模型草稿，阻止再发现、增减选择、�
   state.access.value.apiKey = 'fixture-only';
   state.addManualModel('video-a');
   state.configuration.value.maxDurationSeconds = 6;
-  state.setPrice({ ...blankImportPrice(), configured: true, unitPrice: 2, costEvidence: '价格依据A' });
+  state.setPrice({ ...blankImportPrice(), configured: true, unitPrice: 2 });
   state.addManualModel('video-b');
   const before = JSON.stringify([...state.configurations.value]);
   const beforePrices = JSON.stringify([...state.prices.value]);
@@ -310,7 +311,7 @@ test('未确认导入保留各模型草稿，阻止再发现、增减选择、�
   state.selectionChanged([]);
   state.configure('video-a');
   state.setConfiguration({ ...state.configuration.value, displayName: '不得覆盖', enabled: true });
-  state.setPrice({ ...blankImportPrice(), configured: true, unitPrice: 99, costEvidence: '不得覆盖' });
+  state.setPrice({ ...blankImportPrice(), configured: true, unitPrice: 99 });
   assert.throws(() => state.addManualModel('video-c'), /提交结果未确认/);
   assert.equal(discoveries, 0);
   assert.equal(state.selected.value.size, 2);

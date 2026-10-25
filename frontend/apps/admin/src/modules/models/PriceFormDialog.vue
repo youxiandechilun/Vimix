@@ -8,7 +8,7 @@ import type { AdminDialogHandle } from "@/components/admin-dialog";
 import { addModelPrice } from "./api";
 import { createCatalogSubmissionGuard } from './catalog/use-catalog-import';
 import type { ModelView, PriceDraft, PriceInput } from "./types";
-import { modelPriceUnits, unitPriceLabels } from "./types";
+import { modelPriceUnits } from "./types";
 
 const props = defineProps<{ model: ModelView }>();
 const emit = defineEmits<{ close: []; saved: [model: ModelView] }>();
@@ -16,8 +16,12 @@ const last = props.model.prices[0];
 const form = ref<PriceDraft>({
   rateUncachedInput: Number(last?.rateUncachedInput ?? 0), rateOutput: Number(last?.rateOutput ?? 0),
   rateCacheRead: Number(last?.rateCacheRead ?? 0), rateCacheWrite: Number(last?.rateCacheWrite ?? 0),
-  unitPrice: last?.unitPriceMicro ? Number(last.unitPriceMicro) / 1_000_000 : 1, costEvidence: "",
+  unitPrice: last?.unitPriceMicro ? Number(last.unitPriceMicro) / 1_000_000 : 1,
 });
+const rateFields = [
+  { key: 'rateUncachedInput', label: '文字输入' }, { key: 'rateOutput', label: '文字输出' },
+  { key: 'rateCacheRead', label: '缓存读取' }, { key: 'rateCacheWrite', label: '缓存写入' },
+] as const;
 const formRef = ref<FormInstance>();
 const dialogRef = ref<AdminDialogHandle>();
 const saving = ref(false);
@@ -35,7 +39,6 @@ const rateRule: FormRules<PriceDraft>["rateOutput"] = [{ validator: (_rule, valu
 const rules: FormRules<PriceDraft> = {
   rateUncachedInput: rateRule, rateOutput: rateRule, rateCacheRead: rateRule, rateCacheWrite: rateRule,
   unitPrice: [{ validator: (_rule, value: number, callback) => callback(Number.isFinite(value) && value > 0 ? undefined : new Error("每成功单位积分必须大于 0")), trigger: "change" }],
-  costEvidence: [{ required: true, whitespace: true, message: "请填写供应商价目、实测用量或测试记录等成本依据", trigger: "blur" }],
 };
 
 async function save(): Promise<void> {
@@ -46,8 +49,8 @@ async function save(): Promise<void> {
     const reason = '管理后台发布模型价格';
     const price = form.value;
     const input: PriceInput = props.model.model.kind === "TEXT"
-      ? { rateUncachedInput: price.rateUncachedInput, rateOutput: price.rateOutput, rateCacheRead: price.rateCacheRead, rateCacheWrite: price.rateCacheWrite, costEvidence: price.costEvidence.trim(), reason }
-      : { unitPricePointsDecimal: price.unitPrice, costEvidence: price.costEvidence.trim(), reason };
+      ? { rateUncachedInput: price.rateUncachedInput, rateOutput: price.rateOutput, rateCacheRead: price.rateCacheRead, rateCacheWrite: price.rateCacheWrite, reason }
+      : { unitPricePointsDecimal: price.unitPrice, reason };
     const next = await addModelPrice(props.model.model.id, input);
     if (!isActive()) return;
     ElMessage.success('价格新版本已发布');
@@ -62,31 +65,64 @@ async function save(): Promise<void> {
 </script>
 
 <template>
-  <AdminDialog ref="dialogRef" :title="`发布价格 · ${model.model.displayName}`" width="min(620px, calc(100vw - 32px))" :before-close="close" :close-on-click-modal="false" @closed="emit('close')">
+  <AdminDialog ref="dialogRef" :title="`配置价格 · ${model.model.displayName}`" :width="model.model.kind === 'TEXT' ? 'min(760px, calc(100vw - 32px))' : 'min(560px, calc(100vw - 32px))'" :before-close="close" :close-on-click-modal="false" @closed="emit('close')">
+    <div class="price-editor">
     <el-alert v-if="unconfirmed" :title="unconfirmedMessage" type="warning" :closable="false" show-icon />
     <el-form ref="formRef" :model="form" :rules="rules" label-position="top" :disabled="saving || unconfirmed || isClosing">
-      <section class="form-section">
-        <h3>{{ model.model.kind === 'TEXT' ? '使用价格（积分／百万 Token）' : '使用价格' }}</h3>
-        <div v-if="model.model.kind === 'TEXT'" class="form-grid">
-          <el-form-item label="文字输入价格" prop="rateUncachedInput"><el-input-number v-model="form.rateUncachedInput" :min="0" :precision="12" /></el-form-item>
-          <el-form-item label="文字输出价格" prop="rateOutput"><el-input-number v-model="form.rateOutput" :min="0" :precision="12" /></el-form-item>
-          <el-form-item label="缓存读取价格" prop="rateCacheRead"><el-input-number v-model="form.rateCacheRead" :min="0" :precision="12" /></el-form-item>
-          <el-form-item label="缓存写入价格" prop="rateCacheWrite"><el-input-number v-model="form.rateCacheWrite" :min="0" :precision="12" /></el-form-item>
+      <section class="price-section" aria-labelledby="price-settings-heading">
+        <div class="price-section-head"><h3 id="price-settings-heading">单价设置</h3><span>积分／{{ modelPriceUnits[model.model.kind] }}</span></div>
+        <table v-if="model.model.kind === 'TEXT'" class="rate-table">
+          <thead><tr><th scope="col">计费项目</th><th scope="col" class="rate-value">单价</th></tr></thead>
+          <tbody><tr v-for="field in rateFields" :key="field.key">
+            <th scope="row">{{ field.label }}</th>
+            <td class="rate-value"><el-form-item :prop="field.key"><el-input-number v-model="form[field.key]" :aria-label="`${field.label}单价，积分／百万 Token`" :min="0" :controls="false" /></el-form-item></td>
+          </tr></tbody>
+        </table>
+        <div v-else class="unit-price-row">
+          <label for="model-unit-price">{{ model.model.kind === 'IMAGE' ? '每成功生成一张图片' : model.model.kind === 'VIDEO' ? '每成功生成一条视频' : '每成功转写一次' }}</label>
+          <el-form-item prop="unitPrice"><el-input-number id="model-unit-price" v-model="form.unitPrice" :min="0.000001" :controls="false" /></el-form-item>
         </div>
-        <el-form-item v-else :label="unitPriceLabels[model.model.kind]" prop="unitPrice"><el-input-number v-model="form.unitPrice" :min="0.000001" :precision="6" /></el-form-item>
-        <p v-if="model.model.kind === 'TRANSCRIPTION'">转写按每次成功处理固定计价，音频时长受模型配置限制；转写后的文本分析另按文本模型用量计费。</p>
-      </section>
-      <section class="form-section"><h3>发布依据</h3>
-        <el-form-item label="成本说明" prop="costEvidence"><el-input v-model="form.costEvidence" type="textarea" :rows="3" placeholder="填写服务商价目、测试用量或其他成本记录" /></el-form-item>
+        <p v-if="model.model.kind === 'TRANSCRIPTION'" class="price-note">音频时长受模型配置限制；转写后的文本分析另按文本模型用量计费。</p>
       </section>
     </el-form>
-    <h3>历史价格版本</h3>
-    <el-table :data="model.prices" border row-key="id" max-height="240" empty-text="暂无历史价格，请发布首个版本">
-      <el-table-column type="selection" fixed="left" width="48" />
-      <el-table-column prop="versionNo" label="版本" width="75" />
-      <el-table-column label="价格（积分）" min-width="250"><template #default="{ row }"><span v-if="row.unitPriceMicro !== null">{{ points(row.unitPriceMicro) }} / {{ modelPriceUnits[model.model.kind] }}</span><span v-else>输入 {{ row.rateUncachedInput }} · 输出 {{ row.rateOutput }}<br />缓存读取 {{ row.rateCacheRead }} · 写入 {{ row.rateCacheWrite }}</span></template></el-table-column>
-      <el-table-column label="生效时间" width="180"><template #default="{ row }">{{ time(row.effectiveAt) }}</template></el-table-column>
-    </el-table>
+    <section class="price-section price-history" aria-labelledby="price-history-heading">
+      <div class="price-section-head"><h3 id="price-history-heading">历史价格</h3><span>{{ model.prices.length }} 个版本</span></div>
+      <el-table :data="model.prices" row-key="id" max-height="240" empty-text="暂无历史价格">
+        <el-table-column label="版本" width="65" align="center"><template #default="{ row }">v{{ row.versionNo }}</template></el-table-column>
+        <template v-if="model.model.kind === 'TEXT'">
+          <el-table-column v-for="field in rateFields" :key="field.key" :prop="field.key" :label="field.label" min-width="105" align="right" />
+        </template>
+        <el-table-column v-else label="单价（积分）" min-width="120" align="right"><template #default="{ row }">{{ points(row.unitPriceMicro) }}</template></el-table-column>
+        <el-table-column label="生效时间" width="180"><template #default="{ row }">{{ time(row.effectiveAt) }}</template></el-table-column>
+      </el-table>
+    </section>
+    </div>
     <template #footer><el-button :disabled="saving || isClosing" @click="close">{{ unconfirmed ? '关闭并核对价格' : '取消' }}</el-button><el-button type="primary" :disabled="unconfirmed || isClosing" :loading="saving" @click="save">发布价格</el-button></template>
   </AdminDialog>
 </template>
+
+<style scoped>
+.price-editor { display: grid; gap: 24px; }
+.price-section { min-width: 0; }
+.price-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.price-section-head h3 { margin: 0; color: var(--el-text-color-primary); font-size: 15px; font-weight: 600; }
+.price-section-head span, .price-note { color: var(--vx-text-secondary); font-size: 12px; }
+.rate-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.rate-table th, .rate-table td { padding: 10px 12px; border-bottom: 1px solid var(--el-border-color-lighter); }
+.rate-table th { text-align: left; font-weight: 400; }
+.rate-table thead th { background: var(--el-fill-color-light); color: var(--el-text-color-regular); font-size: 13px; font-weight: 500; }
+.rate-table .rate-value { width: 56%; text-align: right; }
+.price-editor :deep(.el-form-item) { margin-bottom: 0; }
+.price-editor :deep(.el-form-item__error) { position: static; padding-top: 6px; text-align: left; }
+.price-editor :deep(.el-input-number .el-input__inner) { text-align: right; font-variant-numeric: tabular-nums; }
+.rate-value :deep(.el-input-number) { max-width: 260px; margin-left: auto; }
+.unit-price-row { display: grid; grid-template-columns: 1fr minmax(120px, 200px); align-items: center; gap: 16px; padding: 16px 0; border-block: 1px solid var(--el-border-color-lighter); }
+.unit-price-row label { color: var(--el-text-color-regular); }
+.price-note { margin: 8px 0 0; line-height: 1.7; }
+.price-history :deep(.el-table .cell) { font-variant-numeric: tabular-nums; }
+@media (max-width: 560px) {
+  .unit-price-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .rate-table th, .rate-table td { padding: 10px 8px; }
+  .rate-table .rate-value { width: 60%; }
+}
+</style>

@@ -135,7 +135,7 @@ class ModelCatalogImportMysqlTest {
 
     @Test void repeatImportReusesIdentityAndOnlyEnablesSelectedModelsWithoutOverwritingCapabilities() {
         var first = save(0, List.of(model("provider/a", 8000), model("provider/b", 64000)),
-                List.of(price("provider/a", "TEXT", "openai-completions", textPrice("0.5", "文本成本"))));
+                List.of(price("provider/a", "TEXT", "openai-completions", textPrice("0.5"))));
         long selected = first.models().getFirst().model().id(), unselected = first.models().get(1).model().id();
         jdbc.update("UPDATE model_config SET enabled=0 WHERE connection_id=?", first.connection().id());
         var second = save(first.connection().id(), List.of(enabled(model("provider/a", 128000), true)));
@@ -283,34 +283,37 @@ class ModelCatalogImportMysqlTest {
 
     @Test void missingPriceInALaterRowRollsBackEarlierPriceAndEnableChanges() {
         var original = save(0, List.of(model("existing", 8000)),
-                List.of(price("existing", "TEXT", "openai-completions", textPrice("0.1", "原始成本"))));
+                List.of(price("existing", "TEXT", "openai-completions", textPrice("0.1"))));
         long connectionId = original.connection().id(), modelId = original.models().getFirst().model().id();
         assertThrows(BusinessException.class, () -> save(connectionId,
                 List.of(enabled(model("existing", 8000), true), videoModel("unpriced-new", true)),
-                List.of(price("existing", "TEXT", "openai-completions", textPrice("0.2", "更新成本")))));
+                List.of(price("existing", "TEXT", "openai-completions", textPrice("0.2")))));
         assertFalse(models.find(modelId).orElseThrow().enabled());
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM model_config", Integer.class));
         assertEquals(1, models.prices(modelId).size());
         assertEquals(0, new BigDecimal("0.1").compareTo(models.prices(modelId).getFirst().rateUncachedInput()));
     }
 
-    @Test void repeatImportIsPriceIdempotentAndChangedPriceOrEvidencePublishesOneVersion() {
+    @Test void repeatImportIsPriceIdempotentWithoutEvidenceAndChangedPricePublishesOneVersion() {
         var selected = List.of(enabled(model("priced-text", 8000), true));
         var first = save(0, selected,
-                List.of(price("priced-text", "TEXT", "openai-completions", textPrice("0.5", "相同成本"))));
+                List.of(price("priced-text", "TEXT", "openai-completions", textPrice("0.5"))));
         long connectionId = first.connection().id(), modelId = first.models().getFirst().model().id();
         var repeated = save(connectionId, selected,
-                List.of(price("priced-text", "TEXT", "openai-completions", textPrice("0.5000", "相同成本"))));
+                List.of(price("priced-text", "TEXT", "openai-completions", textPrice("0.5000"))));
         assertEquals(0, repeated.createdCount()); assertEquals(0, repeated.enabledCount());
         assertEquals(1, models.prices(modelId).size());
         save(connectionId, selected);
         assertEquals(1, models.prices(modelId).size());
+        jdbc.update("UPDATE model_price_version SET cost_evidence='历史成本记录' WHERE model_config_id=?", modelId);
         save(connectionId, selected,
-                List.of(price("priced-text", "TEXT", "openai-completions", textPrice("0.5", "补充成本记录"))));
+                List.of(price("priced-text", "TEXT", "openai-completions", textPrice("0.5"))));
+        assertEquals(1, models.prices(modelId).size(), "历史依据不参与新价格比较");
+        assertEquals("历史成本记录", models.prices(modelId).getFirst().costEvidence());
+        save(connectionId, selected,
+                List.of(price("priced-text", "TEXT", "openai-completions", textPrice("0.7"))));
         assertEquals(2, models.prices(modelId).size());
-        save(connectionId, selected,
-                List.of(price("priced-text", "TEXT", "openai-completions", textPrice("0.7", "补充成本记录"))));
-        assertEquals(3, models.prices(modelId).size());
+        assertNull(models.prices(modelId).getFirst().costEvidence());
     }
 
     @Test void duplicateUnselectedAndMismatchedPriceIdentitiesAreRejectedAtomically() {
@@ -333,9 +336,7 @@ class ModelCatalogImportMysqlTest {
                     List.of(price("selected", "VIDEO", "yuanai-video", mediaPrice(value)))));
         }
         assertThrows(BusinessException.class, () -> save(0, List.of(model("text", 8000)),
-                List.of(price("text", "TEXT", "openai-completions", textPrice("-0.1", "成本")))));
-        assertThrows(BusinessException.class, () -> save(0, List.of(model("text", 8000)),
-                List.of(price("text", "TEXT", "openai-completions", textPrice("0.1", "")))));
+                List.of(price("text", "TEXT", "openai-completions", textPrice("-0.1")))));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM model_connection", Integer.class));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM model_config", Integer.class));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM model_price_version", Integer.class));
@@ -386,13 +387,13 @@ class ModelCatalogImportMysqlTest {
 
     @Test void createOnlyHttpConflictPreservesExistingModelAndRollsBackEarlierNewRows() throws Exception {
         var first = save(0, List.of(enabled(model("existing", 8000), true)),
-                List.of(price("existing", "TEXT", "openai-completions", textPrice("0.5", "原价格"))));
+                List.of(price("existing", "TEXT", "openai-completions", textPrice("0.5"))));
         long connectionId = first.connection().id(), modelId = first.models().getFirst().model().id();
         var before = models.find(modelId).orElseThrow();
         var pricesBefore = models.prices(modelId);
         var input = new ImportInput(new ConnectionInput(connectionId, null, null, null, null),
                 List.of(model("new-before-conflict", 16000), model("existing", 128000)), "配置新模型",
-                List.of(price("existing", "TEXT", "openai-completions", textPrice("9", "不应覆盖"))), true);
+                List.of(price("existing", "TEXT", "openai-completions", textPrice("9"))), true);
         try (var server = ModelCatalogImportHttpServer.start(directory.resolve("http-create-only"), service, transactions)) {
             var response = server.post(JsonMapper.builder().build().writeValueAsString(input), "models-admin");
             assertEquals(409, response.statusCode(), response.body());
@@ -447,12 +448,12 @@ class ModelCatalogImportMysqlTest {
     }
 
     private static PriceInput mediaPrice(String points) {
-        return new PriceInput(null, null, null, null, null, new BigDecimal(points), "中转供应商每成功视频成本测试", "发布价格");
+        return new PriceInput(null, null, null, null, null, new BigDecimal(points), "发布价格");
     }
 
-    private static PriceInput textPrice(String input, String evidence) {
+    private static PriceInput textPrice(String input) {
         return new PriceInput(new BigDecimal(input), new BigDecimal("0.2"), BigDecimal.ZERO, BigDecimal.ZERO,
-                null, null, evidence, "发布文字价格");
+                null, null, "发布文字价格");
     }
 
     private static ModelRow enabled(ModelRow row, boolean enabled) {

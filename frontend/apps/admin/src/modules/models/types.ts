@@ -12,20 +12,17 @@ export interface ModelConnection {
 export interface ConnectionDraft { id: number; displayName: string; baseUrl: string; apiKey: string }
 export interface PriceRow {
   id: number; versionNo: number; rateUncachedInput: number | null; rateOutput: number | null; rateCacheRead: number | null;
-  rateCacheWrite: number | null; unitPriceMicro: string | null; costEvidence: string; effectiveAt: string; enabled: boolean;
+  rateCacheWrite: number | null; unitPriceMicro: string | null; costEvidence: string | null; effectiveAt: string; enabled: boolean;
 }
 export interface ModelView { model: ModelRow; prices: PriceRow[] }
 export interface PriceDraft {
-  rateUncachedInput: number; rateOutput: number; rateCacheRead: number; rateCacheWrite: number; unitPrice: number; costEvidence: string;
+  rateUncachedInput: number; rateOutput: number; rateCacheRead: number; rateCacheWrite: number; unitPrice: number;
 }
 export type PriceInput = {
-  rateUncachedInput: number; rateOutput: number; rateCacheRead: number; rateCacheWrite: number; costEvidence: string; reason: string;
-} | { unitPricePointsDecimal: number; costEvidence: string; reason: string };
+  rateUncachedInput: number; rateOutput: number; rateCacheRead: number; rateCacheWrite: number; reason: string;
+} | { unitPricePointsDecimal: number; reason: string };
 export const kindLabels: Record<ModelKind, string> = { TEXT: "文本", IMAGE: "图片", VIDEO: "视频", TRANSCRIPTION: "语音转文字" };
 export const modelPriceUnits: Record<ModelKind, string> = { TEXT: "百万 Token", IMAGE: "张", VIDEO: "条", TRANSCRIPTION: "次成功转写" };
-export const unitPriceLabels: Record<Exclude<ModelKind, "TEXT">, string> = {
-  IMAGE: "每成功生成一张图片的积分", VIDEO: "每成功生成一条视频的积分", TRANSCRIPTION: "每成功转写一次的积分",
-};
 export const protocols: Record<ModelKind, string[]> = {
   TEXT: ["openai-completions", "openai-responses", "anthropic-messages"], IMAGE: ["openai-image", "ark-image", "dev-image"], VIDEO: ["openai-video", "yuanai-video", "ark-video", "dev-video"],
   TRANSCRIPTION: ["openai-transcription"],
