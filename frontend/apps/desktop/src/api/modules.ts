@@ -145,8 +145,9 @@ export const referenceApi = {
 export const ruleApi = {
   all: () => http.get<RuleView[]>("/api/v1/rules"),
   version: (id: number) => http.get<{ version: RuleVersion; body: RuleBody; sampleAnalysisIds: number[] }>(`/api/v1/rule-versions/${id}`),
-  edit: (creatorId: number, seriesName: string, body: RuleBody, analysisIds: number[]) =>
-    http.post<RuleVersion>("/api/v1/rules/versions", { creatorId, seriesName, body, analysisIds }),
+  edit: (ruleId: number, body: RuleBody, analysisIds: number[]) =>
+    http.post<RuleVersion>(`/api/v1/rules/${ruleId}/versions`, { body, analysisIds }),
+  rename: (id: number, name: string) => request<RuleView>(`/api/v1/rules/${id}/name`, { method: "PATCH", body: { name } }),
   adopt: (id: number) => http.post<RuleVersion>(`/api/v1/rule-versions/${id}/adopt`),
   /** 版本对应的 SKILL.md（与创作对话加载的规则 Skill 同一份文本）。 */
   skill: (id: number) => http.get<RuleSkill>(`/api/v1/rule-versions/${id}/skill`),

@@ -19,6 +19,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -43,6 +44,12 @@ public class AnalysisController {
 
     public record EditRuleRequest(@NotNull Long creatorId, @NotBlank @Size(max = 64) String seriesName,
             @NotNull CreatorRuleBody body, List<Long> analysisIds) {
+    }
+
+    public record RenameRuleRequest(@NotBlank(message = "请输入规则名称") String name) {
+    }
+
+    public record EditExistingRuleRequest(@NotNull CreatorRuleBody body, List<Long> analysisIds) {
     }
 
     public record AnalysisList(List<AnalysisRow> versions, TaskRow latestTask) {
@@ -101,6 +108,12 @@ public class AnalysisController {
         return ApiResponse.ok(rules.byCreator(user.userId(), id));
     }
 
+    @PatchMapping("/rules/{id}/name")
+    public ApiResponse<RuleView> renameRule(CurrentUser user, @PathVariable long id,
+            @Valid @RequestBody RenameRuleRequest r) {
+        return ApiResponse.ok(rules.rename(user.userId(), id, r.name()));
+    }
+
     @GetMapping("/creators/{id}/analyses")
     public ApiResponse<List<AnalysisRow>> creatorAnalyses(CurrentUser user, @PathVariable long id) {
         return ApiResponse.ok(analyses.latestByCreator(user.userId(), id));
@@ -128,6 +141,13 @@ public class AnalysisController {
     public ApiResponse<RuleVersionRow> editRule(CurrentUser user, @Valid @RequestBody EditRuleRequest r) {
         return ApiResponse.ok(rules.saveVersion(user.userId(), r.creatorId(), r.seriesName(), r.body(), r.analysisIds(),
                 "USER", false));
+    }
+
+    /** 已有规则按稳定 ID 保存正文，名称变更不会创建另一条规则。 */
+    @PostMapping("/rules/{id}/versions")
+    public ApiResponse<RuleVersionRow> editExistingRule(CurrentUser user, @PathVariable long id,
+            @Valid @RequestBody EditExistingRuleRequest r) {
+        return ApiResponse.ok(rules.saveVersionForRule(user.userId(), id, r.body(), r.analysisIds()));
     }
 
     @PostMapping("/rule-versions/{id}/adopt")
