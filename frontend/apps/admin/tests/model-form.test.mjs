@@ -5,17 +5,17 @@ import { createServer } from 'vite';
 
 const server = await createServer({ root: resolve(import.meta.dirname, '..'), configFile: false, appType: 'custom', logLevel: 'silent', server: { middlewareMode: true, hmr: false }, optimizeDeps: { noDiscovery: true } });
 after(() => server.close());
-const { configuredReasoning, modelEditInput, normalizeServiceUrl, serviceUrlError, splitOptions, providerLabel } = await server.ssrLoadModule('/src/modules/models/model-form.ts');
+const { configuredReasoning, modelCapacityOptions, modelEditInput, normalizeServiceUrl, serviceUrlError, splitOptions, providerLabel } = await server.ssrLoadModule('/src/modules/models/model-form.ts');
 const { blankModel } = await server.ssrLoadModule('/src/modules/models/types.ts');
 const initial = { ...blankModel('TEXT'), id: 9, code: 'text-a', displayName: '文字 A', connectionId: 21,
   baseUrl: 'https://example.invalid/v1', provider: '共享供应商', modelId: 'vision-model', protocol: 'openai-responses',
   acceptsImages: true, contextWindow: 64000, maxOutputTokens: 4096, reasoningEfforts: 'high' };
 
-test('单模型可编辑名称、ID、调用协议和独立能力，保留供应商归属且不携带凭据草稿', () => {
-  const draft = { ...initial, displayName: ' 新名称 ', modelId: ' new-model ', protocol: 'openai-completions', contextWindow: 32000 };
+test('能力配置可编辑名称、调用协议和独立能力，保留模型ID与归属且不携带凭据草稿', () => {
+  const draft = { ...initial, displayName: ' 新名称 ', protocol: 'openai-completions', contextWindow: 32000 };
   const saved = modelEditInput(draft, initial, 'manual');
   assert.equal(saved.displayName, '新名称');
-  assert.equal(saved.modelId, 'new-model');
+  assert.equal(saved.modelId, initial.modelId);
   assert.equal(saved.protocol, 'openai-completions');
   assert.equal(saved.contextWindow, 32000);
   assert.equal(saved.connectionId, 21);
@@ -25,11 +25,20 @@ test('单模型可编辑名称、ID、调用协议和独立能力，保留供应
   assert.equal(draft.displayName, ' 新名称 ');
 });
 test('模型编辑拒绝创建孤立模型、更换供应商、类型、开发标识或直接改URL与凭据引用', () => {
-  for (const patch of [{ id: 0 }, { connectionId: 22 }, { kind: 'IMAGE' }, { isDev: true }, { provider: '别的供应商' },
+  for (const patch of [{ id: 0 }, { modelId: 'another-model' }, { connectionId: 22 }, { kind: 'IMAGE' }, { isDev: true }, { provider: '别的供应商' },
     { baseUrl: 'https://other.invalid/v1' }, { apiKeyEnv: 'OTHER_KEY' }]) {
     assert.throws(() => modelEditInput({ ...initial, ...patch }, initial, 'manual'), /不能在模型编辑/);
   }
   assert.throws(() => modelEditInput(blankModel('TEXT'), blankModel('TEXT'), 'provider'));
+});
+test('显示名可留空回到模型ID，K容量选项保留既有非标准值且不改实际容量', () => {
+  assert.equal(modelEditInput({ ...initial, displayName: ' ' }, initial, 'provider').displayName, initial.modelId);
+  const context = modelCapacityOptions(64000, 'context');
+  const output = modelCapacityOptions(12000, 'output');
+  assert.ok(context.some(row => row.value === 64000 && row.label === '64,000'));
+  assert.ok(context.some(row => row.value === 128 * 1024 && row.label === '128K'));
+  assert.ok(output.some(row => row.value === 12000));
+  assert.equal(modelEditInput(initial, initial, 'manual').contextWindow, 64000);
 });
 test('无供应商关联的既有环境变量模型只保留原凭据引用，不创建新连接', () => {
   const legacy = { ...initial, connectionId: null, apiKeyEnv: 'MODEL_KEY' };
