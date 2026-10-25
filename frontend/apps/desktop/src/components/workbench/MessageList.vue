@@ -11,7 +11,7 @@ import { chatTime } from "@/utils/format";
 
 /** 用户消息靠右、Agent 回复靠左；执行状态与错误不冒充已完成回复。 */
 const props = defineProps<{ messages: MessageView[]; userName: string; userAvatar: string | null; latestPlanId: number | null;
-  focusMessageId: number | null; candidateBusyIds?: number[] }>();
+  focusMessageId: number | null; candidateBusyIds?: number[]; bottomClearance?: number }>();
 const emit = defineEmits<{
   openPlan: [planId: number]; confirmPlan: [planId: number]; cancelTask: [task: TaskView];
   save: [c: CandidateView]; discard: [c: CandidateView]; select: [c: CandidateView, selected: boolean];
@@ -42,7 +42,8 @@ function follow(): void {
       const target = element.querySelector(`[data-mid="${props.focusMessageId}"]`);
       if (target) { focusedId = props.focusMessageId; following = false; target.scrollIntoView({ block: "center" }); return; }
     }
-    if (following) element.scrollTo({ top: element.scrollHeight, behavior: "auto" });
+    // 空会话停在欢迎区；资料避让空间只供手动滚动，不作为自动跟随目标。
+    if (following) element.scrollTo({ top: props.messages.length ? element.scrollHeight : 0, behavior: "auto" });
   });
 }
 
@@ -112,12 +113,15 @@ function workId(m: MessageView): number | null {
     <slot name="empty" v-if="!messages.length" />
     </ContentTransition>
     </div>
+    <div v-if="bottomClearance" class="scroll-tail" :style="{ height: `${bottomClearance + 8}px` }" aria-hidden="true" />
   </div>
 </template>
 
 <style scoped>
 .list { flex: 1; min-height: 0; overflow: auto; padding-block: 24px 16px; display: flex; flex-direction: column; }
-.message-shell { width: 100%; max-width: var(--conversation-width, 1016px); margin-inline: auto; padding-inline: var(--conversation-gutter, 28px); display: flex; flex: 1; flex-direction: column; min-width: 0; }
+/* 尾部空间只扩展可滚动范围，不参与欢迎区居中，也不触发消息自动跟随。 */
+.message-shell { width: 100%; max-width: var(--conversation-width, 1016px); margin-inline: auto; padding-inline: var(--conversation-gutter, 28px); display: flex; flex: none; min-height: 100%; flex-direction: column; min-width: 0; }
+.scroll-tail { flex: none; }
 .message-motion { width: 100%; }
 .message-motion :deep(.content-transition-view) { gap: 22px; }
 .row { display: flex; gap: 14px; }

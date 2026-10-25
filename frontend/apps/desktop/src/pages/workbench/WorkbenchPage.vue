@@ -49,6 +49,7 @@ const text = composerDraft.text;
 const sending = ref(false);
 const modelSaving = ref(false);
 const selectionBusy = ref(false);
+const contextHeight = ref(0);
 const deletingProject = ref(false);
 let deleteVersion = 0;
 const maxTextPoints = 20;
@@ -430,7 +431,7 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
                   @mode="(m) => changeSetup({ mode: m })" @toggle-panel="ui.toggleSidePanel()" @repeat="repeatOpen = true" @remove="removeProject"
                   @save-script="saveScript" @open-plan="projectId && router.push(`/workbench/${projectId}/plan`)" />
       <MessageList :messages="wb.messages.value" :user-name="session.profile?.nickname ?? '我'" :user-avatar="session.profile?.avatarUrl ?? null"
-                   :latest-plan-id="wb.detail.value?.latestPlan?.id ?? null" :focus-message-id="focusMessageId" :candidate-busy-ids="candidateActions.busyIds.value"
+                   :latest-plan-id="wb.detail.value?.latestPlan?.id ?? null" :focus-message-id="focusMessageId" :candidate-busy-ids="candidateActions.busyIds.value" :bottom-clearance="contextHeight"
                    @open-plan="(id) => router.push({ path: `/workbench/${projectId}/plan`, query: { plan: String(id) } })"
                    @confirm-plan="id => openConfirmation(id)" @cancel-task="cancelTask"
                    @save="c => candidateActions.run('save', [c])" @discard="c => candidateActions.run('discard', [c])" @select="(c, v) => candidateActions.run('select', [c], v)"
@@ -462,7 +463,7 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
                       :estimate="wb.estimate.value" @send="send" @remove-asset="(a) => toggleSelection('ASSET', a.id, false)"
                       @remove-source="source => source.itemType === 'RULE' && !project ? chooseRule(null) : toggleSelection(source.itemType, source.itemId, false)"
                       @pick-assets="!ui.sidePanelOpen && ui.toggleSidePanel()" @upload="uploadAsset"
-                      @model-change="selectModel" />
+                      @model-change="selectModel" @context-height="contextHeight = $event" />
       </div>
     </section>
     <SidePanel v-if="ui.sidePanelOpen" :key="ownerId ?? 'anonymous'" :creator="creator" :mode="mode" :selections="selections" :reference-video-id="referenceVideoId"

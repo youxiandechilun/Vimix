@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useTranscriptionPrice } from "@/composables/useTranscriptionPrice";
 import VIcon from "@/components/common/VIcon.vue";
 import ContextRing from "./ContextRing.vue";
@@ -15,9 +15,19 @@ const props = withDefaults(defineProps<{ modelValue: string; placeholder: string
   models: ModelOption[]; modelId: number | null; effort: string | null; estimate: ContextEstimate | null;
   maxTextPoints: number; sources?: ContextSource[]; selectionBusy?: boolean }>(), { sources: () => [], selectionBusy: false });
 const emit = defineEmits<{ "update:modelValue": [value: string]; send: []; removeAsset: [asset: Asset]; pickAssets: [];
-  upload: [file: File]; modelChange: [modelId: number | null, effort: string | null]; removeSource: [source: ContextSource] }>();
+  upload: [file: File]; modelChange: [modelId: number | null, effort: string | null]; removeSource: [source: ContextSource]; contextHeight: [height: number] }>();
 const menu = ref(false);
 const fileInput = ref<HTMLInputElement | null>(null);
+const hasContext = computed(() => props.sources.length > 0 || props.assets.length > 0);
+const contextTray = ref<HTMLElement | null>(null);
+watch(contextTray, (element, _previous, onCleanup) => {
+  emit("contextHeight", element?.offsetHeight ?? 0);
+  if (!element) return;
+  let active = true;
+  const observer = new ResizeObserver(() => { if (active) emit("contextHeight", element.offsetHeight); });
+  observer.observe(element);
+  onCleanup(() => { active = false; observer.disconnect(); });
+}, { flush: "post" });
 const hasAudioSource = computed(() => props.assets.some(asset => asset.assetType === "AUDIO"));
 const { notice: transcriptionPrice, unitPriceMicro } = useTranscriptionPrice(hasAudioSource);
 const selectedModel = computed(() => props.models.find(model => model.id === props.modelId));
@@ -47,18 +57,20 @@ function kindLabel(a: Asset): string {
 </script>
 
 <template>
-  <div class="composer card">
-    <SelectedSourceChips :sources="sources" :busy="sending || selectionBusy" @remove="emit('removeSource', $event)" />
-    <div v-if="assets.length" class="chips">
-      <div v-for="a in assets" :key="a.id" class="asset-chip">
-        <img v-if="a.assetType === 'IMAGE' && a.url" :src="a.url" alt="" />
-        <span v-else class="thumb"><VIcon :name="a.assetType === 'VIDEO' ? 'video' : a.assetType === 'AUDIO' ? 'audio' : 'text'" /></span>
-        <span class="pill"><span class="asset-name" :title="a.name">{{ kindLabel(a) }} · {{ a.name }}</span>
-          <button type="button" :disabled="sending || selectionBusy" :aria-label="`移除 ${a.name}`" @click="emit('removeAsset', a)"><VIcon name="close" :size="14" /></button>
-        </span>
+  <div class="composer card" :class="{ 'has-context': hasContext }">
+    <div v-if="hasContext" ref="contextTray" class="context-tray" role="region" aria-label="已选文件与创作资料" tabindex="0">
+      <SelectedSourceChips :sources="sources" :busy="sending || selectionBusy" @remove="emit('removeSource', $event)" />
+      <div v-if="assets.length" class="chips">
+        <div v-for="a in assets" :key="a.id" class="asset-chip">
+          <img v-if="a.assetType === 'IMAGE' && a.url" :src="a.url" alt="" />
+          <span v-else class="thumb"><VIcon :name="a.assetType === 'VIDEO' ? 'video' : a.assetType === 'AUDIO' ? 'audio' : 'text'" /></span>
+          <span class="pill"><span class="asset-name" :title="a.name">{{ kindLabel(a) }} · {{ a.name }}</span>
+            <button type="button" :disabled="sending || selectionBusy" :aria-label="`移除 ${a.name}`" @click="emit('removeAsset', a)"><VIcon name="close" :size="14" /></button>
+          </span>
+        </div>
       </div>
+      <p v-if="hasAudioSource" class="audio-note">{{ transcriptionPrice }}<template v-if="totalBudget !== null">本轮文字与所选音频合计最多 {{ totalBudget }} 积分。</template></p>
     </div>
-    <p v-if="hasAudioSource" class="audio-note">{{ transcriptionPrice }}<template v-if="totalBudget !== null">本轮文字与所选音频合计最多 {{ totalBudget }} 积分。</template></p>
     <textarea class="text" rows="2" :value="modelValue" :placeholder="placeholder" aria-label="对话输入"
               @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)" @keydown="onKey" />
     <div class="toolbar">
@@ -84,7 +96,11 @@ function kindLabel(a: Asset): string {
 </template>
 
 <style scoped>
-.composer { padding: 14px 14px 12px; border-radius: 24px; box-shadow: var(--shadow-composer); }
+.composer { position: relative; z-index: 2; padding: 14px 14px 12px; border-radius: 24px; box-shadow: var(--shadow-composer); }
+/* 资料向输入框上方展开，不参与底部占位，避免重新挤压对话区。 */
+.composer.has-context { border-top-color: transparent; border-start-start-radius: 0; border-start-end-radius: 0; }
+.context-tray { position: absolute; inset-inline: -1px; bottom: calc(100% - 1px); max-height: min(30dvh, 240px); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 14px 14px 0; background: var(--surface); border: 1px solid var(--border); border-bottom: 0; border-radius: 24px 24px 0 0; }
+.context-tray :deep(.source-chips) { max-height: none; overflow: visible; }
 .audio-note { margin: 0 0 8px; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .chips { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
 .asset-chip { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
