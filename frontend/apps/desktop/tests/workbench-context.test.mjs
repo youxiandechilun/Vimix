@@ -25,6 +25,22 @@ const composerProps = changes => ({ modelValue: "保留输入内容", placeholde
   modelId: 1, effort: null, estimate: null, maxTextPoints: 20, sources: [], selectionBusy: false, ...changes });
 const source = (itemType, itemId, kind, name, changes = {}) => ({ itemType, itemId, kind, name, loading: false, unavailable: false, ...changes });
 const namedButton = (view, label) => view.nodes().find(node => node.tag === "button" && node.props["aria-label"] === label);
+function mockResizeObserver(context) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+  const observers = [];
+  class ResizeObserver {
+    constructor(callback) { this.callback = callback; this.disconnected = false; observers.push(this); }
+    observe(element) { this.element = element; element.offsetHeight ??= 0; }
+    disconnect() { this.disconnected = true; }
+    resize(height) { this.element.offsetHeight = height; this.callback([{ target: this.element }], this); }
+  }
+  Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, writable: true, value: ResizeObserver });
+  context.after(() => {
+    if (previous) Object.defineProperty(globalThis, "ResizeObserver", previous);
+    else delete globalThis.ResizeObserver;
+  });
+  return observers;
+}
 
 test("已选参考、精确版本文案、规则与资料显示各自类型和名称，素材与重复规则不重复显示", async context => {
   context.mock.method(referenceApi, "get", async id => ({ title: id === 31 ? "参考视频甲" : "文案来源视频" }));
@@ -109,6 +125,7 @@ test("卸载资料作用域后返回的名称不能重新写入缓存", async co
 });
 
 test("真实输入组件在输入区显示类型名称，移除只发准确资料事件且保留用户输入", async context => {
+  mockResizeObserver(context);
   context.mock.method(globalThis, "fetch", async () => { throw new Error("Unexpected external request"); });
   const removed = []; const sends = [];
   const sources = [source("RULE", 51, "创作规则", "情景系列 · v2"), source("ANALYSIS", 41, "视频文案", "视频甲 · v3")];
@@ -124,6 +141,7 @@ test("真实输入组件在输入区显示类型名称，移除只发准确资�
 });
 
 test("资料操作忙碌和发送中都禁用移除，忙碌时按钮与Enter均不触发发送", async context => {
+  mockResizeObserver(context);
   context.mock.method(globalThis, "fetch", async () => { throw new Error("Unexpected external request"); });
   const events = [];
   const selected = source("RULE", 51, "创作规则", "系列甲");
@@ -143,6 +161,7 @@ test("资料操作忙碌和发送中都禁用移除，忙碌时按钮与Enter均
 });
 
 test("资料未从父组件成功移除前不自行消失，空输入不会因有资料而允许发送", async context => {
+  mockResizeObserver(context);
   const events = [];
   const selected = source("ANALYSIS", 41, "视频文案", "视频甲 · v1");
   const view = await mountComponent(context, ChatComposer, composerProps({ modelValue: "", sources: [selected], onRemoveSource: value => events.push(value) }));
@@ -150,4 +169,23 @@ test("资料未从父组件成功移除前不自行消失，空输入不会因�
   // 父级保存失败时保留原props，正式组件不可先显示成功或丢失选择。
   assert.equal(events.length, 1); assert.match(textOf(view.host), /视频文案 · 视频甲 · v1/);
   assert.equal(namedButton(view, "发送").props.disabled, true);
+});
+
+test("资料区域高度变化会通知父级，移除后归零且忽略已断开观察器的迟到回调", async context => {
+  const observers = mockResizeObserver(context);
+  const heights = [];
+  const selected = source("RULE", 51, "创作规则", "系列甲");
+  const view = await mountComponent(context, ChatComposer, composerProps({ sources: [selected], onContextHeight: height => heights.push(height) }));
+  assert.equal(observers.length, 1);
+  observers[0].resize(64); await settle();
+  assert.equal(heights.at(-1), 64);
+  observers[0].resize(128); await settle();
+  assert.equal(heights.at(-1), 128);
+  view.props.value = { ...view.props.value, sources: [] }; await settle();
+  assert.equal(heights.at(-1), 0);
+  assert.equal(observers[0].disconnected, true);
+  const eventCount = heights.length;
+  observers[0].resize(192); await settle();
+  assert.equal(heights.length, eventCount);
+  assert.equal(view.nodes().find(node => node.tag === "textarea").props.value, "保留输入内容");
 });
