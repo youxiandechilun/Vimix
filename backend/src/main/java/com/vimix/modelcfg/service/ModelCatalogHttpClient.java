@@ -23,6 +23,9 @@ import java.nio.channels.ClosedByInterruptException;
 import java.nio.channels.ClosedChannelException;
 import java.nio.channels.UnresolvedAddressException;
 import java.nio.charset.StandardCharsets;
+import java.security.cert.CertPathBuilderException;
+import java.security.cert.CertPathValidatorException;
+import java.security.cert.CertificateException;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -34,6 +37,9 @@ import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLPeerUnverifiedException;
+import javax.net.ssl.SSLProtocolException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -171,6 +177,7 @@ public class ModelCatalogHttpClient {
     private enum Failure {
         TIMEOUT(false, "获取模型列表超时，请检查地址后重试"),
         TLS(false, "模型服务的 HTTPS 安全连接失败，请检查证书和网络环境"),
+        TLS_HANDSHAKE_CLOSED(true, "模型服务在 HTTPS 握手时中断了连接，请稍后重试"),
         DNS(false, "无法解析模型服务域名，请检查服务地址和本机网络"),
         CANCELLED(false, "模型列表请求已取消，请重试"),
         RESPONSE_TOO_LARGE(false, "模型列表响应超过 2 MB，请手动添加需要的模型 ID"),
@@ -184,11 +191,13 @@ public class ModelCatalogHttpClient {
 
     private static Failure classify(Throwable error) {
         if (hasCause(error, ResponseTooLargeException.class)) return Failure.RESPONSE_TOO_LARGE;
-        if (hasCause(error, SSLException.class)) return Failure.TLS;
+        TlsReason tls = tlsReason(error);
+        if (tls != TlsReason.NONE && tls != TlsReason.REMOTE_HANDSHAKE_CLOSED) return Failure.TLS;
         if (hasCause(error, TimeoutException.class) || hasCause(error, HttpTimeoutException.class)
                 || hasCause(error, InterruptedIOException.class)) return Failure.TIMEOUT;
         if (hasCause(error, CancellationException.class) || hasCause(error, ClosedByInterruptException.class)
                 || hasCause(error, InterruptedException.class)) return Failure.CANCELLED;
+        if (tls == TlsReason.REMOTE_HANDSHAKE_CLOSED) return Failure.TLS_HANDSHAKE_CLOSED;
         if (hasCause(error, UnknownHostException.class) || hasCause(error, UnresolvedAddressException.class)) return Failure.DNS;
         if (hasCause(error, BindException.class) || hasCause(error, NoRouteToHostException.class)
                 || hasCause(error, PortUnreachableException.class)) return Failure.TRANSPORT;
@@ -196,6 +205,30 @@ public class ModelCatalogHttpClient {
         if (hasCause(error, SocketException.class) || hasCause(error, EOFException.class)
                 || hasCause(error, ClosedChannelException.class)) return Failure.DISCONNECTED;
         return Failure.TRANSPORT;
+    }
+
+    private enum TlsReason { NONE, CERTIFICATE, PEER_VERIFICATION, PROTOCOL, REMOTE_HANDSHAKE_CLOSED, TLS_OTHER }
+
+    private static TlsReason tlsReason(Throwable error) {
+        boolean remoteClosed = false, otherTls = false, peer = false, protocol = false;
+        int depth = 0;
+        for (; error != null && depth < 16; depth++, error = error.getCause()) {
+            if (error instanceof CertificateException || error instanceof CertPathBuilderException
+                    || error instanceof CertPathValidatorException) return TlsReason.CERTIFICATE;
+            if (error instanceof SSLPeerUnverifiedException) peer = true;
+            if (error instanceof SSLProtocolException) protocol = true;
+            if (error instanceof SSLException) {
+                // JDK SSLTube 在握手完成前收到 EOF 时只会生成这两条固定消息；不匹配上游自由文本。
+                if (error instanceof SSLHandshakeException && ("Remote host terminated the handshake".equals(error.getMessage())
+                        || "Remote host closed the channel".equals(error.getMessage()))) remoteClosed = true;
+                else otherTls = true;
+            }
+        }
+        if (peer) return TlsReason.PEER_VERIFICATION;
+        if (protocol) return TlsReason.PROTOCOL;
+        // 深度超限或其他 SSL 错误的含义不确定，保留安全失败行为。
+        if (otherTls || (error != null && remoteClosed)) return TlsReason.TLS_OTHER;
+        return remoteClosed ? TlsReason.REMOTE_HANDSHAKE_CLOSED : TlsReason.NONE;
     }
 
     private static boolean hasCause(Throwable error, Class<? extends Throwable> type) {
@@ -215,14 +248,15 @@ public class ModelCatalogHttpClient {
     }
 
     private static void logFailure(String category, int attempt, boolean retry, PageMetadata metadata, Throwable error) {
+        TlsReason tls = tlsReason(error);
         var causes = new java.util.ArrayList<String>();
         for (int depth = 0; error != null && depth < 16; depth++, error = error.getCause()) {
             causes.add(error.getClass().getSimpleName());
         }
         // 不记录 URL、请求头、异常 message/堆栈及响应原文，防止上游回显凭据。
-        log.warn("模型目录请求失败 traceId={} category={} attempt={} retry={} httpStatus={} contentType={} responseBytes={} causes={}",
+        log.warn("模型目录请求失败 traceId={} category={} attempt={} retry={} httpStatus={} contentType={} responseBytes={} tlsReason={} causes={}",
                 TraceIdFilter.currentTraceId(), category, attempt, retry, metadata.status,
-                metadata.contentType, metadata.bytes, causes);
+                metadata.contentType, metadata.bytes, tls, causes);
     }
 
     private static final class PageMetadata {
