@@ -16,8 +16,9 @@ export async function componentServer(root) {
     server: { middlewareMode: true, hmr: false }, optimizeDeps: { noDiscovery: true } });
 }
 
-export async function mountComponent(context, component, initialProps) {
+export async function mountComponent(context, component, initialProps, { plugins = [] } = {}) {
   const listeners = new Map();
+  const windowListeners = new Map();
   class Element {
     constructor(tag = "host", text = "") { this.tag = tag; this.text = text; this.props = {}; this.children = []; this.parent = null; this.classList = { add() {}, remove() {} }; }
     get ownerDocument() { return document; }
@@ -25,6 +26,7 @@ export async function mountComponent(context, component, initialProps) {
     getRootNode() { return document; }
     contains(node) { return this === node || this.children.some(child => child.contains(node)); }
     getClientRects() { return [1]; }
+    getBoundingClientRect() { return this.bounds ?? { left: 100, right: 130, top: 80, bottom: 110, width: this.props.role === "menu" ? 174 : 30, height: this.props.role === "menu" ? 86 : 30 }; }
     closest() { return null; }
     querySelector() { return walk(this).find(node => ["button", "input", "textarea", "select"].includes(node.tag)) ?? null; }
     querySelectorAll() { return walk(this).filter(node => ["button", "input", "textarea", "select"].includes(node.tag) && !node.props.disabled); }
@@ -39,7 +41,10 @@ export async function mountComponent(context, component, initialProps) {
     removeEventListener(name, callback) { listeners.get(name)?.delete(callback); } };
   const previous = new Map();
   for (const [key, value] of Object.entries({ document, Document: class Document {}, ShadowRoot: class ShadowRoot {}, HTMLElement: Element, requestAnimationFrame: callback => setImmediate(callback),
-    window: { getComputedStyle: () => ({ transitionDelay: "0s", transitionDuration: "0s", animationDelay: "0s", animationDuration: "0s" }) } })) {
+    window: { innerWidth: 1280, innerHeight: 720,
+      addEventListener(name, callback) { if (!windowListeners.has(name)) windowListeners.set(name, new Set()); windowListeners.get(name).add(callback); },
+      removeEventListener(name, callback) { windowListeners.get(name)?.delete(callback); },
+      getComputedStyle: () => ({ transitionDelay: "0s", transitionDuration: "0s", animationDelay: "0s", animationDuration: "0s" }) } })) {
     previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
   }
@@ -56,6 +61,7 @@ export async function mountComponent(context, component, initialProps) {
   const props = ref(initialProps);
   const host = new Element();
   const app = renderer.createApp({ setup: () => () => h(component, props.value) });
+  for (const plugin of plugins) app.use(plugin);
   app.mount(host);
   await settle();
   context.after(async () => { app.unmount(); await settle(); await settle(); for (const [key, descriptor] of previous) {
@@ -63,6 +69,8 @@ export async function mountComponent(context, component, initialProps) {
   } });
   return { host, body, props, nodes: () => [...walk(host), ...walk(body)],
     key(key) { for (const callback of listeners.get("keydown") ?? []) callback({ key, preventDefault() {} }); },
+    documentEvent(name, event) { for (const callback of listeners.get(name) ?? []) callback(event); },
+    windowEvent(name) { for (const callback of windowListeners.get(name) ?? []) callback(); },
     listenerCount: name => listeners.get(name)?.size ?? 0 };
 }
 

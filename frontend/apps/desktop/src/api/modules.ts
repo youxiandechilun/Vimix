@@ -8,7 +8,7 @@ import type {
   CreatorDetail, CreatorPreview, MessageView, Notification, PlanDetail, ProfileView, ProjectDetail, Project, Quote,
   ReferenceVideo, RepeatConfig, RuleBody, RuleSkill, RuleVersion, RuleView, Selection, SyncJob, Tag, TaskRow, Work, WorkEvent,
   WorkGroup, SourceAccount, SourceAccountPool, SourceAccountPolicy, ReferencePlayback, CanvasView, ElementAction,
-  CandidateView, GenerationStage, ImageSelection,
+  CandidateView, GenerationStage, ImageSelection, ArchivedChat, ChatArchiveResult,
 } from "@/types/content";
 
 /** 各业务模块接口；页面只调用这里，不拼接地址。 */
@@ -173,6 +173,11 @@ export const workApi = {
 
 export const workbenchApi = {
   projects: () => http.get<Project[]>("/api/v1/projects"),
+  archived: (page: number, pageSize: number, signal?: AbortSignal) =>
+    http.get<PageResult<ArchivedChat>>(`/api/v1/projects/archived?page=${page}&pageSize=${pageSize}`, signal),
+  archive: (id: number, archived: boolean) =>
+    http.put<ChatArchiveResult>(`/api/v1/projects/${id}/archive`, { archived }),
+  fork: (id: number, idempotencyKey: string) => http.post<Project>(`/api/v1/projects/${id}/fork`, { idempotencyKey }),
   create: (setup: { creatorId: number | null; mode: string; replaceMode?: string; title?: string; referenceVideoId?: number | null; ruleVersionId?: number | null }) =>
     http.post<ProjectDetail>("/api/v1/projects", setup),
   get: (id: number, signal?: AbortSignal) => http.get<ProjectDetail>(`/api/v1/projects/${id}`, signal),
