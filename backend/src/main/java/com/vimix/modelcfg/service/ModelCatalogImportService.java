@@ -2,6 +2,7 @@ package com.vimix.modelcfg.service;
 
 import com.vimix.admin.service.AdminModelService;
 import com.vimix.admin.service.AdminModelService.ModelView;
+import com.vimix.admin.service.AdminModelService.PriceInput;
 import com.vimix.common.auth.AdminPrincipal;
 import com.vimix.common.config.SecretResolver;
 import com.vimix.common.web.BusinessException;
@@ -11,22 +12,34 @@ import com.vimix.modelcfg.mapper.ModelConnectionMapper;
 import com.vimix.modelcfg.mapper.ModelConnectionMapper.ConnectionRow;
 import com.vimix.modelcfg.mapper.ModelMapper;
 import com.vimix.modelcfg.model.ModelRows.ModelRow;
+import com.vimix.modelcfg.model.ModelRows.PriceRow;
 import com.vimix.modelcfg.service.ModelConnectionService.ConnectionInput;
 import com.vimix.modelcfg.service.ModelConnectionService.ConnectionView;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 勾选的模型与共享连接整体提交；只启用被勾选项，价格由原有价格发布流程配置。 */
+/** 勾选模型共享连接，能力、价格与启停逐项配置，在同一事务中提交。 */
 @Service
 public class ModelCatalogImportService {
-    public record ImportInput(ConnectionInput connection, List<ModelRow> models, String reason) { }
+    public record ImportInput(ConnectionInput connection, List<ModelRow> models, String reason, List<ImportPrice> prices) {
+        public ImportInput(ConnectionInput connection, List<ModelRow> models, String reason) {
+            this(connection, models, reason, List.of());
+        }
+    }
+    public record ImportPrice(String modelId, String kind, String protocol, PriceInput price) { }
     public record ImportResult(ConnectionView connection, List<ModelView> models, int createdCount,
             int enabledCount, int existingCount) { }
     private record Identity(String modelId, String kind, String protocol) { }
@@ -37,20 +50,21 @@ public class ModelCatalogImportService {
     private final AdminModelService adminModels;
     private final ModelSecretVault vault;
     private final SecretResolver secrets;
+    private final Clock clock;
 
     public ModelCatalogImportService(ModelConnectionService connections, ModelConnectionMapper connectionMapper,
             ModelCatalogImportMapper imports, ModelMapper models, AdminModelService adminModels,
-            ModelSecretVault vault, SecretResolver secrets) {
+            ModelSecretVault vault, SecretResolver secrets, Clock clock) {
         this.connections = connections; this.connectionMapper = connectionMapper;
         this.imports = imports; this.models = models; this.adminModels = adminModels;
-        this.vault = vault; this.secrets = secrets;
+        this.vault = vault; this.secrets = secrets; this.clock = clock;
     }
 
     @Transactional
     public ImportResult importModels(AdminPrincipal admin, ImportInput input) {
         admin.require("models");
         if (input == null || input.connection() == null || input.models() == null
-                || input.models().isEmpty() || input.models().size() > 200) throw bad("请选择 1—200 个要启用的模型");
+                || input.models().isEmpty() || input.models().size() > 200) throw bad("请选择 1—200 个要保存的模型");
         if (input.reason() == null || input.reason().isBlank() || input.reason().length() > 500) throw bad("请填写修改原因，最多 500 个字");
         var seen = new HashSet<Identity>();
         for (ModelRow row : input.models()) {
@@ -60,6 +74,7 @@ public class ModelCatalogImportService {
             }
             if (!seen.add(new Identity(row.modelId(), row.kind(), row.protocol()))) throw bad("勾选模型中存在重复的模型 ID、用途和协议");
         }
+        Map<Identity, PriceInput> prices = selectedPrices(input.prices(), seen);
         ConnectionView connection = resolveConnection(admin, input.connection(), input.reason());
         // 新建连接同样持有锁；导入会复用现有模型，避免重复点击造成重复配置。
         connectionMapper.lock(connection.id()).orElseThrow(BusinessException::notFound);
@@ -67,15 +82,32 @@ public class ModelCatalogImportService {
         int created = 0, enabled = 0, existing = 0;
         for (ModelRow row : input.models()) {
             Long previous = imports.findExisting(connection.id(), row.modelId(), row.kind(), row.protocol()).orElse(null);
+            ModelView saved;
             if (previous != null) {
                 var stored = models.lockForUpdate(previous).orElseThrow(BusinessException::notFound);
-                if (stored.enabled()) result.add(new ModelView(stored, models.prices(previous)));
-                else { result.add(adminModels.setEnabled(admin, previous, true, input.reason())); enabled++; }
+                // 已存在身份只变更明确传入的价格与启停，能力调整仍走单项编辑。
+                saved = new ModelView(stored, models.prices(previous));
                 existing++;
             } else {
-                result.add(adminModels.save(admin, enabledModel(row, connection.id()), input.reason()));
+                saved = adminModels.save(admin, disabledModel(row, connection.id()), input.reason());
                 created++;
             }
+            long id = saved.model().id();
+            PriceInput price = prices.get(new Identity(row.modelId(), row.kind(), row.protocol()));
+            PriceRow current = models.currentPrice(id, clock.instant()).orElse(null);
+            if (price != null && !samePrice(current, row.kind(), price)) {
+                saved = adminModels.addPrice(admin, id, withReason(price, input.reason()));
+                current = models.currentPrice(id, clock.instant()).orElse(null);
+            }
+            if (row.enabled() && (current == null || ("TEXT".equals(saved.model().kind())
+                    ? !current.textReady() : !current.mediaReady()))) {
+                throw bad("模型 " + row.modelId() + " 尚未配置有效价格，请配置价格后启用，或先停用保存");
+            }
+            if (saved.model().enabled() != row.enabled()) {
+                saved = adminModels.setEnabled(admin, id, row.enabled(), input.reason());
+                if (row.enabled()) enabled++;
+            }
+            result.add(saved);
         }
         var current = new ConnectionView(connection.id(), connection.displayName(), connection.baseUrl(), connection.hasApiKey(),
                 connectionMapper.modelCount(connection.id()), connection.updatedAt());
@@ -114,11 +146,70 @@ public class ModelCatalogImportService {
         }
     }
 
-    private static ModelRow enabledModel(ModelRow row, long connectionId) {
+    private static ModelRow disabledModel(ModelRow row, long connectionId) {
         String code = row.code() == null || row.code().isBlank() ? code(connectionId, row) : row.code();
         return new ModelRow(0, code, row.displayName(), row.kind(), row.protocol(), null, null, null, row.modelId(),
                 row.acceptsImages(), row.reasoningEfforts(), row.contextWindow(), row.maxOutputTokens(), row.inputTypes(),
-                row.maxDurationSeconds(), row.supportsCancel(), row.usageMappingVersion(), true, false, false, null, connectionId);
+                row.maxDurationSeconds(), row.supportsCancel(), row.usageMappingVersion(), false, false, false, null, connectionId);
+    }
+
+    private static Map<Identity, PriceInput> selectedPrices(List<ImportPrice> inputs, Set<Identity> selected) {
+        Map<Identity, PriceInput> result = new HashMap<>();
+        if (inputs == null) return result;
+        if (inputs.size() > selected.size()) throw bad("价格配置只能包含已勾选模型，且每个模型只配置一次");
+        for (ImportPrice input : inputs) {
+            if (input == null || input.modelId() == null || input.kind() == null || input.protocol() == null
+                    || input.price() == null) throw bad("请填写完整的模型价格配置");
+            Identity identity = new Identity(input.modelId(), input.kind(), input.protocol());
+            if (!selected.contains(identity)) throw bad("价格配置的模型 ID、用途和协议必须与已勾选模型一致");
+            if (result.putIfAbsent(identity, input.price()) != null) throw bad("同一模型不能重复配置价格");
+            validatePrice(input.kind(), input.price());
+        }
+        return result;
+    }
+
+    private static void validatePrice(String kind, PriceInput price) {
+        if (price.costEvidence() == null || price.costEvidence().isBlank() || price.costEvidence().length() > 500) {
+            throw bad("请填写成本依据，最多 500 个字");
+        }
+        if (price.reason() != null && price.reason().length() > 500) throw bad("价格修改原因最多 500 个字");
+        if ("TEXT".equals(kind)) {
+            for (BigDecimal rate : new BigDecimal[] { price.rateUncachedInput(), price.rateOutput(),
+                    price.rateCacheRead(), price.rateCacheWrite() }) {
+                if (rate == null || rate.signum() < 0 || rate.scale() > 12 || rate.precision() - rate.scale() > 26) {
+                    throw bad("文本模型需填写四档非负费率，最多 12 位小数");
+                }
+            }
+        } else {
+            unitMicro(price);
+        }
+    }
+
+    private static long unitMicro(PriceInput price) {
+        BigDecimal points = price.unitPricePointsDecimal() != null ? price.unitPricePointsDecimal()
+                : price.unitPricePoints() == null ? null : BigDecimal.valueOf(price.unitPricePoints());
+        if (points == null || points.signum() <= 0) throw bad("每成功单位固定积分需为正数");
+        try { return points.movePointRight(6).longValueExact(); }
+        catch (ArithmeticException ex) { throw bad("固定积分最多 6 位小数，且不能超出支持范围"); }
+    }
+
+    private static boolean samePrice(PriceRow current, String kind, PriceInput input) {
+        if (current == null || !Objects.equals(current.costEvidence(), input.costEvidence())) return false;
+        if (!"TEXT".equals(kind)) return Objects.equals(current.unitPriceMicro(), unitMicro(input));
+        return sameDecimal(current.rateUncachedInput(), input.rateUncachedInput())
+                && sameDecimal(current.rateOutput(), input.rateOutput())
+                && sameDecimal(current.rateCacheRead(), input.rateCacheRead())
+                && sameDecimal(current.rateCacheWrite(), input.rateCacheWrite());
+    }
+
+    private static boolean sameDecimal(BigDecimal left, BigDecimal right) {
+        return left != null && right != null && left.compareTo(right) == 0;
+    }
+
+    private static PriceInput withReason(PriceInput input, String reason) {
+        return new PriceInput(input.rateUncachedInput(), input.rateOutput(), input.rateCacheRead(), input.rateCacheWrite(),
+                input.unitPricePoints(), input.unitPricePointsDecimal(), input.costEvidence(),
+                input.reason() == null || input.reason().isBlank() ? reason : input.reason());
     }
 
     private static String code(long connectionId, ModelRow model) {

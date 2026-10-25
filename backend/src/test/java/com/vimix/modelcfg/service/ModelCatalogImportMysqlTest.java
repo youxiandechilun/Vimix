@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 
 import com.vimix.admin.service.AdminAuthService;
 import com.vimix.admin.service.AdminModelService;
+import com.vimix.admin.service.AdminModelService.PriceInput;
 import com.vimix.common.auth.AdminPrincipal;
 import com.vimix.common.config.SecretResolver;
 import com.vimix.common.config.VimixProperties;
@@ -15,8 +16,10 @@ import com.vimix.modelcfg.mapper.ModelMapper;
 import com.vimix.modelcfg.model.ModelRows.ModelRow;
 import com.vimix.modelcfg.service.ModelCatalogImportService.ImportInput;
 import com.vimix.modelcfg.service.ModelCatalogImportService.ImportResult;
+import com.vimix.modelcfg.service.ModelCatalogImportService.ImportPrice;
 import com.vimix.modelcfg.service.ModelConnectionService.ConnectionInput;
 import java.io.Reader;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -97,7 +100,7 @@ class ModelCatalogImportMysqlTest {
         var connectionService = new ModelConnectionService(connections, vault, secrets, audit, Clock.systemUTC());
         var adminModels = new AdminModelService(models, audit, Clock.systemUTC(), connectionService);
         service = new ModelCatalogImportService(connectionService, connections, session.getMapper(ModelCatalogImportMapper.class),
-                models, adminModels, vault, secrets);
+                models, adminModels, vault, secrets, Clock.systemUTC());
     }
 
     @BeforeEach void resetRows() {
@@ -113,7 +116,7 @@ class ModelCatalogImportMysqlTest {
         }
     }
 
-    @Test void selectedModelsAreEnabledWithOneEncryptedConnectionAndNoInventedPrice() {
+    @Test void selectedModelsAreSavedDisabledWithOneEncryptedConnectionAndNoInventedPrice() {
         ImportResult imported = save(0, List.of(model("provider/a", 8000), model("provider/b", 64000)));
         assertEquals(2, imported.createdCount()); assertEquals(2, imported.connection().modelCount());
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM model_connection", Integer.class));
@@ -122,7 +125,7 @@ class ModelCatalogImportMysqlTest {
         assertEquals("test-import-key", vault.decrypt(String.valueOf(connection.id()), connection.secretCiphertext()));
         assertFalse(JsonMapper.builder().build().writeValueAsString(imported).contains("test-import-key"));
         for (var view : imported.models()) {
-            assertTrue(view.model().enabled()); assertFalse(view.model().isDefault()); assertFalse(view.model().isDev());
+            assertFalse(view.model().enabled()); assertFalse(view.model().isDefault()); assertFalse(view.model().isDev());
             assertEquals(connection.id(), view.model().connectionId()); assertTrue(view.prices().isEmpty());
         }
         assertEquals(8000, imported.models().getFirst().model().contextWindow());
@@ -130,10 +133,11 @@ class ModelCatalogImportMysqlTest {
     }
 
     @Test void repeatImportReusesIdentityAndOnlyEnablesSelectedModelsWithoutOverwritingCapabilities() {
-        var first = save(0, List.of(model("provider/a", 8000), model("provider/b", 64000)));
+        var first = save(0, List.of(model("provider/a", 8000), model("provider/b", 64000)),
+                List.of(price("provider/a", "TEXT", "openai-completions", textPrice("0.5", "文本成本"))));
         long selected = first.models().getFirst().model().id(), unselected = first.models().get(1).model().id();
         jdbc.update("UPDATE model_config SET enabled=0 WHERE connection_id=?", first.connection().id());
-        var second = save(first.connection().id(), List.of(model("provider/a", 128000)));
+        var second = save(first.connection().id(), List.of(enabled(model("provider/a", 128000), true)));
         assertEquals(0, second.createdCount()); assertEquals(1, second.enabledCount()); assertEquals(1, second.existingCount());
         assertEquals(selected, second.models().getFirst().model().id());
         assertEquals(8000, second.models().getFirst().model().contextWindow());
@@ -240,10 +244,180 @@ class ModelCatalogImportMysqlTest {
         assertNull(connections.find(connectionId).orElseThrow().secretCiphertext());
     }
 
+    @Test void twoYuanAiModelsShareAKeyAndKeepIndependentPricesAndEnabledStates() {
+        ModelRow first = videoModel("grok-imagine-video-1.5-6s", true);
+        ModelRow second = videoModel("grok-imagine-video-6s", false);
+        var imported = save(0, List.of(first, second), List.of(
+                price(first.modelId(), "VIDEO", "yuanai-video", mediaPrice("2.5")),
+                price(second.modelId(), "VIDEO", "yuanai-video", mediaPrice("4.25"))));
+        assertEquals(2, imported.createdCount()); assertEquals(1, imported.enabledCount());
+        long connectionId = imported.connection().id(), firstId = imported.models().getFirst().model().id();
+        long secondId = imported.models().get(1).model().id();
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM model_connection", Integer.class));
+        assertTrue(models.find(firstId).orElseThrow().enabled());
+        assertFalse(models.find(secondId).orElseThrow().enabled());
+        assertEquals(2_500_000L, models.prices(firstId).getFirst().unitPriceMicro());
+        assertEquals(4_250_000L, models.prices(secondId).getFirst().unitPriceMicro());
+        var enabledSecond = save(connectionId, List.of(enabled(second, true)));
+        assertEquals(1, enabledSecond.enabledCount()); assertEquals(1, enabledSecond.existingCount());
+        assertTrue(models.find(firstId).orElseThrow().enabled());
+        assertTrue(models.find(secondId).orElseThrow().enabled());
+        save(connectionId, List.of(enabled(first, false)));
+        assertFalse(models.find(firstId).orElseThrow().enabled());
+        assertTrue(models.find(secondId).orElseThrow().enabled());
+        assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM model_price_version", Integer.class));
+    }
+
+    @Test void enablingWithoutPriceIsRejectedAndRollsBackNewConnection() {
+        var failure = assertThrows(BusinessException.class,
+                () -> save(0, List.of(enabled(model("unpriced", 8000), true))));
+        assertTrue(failure.getMessage().contains("价格"));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM model_config", Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM model_connection", Integer.class));
+    }
+
+    @Test void missingPriceInALaterRowRollsBackEarlierPriceAndEnableChanges() {
+        var original = save(0, List.of(model("existing", 8000)),
+                List.of(price("existing", "TEXT", "openai-completions", textPrice("0.1", "原始成本"))));
+        long connectionId = original.connection().id(), modelId = original.models().getFirst().model().id();
+        assertThrows(BusinessException.class, () -> save(connectionId,
+                List.of(enabled(model("existing", 8000), true), videoModel("unpriced-new", true)),
+                List.of(price("existing", "TEXT", "openai-completions", textPrice("0.2", "更新成本")))));
+        assertFalse(models.find(modelId).orElseThrow().enabled());
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM model_config", Integer.class));
+        assertEquals(1, models.prices(modelId).size());
+        assertEquals(0, new BigDecimal("0.1").compareTo(models.prices(modelId).getFirst().rateUncachedInput()));
+    }
+
+    @Test void repeatImportIsPriceIdempotentAndChangedPriceOrEvidencePublishesOneVersion() {
+        var selected = List.of(enabled(model("priced-text", 8000), true));
+        var first = save(0, selected,
+                List.of(price("priced-text", "TEXT", "openai-completions", textPrice("0.5", "相同成本"))));
+        long connectionId = first.connection().id(), modelId = first.models().getFirst().model().id();
+        var repeated = save(connectionId, selected,
+                List.of(price("priced-text", "TEXT", "openai-completions", textPrice("0.5000", "相同成本"))));
+        assertEquals(0, repeated.createdCount()); assertEquals(0, repeated.enabledCount());
+        assertEquals(1, models.prices(modelId).size());
+        save(connectionId, selected);
+        assertEquals(1, models.prices(modelId).size());
+        save(connectionId, selected,
+                List.of(price("priced-text", "TEXT", "openai-completions", textPrice("0.5", "补充成本记录"))));
+        assertEquals(2, models.prices(modelId).size());
+        save(connectionId, selected,
+                List.of(price("priced-text", "TEXT", "openai-completions", textPrice("0.7", "补充成本记录"))));
+        assertEquals(3, models.prices(modelId).size());
+    }
+
+    @Test void duplicateUnselectedAndMismatchedPriceIdentitiesAreRejectedAtomically() {
+        var selected = List.of(videoModel("selected", false), videoModel("other", false));
+        ImportPrice valid = price("selected", "VIDEO", "yuanai-video", mediaPrice("1"));
+        for (var prices : List.of(List.of(valid, valid),
+                List.of(price("unselected", "VIDEO", "yuanai-video", mediaPrice("1"))),
+                List.of(price("selected", "IMAGE", "yuanai-video", mediaPrice("1"))),
+                List.of(price("selected", "VIDEO", "openai-video", mediaPrice("1"))))) {
+            assertThrows(BusinessException.class, () -> save(0, selected, prices));
+            assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM model_connection", Integer.class));
+            assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM model_config", Integer.class));
+        }
+    }
+
+    @Test void invalidPricesAreRejectedBeforeAnyModelOrPriceIsSaved() {
+        var selected = List.of(videoModel("selected", false));
+        for (String value : List.of("0", "-1", "0.0000001", "9223372036855")) {
+            assertThrows(BusinessException.class, () -> save(0, selected,
+                    List.of(price("selected", "VIDEO", "yuanai-video", mediaPrice(value)))));
+        }
+        assertThrows(BusinessException.class, () -> save(0, List.of(model("text", 8000)),
+                List.of(price("text", "TEXT", "openai-completions", textPrice("-0.1", "成本")))));
+        assertThrows(BusinessException.class, () -> save(0, List.of(model("text", 8000)),
+                List.of(price("text", "TEXT", "openai-completions", textPrice("0.1", "")))));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM model_connection", Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM model_config", Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM model_price_version", Integer.class));
+    }
+
+    @Test void realHttpDeserializesTwoIndependentYuanAiPricesAndEnabledStates() throws Exception {
+        var selected = List.of(videoModel("grok-imagine-video-1.5-6s", true), videoModel("grok-imagine-video-6s", false));
+        String body = httpBody(selected, List.of(
+                price(selected.getFirst().modelId(), "VIDEO", "yuanai-video", mediaPrice("2.5")),
+                price(selected.get(1).modelId(), "VIDEO", "yuanai-video", mediaPrice("4.25"))));
+        try (var server = ModelCatalogImportHttpServer.start(directory.resolve("http-prices"), service, transactions)) {
+            var response = server.post(body, "models-admin");
+            assertEquals(200, response.statusCode(), response.body());
+            var data = JsonMapper.builder().build().readTree(response.body()).get("data");
+            assertEquals(2, data.get("createdCount").asInt());
+            assertEquals(1, data.get("enabledCount").asInt());
+            assertFalse(response.body().contains("http-test-key"));
+        }
+        var actual = models.list("VIDEO", false);
+        assertEquals(2, actual.size()); assertTrue(actual.getFirst().enabled()); assertFalse(actual.get(1).enabled());
+        assertEquals(actual.getFirst().connectionId(), actual.get(1).connectionId());
+        assertEquals(2_500_000L, models.prices(actual.getFirst().id()).getFirst().unitPriceMicro());
+        assertEquals(4_250_000L, models.prices(actual.get(1).id()).getFirst().unitPriceMicro());
+    }
+
+    @Test void realHttpRollsBackEarlierRowsWhenLaterEnabledModelHasNoPrice() throws Exception {
+        String body = httpBody(List.of(videoModel("priced-first", true), videoModel("unpriced-second", true)),
+                List.of(price("priced-first", "VIDEO", "yuanai-video", mediaPrice("2.5"))));
+        try (var server = ModelCatalogImportHttpServer.start(directory.resolve("http-rollback"), service, transactions)) {
+            var response = server.post(body, "models-admin");
+            assertEquals(400, response.statusCode(), response.body());
+            assertTrue(response.body().contains("价格"));
+        }
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM model_connection", Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM model_config", Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM model_price_version", Integer.class));
+    }
+
+    @Test void realHttpRejectsMissingAuthenticationAndMissingModelPermissionWithoutWrites() throws Exception {
+        String body = httpBody(List.of(videoModel("unauthorized", false)), List.of());
+        try (var server = ModelCatalogImportHttpServer.start(directory.resolve("http-auth"), service, transactions)) {
+            assertEquals(401, server.post(body, null).statusCode());
+            assertEquals(403, server.post(body, "read-only-admin").statusCode());
+        }
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM model_connection", Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM model_config", Integer.class));
+    }
+
+    private String httpBody(List<ModelRow> selected, List<ImportPrice> prices) {
+        return JsonMapper.builder().build().writeValueAsString(new ImportInput(
+                new ConnectionInput(0, "HTTP测试服务", "https://service.example/v1", "http-test-key", null),
+                selected, "HTTP导入测试", prices));
+    }
+
     private ImportResult save(long connectionId, List<ModelRow> selected) {
+        return save(connectionId, selected, List.of());
+    }
+
+    private ImportResult save(long connectionId, List<ModelRow> selected, List<ImportPrice> prices) {
         var input = new ImportInput(new ConnectionInput(connectionId, "测试服务", "https://service.example/v1",
-                connectionId == 0 ? "test-import-key" : "", null), selected, "导入勾选的模型");
+                connectionId == 0 ? "test-import-key" : "", null), selected, "导入勾选的模型", prices);
         return transactions.execute(status -> service.importModels(admin, input));
+    }
+
+    private static ImportPrice price(String id, String kind, String protocol, PriceInput input) {
+        return new ImportPrice(id, kind, protocol, input);
+    }
+
+    private static PriceInput mediaPrice(String points) {
+        return new PriceInput(null, null, null, null, null, new BigDecimal(points), "中转供应商每成功视频成本测试", "发布价格");
+    }
+
+    private static PriceInput textPrice(String input, String evidence) {
+        return new PriceInput(new BigDecimal(input), new BigDecimal("0.2"), BigDecimal.ZERO, BigDecimal.ZERO,
+                null, null, evidence, "发布文字价格");
+    }
+
+    private static ModelRow enabled(ModelRow row, boolean enabled) {
+        return new ModelRow(row.id(), row.code(), row.displayName(), row.kind(), row.protocol(), row.provider(),
+                row.baseUrl(), row.apiKeyEnv(), row.modelId(), row.acceptsImages(), row.reasoningEfforts(),
+                row.contextWindow(), row.maxOutputTokens(), row.inputTypes(), row.maxDurationSeconds(), row.supportsCancel(),
+                row.usageMappingVersion(), enabled, row.isDefault(), row.isDev(), row.updatedAt(), row.connectionId());
+    }
+
+    private static ModelRow videoModel(String id, boolean enabled) {
+        return new ModelRow(0, null, id, "VIDEO", "yuanai-video", null, null, null, id, false, null,
+                null, null, "text,image", 6, false, null, enabled, false, false, null, null);
     }
 
     private static ModelRow model(String id, int context) {

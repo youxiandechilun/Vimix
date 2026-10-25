@@ -40,6 +40,21 @@ class ModelCatalogHttpClientTest {
         assertFalse(serialized.contains("test-secret")); assertFalse(serialized.contains("contextWindow"));
     }
 
+    @Test void explicitYuanAiOriginAndVersionedBaseReadTheSameV1Directory() {
+        var requests = new AtomicInteger();
+        server.createContext("/v1/models", exchange -> {
+            requests.incrementAndGet();
+            assertEquals("Bearer test-secret", exchange.getRequestHeaders().getFirst("Authorization"));
+            respond(exchange, 200, "{\"data\":[{\"id\":\"grok-imagine-video-6s\"},{\"id\":\"grok-imagine-video-1.5-6s\"}]}");
+        });
+        for (String url : new String[] { base.substring(0, base.length() - 3), base, base + "/" }) {
+            var result = client(Duration.ofSeconds(5)).discover(url, "test-secret", "yuanai-video");
+            assertEquals(2, result.models().size());
+            assertEquals("grok-imagine-video-6s", result.models().getFirst().modelId());
+        }
+        assertEquals(3, requests.get());
+    }
+
     @Test void anthropicPaginationUsesSameOriginAndEscapedCursor() {
         var requests = new AtomicInteger();
         server.createContext("/v1/models", exchange -> {

@@ -2,11 +2,13 @@ import { array, boolean, integer, record, text } from "../../settings/contracts"
 import { parseConnection, parseModels } from "../contracts";
 import { blankModel, protocols } from "../types";
 import type { ConnectionDraft, ModelConnection, ModelKind, ModelRow, ModelView } from "../types";
+import { protocolCapabilityIssue } from '../protocol-capabilities';
+import type { ImportPrice } from './import-pricing';
 
 export interface DiscoveredModel { modelId: string; displayName: string }
 export interface DiscoveryResult { models: DiscoveredModel[]; truncated: boolean }
 export interface DiscoveryInput { baseUrl: string; apiKey: string; connectionId: number | null; protocol: string }
-export interface ImportInput { connection: ConnectionDraft; models: ModelRow[]; reason: string }
+export interface ImportInput { connection: ConnectionDraft; models: ModelRow[]; prices: ImportPrice[]; reason: string }
 export interface ImportResult { connection: ModelConnection; models: ModelView[]; createdCount: number; enabledCount: number; existingCount: number }
 export interface ManualModelAccess { baseUrl: string; apiKey: string }
 
@@ -36,6 +38,8 @@ export function discoveredModelDraft(row: DiscoveredModel, kind: ModelKind): Mod
 export function configurationIssue(model: ModelRow): string | null {
   if (!model.displayName.trim() || model.displayName.trim().length > 64) return '请填写 1—64 个字的模型名称';
   if (!protocols[model.kind]?.filter(value => !value.startsWith('dev-')).includes(model.protocol)) return '请选择与模型类型对应的调用协议';
+  const protocolIssue = protocolCapabilityIssue(model);
+  if (protocolIssue) return protocolIssue;
   if (model.kind === 'TEXT') {
     if (model.contextWindow === null || !Number.isInteger(model.contextWindow) || model.contextWindow < 512 || model.contextWindow > 10000000) return '请填写 512—10000000 的上下文窗口';
     if (model.maxOutputTokens === null || !Number.isInteger(model.maxOutputTokens) || model.maxOutputTokens < 64 || model.maxOutputTokens > 1000000 || model.maxOutputTokens > model.contextWindow) return '请填写有效的最大输出，且不能超过上下文窗口';
@@ -59,6 +63,6 @@ export function selectedModels(rows: DiscoveredModel[], selected: Set<string>, c
     const issue = configurationIssue(configuration);
     if (issue) throw new Error(`${row.modelId}：${issue}`);
     return { ...configuration, id: 0, code: "", modelId: row.modelId, displayName: configuration.displayName.trim(),
-      connectionId: null, enabled: true, isDev: false };
+      connectionId: null, enabled: configuration.enabled, isDev: false };
   });
 }

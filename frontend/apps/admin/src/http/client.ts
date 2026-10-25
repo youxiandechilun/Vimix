@@ -91,7 +91,7 @@ export function createHttpClient(options: ClientOptions): HttpClient {
       }
       if (parsed.code !== "OK") {
         if (parsed.code === "UNAUTHENTICATED") expireSession(token, isLogin);
-        throw new ApiError(parsed.code, parsed.message.trim() || "操作未完成，请稍后重试", parsed.traceId);
+        throw new ApiError(parsed.code, parsed.message.trim() || "操作未完成，请稍后重试", parsed.traceId, response.status);
       }
       if (!response.ok) throw httpError(response.status, parsed.traceId);
       // 只有显式解析器能产生业务类型；未解析数据保留 unknown。

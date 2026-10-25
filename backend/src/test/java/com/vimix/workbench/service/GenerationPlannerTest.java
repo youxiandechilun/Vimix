@@ -42,10 +42,11 @@ class GenerationPlannerTest {
 
     private GenerationPlanner planner;
     private ProfileService profiles;
+    private ModelCatalogService catalog;
 
     @BeforeEach
     void setUp() {
-        ModelCatalogService catalog = mock(ModelCatalogService.class);
+        catalog = mock(ModelCatalogService.class);
         AssetService assets = mock(AssetService.class);
         CreditAccountService credits = mock(CreditAccountService.class);
         profiles = mock(ProfileService.class);
@@ -152,6 +153,46 @@ class GenerationPlannerTest {
         assertEquals(89L, quote.units().get(0).inputCandidateId());
         assertEquals("只把背景换成白色", quote.units().get(0).prompt());
         assertEquals(List.of("IMAGE"), quote.lines().stream().map(GenerationPlanner.QuoteLine::kind).toList());
+    }
+
+    @Test
+    void yuanAiVideoUsesApprovedImageWithoutAutomaticallyAppendedMaterialReferences() {
+        videoModel("yuanai-video", 6);
+        var shots = List.of(shot(1, "IMAGE_TO_VIDEO"));
+        Quote quote = planner.quote(USER, detail(shots, Map.of(1L, List.of(11L))), shots, null, null,
+                "VIDEOS", Map.of(1L, 51L));
+        assertTrue(quote.blockers().isEmpty(), quote.blockers().toString());
+        assertEquals(51L, quote.units().get(0).inputCandidateId());
+        assertTrue(quote.units().get(0).referenceAssetIds().isEmpty());
+        assertEquals(1, quote.units().size());
+        assertEquals("VIDEO", quote.units().get(0).stepType());
+    }
+
+    @Test
+    void allVideoProtocolsRespectConfiguredDurationLimitBeforeAuthorization() {
+        videoModel("openai-video", 5);
+        var shots = List.of(longShot(6000));
+        Quote quote = planner.quote(USER, detail(shots, Map.of()), shots, null, null, "VIDEOS", Map.of(1L, 51L));
+        assertTrue(quote.blockers().stream().anyMatch(s -> s.contains("5 秒上限")), quote.blockers().toString());
+    }
+
+    @Test
+    void yuanAiNeverInheritsOfficialFifteenSecondLimitEvenIfMisconfigured() {
+        videoModel("yuanai-video", 15);
+        var shots = List.of(longShot(6001));
+        Quote quote = planner.quote(USER, detail(shots, Map.of()), shots, null, null, "VIDEOS", Map.of(1L, 51L));
+        assertTrue(quote.blockers().stream().anyMatch(s -> s.contains("6 秒上限")), quote.blockers().toString());
+    }
+
+    private void videoModel(String protocol, Integer max) {
+        ModelRow model = new ModelRow(2, "video", "视频", "VIDEO", protocol, "relay", "http://x", "K", "alias", false,
+                null, null, null, "text,image", max, false, null, true, false, false, null, null);
+        PriceRow price = new PriceRow(3, 2, 1, null, null, null, null, 30_000_000L, null, Instant.EPOCH, true, Instant.EPOCH);
+        when(catalog.resolve(USER, Kind.VIDEO, null)).thenReturn(new Resolved(model, price, "USER"));
+    }
+
+    private static ShotRow longShot(int duration) {
+        return new ShotRow(1, 100, 1, duration, "画面", null, null, null, "IMAGE_TO_VIDEO", "提示词", null, false);
     }
 
     private Quote quote(List<ShotRow> shots, Map<Long, List<Long>> shotAssets) {

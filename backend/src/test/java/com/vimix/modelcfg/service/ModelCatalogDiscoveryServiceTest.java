@@ -61,6 +61,12 @@ class ModelCatalogDiscoveryServiceTest {
         verifyNoInteractions(mapper, vault, secrets);
     }
 
+    @Test void explicitYuanAiProtocolUsesSuppliedCredentialWithoutInferringFromModelName() {
+        service.discover(admin, new DiscoverInput("https://yuanai.example/v1/", "fixture-key", null, "yuanai-video"));
+        verify(http).discover("https://yuanai.example/v1", "fixture-key", "yuanai-video");
+        verifyNoInteractions(mapper, vault, secrets);
+    }
+
     @Test void hostOnlyLegacyKeyCanDiscoverWhenConnectionReportsConfigured() throws Exception {
         Files.createDirectories(directory.resolve("secrets"));
         Files.writeString(directory.resolve("secrets/host.env"), "VIMIX_TEST_DISCOVERY_KEY=host-discovery-test-key\n");

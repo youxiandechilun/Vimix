@@ -12,17 +12,17 @@ import { createModelDraft, modelDiscoveryInput, modelSaveInput, requiresApiKey, 
 import type { ModelCredentials, ModelDraft, ReasoningMode } from "./model-form";
 import { createModelIdDiscovery } from "./model-id-discovery";
 import type { ModelDiscoveryState } from "./model-id-discovery";
+import { applyProtocolCapabilities, protocolLabels } from './protocol-capabilities';
 
 const props = defineProps<{ initial: ModelRow; credentials?: ModelCredentials }>();
 const emit = defineEmits<{ close: []; saved: [model: ModelView] }>();
 const form = ref<ModelDraft>(createModelDraft(props.initial, props.credentials));
-const catalogProtocol = ref(props.initial.protocol === 'anthropic-messages' ? 'anthropic-messages' : 'openai-completions');
+const catalogProtocol = ref(['anthropic-messages', 'yuanai-video'].includes(props.initial.protocol) ? props.initial.protocol : 'openai-completions');
 const discoveryState = ref<ModelDiscoveryState>({ fetching: false, result: null, error: '' });
 const discovery = createModelIdDiscovery(discoverModels, state => { discoveryState.value = state; },
   cause => isCancelled(cause) ? null : errorMessage(cause));
 const keyPlaceholder = computed(() => props.initial.id && !requiresApiKey(form.value, props.initial) ? '留空保留当前 API Key' : '填写 API Key');
 const reasoningMode = ref<ReasoningMode>(splitOptions(props.initial.reasoningEfforts).length ? 'manual' : 'provider');
-const protocolLabels: Record<string, string> = { 'openai-completions': 'OpenAI 兼容 · Chat Completions', 'openai-responses': 'OpenAI 兼容 · Responses', 'anthropic-messages': 'Anthropic · Messages', 'openai-image': 'OpenAI 兼容 · 图片', 'ark-image': '火山方舟 · 图片', 'openai-video': 'OpenAI 兼容 · 视频', 'ark-video': '火山方舟 · 视频', 'openai-transcription': 'OpenAI 兼容 · 语音转写', 'dev-image': '本机图片模拟', 'dev-video': '本机视频模拟' };
 const protocolOptions = computed(() => protocols[form.value.kind].filter(value => form.value.isDev || !value.startsWith('dev-')));
 const reasoning = computed({ get: () => splitOptions(form.value.reasoningEfforts), set: (value: string[]) => { form.value.reasoningEfforts = value.join(",") || null; } });
 const inputTypes = computed({ get: () => splitOptions(form.value.inputTypes), set: (value: string[]) => { form.value.inputTypes = value.join(",") || null; } });
@@ -46,6 +46,7 @@ const rules: FormRules<ModelDraft> = {
   maxDurationSeconds: [{ validator: (_rule, value, callback) => callback(form.value.kind === 'TRANSCRIPTION' && (!Number.isInteger(value) || value < 1 || value > 900) ? new Error('请填写 1—900 秒的音频时长上限') : undefined), trigger: 'blur' }],
 };
 watch(() => [form.value.directBaseUrl, form.value.directApiKey, catalogProtocol.value], () => discovery.invalidate(), { flush: 'sync' });
+watch(() => form.value.protocol, () => { form.value = applyProtocolCapabilities(form.value); });
 watch(() => form.value.kind, (kind) => {
   if (props.initial.id) return;
   const current = form.value;
@@ -90,7 +91,7 @@ async function save(): Promise<void> {
           <template v-if="!form.isDev">
             <el-form-item label="服务 URL" prop="directBaseUrl"><el-input v-model="form.directBaseUrl" placeholder="https://api.example.com/v1" maxlength="500" /></el-form-item>
             <el-form-item label="API Key" prop="directApiKey"><el-input v-model="form.directApiKey" type="password" show-password autocomplete="new-password" maxlength="4096" :placeholder="keyPlaceholder" /></el-form-item>
-            <el-form-item label="模型列表接口"><el-select v-model="catalogProtocol"><el-option value="openai-completions" label="OpenAI 兼容" /><el-option value="anthropic-messages" label="Anthropic" /></el-select></el-form-item>
+            <el-form-item label="模型列表接口"><el-select v-model="catalogProtocol"><el-option value="openai-completions" label="OpenAI 兼容" /><el-option value="anthropic-messages" label="Anthropic" /><el-option value="yuanai-video" label="YuanAI 中转" /></el-select></el-form-item>
             <el-form-item label="获取模型"><el-button :loading="discoveryState.fetching" @click="fetchModelIds">获取模型 ID</el-button></el-form-item>
             <el-alert v-if="discoveryState.error" :title="discoveryState.error" type="error" :closable="false" show-icon class="form-field-wide" />
             <p v-if="discoveryState.result" class="form-field-wide model-id-status" role="status">{{ discoveryState.result.models.length ? `已获取 ${discoveryState.result.models.length} 个模型 ID，请选择要配置的模型。` : '服务未返回模型 ID，可手动填写。' }}{{ discoveryState.result.truncated ? ' 目录未全部读取，也可手动填写其他模型 ID。' : '' }}</p>
@@ -115,9 +116,10 @@ async function save(): Promise<void> {
             <p class="form-field-wide">填写服务商实际提供的语音转写模型 ID，并确认该接口支持 OpenAI 兼容的音频转写请求。保存后还需配置价格并启用模型。</p>
           </template>
           <template v-else>
-            <el-form-item label="可接收的内容" class="form-field-wide"><el-select v-model="inputTypes" multiple placeholder="选择内容类型"><el-option v-for="option in inputOptions" :key="option.value" :value="option.value" :label="option.label" /></el-select></el-form-item>
-            <el-form-item v-if="form.kind === 'VIDEO'" label="单条最长时长（秒）"><el-input-number v-model="form.maxDurationSeconds" :min="1" :precision="0" /></el-form-item>
-            <el-form-item label="允许取消生成"><el-switch v-model="form.supportsCancel" inline-prompt active-text="允许" inactive-text="关闭" /></el-form-item>
+            <el-form-item label="可接收的内容" class="form-field-wide"><el-select v-model="inputTypes" multiple placeholder="选择内容类型" :disabled="form.protocol === 'yuanai-video'"><el-option v-for="option in inputOptions" :key="option.value" :value="option.value" :label="option.label" /></el-select></el-form-item>
+            <el-form-item v-if="form.kind === 'VIDEO'" label="单条最长时长（秒）"><el-input-number v-model="form.maxDurationSeconds" :min="1" :precision="0" :disabled="form.protocol === 'yuanai-video'" /></el-form-item>
+            <el-form-item label="允许取消生成"><el-switch v-model="form.supportsCancel" inline-prompt active-text="允许" inactive-text="关闭" :disabled="form.protocol === 'yuanai-video'" /></el-form-item>
+            <p v-if="form.protocol === 'yuanai-video'" class="form-hint form-field-wide">按 YuanAI 上游接口生成，图片用作首帧，时长 1—6 秒，分辨率固定为 480p；未接入视频输入或取消任务。</p>
           </template>
         </div>
       </section>

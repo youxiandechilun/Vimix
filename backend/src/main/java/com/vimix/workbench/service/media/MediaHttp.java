@@ -46,8 +46,20 @@ final class MediaHttp {
     record Reply(int status, JsonNode body) {
     }
 
+    /** 保留下载状态，适配器可只针对文档允许的不存在端点使用结果 URL。 */
+    static final class DownloadException extends IOException {
+        private final int statusCode;
+
+        DownloadException(int statusCode) {
+            super("HTTP " + statusCode);
+            this.statusCode = statusCode;
+        }
+
+        int statusCode() { return statusCode; }
+    }
+
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15))
-            .proxy(new EnvironmentProxy(System.getenv())).followRedirects(HttpClient.Redirect.NORMAL).build();
+            .proxy(new EnvironmentProxy(System.getenv())).followRedirects(HttpClient.Redirect.NEVER).build();
     private final JsonMapper json;
     private final SecretResolver secrets;
     private final VimixProperties properties;
@@ -125,6 +137,9 @@ final class MediaHttp {
         if (code >= 400) {
             throw new IllegalStateException("供应商拒绝请求（HTTP " + code + "）：" + errorText(parsed, code));
         }
+        if (code < 200 || code >= 300) {
+            throw new UnknownResultException("供应商返回非成功状态（HTTP " + code + "），需核对是否受理，不能重新提交", null);
+        }
         return parsed;
     }
 
@@ -146,29 +161,64 @@ final class MediaHttp {
 
     /** 下载结果；authModel 非空时附带该模型密钥（供应商结果需鉴权下载时）。 */
     void download(String url, Path target, ModelRow authModel) throws IOException {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofMinutes(5)).GET();
+        URI uri;
+        try { uri = URI.create(url); }
+        catch (IllegalArgumentException ex) { throw new IOException("下载地址无效"); }
+        String authorization = null;
         if (authModel != null) {
-            builder.header("Authorization", "Bearer " + secrets.forModel(authModel).apiKey());
+            var credentials = secrets.forModel(authModel);
+            if (!sameOrigin(uri, URI.create(credentials.baseUrl()))) throw new IOException("鉴权下载地址不属于模型 API 入口");
+            authorization = "Bearer " + credentials.apiKey();
         }
+        Path part = target.resolveSibling(target.getFileName() + ".part");
         try {
-            HttpResponse<InputStream> response = http.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
-            if (response.statusCode() != 200) {
-                response.body().close();
-                throw new IOException("HTTP " + response.statusCode());
-            }
-            try (InputStream in = response.body()) {
-                Path part = target.resolveSibling(target.getFileName() + ".part");
-                long copied = Files.copy(new LimitedInputStream(in, MAX_DOWNLOAD), part, StandardCopyOption.REPLACE_EXISTING);
-                if (copied == 0) {
-                    throw new IOException("下载内容为空");
+            for (int redirects = 0; redirects <= 5; redirects++) {
+                if (!List.of("http", "https").contains(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null) {
+                    throw new IOException("下载地址协议无效");
                 }
-                Files.move(part, target, StandardCopyOption.REPLACE_EXISTING);
+                HttpRequest.Builder builder = HttpRequest.newBuilder(uri).timeout(Duration.ofMinutes(5)).GET();
+                if (authorization != null) builder.header("Authorization", authorization);
+                HttpResponse<InputStream> response = http.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
+                if (List.of(301, 302, 303, 307, 308).contains(response.statusCode())) {
+                    response.body().close();
+                    String location = response.headers().firstValue("Location").orElse("");
+                    if (location.isBlank() || redirects == 5) throw new IOException("下载重定向无效或过多");
+                    URI next;
+                    try { next = uri.resolve(location); }
+                    catch (IllegalArgumentException ex) { throw new IOException("下载重定向地址无效"); }
+                    if ("https".equalsIgnoreCase(uri.getScheme()) && !"https".equalsIgnoreCase(next.getScheme())) {
+                        throw new IOException("下载重定向不允许从 HTTPS 降级");
+                    }
+                    // 跨协议、主机或端口后不再发送密钥，即使后续又跳回 API 入口。
+                    if (!sameOrigin(uri, next)) authorization = null;
+                    uri = next;
+                    continue;
+                }
+                if (response.statusCode() != 200) {
+                    response.body().close();
+                    throw new DownloadException(response.statusCode());
+                }
+                try (InputStream in = response.body()) {
+                    long copied = Files.copy(new LimitedInputStream(in, MAX_DOWNLOAD), part, StandardCopyOption.REPLACE_EXISTING);
+                    if (copied == 0) throw new IOException("下载内容为空");
+                    Files.move(part, target, StandardCopyOption.REPLACE_EXISTING);
+                }
+                return;
             }
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new IOException("下载被中断");
+        } finally {
+            Files.deleteIfExists(part);
         }
     }
+
+    private static boolean sameOrigin(URI left, URI right) {
+        return left.getScheme() != null && left.getScheme().equalsIgnoreCase(right.getScheme())
+                && left.getHost() != null && left.getHost().equalsIgnoreCase(right.getHost()) && port(left) == port(right);
+    }
+
+    private static int port(URI uri) { return uri.getPort() >= 0 ? uri.getPort() : "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80; }
 
     /** 供应商按固定档位生成；超过方案时长 0.3 秒以上时重编码截取到方案时长，失败则保留原片。 */
     Path trimToPlan(Path file, int durationMs) {

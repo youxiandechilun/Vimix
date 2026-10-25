@@ -146,9 +146,14 @@ public class AdminModelService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "文本模型协议需为三种 SDK 原生协议之一");
         }
         if ("IMAGE".equals(m.kind()) && !Set.of("openai-image", "ark-image", "dev-image").contains(m.protocol())
-                || "VIDEO".equals(m.kind()) && !Set.of("openai-video", "ark-video", "dev-video").contains(m.protocol())
+                || "VIDEO".equals(m.kind()) && !Set.of("openai-video", "yuanai-video", "ark-video", "dev-video").contains(m.protocol())
                 || "TRANSCRIPTION".equals(m.kind()) && !"openai-transcription".equals(m.protocol())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "模型类型与接口协议不匹配");
+        }
+        if ("yuanai-video".equals(m.protocol()) && (m.isDev() || m.maxDurationSeconds() == null
+                || m.maxDurationSeconds() < 1 || m.maxDurationSeconds() > 6 || m.supportsCancel()
+                || m.inputs().isEmpty() || m.inputs().stream().anyMatch(value -> !Set.of("text", "image").contains(value)))) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "YuanAI 视频仅支持文字和首帧图片输入，时长上限需为 1—6 秒，不支持取消或视频输入");
         }
         if ("TRANSCRIPTION".equals(m.kind()) && (m.isDev() || m.maxDurationSeconds() != null
                 && (m.maxDurationSeconds() < 1 || m.maxDurationSeconds() > 900))) {
