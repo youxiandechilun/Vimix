@@ -26,10 +26,14 @@ const transcriptionNote = computed(() => report.value?.transcription?.note
   || (report.value?.transcript?.length ? "已取得语音转写文字。" : "本版报告未提供口播转写文字，请结合覆盖说明查看实际分析范围。"));
 const tab = ref<"overview" | "copy" | "shots" | "audio" | "comments">("overview");
 const editing = ref(false);
+const analysisViewport = ref<HTMLElement | null>(null);
 const editSummary = ref("");
 const editTemplate = ref("");
 const marked = ref<Set<number>>(new Set());
 watch([id, versionQuery], () => { editing.value = false; marked.value = new Set(); });
+watch([tab, editing, () => row.value?.id], () => {
+  if (analysisViewport.value) analysisViewport.value.scrollTop = 0;
+}, { flush: "post" });
 
 /** 证据指向的时刻：“frame-N”对应第 N 个镜头起点，或文本中的 mm:ss。 */
 function evidenceSec(evidence: string | null | undefined): number | null {
@@ -86,7 +90,7 @@ function toggleMark(i: number): void {
 </script>
 
 <template>
-  <div class="page">
+  <div class="page analysis-report-page">
     <PageHeader title="视频分析报告" :description="video ? `${video.title.slice(0, 40)} · 分析版本 ${row ? `v${row.versionNo}` : '—'}` : '查看参考视频的内容结构与分析结果。'">
       <button type="button" class="btn primary" @click="router.push({ path: '/workbench/new', query: { reference: String(id), ...(video?.creatorId ? { creator: String(video.creatorId) } : {}) } })"><VIcon name="play-fill" :size="15" />用于创作</button>
       <button type="button" class="btn soft" :disabled="!row" @click="openCanvas"><VIcon name="layers" :size="16" />元素画布</button>
@@ -101,17 +105,20 @@ function toggleMark(i: number): void {
     <div v-if="!loading && !error && !row && !(task && ['RUNNING', 'QUEUED'].includes(task.status))" class="empty card">该视频尚无分析版本。<button type="button" class="btn primary" @click="router.push(`/references/${id}`)">返回视频详情发起分析</button></div>
     <template v-if="video && row && report">
       <section class="meta card content-reveal">
-        <div class="row"><UserAvatar :src="library.creator(video.creatorId)?.avatarUrl" :name="video.sourceAuthorName ?? '?'" :size="70" />
+        <div class="row author"><UserAvatar :src="library.creator(video.creatorId)?.avatarUrl" :name="video.sourceAuthorName ?? '?'" :size="40" />
           <div><strong>{{ video.sourceAuthorName ?? "作者未知" }}</strong><div class="muted">抖音 · {{ dateOnly(video.publishedAt) }} 发布</div></div></div>
         <div class="row sep"><span class="mini"><img v-if="video.coverUrl" :src="video.coverUrl" alt="" /></span>
           <div><small class="muted">来源视频</small><div>{{ video.title.slice(0, 18) }}</div><small class="muted">{{ duration(video.durationMs) }}</small></div></div>
-        <div class="sep cov"><small class="muted">覆盖内容</small><div>{{ report.coverage }}</div></div>
+        <div class="sep cov"><small class="muted">覆盖内容</small><div class="coverage-scroll" tabindex="0" role="region" aria-label="分析覆盖内容">{{ report.coverage }}</div></div>
       </section>
       <div class="cols content-reveal">
-        <section class="card left">
-          <video v-if="video.mediaUrl" :src="video.mediaUrl" controls class="player" />
-          <div v-else class="player ph"><img v-if="video.coverUrl" :src="video.coverUrl" alt="" /></div>
-          <h3>关键片段与标记</h3>
+        <section class="card left" aria-labelledby="report-segments-title">
+          <div class="preview">
+            <video v-if="video.mediaUrl" :src="video.mediaUrl" controls class="player" />
+            <div v-else class="player ph"><img v-if="video.coverUrl" :src="video.coverUrl" alt="" /></div>
+          </div>
+          <h3 id="report-segments-title">关键片段与标记</h3>
+          <div class="segments-scroll" tabindex="0" role="region" aria-label="关键片段列表">
           <div v-if="!report.shots?.length" class="muted">未取得镜头时间轴</div>
           <div v-for="(s, i) in report.shots ?? []" :key="i" class="seg">
             <span class="no">{{ i + 1 }}</span>
@@ -122,12 +129,14 @@ function toggleMark(i: number): void {
             <button type="button" class="ck" :class="{ on: marked.has(i) }" role="checkbox" :aria-checked="marked.has(i)" :aria-label="`标记片段 ${i + 1}`" @click="toggleMark(i)">
               <VIcon v-if="marked.has(i)" name="check" :size="14" :stroke="3" /></button>
           </div>
+          </div>
         </section>
         <section class="card right">
           <div class="tabs" role="tablist">
             <button v-for="t in ([['overview', '总览'], ['copy', '文案'], ['shots', '镜头'], ['audio', '声音'], ['comments', '评论需求']] as const)" :key="t[0]" type="button" role="tab"
                     :aria-selected="tab === t[0]" :class="{ on: tab === t[0] }" @click="tab = t[0]">{{ t[1] }}</button>
           </div>
+          <div ref="analysisViewport" class="analysis-scroll" tabindex="0" role="region" aria-label="分析内容与证据">
           <ContentTransition :view-key="`${row.id}:${tab}:${editing}`">
             <template v-if="editing">
             <label class="lbl">摘要</label><textarea v-model="editSummary" class="input" rows="4" />
@@ -154,7 +163,7 @@ function toggleMark(i: number): void {
           <template v-else-if="tab === 'audio'"><div class="note"><VIcon name="info" />口播转写：{{ transcriptionNote }}</div><div class="note warn"><VIcon name="alert" />音乐、音效、环境声和真实语气尚未接入音频解释工具，标为未分析；口播文字可在“文案”中查看。</div></template>
           <template v-else>
             <div v-if="!byBasis('COMMENT').length" class="note warn"><VIcon name="alert" />未获取完整评论，相关结论仅覆盖已取得范围；本版分析未引用评论。</div>
-            <div v-for="(f, i) in byBasis('COMMENT')" :key="i" class="block"><strong>{{ f.claim }}</strong><p>{{ f.evidence }}</p></div>
+            <div v-for="(f, i) in byBasis('COMMENT')" :key="i" class="block comment-block"><strong>{{ f.claim }}</strong><p>{{ f.evidence }}</p></div>
           </template>
           </ContentTransition>
           <h3 class="ev">证据引用</h3>
@@ -168,6 +177,7 @@ function toggleMark(i: number): void {
           </div>
           <div v-if="report.uncertainties?.length" class="note warn"><VIcon name="info" />不确定项：{{ report.uncertainties.join("；") }}</div>
           <div class="versions muted">版本：<button v-for="v in versions" :key="v.id" type="button" class="chip" :class="{ active: v.id === row.id }" @click="load(v.id)">v{{ v.versionNo }}</button></div>
+          </div>
         </section>
       </div>
     </template>
@@ -175,35 +185,49 @@ function toggleMark(i: number): void {
 </template>
 
 <style scoped>
-.crumbs { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 13px; margin-bottom: 16px; }
+.analysis-report-page { min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding-bottom: 20px; scrollbar-gutter: auto; }
+.analysis-report-page > .page-header { margin-bottom: 12px; }
+.analysis-report-page :deep(.page-description) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crumbs { display: flex; flex: none; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 13px; margin-bottom: 12px; }
 .crumbs a { color: var(--text-2); }
-.banner { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 10px; margin-bottom: 12px; }
+.banner { display: flex; flex: none; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 10px; margin-bottom: 12px; max-height: 92px; overflow: auto; }
 .banner.info { background: var(--info-soft); color: var(--info); }
 .banner.warn { background: var(--warning-soft); color: var(--warning); }
 .card { box-shadow: none; }
-.meta { display: grid; grid-template-columns: 360px 340px 1fr; padding: 14px 18px; gap: 18px; margin-bottom: 14px; }
-.sep { border-left: 1px solid var(--border); padding-left: 18px; }
-.mini { width: 94px; height: 64px; border-radius: 8px; overflow: hidden; background: var(--surface-muted); }
+.meta { flex: none; display: grid; grid-template-columns: minmax(180px, .85fr) minmax(180px, .85fr) minmax(0, 1.3fr); align-items: center; padding: 10px 14px; gap: 14px; margin-bottom: 12px; min-width: 0; }
+.meta > div, .meta .row > div { min-width: 0; }
+.author > div { overflow-wrap: anywhere; }
+.sep { border-left: 1px solid var(--border); padding-left: 14px; }
+.mini { width: 66px; height: 44px; flex: none; border-radius: 6px; overflow: hidden; background: var(--surface-muted); }
 .mini img { width: 100%; height: 100%; object-fit: cover; }
-.cov div { margin-top: 6px; color: var(--text-2); font-size: 14px; }
-.cols { display: grid; grid-template-columns: 490px 1fr; gap: 14px; align-items: start; }
-.left, .right { padding: 14px 16px; }
-.player { width: 100%; aspect-ratio: 16 / 9; border-radius: 10px; background: #111; display: block; object-fit: contain; }
+.coverage-scroll { max-height: 44px; overflow: auto; overscroll-behavior: contain; margin-top: 4px; color: var(--text-2); font-size: 13px; line-height: 22px; overflow-wrap: anywhere; }
+.cols { flex: 1; min-height: 0; min-width: 0; display: grid; grid-template-columns: minmax(280px, .75fr) minmax(0, 1.25fr); gap: 14px; }
+.left, .right { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.left { padding: 12px 12px 0; }
+.right { padding: 0 14px; }
+.preview { flex: none; min-height: 0; height: clamp(120px, 23vh, 240px); }
+.player { width: 100%; height: 100%; border-radius: 10px; background: #111; display: block; object-fit: contain; }
 .player.ph img { width: 100%; height: 100%; object-fit: cover; border-radius: 10px; }
-h3 { font-size: 17px; margin: 16px 0 8px; }
+h3 { flex: none; font-size: 17px; margin: 14px 0 8px; }
+.segments-scroll, .analysis-scroll { flex: 1; min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.segments-scroll { padding: 0 4px 12px 0; }
+.analysis-scroll { padding: 14px 4px 14px 0; }
+.segments-scroll:focus-visible, .analysis-scroll:focus-visible, .coverage-scroll:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 .seg { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
 .fr { position: relative; width: 104px; height: 64px; border-radius: 8px; overflow: hidden; background: #202020; flex: none; }
 .fr img { width: 100%; height: 100%; object-fit: cover; }
 .fr small { position: absolute; right: 4px; bottom: 4px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 11px; padding: 0 5px; border-radius: 4px; }
 .no { width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--border-strong); display: grid; place-items: center; font-size: 13px; flex: none; }
 .t { font-weight: 600; }
-.ck { width: 22px; height: 22px; border-radius: 5px; border: 1.6px solid var(--border-strong); background: var(--surface); color: #fff; display: grid; place-items: center; padding: 0; }
+.ck { flex: none; width: 22px; height: 22px; border-radius: 5px; border: 1.6px solid var(--border-strong); background: var(--surface); color: #fff; display: grid; place-items: center; padding: 0; }
 .ck.on { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
-.tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--border); margin-bottom: 14px; }
-.tabs button { height: 44px; padding: 0 26px; border: 0; background: none; font-size: 16px; border-bottom: 3px solid transparent; }
+.tabs { flex: none; display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--border); }
+.tabs button { flex: 1 0 auto; height: 46px; padding: 0 12px; border: 0; background: none; font-size: 15px; border-bottom: 3px solid transparent; white-space: nowrap; }
 .tabs button.on { color: var(--primary-text); border-bottom-color: var(--primary); font-weight: 700; }
-.block { display: grid; grid-template-columns: 26px 150px 1fr; gap: 10px; align-items: start; padding: 16px; border: 1px solid var(--border); border-radius: 12px; margin-bottom: 10px; }
+.block { display: grid; grid-template-columns: 24px minmax(100px, 130px) minmax(0, 1fr); gap: 10px; align-items: start; padding: 14px; border: 1px solid var(--border); border-radius: 12px; margin-bottom: 10px; overflow-wrap: anywhere; }
 .block p { margin: 0; line-height: 1.7; color: var(--text-2); }
+.comment-block { display: block; }
+.comment-block p { margin-top: 8px; }
 .prose { line-height: 1.8; color: var(--text-2); white-space: pre-wrap; }
 .tl { padding: 6px 0; display: flex; gap: 10px; }
 .time { color: var(--primary-text); font-weight: 600; }
@@ -212,16 +236,45 @@ h3 { font-size: 17px; margin: 16px 0 8px; }
 .table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .table th, .table td { text-align: left; padding: 9px 6px; border-bottom: 1px solid var(--border); }
 .ev { border-left: 3px solid var(--primary); padding-left: 10px; }
-.findings { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.findings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .finding { padding: 14px; display: flex; gap: 12px; align-items: flex-start; }
 .ef { position: relative; width: 96px; height: 72px; border-radius: 8px; overflow: hidden; flex: none; background: #202020; }
 .ef img { width: 100%; height: 100%; object-fit: cover; }
 .ef small { position: absolute; right: 4px; bottom: 4px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 11px; padding: 0 5px; border-radius: 4px; }
 .finding p { margin: 8px 0 6px; font-weight: 500; }
+.finding .grow { min-width: 0; overflow-wrap: anywhere; }
 .badge { display: inline-block; padding: 2px 10px; border-radius: 6px; font-size: 12.5px; font-weight: 600; }
 .badge.ok { background: var(--primary-soft); color: var(--primary-text); }
 .badge.info { background: var(--info-soft); color: var(--info); }
 .badge.infer { background: var(--violet-soft); color: var(--violet); }
 .lbl { font-weight: 600; display: block; margin: 8px 0 6px; }
-.versions { display: flex; gap: 6px; align-items: center; margin-top: 14px; font-size: 13px; }
+.versions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 14px; font-size: 13px; }
+@media (max-width: 1450px) {
+  .findings { grid-template-columns: minmax(0, 1fr); }
+  .block { grid-template-columns: 24px minmax(0, 1fr); }
+  .block > p { grid-column: 1 / -1; }
+}
+@media (max-width: 1100px) {
+  .analysis-report-page { padding-right: 20px; padding-left: 20px; }
+  .meta { grid-template-columns: minmax(140px, 1fr) minmax(140px, 1fr); gap: 10px; }
+  .cov { grid-column: 1 / -1; border: 0; padding: 8px 0 0; border-top: 1px solid var(--border); }
+  .coverage-scroll { max-height: 22px; }
+  .cols { grid-template-columns: minmax(240px, .85fr) minmax(0, 1.15fr); }
+  .fr { width: 84px; height: 54px; }
+  .seg { gap: 8px; }
+}
+@media (max-width: 900px) {
+  .cols { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1.2fr); gap: 10px; }
+  .left { display: grid; grid-template-columns: minmax(120px, .7fr) minmax(0, 1.3fr); grid-template-rows: auto minmax(0, 1fr); column-gap: 12px; padding: 10px; }
+  .preview { grid-row: 1 / -1; height: 100%; }
+  .left h3 { margin: 0 0 6px; }
+  .segments-scroll { padding-bottom: 0; }
+}
+@media (max-height: 800px) {
+  .analysis-report-page > .page-header { margin-bottom: 8px; }
+  .analysis-report-page :deep(.page-description) { margin-top: 2px; }
+  .crumbs { margin-bottom: 8px; }
+  .meta { margin-bottom: 10px; }
+  .preview { height: 128px; }
+}
 </style>
