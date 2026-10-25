@@ -10,7 +10,6 @@ export interface ModelConnection {
   id: number; displayName: string; baseUrl: string; hasApiKey: boolean; modelCount: number; updatedAt: string | null;
 }
 export interface ConnectionDraft { id: number; displayName: string; baseUrl: string; apiKey: string }
-export function blankConnection(): ModelConnection { return { id: 0, displayName: "", baseUrl: "", hasApiKey: false, modelCount: 0, updatedAt: null }; }
 export interface PriceRow {
   id: number; versionNo: number; rateUncachedInput: number | null; rateOutput: number | null; rateCacheRead: number | null;
   rateCacheWrite: number | null; unitPriceMicro: string | null; costEvidence: string; effectiveAt: string; enabled: boolean;
