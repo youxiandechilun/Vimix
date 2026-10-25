@@ -13,7 +13,7 @@ import { useSession } from "@/stores/session";
 import { useToast } from "@/stores/toast";
 import { NAV_GROUPS, SETTINGS_NAV_GROUP, worksChildren, type NavChild, type NavGroup } from "./navConfig";
 
-/** 固定左侧导航：博主会话仅在工作台显示，折叠与显示名单按当前账号保存在本机。 */
+/** 固定左侧导航：博主会话在各页面常驻，折叠与显示名单按当前账号保存在本机。 */
 const route = useRoute();
 const router = useRouter();
 const library = useLibrary();
@@ -160,7 +160,7 @@ function newCreation(creatorId: number | null): void {
         <VIcon name="home" :size="20" /><span>工作台</span>
       </RouterLink>
 
-      <div v-if="navKey === 'workbench' && session.profile" class="workbench-creators">
+      <div v-if="session.profile" class="workbench-creators">
         <div class="section">
           <button type="button" class="section-toggle" :aria-label="creatorsExpanded ? '收起博主菜单' : '展开博主菜单'"
                   :aria-expanded="creatorsExpanded" aria-controls="workbench-creators" @click="toggleCreators">

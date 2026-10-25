@@ -55,7 +55,8 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
 </template>
 
 <style scoped>
-.mask { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 100; }
+/* 弹窗可能覆盖页面标题的窗口拖动区；显式排除，避免 Electron 吞掉关闭等点击。 */
+.mask { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 100; -webkit-app-region: no-drag; }
 .panel { max-width: calc(100vw - 48px); max-height: calc(100vh - 64px); display: flex; flex-direction: column;
   background: var(--surface); border-radius: 16px; box-shadow: var(--shadow-lg); outline: none; }
 .drawer { place-items: stretch end; }

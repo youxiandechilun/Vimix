@@ -14,9 +14,22 @@ const loading = ref(false);
 const error = ref<string | null>(null);
 let controller: AbortController | null = null;
 
-async function load(): Promise<void> {
+function stop(): void {
   controller?.abort();
-  if (props.taskId === null) { loading.value = false; return; }
+  controller = null;
+  loading.value = false;
+}
+
+function close(): void {
+  stop();
+  activity.value = null;
+  error.value = null;
+  emit("close");
+}
+
+async function load(): Promise<void> {
+  stop();
+  if (props.taskId === null) return;
   const current = new AbortController();
   controller = current;
   loading.value = true;
@@ -27,15 +40,18 @@ async function load(): Promise<void> {
   } catch (cause) {
     if (!current.signal.aborted) error.value = errorMessage(cause);
   } finally {
-    if (!current.signal.aborted) loading.value = false;
+    if (!current.signal.aborted) {
+      loading.value = false;
+      if (controller === current) controller = null;
+    }
   }
 }
 watch(() => props.taskId, () => { activity.value = null; void load(); }, { immediate: true });
-onBeforeUnmount(() => controller?.abort());
+onBeforeUnmount(stop);
 </script>
 
 <template>
-  <ModalDialog :open="taskId !== null" title="任务日志" :width="680" @close="emit('close')">
+  <ModalDialog :open="taskId !== null" title="任务日志" :width="680" @close="close">
     <div class="activity-toolbar"><span>任务 #{{ taskId }}</span><button type="button" class="btn sm" :disabled="loading" @click="load"><VIcon name="refresh" :size="14" />刷新</button></div>
     <p v-if="error" class="activity-error" role="status">{{ error }}</p>
     <p v-if="loading && !activity" class="muted" role="status">正在加载日志…</p>
