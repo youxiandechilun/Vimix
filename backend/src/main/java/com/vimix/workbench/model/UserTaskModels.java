@@ -25,7 +25,7 @@ public final class UserTaskModels {
 
     /** 内部步骤投影；原始异常只用于已知类别识别，不进入公开响应。 */
     public record UserTaskStepRow(long id, int stepNo, String stepType, String status, String errorCode,
-            String internalErrorMessage, Instant startedAt, Instant finishedAt) {
+            String internalErrorMessage, boolean providerTaskRecorded, Instant startedAt, Instant finishedAt) {
         @Override public String toString() { return "UserTaskStepRow[id=" + id + ", errorCode=" + errorCode + "]"; }
     }
 

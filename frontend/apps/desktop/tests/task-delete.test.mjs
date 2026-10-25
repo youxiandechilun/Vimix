@@ -34,32 +34,32 @@ test("删除 API 使用 DELETE，严格接受 null；响应异常不能当作删
   }
 });
 
-test("删除仅允许四种终态，与任务类型和是否可重试无关", () => {
-  for (const status of ["SUCCEEDED", "FAILED", "PARTIAL", "CANCELLED"]) {
+test("终态和待核实任务可删除列表记录，活动任务及未知状态仍不可删除", () => {
+  for (const status of ["SUCCEEDED", "FAILED", "PARTIAL", "CANCELLED", "UNKNOWN"]) {
     assert.equal(canDeleteTask({ status, taskType: "CHAT", referenceVideoId: null }), true);
+    assert.equal(taskDeleteReason({ status }), "删除列表记录");
   }
-  for (const status of ["QUEUED", "RUNNING", "CANCEL_REQUESTED", "UNKNOWN", "FUTURE_STATUS"]) {
+  for (const status of ["QUEUED", "RUNNING", "CANCEL_REQUESTED", "FUTURE_STATUS"]) {
     assert.equal(canDeleteTask({ status }), false);
   }
-  assert.equal(taskDeleteReason({ status: "UNKNOWN" }), "结果待核实，暂不能删除");
   assert.equal(taskDeleteReason({ status: "RUNNING" }), "任务尚未结束，暂不能删除");
 });
 
-test("准备与撤回确认不删除；只确认去重后的终态记录，混合选择保留未结束任务", async context => {
+test("准备与撤回确认不删除；确认去重后的终态和待核实记录，混合选择保留活动任务", async context => {
   const calls = []; let refreshes = 0;
   context.mock.method(taskApi, "remove", async id => { calls.push(id); });
   const { state } = createState(context, async () => { refreshes++; });
   state.prepare([task(1), task(1), task(2, "RUNNING"), task(3, "UNKNOWN"), task(4, "SUCCEEDED")]);
-  assert.deepEqual(state.pending.value.map(item => item.id), [1, 4]);
-  assert.equal(state.skippedCount.value, 2);
+  assert.deepEqual(state.pending.value.map(item => item.id), [1, 3, 4]);
+  assert.equal(state.skippedCount.value, 1);
   assert.deepEqual(calls, []);
   state.dismiss();
   await state.confirm();
   assert.deepEqual(calls, []);
-  state.prepare([task(1), task(4, "SUCCEEDED")]);
+  state.prepare([task(1), task(3, "UNKNOWN"), task(4, "SUCCEEDED")]);
   await state.confirm();
-  assert.deepEqual(calls, [1, 4]);
-  assert.deepEqual(state.results.value.map(item => item.success), [true, true]);
+  assert.deepEqual(calls, [1, 3, 4]);
+  assert.deepEqual(state.results.value.map(item => item.success), [true, true, true]);
   assert.equal(state.pending.value.length, 0);
   assert.equal(refreshes, 1);
 });

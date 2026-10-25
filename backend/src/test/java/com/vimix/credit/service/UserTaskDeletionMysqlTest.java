@@ -17,7 +17,15 @@ import com.vimix.common.web.GlobalExceptionHandler;
 import com.vimix.credit.model.SdkBillingModels.Tokens;
 import com.vimix.workbench.controller.UserTaskController;
 import com.vimix.workbench.mapper.UserTaskMapper;
+import com.vimix.workbench.mapper.GenerationInputMapper;
+import com.vimix.workbench.mapper.GenerationReviewMapper;
 import com.vimix.workbench.model.WorkbenchRows.TaskRow;
+import com.vimix.workbench.service.GenerationInputService;
+import com.vimix.workbench.service.GenerationPlanner;
+import com.vimix.workbench.service.GenerationReviewService;
+import com.vimix.workbench.service.GenerationRunner;
+import com.vimix.workbench.service.GenerationService;
+import com.vimix.workbench.service.PlanService;
 import com.vimix.workbench.service.TaskCreationService;
 import com.vimix.workbench.service.UserTaskService;
 import java.net.URI;
@@ -26,6 +34,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -84,10 +93,10 @@ class UserTaskDeletionMysqlTest extends SdkBillingMysqlFixture {
     }
 
     @Test
-    void allFinishedStatusesAllowDeletionAndActiveOrUncertainStatusesReturn409() throws Exception {
+    void finishedAndUnknownStatusesAllowDeletionWhileActiveStatusesReturn409() throws Exception {
         var owner = unit(500_000); var other = unit(500_000); long id = owner.taskId();
         try (var http = http(owner.userId(), other.userId())) {
-            for (String state : List.of("QUEUED", "RUNNING", "CANCEL_REQUESTED", "UNKNOWN")) {
+            for (String state : List.of("QUEUED", "RUNNING", "CANCEL_REQUESTED")) {
                 status(id, state);
                 var response = request(http, "DELETE", "/api/v1/tasks/" + id, "owner");
                 assertEquals(409, response.statusCode(), state);
@@ -97,7 +106,7 @@ class UserTaskDeletionMysqlTest extends SdkBillingMysqlFixture {
                 assertTrue(userTasks.findOwned(owner.userId(), id).isPresent());
                 assertEquals(state, tasks.find(id).orElseThrow().status());
             }
-            for (String state : List.of("SUCCEEDED", "FAILED", "PARTIAL", "CANCELLED")) {
+            for (String state : List.of("SUCCEEDED", "FAILED", "PARTIAL", "CANCELLED", "UNKNOWN")) {
                 status(id, state);
                 assertTrue(data(request(http, "DELETE", "/api/v1/tasks/" + id, "owner")).isNull(), state);
                 assertEquals(state, tasks.find(id).orElseThrow().status());
@@ -122,7 +131,12 @@ class UserTaskDeletionMysqlTest extends SdkBillingMysqlFixture {
                 + reference + "," + user + "," + reference + ",'DOUYIN','delete-test','测试视频','https://example.test/','FETCHED','DONE',1,UTC_TIMESTAMP(3))");
         sql("INSERT INTO video_analysis(user_id,reference_video_id,task_id,version_no,status,edited_by_user,is_dev,created_at) VALUES ("
                 + user + "," + reference + "," + id + ",1,'DONE',0,1,UTC_TIMESTAMP(3))");
-        status(id, "SUCCEEDED");
+        status(id, "UNKNOWN");
+        var step = new GeneratedId();
+        var now = Instant.now();
+        tasks.insertStep(step, id, 1, "VIDEO", null, "model:99");
+        tasks.updateStep(step.value(), "UNKNOWN", "original-provider-task", "RESULT_UNKNOWN", "结果待核实", now);
+        tasks.insertTaskAuthorization(id, "VIDEO", user);
         var before = tasks.find(id).orElseThrow();
         var authorization = billing.authorization(user);
         var settledCall = calls.find(settled.id()).orElseThrow();
@@ -139,6 +153,19 @@ class UserTaskDeletionMysqlTest extends SdkBillingMysqlFixture {
         assertEquals(authorization, billing.authorization(user));
         assertEquals(settledCall, calls.find(settled.id()).orElseThrow());
         assertEquals(unknownCall, calls.find(unknown.id()).orElseThrow());
+        assertEquals(amounts, retainedAmounts(user));
+        assertTrue(userTasks.findOwned(user, id).isEmpty());
+        // 原任务号查询不依赖列表条目；删除不阻断后续结果核实。
+        var recoverable = tasks.unknownMediaSteps(now.minus(Duration.ofMinutes(1)), 50).stream()
+                .filter(row -> row.id() == step.value()).findFirst().orElseThrow();
+        assertEquals("original-provider-task", recoverable.providerTaskId());
+        assertEquals(user, tasks.taskAuthorization(id, "VIDEO").orElseThrow());
+        assertEquals("UNKNOWN", recoverable.status());
+        // 后续核实写回原任务状态时，不重新登记用户已移除的条目。
+        tasks.updateStep(step.value(), "SUCCEEDED", null, null, null, now.plusSeconds(1));
+        status(id, "SUCCEEDED");
+        assertTrue(userTasks.findOwned(user, id).isEmpty());
+        assertEquals(0, query().list(user, null, null, 1, 20).total());
         assertEquals(amounts, retainedAmounts(user));
     }
 
@@ -168,8 +195,67 @@ class UserTaskDeletionMysqlTest extends SdkBillingMysqlFixture {
     }
 
     @Test
+    void repeatedGenerationConfirmationReusesRemovedUnknownTaskWithoutRecreatingEntry() {
+        var owner = unit(500_000); var now = Instant.now(); var key = new GeneratedId();
+        var task = new TaskRow(0, owner.userId(), null, null, "GENERATE", "UNKNOWN",
+                "generate:42:videos:unknown-repeat", 42L, null, null, null, null,
+                null, null, null, null, null, null, true, now, now);
+        taskCreation().create(key, task, now);
+        query().delete(owner.userId(), key.value());
+        var before = tasks.find(key.value()).orElseThrow();
+        var amounts = retainedAmounts(owner.userId());
+        long taskCount = scalar("SELECT COUNT(*) FROM business_task");
+        var plans = mock(PlanService.class); var planner = mock(GenerationPlanner.class);
+        var runner = mock(GenerationRunner.class); var creation = mock(TaskCreationService.class);
+        var review = mock(GenerationReviewService.class); var reviewMapper = mock(GenerationReviewMapper.class);
+        var inputMapper = mock(GenerationInputMapper.class); var inputs = mock(GenerationInputService.class);
+        var generation = new GenerationService(plans, planner, billing, tasks, projects, runner,
+                new TransactionTemplate(manager), json, Clock.systemUTC(), creation, review, reviewMapper, inputMapper, inputs);
+        var request = new GenerationService.ConfirmRequest("unknown-repeat", null, null, null, "VIDEOS", List.of());
+        for (int attempt = 0; attempt < 2; attempt++) {
+            assertEquals(before, generation.confirm(owner.userId(), 42, request));
+        }
+        assertTrue(userTasks.findOwned(owner.userId(), key.value()).isEmpty());
+        assertEquals(taskCount, scalar("SELECT COUNT(*) FROM business_task"));
+        assertEquals(amounts, retainedAmounts(owner.userId()));
+        verifyNoInteractions(plans, planner, runner, creation, review, reviewMapper, inputMapper, inputs);
+    }
+
+    @Test
+    void unknownMediaActivityExplainsMissingProviderTaskWithoutLeakingUpstreamDetails() throws Exception {
+        var owner = unit(500_000); var other = unit(500_000); status(owner.taskId(), "UNKNOWN");
+        String[] providerTasks = {null, "", "   ", "private-provider-id"};
+        for (int index = 0; index < providerTasks.length; index++) {
+            var step = new GeneratedId();
+            tasks.insertStep(step, owner.taskId(), index + 1, index % 2 == 0 ? "IMAGE" : "VIDEO", null, "model:99");
+            tasks.updateStep(step.value(), "UNKNOWN", providerTasks[index], "RESULT_UNKNOWN",
+                    "private-upstream-error", Instant.now());
+        }
+        var analysis = new GeneratedId();
+        tasks.insertStep(analysis, owner.taskId(), 5, "ANALYSIS", null, "model:99");
+        tasks.updateStep(analysis.value(), "UNKNOWN", null, "RESULT_UNKNOWN", "private-upstream-error", Instant.now());
+        var internal = userTasks.stepsOwned(owner.userId(), owner.taskId());
+        assertEquals(List.of(false, false, false, true, false),
+                internal.stream().map(row -> row.providerTaskRecorded()).toList());
+        try (var http = http(owner.userId(), other.userId())) {
+            var response = request(http, "GET", "/api/v1/tasks/" + owner.taskId() + "/activity", "owner");
+            var steps = data(response).get("steps");
+            for (int index = 0; index < 3; index++) {
+                assertEquals("未取得上游任务号，无法自动查询，请联系管理员核实原请求",
+                        steps.get(index).get("errorMessage").asString());
+            }
+            for (int index : List.of(3, 4)) {
+                assertEquals("结果待确认，请勿重复提交", steps.get(index).get("errorMessage").asString());
+            }
+            assertFalse(response.body().contains("providerTaskRecorded"));
+            assertFalse(response.body().contains("private-provider-id"));
+            assertFalse(response.body().contains("private-upstream-error"));
+        }
+    }
+
+    @Test
     void concurrentTransitionToRunningPreventsDeletingTheEntry() throws Exception {
-        var owner = unit(500_000); status(owner.taskId(), "SUCCEEDED");
+        var owner = unit(500_000); status(owner.taskId(), "UNKNOWN");
         var updated = new CountDownLatch(1); var release = new CountDownLatch(1);
         try (var pool = Executors.newFixedThreadPool(2)) {
             var transition = pool.submit(() -> new TransactionTemplate(manager).executeWithoutResult(ignored -> {

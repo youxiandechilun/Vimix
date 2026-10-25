@@ -4,12 +4,12 @@ import { taskApi, type UserTaskView } from "./task-api";
 import type { TaskActionResult } from "./use-task-actions";
 
 export function canDeleteTask(task: Pick<UserTaskView, "status">): boolean {
-  return ["SUCCEEDED", "FAILED", "PARTIAL", "CANCELLED"].includes(task.status);
+  return ["SUCCEEDED", "FAILED", "PARTIAL", "CANCELLED", "UNKNOWN"].includes(task.status);
 }
 
 export function taskDeleteReason(task: Pick<UserTaskView, "status">): string {
   if (canDeleteTask(task)) return "删除列表记录";
-  return task.status === "UNKNOWN" ? "结果待核实，暂不能删除" : "任务尚未结束，暂不能删除";
+  return "任务尚未结束，暂不能删除";
 }
 
 /** 删除只影响列表记录；确认后逐项提交，身份变更立即停止余下请求。 */

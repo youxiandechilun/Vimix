@@ -18,16 +18,19 @@ const task = (id, status = "FAILED") => ({ id, title: `隔离测试视频 ${id}`
 const dialogs = view => view.nodes().filter(node => node.props.role === "dialog");
 const button = (view, label, within = null) => view.nodes().find(node => node.tag === "button" &&
   textOf(node).trim() === label && (!within || within.contains(node)));
-const removeButton = (view, id) => button(view, "删除", view.nodes().find(node => node.tag === "tr" && textOf(node).includes(`#${id}`)));
+const removeButton = (view, id) => {
+  const row = view.nodes().find(node => node.tag === "tr" && textOf(node).includes(`#${id}`));
+  return row ? button(view, "删除", row) : undefined;
+};
 const settleClose = async view => { for (let tick = 0; tick < 6 && dialogs(view).length; tick++) await settle(); };
 
-async function mount(context, rows) {
-  context.mock.method(taskApi, "list", async () => ({ list: rows, total: rows.length, page: 1, pageSize: 20 }));
+async function mount(context, rows, path = "/tasks") {
+  context.mock.method(taskApi, "list", async () => ({ list: [...rows], total: rows.length, page: 1, pageSize: 20 }));
   context.mock.method(creatorApi, "list", async () => []);
   context.mock.method(modelApi, "preferences", async () => []);
   const pinia = createPinia(); setActivePinia(pinia); useSession(pinia).profile = { id: 51 };
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/tasks", component: TasksPage }] });
-  await router.push("/tasks");
+  await router.push(path);
   return mountComponent(context, TasksPage, {}, { plugins: [pinia, router] });
 }
 
@@ -41,6 +44,7 @@ test("行内删除打开确认弹窗，准确显示任务名；取消、Escape�
     assert.equal(dialogs(view).length, 1);
     assert.match(textOf(dialog), /隔离测试视频 21/);
     assert.match(textOf(dialog), /只删除列表记录，报告和账单保留/);
+    assert.doesNotMatch(textOf(dialog), /待核实请求和积分占用会保留，仍需核对/);
     if (close === "Escape") view.key("Escape");
     else if (close === "关闭") await click(view.nodes().find(node => node.tag === "button" && node.props["aria-label"] === "关闭"));
     else if (close === "遮罩") {
@@ -53,7 +57,7 @@ test("行内删除打开确认弹窗，准确显示任务名；取消、Escape�
   }
 });
 
-test("批量删除弹窗显示可删除数量与跳过数量，只有终态会发送删除并保留逐项失败结果", async context => {
+test("批量删除纳入待核实任务，弹窗准确显示跳过的活动任务并保留逐项失败结果", async context => {
   const calls = [];
   context.mock.method(taskApi, "remove", async id => {
     calls.push(id);
@@ -62,19 +66,47 @@ test("批量删除弹窗显示可删除数量与跳过数量，只有终态会�
   const view = await mount(context, [task(21), task(22, "SUCCEEDED"), task(23, "RUNNING"), task(24, "UNKNOWN")]);
   const selectAll = view.nodes().find(node => node.props["aria-label"] === "选择当前页全部任务");
   selectAll.props.onChange(); await settle();
-  await click(button(view, "删除（2）"));
+  await click(button(view, "删除（3）"));
   const dialog = dialogs(view)[0];
-  assert.match(textOf(dialog), /将删除 2 条任务记录/);
-  assert.match(textOf(dialog), /另 2 条任务尚未结束或待核实，将保留/);
+  assert.match(textOf(dialog), /将删除 3 条任务记录/);
+  assert.match(textOf(dialog), /另 1 条任务尚未结束，将保留/);
+  assert.match(textOf(dialog), /待核实请求和积分占用会保留，仍需核对/);
   assert.deepEqual(calls, []);
   await click(button(view, "确认删除", dialog));
   await settleClose(view);
-  assert.deepEqual(calls, [21, 22]);
+  assert.deepEqual(calls, [21, 22, 24]);
   assert.equal(dialogs(view).length, 0);
-  assert.match(textOf(view.host), /操作结果：1 项成功，1 项未完成/);
+  assert.match(textOf(view.host), /操作结果：2 项成功，1 项未完成/);
   assert.match(textOf(view.host), /网络连接失败，请稍后重试/);
   assert.equal(removeButton(view, 23).props.disabled, true);
-  assert.equal(removeButton(view, 24).props.disabled, true);
+  assert.equal(removeButton(view, 24).props.disabled, false);
+});
+
+test("待核实筛选中的单条任务可删除，取消保留记录，确认后刷新列表且不触发重试", async context => {
+  const calls = [];
+  const rows = [task(24, "UNKNOWN")];
+  context.mock.method(taskApi, "remove", async id => {
+    calls.push(id);
+    rows.splice(rows.findIndex(row => row.id === id), 1);
+  });
+  const view = await mount(context, rows, "/tasks?status=UNKNOWN");
+  assert.equal(removeButton(view, 24).props.disabled, false);
+  assert.equal(removeButton(view, 24).props.title, "删除列表记录");
+  assert.equal(button(view, "重试").props.disabled, true);
+  await click(removeButton(view, 24));
+  assert.match(textOf(dialogs(view)[0]), /只删除列表记录，报告和账单保留/);
+  assert.match(textOf(dialogs(view)[0]), /待核实请求和积分占用会保留，仍需核对/);
+  await click(button(view, "取消", dialogs(view)[0]));
+  await settleClose(view);
+  assert.deepEqual(calls, []);
+  assert.ok(removeButton(view, 24));
+  await click(removeButton(view, 24));
+  await click(button(view, "确认删除", dialogs(view)[0]));
+  await settleClose(view);
+  assert.deepEqual(calls, [24]);
+  assert.equal(Boolean(removeButton(view, 24)), false);
+  assert.match(textOf(view.host), /没有符合筛选条件的任务/);
+  assert.match(textOf(view.host), /操作结果：1 项成功，0 项未完成/);
 });
 
 test("弹窗删除期间显示忙态并禁止重复确认及关闭，完成后恢复任务列表", async context => {
