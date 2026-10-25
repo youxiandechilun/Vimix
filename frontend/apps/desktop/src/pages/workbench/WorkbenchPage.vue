@@ -18,6 +18,7 @@ import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useWorkbench } from "@/composables/useWorkbench";
 import { useWorkbenchContext } from "@/composables/use-workbench-context";
 import { useWorkbenchDraft } from "@/composables/use-workbench-draft";
+import { useWorkbenchCanvasEntry } from "@/composables/use-workbench-canvas-entry";
 import { useCandidateActions } from "@/composables/use-candidate-actions";
 import { useShortfall } from "@/composables/useShortfall";
 import { useLibrary } from "@/stores/library";
@@ -66,6 +67,14 @@ const confirmShotId = ref<number | null>(null);
 const editCandidate = ref<CandidateView | null>(null);
 const editMode = ref<"modify" | "optimize">("modify");
 const ownerId = computed(() => session.profile?.id ?? null);
+const { busy: canvasBusy, open: openCanvas } = useWorkbenchCanvasEntry({
+  projectId, ownerId, path: computed(() => route.fullPath),
+  blocked: computed(() => sending.value || selectionBusy.value || deletingProject.value), token: getToken,
+  ensureProject: () => ensureProject(text.value.trim() || undefined),
+  openCreatedProject: (id, current) => openCreatedProject(id, route.fullPath, session.profile?.id, current),
+  isAtProject: id => router.currentRoute.value.path === `/workbench/${id}`,
+  navigate: id => router.push(`/workbench/${id}/canvas`), onError: cause => toast.error(errorMessage(cause)),
+});
 const candidateScope = computed(() => `${ownerId.value}:${route.fullPath}`);
 const candidateActions = useCandidateActions(candidateScope, wb.refreshMessages,
   (message, failed) => failed ? toast.error(message) : toast.success(message));
@@ -153,7 +162,7 @@ async function ensureProject(title?: string): Promise<number> {
 
 async function send(): Promise<void> {
   const content = text.value.trim();
-  if (!content || sending.value || modelSaving.value || selectionBusy.value || deletingProject.value) return;
+  if (!content || sending.value || modelSaving.value || selectionBusy.value || deletingProject.value || canvasBusy.value) return;
   if (!wb.textPref.value?.options.some(model => model.id === modelId.value && model.priceReady)) {
     toast.error("请选择一个可用的文本模型");
     return;
@@ -187,9 +196,10 @@ async function send(): Promise<void> {
   }
 }
 
-async function openCreatedProject(id: number, sourcePath: string, ownerId: number | undefined): Promise<boolean> {
+async function openCreatedProject(id: number, sourcePath: string, ownerId: number | undefined,
+  current: () => boolean = () => isCurrentPage(sourcePath, ownerId)): Promise<boolean> {
   await library.refresh().catch(() => undefined);
-  if (isCurrentPage(sourcePath, ownerId)) {
+  if (current()) {
     composerDraft.moveToProject(id);
     await router.replace(`/workbench/${id}`);
     return session.profile?.id === ownerId && router.currentRoute.value.path === `/workbench/${id}`;
@@ -224,7 +234,7 @@ async function saveSelection(type: string, id: number, selected: boolean): Promi
 }
 
 async function toggleSelection(type: string, id: number, selected: boolean): Promise<void> {
-  if (selectionBusy.value || sending.value || deletingProject.value || id <= 0) return;
+  if (selectionBusy.value || sending.value || deletingProject.value || canvasBusy.value || id <= 0) return;
   selectionBusy.value = true;
   try {
     if (await saveSelection(type, id, selected)) toast.success(selected ? "已加入创作资料" : "已移除创作资料");
@@ -232,14 +242,14 @@ async function toggleSelection(type: string, id: number, selected: boolean): Pro
 }
 
 function chooseRule(id: number | null): void {
-  if (selectionBusy.value || deletingProject.value) return;
+  if (selectionBusy.value || sending.value || deletingProject.value || canvasBusy.value) return;
   if (!project.value) { draftRule.value = id; return; }
   const target = id ?? ruleVersionId.value;
   if (target) void toggleSelection("RULE", target, id !== null);
 }
 
 async function changeSetup(next: { mode?: ProjectMode; replaceMode?: ReplaceMode; referenceVideoId?: number | null; creatorId?: number | null }): Promise<boolean> {
-  if (selectionBusy.value || sending.value || deletingProject.value) return false;
+  if (selectionBusy.value || sending.value || deletingProject.value || canvasBusy.value) return false;
   const sourcePath = route.fullPath;
   const ownerId = session.profile?.id;
   selectionBusy.value = true;
@@ -281,7 +291,7 @@ async function changeSetup(next: { mode?: ProjectMode; replaceMode?: ReplaceMode
 }
 
 function openReferencePicker(): void {
-  if (selectionBusy.value || sending.value || deletingProject.value) return;
+  if (selectionBusy.value || sending.value || deletingProject.value || canvasBusy.value) return;
   creatorProfileOpen.value = false;
   referencePickerOpen.value = true;
   if (!ui.sidePanelOpen) ui.toggleSidePanel();
@@ -305,7 +315,7 @@ async function closeCreatorProfile(): Promise<void> {
 }
 
 function closeReferencePicker(): void {
-  if (!selectionBusy.value && !sending.value) referencePickerOpen.value = false;
+  if (!selectionBusy.value && !sending.value && !canvasBusy.value) referencePickerOpen.value = false;
 }
 
 async function chooseReference(id: number): Promise<void> {
@@ -361,7 +371,7 @@ async function compose(): Promise<void> {
 }
 
 async function uploadAsset(file: File): Promise<void> {
-  if (selectionBusy.value || sending.value || deletingProject.value) return;
+  if (selectionBusy.value || sending.value || deletingProject.value || canvasBusy.value) return;
   const type = file.type.startsWith("image/") ? "IMAGE" : file.type.startsWith("video/") ? "VIDEO" : file.type.startsWith("audio/") ? "AUDIO" : null;
   if (!type) { toast.error("仅支持 JPEG／PNG／WebP、MP4／MOV、MP3／WAV／M4A"); return; }
   const sourcePath = route.fullPath;
@@ -379,7 +389,7 @@ async function uploadAsset(file: File): Promise<void> {
 async function removeProject(): Promise<void> {
   const id = projectId.value;
   const owner = session.profile?.id;
-  if (!id || owner === undefined || deletingProject.value || sending.value || selectionBusy.value || modelSaving.value) return;
+  if (!id || owner === undefined || deletingProject.value || sending.value || selectionBusy.value || modelSaving.value || canvasBusy.value) return;
   if (!window.confirm("永久删除本会话、聊天记录和创作方案？此操作无法撤销，请先保存需要保留的生成结果。已保存作品、任务和账单保留。")) return;
   const currentVersion = ++deleteVersion;
   const sourcePath = route.fullPath;
@@ -427,7 +437,8 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
   <div class="wb">
     <section class="center">
       <ChatHeader :crumbs="crumbs" :plan="wb.detail.value?.latestPlan ?? null" :mode="mode" :panel-open="ui.sidePanelOpen" :has-project="Boolean(project)"
-                  :deleting="deletingProject" :delete-disabled="sending || selectionBusy || modelSaving"
+                  :deleting="deletingProject" :delete-disabled="sending || selectionBusy || modelSaving || canvasBusy"
+                  :busy="selectionBusy || sending || deletingProject || canvasBusy" :canvas-busy="canvasBusy" @open-canvas="openCanvas"
                   @mode="(m) => changeSetup({ mode: m })" @toggle-panel="ui.toggleSidePanel()" @repeat="repeatOpen = true" @remove="removeProject"
                   @save-script="saveScript" @open-plan="projectId && router.push(`/workbench/${projectId}/plan`)" />
       <MessageList :messages="wb.messages.value" :user-name="session.profile?.nickname ?? '我'" :user-avatar="session.profile?.avatarUrl ?? null"
@@ -440,12 +451,12 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
                    @continue-video="continueVideo"
                    @discard-rest="discardRest" @compose="compose" @adjust="text = text || '这一版需要调整：'" @open-work="(id) => router.push(`/works/${id}`)">
         <template v-if="mode === 'REFERENCE' && project" #top>
-          <ReferenceBrief :key="`${ownerId}:${referenceAnalysisRevision}`" :reference-video-id="referenceVideoId" :replace-mode="project.replaceMode" :busy="selectionBusy || sending || deletingProject" @replace="(r) => changeSetup({ replaceMode: r })"
+          <ReferenceBrief :key="`${ownerId}:${referenceAnalysisRevision}`" :reference-video-id="referenceVideoId" :replace-mode="project.replaceMode" :busy="selectionBusy || sending || deletingProject || canvasBusy" @replace="(r) => changeSetup({ replaceMode: r })"
                           @change-reference="openReferencePicker" />
         </template>
         <template #empty>
           <ContentTransition :view-key="creatorId ?? 'none'" preserve fill>
-            <NewCreationHero :creators="library.creators" :creator-id="creatorId" :rule-version-id="ruleVersionId" :mode="mode" :disabled="selectionBusy || deletingProject"
+            <NewCreationHero :creators="library.creators" :creator-id="creatorId" :rule-version-id="ruleVersionId" :mode="mode" :disabled="selectionBusy || sending || deletingProject || canvasBusy"
                            @creator="(id) => changeSetup({ creatorId: id })" @rule="chooseRule" @view-creator="openCreatorProfile"
                            @suggest="text = '请根据这个博主的风格推荐 3 个适合我的选题方向，每个说明亮点。'">
             <template v-if="!project" #reference-options>
@@ -457,7 +468,7 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
       </MessageList>
       <div class="bottom">
         <ChatComposer v-model="text" :placeholder="placeholder" :sending="sending || modelSaving" :assets="wb.selectedAssets.value"
-                      :sources="selectedSources" :selection-busy="selectionBusy || deletingProject"
+                      :sources="selectedSources" :selection-busy="selectionBusy || deletingProject || canvasBusy"
                       :max-text-points="maxTextPoints"
                       :models="wb.textPref.value?.options ?? []" :model-id="modelId" :effort="effort"
                       :estimate="wb.estimate.value" @send="send" @remove-asset="(a) => toggleSelection('ASSET', a.id, false)"
@@ -467,7 +478,7 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
       </div>
     </section>
     <SidePanel v-if="ui.sidePanelOpen" :key="ownerId ?? 'anonymous'" :creator="creator" :mode="mode" :selections="selections" :reference-video-id="referenceVideoId"
-               :rule-version-id="ruleVersionId" :selection-busy="selectionBusy || sending || deletingProject" :picking-reference="referencePickerOpen" :creator-profile-open="creatorProfileOpen"
+               :rule-version-id="ruleVersionId" :selection-busy="selectionBusy || sending || deletingProject || canvasBusy" :picking-reference="referencePickerOpen" :creator-profile-open="creatorProfileOpen"
                :model-id="modelId" :model-supports-images="Boolean(currentTextModel?.acceptsImages && currentTextModel.priceReady)"
                @toggle="toggleSelection" @pick-reference="chooseReference" @change-reference="openReferencePicker" @cancel-reference="closeReferencePicker" @reference-analyzed="referenceAnalysisRevision++"
                @view-creator="openCreatorProfile" @close-creator-profile="closeCreatorProfile" />

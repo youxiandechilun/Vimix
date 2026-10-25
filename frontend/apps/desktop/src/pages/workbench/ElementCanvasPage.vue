@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { VueFlow, useVueFlow, type Edge, type Node } from "@vue-flow/core";
 import { Background } from "@vue-flow/background";
@@ -11,24 +11,27 @@ import VIcon from "@/components/common/VIcon.vue";
 import ElementNode from "@/components/canvas/ElementNode.vue";
 import ShotNode from "@/components/canvas/ShotNode.vue";
 import { ACTION_LABEL, DRAG_MIME, LANES, TYPE_META, type DragSource } from "@/components/canvas/elementTypes";
-import { assetApi, canvasApi, workbenchApi } from "@/api/modules";
+import { assetApi, canvasApi, modelApi, workbenchApi } from "@/api/modules";
 import { errorMessage, newKey } from "@/api/http";
 import { useFrames } from "@/composables/useFrames";
 import { useToast } from "@/stores/toast";
+import { useSession } from "@/stores/session";
 import type { Asset, CanvasElementView, CanvasView, ElementAction, ProfileView } from "@/types/content";
 
 /**
- * 元素画布：把参考视频拆成镜头时间轴与人物／商品／场景／剧情／声音元素，连线表示元素出现在哪些镜头。
- * 用户把自己的素材拖到元素上，或在右侧逐个设置保留、替换、去掉；“生成复刻方案”交给工作台 Agent 按画布逐镜改写。
+ * 项目元素画布：参考复刻使用视频拆解；同风格创作设置整体创作要求，并展示已有方案的真实分镜。
+ * 用户把自己的素材拖到元素上，或在右侧设置文字；生成方案时由工作台 Agent 读取当前项目画布。
  * 画布上的选择不调用模型、不扣积分。
  */
 const route = useRoute();
 const router = useRouter();
 const toast = useToast();
+const session = useSession();
 const projectId = computed(() => Number(route.params.projectId));
 
 const canvas = ref<CanvasView | null>(null);
 const loading = ref(true);
+const loadError = ref("");
 const selectedId = ref<string | null>(null);
 const tab = ref<"detail" | "library">("library");
 const positions = reactive<Record<string, { x: number; y: number }>>({});
@@ -39,38 +42,58 @@ const profiles = ref<ProfileView[]>([]);
 const libraryTab = ref<"PROFILE" | "IMAGE" | "AUDIO">("PROFILE");
 const busy = ref(false);
 const generating = ref(false);
+let scopeVersion = 0;
+const current = (version: number) => version === scopeVersion;
 
-async function load(): Promise<void> {
+async function load(version = scopeVersion): Promise<void> {
   loading.value = true;
+  loadError.value = "";
   try {
-    canvas.value = await canvasApi.get(projectId.value);
+    const result = await canvasApi.get(projectId.value);
+    if (current(version)) canvas.value = result;
   } catch (e) {
-    toast.error(errorMessage(e));
+    if (current(version)) loadError.value = errorMessage(e);
   } finally {
-    loading.value = false;
+    if (current(version)) loading.value = false;
   }
 }
 
-async function loadLibrary(): Promise<void> {
+async function loadLibrary(version = scopeVersion): Promise<void> {
   const [img, aud, prof] = await Promise.all([
     assetApi.list("IMAGE", "", 1, 60), assetApi.list("AUDIO", "", 1, 60), assetApi.profiles(),
   ]);
-  images.value = img.list;
-  audios.value = aud.list;
-  profiles.value = prof;
+  if (current(version)) {
+    images.value = img.list;
+    audios.value = aud.list;
+    profiles.value = prof;
+  }
 }
 
-onMounted(() => {
-  void load();
-  void loadLibrary().catch((e) => toast.error(errorMessage(e)));
-});
-watch(projectId, () => void load());
+watch([projectId, () => session.profile?.id], () => {
+  const version = ++scopeVersion;
+  canvas.value = null;
+  selectedId.value = null;
+  busy.value = false;
+  generating.value = false;
+  images.value = []; audios.value = []; profiles.value = [];
+  Object.keys(positions).forEach(key => delete positions[key]);
+  void load(version);
+  void loadLibrary(version).catch(e => { if (current(version)) toast.error(errorMessage(e)); });
+}, { immediate: true });
+onBeforeUnmount(() => { scopeVersion++; });
 
+const isCreation = computed(() => canvas.value?.source === "CREATION");
 const report = computed(() => canvas.value?.report ?? null);
-const shots = computed(() => report.value?.shots ?? []);
+const shots = computed(() => canvas.value?.shots ?? []);
 const views = computed(() => canvas.value?.elements ?? []);
 const selected = computed(() => views.value.find((v) => v.element.id === selectedId.value) ?? null);
 const replacedCount = computed(() => views.value.filter((v) => v.action !== "KEEP").length);
+const actionLabel = (action: ElementAction) => isCreation.value
+  ? ({ KEEP: "未设置", REPLACE: "已设置", REMOVE: "不使用" }[action]) : ACTION_LABEL[action];
+const returnToAnalysis = computed(() => route.query.from === "analysis" && canvas.value?.referenceId != null);
+function goBack(): void {
+  void router.push(returnToAnalysis.value ? `/references/${canvas.value!.referenceId}/analysis` : `/workbench/${projectId.value}`);
+}
 
 const mid = (i: number) => {
   const s = shots.value[i];
@@ -78,6 +101,7 @@ const mid = (i: number) => {
 };
 /** 元素缩略图：画面类取它第一次出现的镜头中点，剧情取段落起点，声音类不取。 */
 function thumbTime(v: CanvasElementView): number | null {
+  if (isCreation.value) return null;
   const e = v.element;
   if (["VOICE", "MUSIC", "SFX"].includes(e.type)) return null;
   if (e.type === "PLOT" && e.startSec != null) return e.startSec + 0.3;
@@ -85,24 +109,39 @@ function thumbTime(v: CanvasElementView): number | null {
   return first ? mid(first - 1) : null;
 }
 const frameTimes = computed(() => {
+  if (isCreation.value) return [];
   const t = shots.value.map((_, i) => mid(i));
   views.value.forEach((v) => { const s = thumbTime(v); if (s != null) t.push(s); });
   return t;
 });
-const frames = useFrames(computed(() => canvas.value?.referenceId ?? null), frameTimes);
+const frames = useFrames(computed(() => isCreation.value ? null : canvas.value?.referenceId ?? null), frameTimes);
 
 const SHOT_STEP = 174;
 const ELEM_W = 220;
 const LANE_TOP = 330;
 const LANE_H = 230;
+const flow = useVueFlow("element-canvas");
 
 /** 布局：镜头一排在上；元素按泳道分行，尽量放在它出现镜头的正下方，重叠时依次右移。用户拖动过的位置保留。 */
 const nodes = computed<Node[]>(() => {
   const list: Node[] = shots.value.map((s, i) => ({
     id: `shot-${i + 1}`, type: "shot", position: positions[`shot-${i + 1}`] ?? { x: i * SHOT_STEP, y: 0 },
-    data: { no: i + 1, start: s.startSec ?? 0, end: s.endSec ?? 0, frame: frames.preview(mid(i)), caption: s.subject || s.scene },
+    data: { no: s.no, start: s.startSec, end: s.endSec, frame: isCreation.value ? null : frames.preview(mid(i)),
+      previewUrl: s.previewUrl, caption: s.caption },
     selectable: false,
   }));
+  if (isCreation.value) {
+    const columns = flow.dimensions.value.width >= 780 ? 3 : 2;
+    const top = shots.value.length ? LANE_TOP : 64;
+    const ordered = LANES.flatMap(lane => views.value.filter(v => lane.types.includes(v.element.type)));
+    ordered.forEach((v, index) => {
+      const id = `el-${v.element.id}`;
+      list.push({ id, type: "element", position: positions[id] ?? { x: (index % columns) * (ELEM_W + 24), y: top + Math.floor(index / columns) * LANE_H },
+        data: { view: v, frame: null, active: v.element.id === selectedId.value, source: "CREATION",
+          onDropSource: (src: DragSource) => void dropOn(v, src) } });
+    });
+    return list;
+  }
   LANES.forEach((lane, li) => {
     const y = LANE_TOP + li * LANE_H;
     const members = views.value.filter((v) => lane.types.includes(v.element.type));
@@ -120,7 +159,7 @@ const nodes = computed<Node[]>(() => {
       const id = `el-${v.element.id}`;
       const t = thumbTime(v);
       list.push({ id, type: "element", position: positions[id] ?? { x, y },
-        data: { view: v, frame: t == null ? null : frames.preview(t), active: v.element.id === selectedId.value,
+        data: { view: v, frame: t == null ? null : frames.preview(t), active: v.element.id === selectedId.value, source: "REFERENCE",
           onDropSource: (src: DragSource) => void dropOn(v, src) } });
     }
   });
@@ -137,10 +176,13 @@ const edges = computed<Edge[]>(() => views.value.flatMap((v) => (v.element.shots
   }))));
 
 /** 初始视口按宽度适配（不按高度缩小到看不清），从左上角开始；泳道向下滚动查看。 */
-const flow = useVueFlow("element-canvas");
 flow.onNodesInitialized(() => {
   const list = nodes.value;
   if (!list.length) return;
+  if (isCreation.value && !shots.value.length) {
+    void flow.fitView({ padding: 0.12, maxZoom: 1 });
+    return;
+  }
   const width = (n: Node) => (n.type === "element" ? ELEM_W : n.type === "shot" ? 150 : 160);
   const minX = Math.min(...list.map((n) => n.position.x));
   const maxX = Math.max(...list.map((n) => n.position.x + width(n)));
@@ -160,16 +202,20 @@ function onDragStop(e: { node: Node }): void {
 
 async function bind(v: CanvasElementView, body: { action: ElementAction; assetId?: number | null; profileId?: number | null; text?: string | null }): Promise<void> {
   if (!canvas.value || busy.value) return;
+  const version = scopeVersion;
+  const pid = projectId.value;
   busy.value = true;
   try {
-    canvas.value = body.action === "KEEP"
-      ? await canvasApi.reset(projectId.value, v.element.id)
-      : await canvasApi.bind(projectId.value, v.element.id, body);
-    toast.success(body.action === "KEEP" ? `${v.element.name}：恢复原样` : body.action === "REMOVE" ? `${v.element.name}：已去掉` : `${v.element.name}：已替换`);
+    const result = body.action === "KEEP"
+      ? await canvasApi.reset(pid, v.element.id)
+      : await canvasApi.bind(pid, v.element.id, body);
+    if (!current(version)) return;
+    canvas.value = result;
+    toast.success(`${v.element.name}：${body.action === "KEEP" ? (isCreation.value ? "已清除设置" : "恢复原样") : actionLabel(body.action)}`);
   } catch (e) {
-    toast.error(errorMessage(e));
+    if (current(version)) toast.error(errorMessage(e));
   } finally {
-    busy.value = false;
+    if (current(version)) busy.value = false;
   }
 }
 
@@ -197,33 +243,47 @@ const voiceLines = computed(() => {
 async function uploadFor(kind: "IMAGE" | "AUDIO", event: Event): Promise<void> {
   const file = (event.target as HTMLInputElement).files?.[0];
   (event.target as HTMLInputElement).value = "";
-  if (!file || !selected.value) return;
+  if (!file || !selected.value || busy.value) return;
+  const target = selected.value;
+  const version = scopeVersion;
   try {
     busy.value = true;
     const detail = await assetApi.upload(kind, file);
+    if (!current(version)) return;
     busy.value = false;
-    await loadLibrary();
-    await bind(selected.value, { action: "REPLACE", assetId: detail.asset.id });
+    await loadLibrary(version);
+    if (current(version)) await bind(target, { action: "REPLACE", assetId: detail.asset.id });
   } catch (e) {
-    busy.value = false;
-    toast.error(errorMessage(e));
+    if (current(version)) { busy.value = false; toast.error(errorMessage(e)); }
   }
 }
 
 async function generate(): Promise<void> {
-  if (!canvas.value || generating.value) return;
+  if (!canvas.value || generating.value || busy.value) return;
+  const version = scopeVersion;
+  const pid = projectId.value;
+  const creation = isCreation.value;
   generating.value = true;
   try {
+    const preference = (await modelApi.preferences()).find(pref => pref.kind === "TEXT");
+    if (!current(version)) return;
+    const modelId = preference?.selectedModelId;
+    if (modelId == null || !preference?.options.some(model => model.id === modelId && model.priceReady)) {
+      toast.error("请返回工作台选择可用的文本模型");
+      return;
+    }
     const changed = views.value.filter((v) => v.action !== "KEEP").map((v) => `${v.element.id}${v.element.name}`).join("、");
-    await workbenchApi.send(projectId.value, {
-      text: `按元素画布生成复刻方案：沿用参考视频的镜头节奏，${changed ? `按画布替换 ${changed}` : "画布上没有替换，保持原样复刻"}，其余元素保留。`,
-      clientMessageId: newKey(), textModelId: null, reasoningEffort: null, maxPoints: 30,
+    await workbenchApi.send(pid, {
+      text: creation
+        ? `按当前项目的元素画布生成创作方案。${changed ? `使用画布中已设置的 ${changed}；` : ""}结合当前会话的创作方向、博主规则和已选资料安排剧情与分镜，先提供方案供用户确认，不直接生成图片或视频。`
+        : `按元素画布生成复刻方案：沿用参考视频的镜头节奏，${changed ? `按画布替换 ${changed}` : "画布上没有替换，保持原样复刻"}，其余元素保留。先提供方案供用户确认。`,
+      clientMessageId: newKey(), textModelId: modelId, reasoningEffort: preference?.reasoningEffort ?? null, maxPoints: 20,
     });
-    void router.push(`/workbench/${projectId.value}`);
+    if (current(version)) void router.push(`/workbench/${pid}`);
   } catch (e) {
-    toast.error(errorMessage(e));
+    if (current(version)) toast.error(errorMessage(e));
   } finally {
-    generating.value = false;
+    if (current(version)) generating.value = false;
   }
 }
 
@@ -233,26 +293,29 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
 <template>
   <div class="canvas-page">
     <header class="bar">
-      <button type="button" class="btn ghost sm" @click="router.push(canvas ? `/references/${canvas.referenceId}/analysis` : '/references')"><VIcon name="arrow-left" :size="15" />返回分析</button>
+      <button type="button" class="btn ghost sm" @click="goBack"><VIcon name="arrow-left" :size="15" />{{ returnToAnalysis ? "返回分析" : "返回工作台" }}</button>
       <div class="title">
         <strong>元素画布</strong>
         <span class="muted ellipsis">{{ canvas?.referenceTitle || canvas?.projectTitle }}</span>
         <span v-if="canvas?.analysis" class="tag gray">分析 v{{ canvas.analysis.versionNo }}</span>
+        <span v-else-if="canvas?.planVersionNo" class="tag gray">方案 v{{ canvas.planVersionNo }}</span>
+        <span v-else-if="isCreation" class="tag gray">创作设置</span>
       </div>
-      <span class="muted small">共 {{ views.length }} 个元素，已处理 {{ replacedCount }} 个 · 设置替换不扣积分</span>
-      <button type="button" class="btn primary" :disabled="!views.length || generating" @click="generate"><VIcon name="wand" :size="16" />{{ generating ? "提交中…" : "生成复刻方案" }}</button>
+      <span class="muted small">共 {{ views.length }} 个{{ isCreation ? "创作要素" : "元素" }}，已{{ isCreation ? "设置" : "处理" }} {{ replacedCount }} 个</span>
+      <button type="button" class="btn primary" :disabled="!views.length || generating || busy" @click="generate"><VIcon name="wand" :size="16" />{{ generating ? "提交中…" : isCreation ? "生成创作方案" : "生成复刻方案" }}</button>
     </header>
 
     <div v-if="loading" class="empty">正在载入画布…</div>
-    <div v-else-if="!canvas?.analysis" class="empty card">
+    <div v-else-if="loadError" class="empty card" role="alert">{{ loadError }}<button type="button" class="btn soft" @click="load()">重试</button></div>
+    <div v-else-if="canvas?.source === 'REFERENCE' && !canvas.analysis" class="empty card">
       这条视频还没有分析，先分析后才能拆解元素。
       <button type="button" class="btn primary" @click="router.push(`/references/${canvas?.referenceId}`)">去发起分析</button>
     </div>
-    <div v-else-if="!views.length" class="empty card">
+    <div v-else-if="canvas?.source === 'REFERENCE' && !views.length" class="empty card">
       当前分析版本没有元素拆解（较早的分析不含这一项）。重新分析后即可在画布上逐个替换人物、商品、场景、剧情和声音。
       <button type="button" class="btn primary" @click="router.push(`/references/${canvas.referenceId}`)">重新分析</button>
     </div>
-    <div v-else class="main">
+    <div v-else-if="canvas" class="main">
       <div class="flow">
         <VueFlow id="element-canvas" :nodes="nodes" :edges="edges" :min-zoom="0.2" :max-zoom="1.6" :nodes-connectable="false"
                  :elements-selectable="false" @node-click="onNodeClick" @node-drag-stop="onDragStop">
@@ -262,7 +325,7 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
           <template #node-shot="p"><ShotNode :data="p.data" /></template>
           <template #node-lane="p"><div class="lane"><strong>{{ p.data.label }}</strong><span>{{ p.data.count }}</span></div></template>
         </VueFlow>
-        <p class="hint"><VIcon name="info" :size="14" />把右侧素材拖到元素卡片上即可替换；点卡片查看详情、改写文字或去掉。</p>
+        <p class="hint"><VIcon name="info" :size="14" />{{ isCreation ? "先设置创作要素，再生成方案。已有方案的分镜显示在上方；点卡片配置，或拖入右侧素材。" : "把右侧素材拖到元素卡片上即可替换；点卡片查看详情、改写文字或去掉。" }}</p>
       </div>
 
       <aside class="side card">
@@ -274,11 +337,11 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
         <section v-if="tab === 'detail' && selected && meta" class="detail" role="region" aria-label="元素详情" tabindex="0">
           <div class="dh" :style="{ '--c': meta.color }">
             <span class="type"><VIcon :name="meta.icon" :size="14" />{{ meta.label }} · {{ selected.element.id }}</span>
-            <span class="tag" :class="selected.action === 'KEEP' ? 'gray' : ''">{{ ACTION_LABEL[selected.action] }}</span>
+            <span class="tag" :class="selected.action === 'KEEP' ? 'gray' : ''">{{ actionLabel(selected.action) }}</span>
           </div>
           <h3>{{ selected.element.name }}</h3>
           <p class="desc">{{ selected.element.description }}</p>
-          <p class="muted small">出现在镜头 {{ (selected.element.shots ?? []).join("、") || "—" }}<template v-if="selected.element.evidence"> · 依据 {{ selected.element.evidence }}</template></p>
+          <p v-if="!isCreation" class="muted small">出现在镜头 {{ (selected.element.shots ?? []).join("、") || "—" }}<template v-if="selected.element.evidence"> · 依据 {{ selected.element.evidence }}</template></p>
           <div v-if="voiceLines.length" class="lines">
             <p v-for="(l, i) in voiceLines" :key="i"><span class="muted">{{ l.startSec == null ? '未提供时间戳，未定位到片段' : `${l.startSec.toFixed(1)}s` }}</span>{{ l.text }}</p>
           </div>
@@ -287,18 +350,18 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
             <img v-if="selected.replacement.previewUrl && selected.replacement.assetType !== 'AUDIO'" :src="selected.replacement.previewUrl" alt="" />
             <audio v-else-if="selected.replacement.previewUrl" :src="selected.replacement.previewUrl" controls />
             <div class="grow">
-              <strong>{{ selected.replacement.kind === 'TEXT' ? '文字替换' : selected.replacement.name }}</strong>
+              <strong>{{ selected.replacement.kind === 'TEXT' ? (isCreation ? '文字要求' : '文字替换') : selected.replacement.name }}</strong>
               <p v-if="selected.replacement.text" class="muted small">{{ selected.replacement.text }}</p>
             </div>
           </div>
 
           <div class="actions">
-            <button type="button" class="btn sm" :disabled="busy || selected.action === 'KEEP'" @click="bind(selected, { action: 'KEEP' })">恢复原样</button>
-            <button v-if="meta.removable" type="button" class="btn sm danger" :disabled="busy || selected.action === 'REMOVE'" @click="bind(selected, { action: 'REMOVE' })">去掉</button>
+            <button type="button" class="btn sm" :disabled="busy || selected.action === 'KEEP'" @click="bind(selected, { action: 'KEEP' })">{{ isCreation ? "清除设置" : "恢复原样" }}</button>
+            <button v-if="meta.removable" type="button" class="btn sm danger" :disabled="busy || selected.action === 'REMOVE'" @click="bind(selected, { action: 'REMOVE' })">{{ isCreation ? "不使用" : "去掉" }}</button>
           </div>
 
           <template v-if="meta.profile && matchingProfiles.length">
-            <h4>用{{ meta.profile === 'PERSON' ? '人物' : '商品' }}资料替换（多角度更稳定）</h4>
+            <h4>{{ isCreation ? "选择" : "用" }}{{ meta.profile === 'PERSON' ? '人物' : '商品' }}资料{{ isCreation ? "" : "替换" }}</h4>
             <div class="picks">
               <button v-for="p in matchingProfiles" :key="p.profile.id" type="button" class="pick" :class="{ on: selected.replacement?.kind === 'PROFILE' && selected.replacement.id === p.profile.id }"
                       :disabled="busy" @click="bind(selected, { action: 'REPLACE', profileId: p.profile.id })">
@@ -307,7 +370,7 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
             </div>
           </template>
           <template v-if="meta.assets.length">
-            <h4>用{{ meta.assets[0] === 'IMAGE' ? '图片' : '音频' }}素材替换</h4>
+            <h4>{{ isCreation ? "选择" : "用" }}{{ meta.assets[0] === 'IMAGE' ? '图片' : '音频' }}素材{{ isCreation ? "" : "替换" }}</h4>
             <div class="picks">
               <button v-for="a in matchingAssets" :key="a.id" type="button" class="pick" :class="{ on: selected.replacement?.kind === 'ASSET' && selected.replacement.id === a.id }"
                       :disabled="busy" @click="bind(selected, { action: 'REPLACE', assetId: a.id })">
@@ -318,10 +381,10 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
             </div>
           </template>
           <template v-if="meta.text">
-            <h4>{{ meta.text }}</h4>
+            <h4>{{ isCreation ? `${meta.label}要求` : meta.text }}</h4>
             <textarea v-model="draftText" class="input" rows="4" :placeholder="selected.element.description" />
-            <button type="button" class="btn soft sm" :disabled="busy || !draftText.trim()" @click="bind(selected, { action: 'REPLACE', text: draftText })">用这段文字替换</button>
-            <p v-if="selected.element.type === 'VOICE'" class="muted small">没有录音时可只换文案：成片按新文案出字幕，原声压低为环境声。上传自己的录音则直接作为成片口播。</p>
+            <button type="button" class="btn soft sm" :disabled="busy || !draftText.trim()" @click="bind(selected, { action: 'REPLACE', text: draftText })">{{ isCreation ? "保存文字要求" : "用这段文字替换" }}</button>
+            <p v-if="!isCreation && selected.element.type === 'VOICE'" class="muted small">没有录音时可只换文案：成片按新文案出字幕，原声压低为环境声。上传自己的录音则直接作为成片口播。</p>
           </template>
         </section>
 
@@ -331,7 +394,7 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
             <button type="button" :class="{ on: libraryTab === 'IMAGE' }" @click="libraryTab = 'IMAGE'">图片</button>
             <button type="button" :class="{ on: libraryTab === 'AUDIO' }" @click="libraryTab = 'AUDIO'">音频</button>
           </div>
-          <p class="muted small">拖到画布上对应的元素：资料和图片替换人物、商品、场景，音频替换口播或音乐。</p>
+          <p class="muted small">{{ isCreation ? "拖到画布中对应的要素，作为本次创作的人物、商品、场景或声音素材。" : "拖到画布上对应的元素：资料和图片替换人物、商品、场景，音频替换口播或音乐。" }}</p>
           <div class="grid">
             <template v-if="libraryTab === 'PROFILE'">
               <div v-for="p in profiles" :key="p.profile.id" class="src" draggable="true"

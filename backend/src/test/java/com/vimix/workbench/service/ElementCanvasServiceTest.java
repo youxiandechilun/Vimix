@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -17,6 +18,7 @@ import com.vimix.analysis.model.AnalysisModels.VideoElement;
 import com.vimix.analysis.service.AnalysisService;
 import com.vimix.analysis.service.AnalysisService.AnalysisView;
 import com.vimix.asset.model.AssetRows.AssetRow;
+import com.vimix.asset.model.AssetRows.AssetListRow;
 import com.vimix.asset.model.AssetRows.ProfileItemRow;
 import com.vimix.asset.model.AssetRows.ProfileRow;
 import com.vimix.asset.service.AssetService;
@@ -28,7 +30,9 @@ import com.vimix.creator.model.CreatorRows.ReferenceRow;
 import com.vimix.creator.service.ReferenceService;
 import com.vimix.workbench.mapper.ElementBindingMapper;
 import com.vimix.workbench.model.WorkbenchRows.ElementBindingRow;
+import com.vimix.workbench.model.WorkbenchRows.PlanRow;
 import com.vimix.workbench.model.WorkbenchRows.ProjectRow;
+import com.vimix.workbench.model.WorkbenchRows.ShotRow;
 import com.vimix.workbench.service.ElementCanvasService.BindRequest;
 import java.time.Clock;
 import java.time.Instant;
@@ -48,18 +52,24 @@ class ElementCanvasServiceTest {
     private ElementBindingMapper mapper;
     private AssetService assets;
     private ProfileService profiles;
+    private ProjectService projects;
+    private ReferenceService references;
+    private AnalysisService analyses;
+    private PlanService plans;
     private ElementCanvasService canvas;
     private final List<ElementBindingRow> saved = new ArrayList<>();
 
     @BeforeEach
     void setUp() {
         mapper = mock(ElementBindingMapper.class);
-        ProjectService projects = mock(ProjectService.class);
-        ReferenceService references = mock(ReferenceService.class);
-        AnalysisService analyses = mock(AnalysisService.class);
+        projects = mock(ProjectService.class);
+        references = mock(ReferenceService.class);
+        analyses = mock(AnalysisService.class);
+        plans = mock(PlanService.class);
         assets = mock(AssetService.class);
         profiles = mock(ProfileService.class);
         StorageService storage = mock(StorageService.class);
+        when(storage.signedUrl(1L)).thenReturn("/signed/1");
         when(references.get(USER, 20L)).thenReturn(new ReferenceRow(20, USER, null, "DOUYIN", "v", null, null, "我生气了", null,
                 null, null, 9L, "READY", 7400L, null, null, null, null, null, null, null, null, "DONE", false, Instant.EPOCH));
         when(projects.get(USER, PROJECT)).thenReturn(new ProjectRow(PROJECT, USER, null, "REFERENCE", "BOTH", "t", "DRAFT",
@@ -86,7 +96,8 @@ class ElementCanvasServiceTest {
             saved.add(row);
             return 1;
         });
-        canvas = new ElementCanvasService(mapper, projects, references, analyses, assets, profiles, storage,
+        canvas = new ElementCanvasService(mapper, projects, references,
+                new ElementCanvasSourceService(references, analyses, plans, assets, storage), assets, profiles, storage,
                 Clock.systemUTC());
     }
 
@@ -140,6 +151,88 @@ class ElementCanvasServiceTest {
         ArgumentCaptor<ElementBindingRow> row = ArgumentCaptor.forClass(ElementBindingRow.class);
         verify(mapper, org.mockito.Mockito.atLeastOnce()).upsert(row.capture(), any());
         assertEquals(11L, row.getAllValues().get(0).analysisId(), "记录画布依据的分析版本");
+    }
+
+    @Test
+    void creationWithoutPlanAcceptsAllSevenSettingsWithoutInventingAnalysis() {
+        creationProject("SAME_STYLE", 20L);
+        var view = canvas.view(USER, PROJECT);
+        assertEquals("CREATION", view.source());
+        assertNull(view.analysis()); assertNull(view.report()); assertNull(view.referenceId()); assertNull(view.planId());
+        assertTrue(view.shots().isEmpty());
+        assertEquals(List.of("CP1", "CG1", "CS1", "CB1", "CV1", "CM1", "CF1"),
+                view.elements().stream().map(v -> v.element().id()).toList());
+        assertTrue(view.elements().stream().allMatch(v -> v.element().shots().isEmpty()));
+        canvas.bind(USER, PROJECT, "CP1", new BindRequest("REPLACE", null, 5L, null));
+        canvas.bind(USER, PROJECT, "CB1", new BindRequest("REPLACE", null, null, "讲述晚归的故事"));
+        canvas.bind(USER, PROJECT, "CM1", new BindRequest("REPLACE", 200L, null, null));
+        assertTrue(saved.stream().allMatch(b -> b.analysisId() == null));
+        assertEquals("CREATION", canvas.brief(USER, PROJECT).get("source"));
+        assertNull(canvas.brief(USER, PROJECT).get("analysisId"));
+        assertTrue(canvas.brief(USER, PROJECT).get("rule").toString().contains("整体要求"));
+        assertThrows(BusinessException.class, () -> canvas.bind(USER, PROJECT, "CB1", new BindRequest("REMOVE", null, null, null)));
+        assertThrows(BusinessException.class, () -> canvas.bind(USER, PROJECT, "CP1", new BindRequest("REPLACE", 200L, null, null)));
+        verify(analyses, never()).latest(anyLong(), anyLong());
+    }
+
+    @Test
+    void referenceProjectWithoutSelectedReferenceAlsoUsesCreationSettings() {
+        creationProject("REFERENCE", null);
+        assertEquals("CREATION", canvas.view(USER, PROJECT).source());
+        canvas.bind(USER, PROJECT, "CS1", new BindRequest("REPLACE", null, null, "雨后街道"));
+        assertEquals("雨后街道", saved.getFirst().textValue());
+        assertNull(saved.getFirst().analysisId());
+    }
+
+    @Test
+    void creationTimelineUsesActualPlanShotsAndCumulativeDuration() {
+        creationProject("SAME_STYLE", null);
+        var plan = new PlanRow(50, PROJECT, 3, "DRAFT", "方案", null, "", null, null, null, null,
+                "USER", false, Instant.EPOCH, null);
+        var first = new ShotRow(61, 50, 1, 2500, "推开门", null, null, null, "TEXT_TO_VIDEO", "", null, false);
+        var second = new ShotRow(62, 50, 2, 4000, "走进屋", null, null, null, "TEXT_TO_VIDEO", "", null, false);
+        when(plans.latest(PROJECT)).thenReturn(plan);
+        when(plans.detail(USER, 50)).thenReturn(new PlanService.PlanDetail(plan, List.of(first, second),
+                Map.of(61L, List.of(200L, 100L))));
+        when(assets.byIds(USER, List.of(200L, 100L))).thenReturn(List.of(new AssetListRow(100L, "IMAGE", "测试图", null,
+                1L, null, "UPLOAD", 100L, "image/jpeg", 100, 100, null, Instant.EPOCH)));
+        var view = canvas.view(USER, PROJECT);
+        assertEquals(50L, view.planId()); assertEquals(3, view.planVersionNo()); assertEquals(6500L, view.durationMs());
+        assertEquals(0, view.shots().getFirst().startSec()); assertEquals(2.5, view.shots().getFirst().endSec());
+        assertEquals(2.5, view.shots().getLast().startSec()); assertEquals(6.5, view.shots().getLast().endSec());
+        assertEquals("走进屋", view.shots().getLast().caption());
+        assertEquals("/signed/1", view.shots().getFirst().previewUrl());
+        assertNull(view.shots().getLast().previewUrl());
+        assertTrue(view.elements().stream().allMatch(v -> v.element().shots().isEmpty()));
+    }
+
+    @Test
+    void bindingsCannotLeakBetweenCreationAndReferenceOrElementTypes() {
+        saved.add(new ElementBindingRow(PROJECT, "P1", 11L, "CHARACTER", "REPLACE", 100L, null, null, null));
+        saved.add(new ElementBindingRow(PROJECT, "CP1", null, "CHARACTER", "REPLACE", 100L, null, null, null));
+        saved.add(new ElementBindingRow(PROJECT, "CM1", null, "VOICE", "REPLACE", 200L, null, null, null));
+        assertEquals(List.of("P1"), canvas.effectiveBindings(USER, PROJECT).stream().map(ElementBindingRow::elementId).toList());
+        creationProject("SAME_STYLE", 20L);
+        assertEquals(List.of("CP1"), canvas.effectiveBindings(USER, PROJECT).stream().map(ElementBindingRow::elementId).toList());
+        assertEquals("KEEP", canvas.view(USER, PROJECT).elements().stream()
+                .filter(e -> "CM1".equals(e.element().id())).findFirst().orElseThrow().action());
+    }
+
+    @Test
+    void staleReferenceSettingsAreVisibleButCannotBeUsedForGenerationOrAudio() {
+        saved.add(new ElementBindingRow(PROJECT, "M1", 10L, "MUSIC", "REPLACE", 200L, null, null, null));
+        saved.add(new ElementBindingRow(PROJECT, "G1", 11L, "PRODUCT", "REPLACE", 100L, null, null, null));
+        assertTrue(canvas.view(USER, PROJECT).elements().stream().filter(e -> "M1".equals(e.element().id())).findFirst().orElseThrow().stale());
+        assertThrows(BusinessException.class, () -> canvas.brief(USER, PROJECT));
+        assertEquals(List.of("G1"), canvas.effectiveBindings(USER, PROJECT).stream().map(ElementBindingRow::elementId).toList());
+        canvas.bind(USER, PROJECT, "M1", new BindRequest("REPLACE", 200L, null, null));
+        assertTrue(canvas.effectiveBindings(USER, PROJECT).stream().anyMatch(b -> "M1".equals(b.elementId())));
+        assertEquals("REFERENCE", canvas.brief(USER, PROJECT).get("source"));
+    }
+
+    private void creationProject(String mode, Long referenceId) {
+        when(projects.get(USER, PROJECT)).thenReturn(new ProjectRow(PROJECT, USER, null, mode, "NONE", "t", "DRAFT",
+                referenceId, null, null, null, null, Instant.EPOCH, Instant.EPOCH));
     }
 
     private static AssetRow asset(long id, String type) {

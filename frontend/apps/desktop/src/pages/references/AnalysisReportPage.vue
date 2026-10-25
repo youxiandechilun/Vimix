@@ -59,7 +59,7 @@ const BASIS: Record<string, [string, string]> = { OBSERVED: ["观察事实", "ok
 async function openCanvas(): Promise<void> {
   try {
     const { projectId } = await canvasApi.open(id.value);
-    void router.push(`/workbench/${projectId}/canvas`);
+    void router.push({ path: `/workbench/${projectId}/canvas`, query: { from: "analysis" } });
   } catch (e) {
     toast.error(errorMessage(e));
   }

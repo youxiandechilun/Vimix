@@ -229,14 +229,27 @@ export interface CanvasElementView {
   stale: boolean;
 }
 
+export interface CanvasShot {
+  no: number;
+  startSec: number;
+  endSec: number;
+  caption: string | null;
+  previewUrl: string | null;
+}
+
 export interface CanvasView {
   projectId: number;
   projectTitle: string;
-  referenceId: number;
+  source: "REFERENCE" | "CREATION";
+  projectMode: ProjectMode;
+  referenceId: number | null;
   referenceTitle: string | null;
   durationMs: number | null;
   analysis: AnalysisRow | null;
   report: AnalysisReport | null;
+  planId: number | null;
+  planVersionNo: number | null;
+  shots: CanvasShot[];
   elements: CanvasElementView[];
 }
 

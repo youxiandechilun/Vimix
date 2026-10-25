@@ -8,6 +8,7 @@ import com.vimix.common.web.GeneratedId;
 import com.vimix.creator.service.CreatorService;
 import com.vimix.creator.service.ReferenceService;
 import com.vimix.workbench.mapper.PlanMapper;
+import com.vimix.workbench.mapper.ElementBindingMapper;
 import com.vimix.workbench.mapper.GenerationInputMapper;
 import com.vimix.workbench.mapper.ProjectConversationMapper;
 import com.vimix.workbench.mapper.ProjectMapper;
@@ -54,6 +55,7 @@ abstract class ProjectConversationMysqlFixture {
     protected ProjectMapper projects;
     protected ProjectConversationMapper conversations;
     protected PlanMapper plans;
+    protected ElementBindingMapper elementBindings;
     protected TaskMapper tasks;
     protected UserTaskMapper userTasks;
     protected GenerationInputMapper generationInputs;
@@ -81,17 +83,19 @@ abstract class ProjectConversationMysqlFixture {
             Path root = Files.isDirectory(Path.of("database")) ? Path.of("database") : Path.of("..", "database");
             for (String script : List.of("schema/001_account_billing.sql", "schema/002_content_workbench.sql",
                     "upgrade/010_element_canvas.sql", "upgrade/019_user_task_entries.sql",
-                    "upgrade/020_generation_review.sql", "upgrade/021_chat_organization.sql")) {
+                    "upgrade/020_generation_review.sql", "upgrade/021_chat_organization.sql",
+                    "upgrade/022_project_creation_canvas.sql")) {
                 try (Reader reader = Files.newBufferedReader(root.resolve(script))) { runner.runScript(reader); }
             }
         }
         var config = new Configuration(new Environment("chat-organization-private-test", new SpringManagedTransactionFactory(), source));
         config.setMapUnderscoreToCamelCase(true); config.setArgNameBasedConstructorAutoMapping(true);
         for (Class<?> mapper : List.of(ProjectMapper.class, ProjectConversationMapper.class, PlanMapper.class,
-                TaskMapper.class, UserTaskMapper.class, GenerationInputMapper.class)) config.addMapper(mapper);
+                TaskMapper.class, UserTaskMapper.class, GenerationInputMapper.class, ElementBindingMapper.class)) config.addMapper(mapper);
         var session = new SqlSessionTemplate(new SqlSessionFactoryBuilder().build(config));
         projects = session.getMapper(ProjectMapper.class); conversations = session.getMapper(ProjectConversationMapper.class);
         plans = session.getMapper(PlanMapper.class); tasks = session.getMapper(TaskMapper.class); userTasks = session.getMapper(UserTaskMapper.class);
+        elementBindings = session.getMapper(ElementBindingMapper.class);
         generationInputs = session.getMapper(GenerationInputMapper.class);
         manager = new DataSourceTransactionManager(source);
         projectService = proxy(new ProjectService(projects, mock(CreatorService.class), mock(ReferenceService.class), clock,

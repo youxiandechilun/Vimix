@@ -9,12 +9,15 @@ import { ACTION_LABEL, DRAG_MIME, TYPE_META, accepts, type DragSource } from "./
 
 /** 画布上的一个元素：原始描述＋替换状态；可把素材面板里的图片、音频或资料直接拖到卡片上替换。 */
 const props = defineProps<{
-  data: { view: CanvasElementView; frame: FramePreview | null; active: boolean; onDropSource: (source: DragSource) => void };
+  data: { view: CanvasElementView; frame: FramePreview | null; active: boolean; source: "REFERENCE" | "CREATION"; onDropSource: (source: DragSource) => void };
 }>();
 
 const meta = computed(() => TYPE_META[props.data.view.element.type]);
 const over = ref<"ok" | "no" | null>(null);
 const rep = computed(() => props.data.view.replacement);
+const actionLabel = computed(() => props.data.source === "CREATION"
+  ? ({ KEEP: "未设置", REPLACE: "已设置", REMOVE: "不使用" }[props.data.view.action])
+  : ACTION_LABEL[props.data.view.action]);
 
 function parse(e: DragEvent): DragSource | null {
   try {
@@ -53,13 +56,13 @@ function drop(e: DragEvent): void {
     <div class="head">
       <span class="type"><VIcon :name="meta.icon" :size="13" />{{ meta.label }}</span>
       <span class="eid">{{ data.view.element.id }}</span>
-      <span class="state">{{ ACTION_LABEL[data.view.action] }}</span>
+      <span class="state">{{ actionLabel }}</span>
     </div>
     <div class="body">
       <div v-if="data.frame || (rep && rep.previewUrl && rep.assetType !== 'AUDIO')" class="thumbs">
         <FrameThumbnail v-if="data.frame" :frame="data.frame" :label="`${data.view.element.name}封面`" class="orig" />
         <template v-if="rep && data.view.action === 'REPLACE' && rep.previewUrl && rep.assetType !== 'AUDIO'">
-          <VIcon name="arrow-right" :size="14" class="arrow" />
+          <VIcon v-if="data.frame" name="arrow-right" :size="14" class="arrow" />
           <img :src="rep.previewUrl" alt="" class="new" />
         </template>
       </div>

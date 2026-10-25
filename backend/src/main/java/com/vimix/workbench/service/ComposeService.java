@@ -8,7 +8,6 @@ import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
 import com.vimix.common.web.GeneratedId;
 import com.vimix.asset.service.AssetService;
-import com.vimix.workbench.mapper.ElementBindingMapper;
 import com.vimix.workbench.mapper.ProjectMapper;
 import com.vimix.workbench.mapper.TaskMapper;
 import com.vimix.workbench.model.WorkbenchRows.CandidateRow;
@@ -60,14 +59,14 @@ public class ComposeService {
     private final Executor executor;
     private final JsonMapper json;
     private final Clock clock;
-    private final ElementBindingMapper bindings;
+    private final ElementCanvasService canvas;
     private final AssetService assets;
 
     public ComposeService(PlanService plans, CandidateService candidates, TaskMapper tasks, ProjectMapper projectMapper,
             StorageService storage, VimixProperties properties, @Qualifier("jobExecutor") Executor executor,
-            JsonMapper json, Clock clock, ElementBindingMapper bindings, AssetService assets,
+            JsonMapper json, Clock clock, ElementCanvasService canvas, AssetService assets,
             TaskCreationService taskCreation) {
-        this.bindings = bindings;
+        this.canvas = canvas;
         this.assets = assets;
         this.plans = plans;
         this.candidates = candidates;
@@ -162,7 +161,7 @@ public class ComposeService {
         Path voice = null;
         Path music = null;
         boolean musicRemoved = false;
-        for (ElementBindingRow b : bindings.list(projectId)) {
+        for (ElementBindingRow b : canvas.effectiveBindings(userId, projectId)) {
             if ("REMOVE".equals(b.action()) && "MUSIC".equals(b.elementType())) {
                 musicRemoved = true;
             }

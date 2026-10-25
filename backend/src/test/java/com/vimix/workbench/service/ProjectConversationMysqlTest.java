@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
+import com.vimix.workbench.model.WorkbenchRows.ElementBindingRow;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -133,6 +134,17 @@ class ProjectConversationMysqlTest extends ProjectConversationMysqlFixture {
         assertEquals(ErrorCode.BAD_REQUEST, assertThrows(BusinessException.class, () -> service.fork(owner, source.id(), "1-1-1-1-1")).code());
         assertEquals(3, projectService.list(owner).size());
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM project_fork_request WHERE user_id=?", Integer.class, owner));
+    }
+
+    @Test void forkCopiesCreationCanvasSettingsWithNullAnalysisVersion() {
+        long owner = user(); var source = project(owner);
+        assertEquals(1, elementBindings.upsert(new ElementBindingRow(source.id(), "CB1", null, "PLOT", "REPLACE", null,
+                null, "安静的旅行故事", null), clock.instant()));
+        assertNull(elementBindings.list(source.id()).getFirst().analysisId());
+        var target = service.fork(owner, source.id(), key());
+        assertEquals(1, count("project_element_binding", target.id()));
+        var copied = elementBindings.list(target.id()).getFirst();
+        assertNull(copied.analysisId()); assertEquals("安静的旅行故事", copied.textValue());
     }
 
     @ParameterizedTest @ValueSource(strings = { "QUEUED", "RUNNING", "CANCEL_REQUESTED", "UNKNOWN" })
