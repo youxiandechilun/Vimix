@@ -1,16 +1,18 @@
 import { readFile } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createRenderer, h, nextTick, ref } from "vue";
 import { parse, compileScript } from "vue/compiler-sfc";
 import { createServer, transformWithEsbuild } from "vite";
 
 /** 编译真实 SFC 为客户端 render，在轻量宿主中触发控件；不依赖快照或源代码字符串断言。 */
-export async function componentServer(root) {
+export async function componentServer(root, compilerOptions = {}) {
   return createServer({ root, configFile: false, appType: "custom", logLevel: "silent",
     plugins: [{ name: "component-behavior-test", async load(id) {
       if (!id.endsWith(".vue")) return;
-      const { descriptor } = parse(await readFile(id, "utf8"));
-      const script = compileScript(descriptor, { id, inlineTemplate: true });
+      const { descriptor } = parse(await readFile(id, "utf8"), { filename: id });
+      const script = compileScript(descriptor, { id, inlineTemplate: true, templateOptions: { compilerOptions },
+        fs: { fileExists: existsSync, readFile: path => readFileSync(path, "utf8") } });
       return (await transformWithEsbuild(script.content, `${id}.ts`, { loader: "ts" })).code;
     } }], resolve: { alias: { "@": resolve(root, "src") } },
     server: { middlewareMode: true, hmr: false }, optimizeDeps: { noDiscovery: true } });
@@ -23,6 +25,9 @@ export async function mountComponent(context, component, initialProps, { plugins
     constructor(tag = "host", text = "") { this.tag = tag; this.text = text; this.props = {}; this.children = []; this.parent = null; this.classList = { add() {}, remove() {} }; }
     get ownerDocument() { return document; }
     get tagName() { return this.tag.toUpperCase(); }
+    get options() { return this.children.filter(child => child.tag === "option"); }
+    get value() { return this.props.value ?? this.text; }
+    set value(value) { this.props.value = value; }
     getRootNode() { return document; }
     contains(node) { return this === node || this.children.some(child => child.contains(node)); }
     getClientRects() { return [1]; }
