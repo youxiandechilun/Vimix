@@ -59,8 +59,8 @@ public final class WorkbenchRows {
             Instant updatedAt) {
     }
 
-    /** 元素画布的替换选择；action: KEEP / REPLACE / REMOVE。 */
-    public record ElementBindingRow(long projectId, String elementId, long analysisId, String elementType, String action,
+    /** 元素画布设置；analysisId 为空时为项目整体创作要求，非空时为参考分析元素的替换选择。 */
+    public record ElementBindingRow(long projectId, String elementId, Long analysisId, String elementType, String action,
             Long assetId, Long profileId, String textValue, Instant updatedAt) {
     }
 }

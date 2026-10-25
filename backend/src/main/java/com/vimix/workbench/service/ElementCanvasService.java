@@ -3,7 +3,6 @@ package com.vimix.workbench.service;
 import com.vimix.analysis.model.AnalysisModels.AnalysisRow;
 import com.vimix.analysis.model.AnalysisModels.VideoAnalysisReport;
 import com.vimix.analysis.model.AnalysisModels.VideoElement;
-import com.vimix.analysis.service.AnalysisService;
 import com.vimix.asset.model.AssetRows.AssetRow;
 import com.vimix.asset.service.AssetService;
 import com.vimix.asset.service.ProfileService;
@@ -23,6 +22,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -30,7 +30,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 元素画布：把参考视频分析拆出的元素（人物、商品、场景、剧情、口播、音乐、音效）与用户的替换选择放在一起。
+ * 元素画布：参考视频分析元素的替换选择，或项目的整体创作要求（人物、商品、场景、剧情、口播、音乐、音效）。
  * 选择只保存在项目里，不分析、不生成、不扣积分；生成方案时由 Agent 通过 vimix_project_get 读取替换清单。
  * 替换来源校验：人物／商品可用对应资料或图片，场景可用图片或文字，剧情用文字，口播用音频或新文案，音乐用音频。
  */
@@ -50,25 +50,30 @@ public class ElementCanvasService {
     public record ElementView(VideoElement element, String action, Replacement replacement, boolean stale) {
     }
 
-    public record CanvasView(long projectId, String projectTitle, long referenceId, String referenceTitle,
-            Long durationMs, AnalysisRow analysis, VideoAnalysisReport report, List<ElementView> elements) {
+    public record CanvasShot(int no, double startSec, double endSec, String caption, String previewUrl) {
+    }
+
+    public record CanvasView(long projectId, String projectTitle, String source, String projectMode, Long referenceId,
+            String referenceTitle, Long durationMs, AnalysisRow analysis, VideoAnalysisReport report, Long planId,
+            Integer planVersionNo, List<CanvasShot> shots, List<ElementView> elements) {
     }
 
     private final ElementBindingMapper mapper;
     private final ProjectService projects;
     private final ReferenceService references;
-    private final AnalysisService analyses;
+    private final ElementCanvasSourceService sources;
     private final AssetService assets;
     private final ProfileService profiles;
     private final StorageService storage;
     private final Clock clock;
 
     public ElementCanvasService(ElementBindingMapper mapper, ProjectService projects, ReferenceService references,
-            AnalysisService analyses, AssetService assets, ProfileService profiles, StorageService storage, Clock clock) {
+            ElementCanvasSourceService sources, AssetService assets, ProfileService profiles, StorageService storage,
+            Clock clock) {
         this.mapper = mapper;
         this.projects = projects;
         this.references = references;
-        this.analyses = analyses;
+        this.sources = sources;
         this.assets = assets;
         this.profiles = profiles;
         this.storage = storage;
@@ -90,30 +95,28 @@ public class ElementCanvasService {
     }
 
     public CanvasView view(long userId, long projectId) {
-        ProjectRow project = referenceProject(userId, projectId);
-        ReferenceRow ref = references.get(userId, project.referenceVideoId());
-        var latest = analyses.latest(userId, ref.id());
+        ProjectRow project = projects.get(userId, projectId);
+        var source = sources.load(userId, project);
         List<ElementView> views = new ArrayList<>();
-        if (latest != null && latest.report() != null && latest.report().elements() != null) {
-            Map<String, ElementBindingRow> bound = bindings(projectId);
-            for (VideoElement e : latest.report().elements()) {
-                ElementBindingRow b = bound.get(e.id());
-                views.add(new ElementView(e, b == null ? "KEEP" : b.action(), b == null ? null : replacement(userId, b),
-                        b != null && b.analysisId() != latest.row().id()));
-            }
+        Map<String, ElementBindingRow> bound = bindings(projectId);
+        for (VideoElement e : source.elements()) {
+            ElementBindingRow b = bound.get(e.id());
+            if (b != null && !matchesSource(source, e, b)) b = null;
+            views.add(new ElementView(e, b == null ? "KEEP" : b.action(), b == null ? null : replacement(userId, b),
+                    b != null && !Objects.equals(b.analysisId(), source.analysisId())));
         }
-        return new CanvasView(projectId, project.title(), ref.id(), ref.title(), ref.durationMs(),
-                latest == null ? null : latest.row(), latest == null ? null : latest.report(), views);
+        return new CanvasView(projectId, project.title(), source.source(), project.mode(), source.referenceId(),
+                source.referenceTitle(), source.durationMs(), source.analysis(), source.report(), source.planId(),
+                source.planVersionNo(), source.shots(), views);
     }
 
     @Transactional
     public CanvasView bind(long userId, long projectId, String elementId, BindRequest request) {
-        ProjectRow project = referenceProject(userId, projectId);
-        var latest = analyses.latest(userId, project.referenceVideoId());
-        VideoElement element = latest == null || latest.report() == null || latest.report().elements() == null ? null
-                : latest.report().elements().stream().filter(e -> e.id().equals(elementId)).findFirst().orElse(null);
+        ProjectRow project = projects.get(userId, projectId);
+        var source = sources.load(userId, project);
+        VideoElement element = source.elements().stream().filter(e -> e.id().equals(elementId)).findFirst().orElse(null);
         if (element == null) {
-            throw new BusinessException(ErrorCode.NOT_FOUND, "当前分析版本里没有这个元素，请刷新画布");
+            throw new BusinessException(ErrorCode.NOT_FOUND, "当前画布里没有这个元素，请刷新画布");
         }
         String action = request.action() == null ? "REPLACE" : request.action().toUpperCase();
         if ("KEEP".equals(action)) {
@@ -160,7 +163,7 @@ public class ElementCanvasService {
         } else {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "不支持的操作");
         }
-        mapper.upsert(new ElementBindingRow(projectId, elementId, latest.row().id(), element.type(), action, assetId,
+        mapper.upsert(new ElementBindingRow(projectId, elementId, source.analysisId(), element.type(), action, assetId,
                 profileId, text, null), clock.instant());
         projects.touch(projectId);
         return view(userId, projectId);
@@ -171,11 +174,11 @@ public class ElementCanvasService {
      * 没有画布选择的项目返回 null，不改变原有方案流程。
      */
     public Map<String, Object> brief(long userId, long projectId) {
-        ProjectRow project = projects.get(userId, projectId);
-        if (!"REFERENCE".equals(project.mode()) || project.referenceVideoId() == null || bindings(projectId).isEmpty()) {
-            return null;
-        }
         CanvasView canvas = view(userId, projectId);
+        if (canvas.elements().stream().anyMatch(ElementView::stale)) {
+            throw new BusinessException(ErrorCode.VERSION_CONFLICT, "参考分析已更新，请在元素画布重新确认旧版本设置后再生成方案");
+        }
+        if (canvas.elements().stream().allMatch(v -> "KEEP".equals(v.action()))) return null;
         List<Map<String, Object>> items = new ArrayList<>();
         for (ElementView v : canvas.elements()) {
             Map<String, Object> item = new LinkedHashMap<>();
@@ -191,9 +194,18 @@ public class ElementCanvasService {
             items.add(item);
         }
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("analysisId", canvas.analysis().id());
+        out.put("source", canvas.source());
+        out.put("projectMode", canvas.projectMode());
+        out.put("analysisId", canvas.analysis() == null ? null : canvas.analysis().id());
+        out.put("planId", canvas.planId());
+        out.put("planVersionNo", canvas.planVersionNo());
         out.put("elements", items);
-        out.put("rule", "按参考视频的镜头顺序与节奏逐镜改写：KEEP 保留原样；REPLACE 用 replacement 替换——人物／商品／场景把"
+        out.put("rule", "CREATION".equals(canvas.source())
+                ? "这些元素是用户对整次创作的要求，不是参考视频分析事实。KEEP 表示未指定，REPLACE 表示明确创作设置，REMOVE 表示不使用。"
+                        + "结合用户当前要求及已选风格规则安排剧情与镜头；人物／商品／场景素材只在实际出现该元素的镜头写入 replacement.assetIds，"
+                        + "不要因 shots 为空虚构该元素出现在全部镜头。剧情和口播按 replacement.text 编写；音乐、音效使用选定音频。"
+                        + "没有方案时先生成可编辑方案，有方案时据此修改新版本；保留用户其他整体要求。"
+                : "按参考视频的镜头顺序与节奏逐镜改写：KEEP 保留原样；REPLACE 用 replacement 替换——人物／商品／场景把"
                 + " replacement.assetIds 写进出现该元素的每个镜头的 assetIds，剧情用 replacement.text 改写对应段落，口播用新文案"
                 + "（音频素材则作为成片口播）；REMOVE 在对应镜头中去掉该元素。不要把原视频里的人物或商品写进提示词。");
         return out;
@@ -230,11 +242,20 @@ public class ElementCanvasService {
         return mapper.list(projectId).stream().collect(Collectors.toMap(ElementBindingRow::elementId, Function.identity()));
     }
 
-    private ProjectRow referenceProject(long userId, long projectId) {
+    /** 合成只能读取当前画布来源、元素类型与分析版本都匹配的设置。 */
+    public List<ElementBindingRow> effectiveBindings(long userId, long projectId) {
         ProjectRow project = projects.get(userId, projectId);
-        if (!"REFERENCE".equals(project.mode()) || project.referenceVideoId() == null) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "元素画布只用于参考视频复刻项目");
-        }
-        return project;
+        var source = sources.load(userId, project);
+        Map<String, VideoElement> elements = source.elements().stream().collect(Collectors.toMap(VideoElement::id,
+                Function.identity()));
+        return mapper.list(projectId).stream().filter(b -> elements.containsKey(b.elementId()))
+                .filter(b -> matchesSource(source, elements.get(b.elementId()), b))
+                .filter(b -> Objects.equals(source.analysisId(), b.analysisId())).toList();
+    }
+
+    private static boolean matchesSource(ElementCanvasSourceService.Source source, VideoElement element,
+            ElementBindingRow binding) {
+        return element.type().equals(binding.elementType())
+                && ("REFERENCE".equals(source.source()) ? binding.analysisId() != null : binding.analysisId() == null);
     }
 }
