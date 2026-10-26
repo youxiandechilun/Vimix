@@ -9,6 +9,9 @@ public interface GenerationContinuationMapper {
     @Select("SELECT task_id FROM generation_continuation WHERE source_task_id=#{id}")
     Optional<Long> next(@Param("id") long sourceTaskId);
 
+    @Select("SELECT source_task_id FROM generation_continuation WHERE task_id=#{id}")
+    Optional<Long> previous(@Param("id") long taskId);
+
     @Insert("INSERT INTO generation_continuation(source_task_id,task_id,created_at) VALUES(#{source},#{target},#{now})")
     int insert(@Param("source") long source, @Param("target") long target, @Param("now") Instant now);
 

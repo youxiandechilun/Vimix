@@ -64,7 +64,7 @@ def retrieve(spec: dict) -> None:
             if not received or status!=206:
                 time.sleep(max(0,min(1 if status==429 else .2,deadline-time.monotonic())))
         return False
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(16,count)) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(32,count)) as pool:
         if not all(pool.map(segment,range(count))):raise OSError('直连下载尚未完成，已保留校验过的字节段')
     with result.open('wb') as stream:
         for i in range(count):
