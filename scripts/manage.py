@@ -73,6 +73,9 @@ def services() -> dict[str, ServiceSpec]:
                     "VIMIX_MEDIA_RANGE_SCRIPT": str(ROOT / "integrations" / "media" / "direct_download.py"),
                     "VIMIX_MEDIA_DOWNLOAD_CACHE": str(ROOT / "data" / "temporary" / "direct-download"),
                     "VIMIX_PYTHON": str(VENV_PY)}
+        if int(direct.get("interfaceIndex", 0)) > 0:
+            settings["VIMIX_MEDIA_DIRECT_INTERFACE_INDEX"] = str(direct["interfaceIndex"])
+            settings["VIMIX_MEDIA_NATIVE_SCRIPT"] = str(ROOT / "integrations" / "media" / "direct_request.py")
         for name in ("backend", "host"):
             configured[name].env.update(settings)
     return configured

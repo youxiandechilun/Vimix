@@ -33,7 +33,9 @@ export async function modelFetch(url: string, init: RequestInit, env: NodeJS.Pro
   if (env.VIMIX_MEDIA_DIRECT_TLS_MAX === "TLSv1.2") args.push("--tlsv1.2", "--tls-max", "1.2");
   if (body.length) args.push("--data-binary", `@${payload}`);
   return new Promise<Response>((resolve, reject) => {
-    const child = spawn(env.VIMIX_CURL ?? (process.platform === "win32" ? "curl.exe" : "curl"), args, { windowsHide: true });
+    const native = env.VIMIX_MEDIA_NATIVE_SCRIPT;
+    const child = spawn(native ? env.VIMIX_PYTHON ?? "python" : env.VIMIX_CURL ?? (process.platform === "win32" ? "curl.exe" : "curl"),
+      native ? ["-I", native] : args, { windowsHide: true });
     const stream = new PassThrough();
     let prefix = Buffer.alloc(0), responded = false, ended = false, bytes = 0;
     // 诊断只含退出码与字节数，密钥、正文和签名URL不进入日志。
@@ -76,7 +78,11 @@ export async function modelFetch(url: string, init: RequestInit, env: NodeJS.Pro
       rmSync(folder, { recursive: true, force: true });
     });
     child.stdin.on("error", () => undefined);
-    child.stdin.end(config);
+    child.stdin.end(native ? JSON.stringify({url,requestHeaders:Object.fromEntries([...headers].map(([k,v])=>[k,[v]])),
+      method:init.method ?? "GET",bodyFile:body.length ? payload : null,bind,
+      interfaceIndex:Number(env.VIMIX_MEDIA_DIRECT_INTERFACE_INDEX ?? 0),
+      resolve:`${target.hostname}:${target.port || (target.protocol === "https:" ? "443" : "80")}:${address}`,
+      tlsMax:env.VIMIX_MEDIA_DIRECT_TLS_MAX ?? "",timeoutSec:600,stream:true}) : config);
     if (init.signal?.aborted) abort();
   });
 }

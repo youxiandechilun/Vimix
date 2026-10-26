@@ -77,12 +77,18 @@ final class DirectCurlClient extends HttpClient {
             request.headers().map().forEach((k,values)->values.forEach(v->config.append("header = ").append(quoted(k+": "+v)).append('\n')));
             String transport=config.toString();
             String rangeScript=env.get("VIMIX_MEDIA_RANGE_SCRIPT");
-            if(rangeScript!=null && request.method().equals("GET") && !request.headers().firstValue("Accept").orElse("").contains("application/json")) {
-                cmd=List.of(env.getOrDefault("VIMIX_PYTHON","python"),"-I",rangeScript);
+            String nativeScript=env.get("VIMIX_MEDIA_NATIVE_SCRIPT");
+            boolean range=request.method().equals("GET") && !request.headers().firstValue("Accept").orElse("").contains("application/json");
+            String script=range && rangeScript!=null ? rangeScript : nativeScript;
+            if(script!=null) {
+                cmd=List.of(env.getOrDefault("VIMIX_PYTHON","python"),"-I",script);
                 var spec=new LinkedHashMap<String,Object>();spec.put("url",uri.toString());spec.put("requestHeaders",request.headers().map());
                 spec.put("bind",bind);spec.put("resolve",uri.getHost()+":"+port+":"+address(uri.getHost()));spec.put("tlsMax",env.getOrDefault("VIMIX_MEDIA_DIRECT_TLS_MAX",""));
                 spec.put("output",result.toString());spec.put("headers",headers.toString());spec.put("timeoutSec",request.timeout().orElse(Duration.ofMinutes(3)).toSeconds());
                 spec.put("cache",env.get("VIMIX_MEDIA_DOWNLOAD_CACHE"));spec.put("curl",env.getOrDefault("VIMIX_CURL",System.getProperty("os.name").startsWith("Windows")?"curl.exe":"curl"));
+                spec.put("method",request.method());spec.put("bodyFile",Files.exists(payload)?payload.toString():null);
+                spec.put("interfaceIndex",NetworkInterface.getByInetAddress(InetAddress.getByName(bind)).getIndex());
+                if(nativeScript!=null)spec.put("nativeScript",nativeScript);
                 transport=JsonMapper.builder().build().writeValueAsString(spec);
             }
             child=new ProcessBuilder(cmd).redirectOutput(stats.toFile()).redirectError(errors.toFile()).start();process.set(child);active.add(child);
@@ -90,10 +96,12 @@ final class DirectCurlClient extends HttpClient {
             if(!child.waitFor(request.timeout().orElse(Duration.ofMinutes(3)).toSeconds()+20,TimeUnit.SECONDS)) throw new IOException("媒体直连请求超过时限");
             log.info("媒体物理出口传输 {}",Files.exists(stats)?Files.readString(stats).strip():"无统计");
             if(child.exitValue()!=0) {
-                String error=Files.exists(errors)?Files.readString(errors):"";
+                String error=Files.exists(errors)?new String(Files.readAllBytes(errors),StandardCharsets.UTF_8):"";
                 error=error.replaceAll("(?i)(https?://[^\\s?]+)\\?\\S+","$1?[redacted]");
                 log.warn("媒体直连传输中断 code={} detail={}",child.exitValue(),error.substring(0,Math.min(error.length(),240)));
-                throw new IOException("媒体直连传输未完成，curl退出码="+child.exitValue());
+                if(child.exitValue()==72 && nativeScript!=null && "POST".equals(request.method()))
+                    throw new MediaAdapter.RejectedException("REQUEST_NOT_SENT","连接或TLS握手失败，HTTP请求尚未发出；本单位未提交、未扣生成积分");
+                throw new IOException("媒体直连传输未完成，传输进程退出码="+child.exitValue());
             }
             String raw=Files.readString(headers,StandardCharsets.ISO_8859_1);int status=0;Map<String,List<String>> fields=new LinkedHashMap<>();
             for(String line:raw.split("\\r?\\n")) {
