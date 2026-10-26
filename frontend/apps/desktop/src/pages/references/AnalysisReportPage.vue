@@ -2,15 +2,18 @@
 import ContentTransition from "@/components/common/ContentTransition.vue";
 import FrameThumbnail from "@/components/common/FrameThumbnail.vue";
 import PageHeader from "@/components/common/PageHeader.vue";
-import { computed, ref, watch } from "vue";
+import { computed, onScopeDispose, ref, watch } from "vue";
 import { useFrames } from "@/composables/useFrames";
 import { useRoute, useRouter } from "vue-router";
 import UserAvatar from "@/components/common/UserAvatar.vue";
 import VIcon from "@/components/common/VIcon.vue";
+import AnalysisDeleteDialog from "@/components/creators/AnalysisDeleteDialog.vue";
+import { useAnalysisDeletion } from "@/components/creators/use-analysis-deletion";
 import { canvasApi, referenceApi } from "@/api/modules";
 import { errorMessage } from "@/api/http";
 import { useLibrary } from "@/stores/library";
 import { useToast } from "@/stores/toast";
+import { useSession } from "@/stores/session";
 import { dateOnly, duration } from "@/utils/format";
 import { useAnalysisReport } from "./use-analysis-report";
 
@@ -19,9 +22,11 @@ const route = useRoute();
 const router = useRouter();
 const library = useLibrary();
 const toast = useToast();
+const session = useSession();
 const id = computed(() => Number(route.params.videoId));
 const versionQuery = computed(() => route.query.version);
-const { video, versions, task, row, report, loading, error, load } = useAnalysisReport(id, versionQuery);
+const identity = computed(() => session.profile?.id ?? null);
+const { video, versions, task, row, report, loading, error, load, loadLatest } = useAnalysisReport(id, versionQuery, identity);
 const transcriptionNote = computed(() => report.value?.transcription?.note
   || (report.value?.transcript?.length ? "已取得语音转写文字。" : "本版报告未提供口播转写文字，请结合覆盖说明查看实际分析范围。"));
 const tab = ref<"overview" | "copy" | "shots" | "audio" | "comments">("overview");
@@ -30,7 +35,39 @@ const analysisViewport = ref<HTMLElement | null>(null);
 const editSummary = ref("");
 const editTemplate = ref("");
 const marked = ref<Set<number>>(new Set());
-watch([id, versionQuery], () => { editing.value = false; marked.value = new Set(); });
+let deletionRefresh = 0;
+watch([() => route.path, identity], () => { deletionRefresh++; }, { flush: "sync" });
+onScopeDispose(() => { deletionRefresh++; });
+const deletion = useAnalysisDeletion(computed(() => `${session.profile?.id}:${route.fullPath}`), () => {
+  toast.success("已删除分析版本");
+  editing.value = false;
+  marked.value = new Set();
+  void afterDelete();
+});
+async function afterDelete(): Promise<void> {
+  const current = ++deletionRefresh;
+  const currentPath = route.path;
+  const currentAccount = identity.value;
+  let expectedRoute = route.fullPath;
+  const active = () => current === deletionRefresh && route.path === currentPath && identity.value === currentAccount;
+  const query = { ...route.query };
+  delete query.version;
+  try {
+    const destination = { path: currentPath, query };
+    const destinationRoute = router.resolve(destination).fullPath;
+    await router.replace(destination);
+    if (!active() || route.fullPath !== destinationRoute) return;
+    expectedRoute = destinationRoute;
+    await Promise.all([loadLatest(), library.refresh()]);
+  } catch (cause) {
+    if (active() && route.fullPath === expectedRoute) toast.error(`报告已删除，刷新失败：${errorMessage(cause)}`);
+  }
+}
+function deleteCurrent(): void {
+  if (row.value && video.value) deletion.open({ videoId: id.value, title: video.value.title,
+    version: { id: row.value.id, number: row.value.versionNo } });
+}
+watch([id, versionQuery, identity], () => { editing.value = false; marked.value = new Set(); });
 watch([tab, editing, () => row.value?.id], () => {
   if (analysisViewport.value) analysisViewport.value.scrollTop = 0;
 }, { flush: "post" });
@@ -95,6 +132,7 @@ function toggleMark(i: number): void {
       <button type="button" class="btn primary" @click="router.push({ path: '/workbench/new', query: { reference: String(id), ...(video?.creatorId ? { creator: String(video.creatorId) } : {}) } })"><VIcon name="play-fill" :size="15" />用于创作</button>
       <button type="button" class="btn soft" :disabled="!row" @click="openCanvas"><VIcon name="layers" :size="16" />元素画布</button>
       <button type="button" class="btn" :disabled="!row" @click="startEdit"><VIcon name="edit" :size="16" />编辑分析</button>
+      <button type="button" class="btn report-delete" :disabled="!row || loading || deletion.busy.value" @click="deleteCurrent"><VIcon name="trash" :size="16" />删除当前版本</button>
       <button type="button" class="btn" :disabled="!video?.creatorId" @click="router.push(`/creators/${video?.creatorId}?tab=rules`)"><VIcon name="plus" :size="16" />加入规则</button>
     </PageHeader>
     <nav class="crumbs" aria-label="位置"><RouterLink to="/creators">博主库</RouterLink><span class="faint">/</span><RouterLink to="/references">参考视频</RouterLink><span class="faint">/</span><strong>视频分析报告</strong><span v-if="row?.isDev" class="tag dev">开发模拟</span><span v-if="row?.editedByUser" class="tag gray">用户修正</span></nav>
@@ -181,12 +219,15 @@ function toggleMark(i: number): void {
         </section>
       </div>
     </template>
+    <AnalysisDeleteDialog :target="deletion.target.value" :busy="deletion.busy.value" :error="deletion.error.value" @close="deletion.close" @confirm="deletion.confirm" />
   </div>
 </template>
 
 <style scoped>
 .analysis-report-page { min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding-bottom: 20px; scrollbar-gutter: auto; }
 .analysis-report-page > .page-header { margin-bottom: 12px; }
+.report-delete { color: var(--muted); }
+.report-delete:hover:not(:disabled) { color: var(--danger); border-color: var(--danger); }
 .analysis-report-page :deep(.page-description) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crumbs { display: flex; flex: none; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 13px; margin-bottom: 12px; }
 .crumbs a { color: var(--text-2); }

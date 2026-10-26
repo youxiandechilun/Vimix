@@ -81,16 +81,13 @@ public class AnalysisController {
 
     @GetMapping("/analyses/{id}")
     public ApiResponse<AnalysisView> get(CurrentUser user, @PathVariable long id) {
-        return ApiResponse.ok(analyses.get(user.userId(), id));
+        return ApiResponse.ok(analyses.getVisible(user.userId(), id));
     }
 
     /** 用户修正保存为新版本，不覆盖已有依据，不调用模型。 */
     @PutMapping("/analyses/{id}")
     public ApiResponse<AnalysisView> edit(CurrentUser user, @PathVariable long id, @Valid @RequestBody EditAnalysisRequest r) {
-        AnalysisRow base = analyses.get(user.userId(), id).row();
-        AnalysisRow saved = analyses.save(user.userId(), base.referenceVideoId(), r.contentType(), r.summary(), r.report(),
-                base.modelCode(), null, true, base.isDev());
-        return ApiResponse.ok(analyses.get(user.userId(), saved.id()));
+        return ApiResponse.ok(analyses.edit(user.userId(), id, r.contentType(), r.summary(), r.report()));
     }
 
     @GetMapping("/tasks/{id}")

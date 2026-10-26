@@ -135,6 +135,8 @@ export const referenceApi = {
   startAnalysis: (id: number, idempotencyKey: string, maxPoints?: number, modelId?: number) =>
     request<TaskRow>(`/api/v1/references/${id}/analysis`, { method: "POST", body: { idempotencyKey, maxPoints, modelId }, timeoutMs: 15_000 }),
   analysis: (id: number) => http.get<{ row: AnalysisRow; report: AnalysisReport }>(`/api/v1/analyses/${id}`),
+  deleteAnalysis: (id: number) => http.del<null>(`/api/v1/analyses/${id}`),
+  deleteAnalyses: (videoId: number) => http.del<null>(`/api/v1/references/${videoId}/analyses`),
   editAnalysis: (id: number, contentType: string | null, summary: string, report: AnalysisReport) =>
     http.put<{ row: AnalysisRow; report: AnalysisReport }>(`/api/v1/analyses/${id}`, { contentType, summary, report }),
   task: (id: number, signal?: AbortSignal) => http.get<TaskRow>(`/api/v1/tasks/${id}`, signal),

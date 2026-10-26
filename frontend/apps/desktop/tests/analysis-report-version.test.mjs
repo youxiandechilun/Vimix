@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { resolve } from "node:path";
 import { effectScope, nextTick, ref } from "vue";
-import { createServer } from "vite";
+import { createPinia } from "pinia";
+import { createMemoryHistory, createRouter } from "vue-router";
+import { componentServer, mountComponent, click, textOf } from "./helpers/component-host.mjs";
 
 const root = resolve(import.meta.dirname, "..");
-const server = await createServer({ root, configFile: false, appType: "custom", logLevel: "silent",
-  resolve: { alias: { "@": resolve(root, "src") } }, server: { middlewareMode: true, hmr: false }, optimizeDeps: { noDiscovery: true } });
+const server = await componentServer(root);
 after(() => server.close());
 const { requestedAnalysisVersion, selectAnalysisVersion } = await server.ssrLoadModule("/src/pages/references/analysis-version.ts");
 const { useAnalysisReport } = await server.ssrLoadModule("/src/pages/references/use-analysis-report.ts");
@@ -112,3 +113,71 @@ test("轮询保留明确版本，编辑保存 load(newVersionId) 后继续保留
   assert.equal(state.row.value.id, 50);
   assert.deepEqual(detailReads, [37, 37, 50, 50]);
 });
+
+test("删除当前版本后显式加载最新剩余版本，最后一版删除后清空正文", async context => {
+  let remaining = [version(50), version(37)];
+  context.mock.method(referenceApi, "get", async id => ({ id }));
+  context.mock.method(referenceApi, "analyses", async () => ({ versions: remaining, latestTask: null }));
+  context.mock.method(referenceApi, "analysis", async id => detail(id));
+  const scope = effectScope(); context.after(() => scope.stop());
+  const state = scope.run(() => useAnalysisReport(ref(4), ref("50")));
+  await settle(); assert.equal(state.row.value.id, 50);
+  remaining = [version(37)]; await state.loadLatest();
+  assert.equal(state.row.value.id, 37); assert.equal(state.error.value, null);
+  remaining = []; await state.loadLatest();
+  assert.equal(state.row.value, null); assert.equal(state.report.value, null); assert.equal(state.error.value, null);
+});
+
+test("删除后刷新期间切换账号立即清空报告，旧正文迟到不能覆盖新账号", async context => {
+  const identity = ref(1); let delayOld = false; let finishOld;
+  context.mock.method(referenceApi, "get", async id => ({ id, title: `账号${identity.value}的视频` }));
+  context.mock.method(referenceApi, "analyses", async () => ({ versions: [version(identity.value === 1 ? 50 : 37)], latestTask: null }));
+  context.mock.method(referenceApi, "analysis", async id => delayOld && id === 50
+    ? new Promise(resolve => { finishOld = resolve; }) : detail(id));
+  const scope = effectScope(); context.after(() => scope.stop());
+  const state = scope.run(() => useAnalysisReport(ref(4), ref(undefined), identity));
+  await settle(); assert.equal(state.row.value.id, 50);
+  delayOld = true; const pending = state.loadLatest(); await settle();
+  identity.value = 2;
+  assert.equal(state.video.value, null); assert.equal(state.row.value, null); assert.equal(state.report.value, null);
+  await settle(); assert.equal(state.row.value.id, 37);
+  finishOld(detail(50)); await pending; await settle();
+  assert.equal(state.row.value.id, 37); assert.equal(state.video.value.title, "账号2的视频");
+  assert.equal(state.report.value.coverage, "版本37"); assert.equal(state.error.value, null);
+});
+
+for (const change of ["账号", "路径", "保持当前页面"]) {
+  test(`删除后目录刷新失败：${change}时仅当前上下文收到错误提示`, async context => {
+    const { default: ReportPage } = await server.ssrLoadModule("/src/pages/references/AnalysisReportPage.vue");
+    const { useSession } = await server.ssrLoadModule("/src/stores/session.ts");
+    const { useLibrary } = await server.ssrLoadModule("/src/stores/library.ts");
+    const { useToast } = await server.ssrLoadModule("/src/stores/toast.ts");
+    const pinia = createPinia();
+    const session = useSession(pinia); session.profile = { id: 1 };
+    const toast = useToast(pinia); const library = useLibrary(pinia);
+    let remaining = [version(50), version(37)]; let failRefresh;
+    context.mock.method(referenceApi, "get", async id => ({ id, title: "异步删除报告", mediaUrl: null, creatorId: null }));
+    context.mock.method(referenceApi, "analyses", async () => ({ versions: remaining, latestTask: null }));
+    context.mock.method(referenceApi, "analysis", async id => detail(id));
+    context.mock.method(referenceApi, "deleteAnalysis", async id => { remaining = remaining.filter(row => row.id !== id); });
+    context.mock.method(library, "refresh", () => new Promise((_, reject) => { failRefresh = reject; }));
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+      { path: "/references/:videoId/analysis", component: { render: () => null } },
+      { path: "/references/:videoId", component: { render: () => null } },
+      { path: "/:pathMatch(.*)*", component: { render: () => null } },
+    ] });
+    await router.push("/references/4/analysis?version=50");
+    const view = await mountComponent(context, ReportPage, {}, { plugins: [pinia, router] });
+    const button = label => view.nodes().find(node => node.tag === "button" && textOf(node) === label);
+    await settle();
+    await click(button("删除当前版本")); await click(button("确认删除"));
+    for (let tick = 0; tick < 6 && !failRefresh; tick++) await settle();
+    assert.equal(typeof failRefresh, "function");
+    assert.equal(router.currentRoute.value.query.version, undefined);
+    if (change === "账号") session.profile = { id: 2 };
+    if (change === "路径") await router.push("/references/4");
+    await settle(); failRefresh(new Error("目录加载中断")); await settle();
+    const errors = toast.items.filter(item => item.kind === "error").map(item => item.text);
+    assert.deepEqual(errors, change === "保持当前页面" ? ["报告已删除，刷新失败：目录加载中断"] : []);
+  });
+}

@@ -7,7 +7,7 @@ import { count, dateOnly, dateTime, duration } from "@/utils/format";
 
 /** 博主作品与参考视频共用的内容卡；三种排列保留相同信息、选择与操作。 */
 withDefaults(defineProps<{ video: ReferenceVideo; selected: boolean; layout: CollectionLayout; avatarUrl?: string | null }>(), { avatarUrl: null });
-const emit = defineEmits<{ open: []; toggle: []; recreate: [] }>();
+const emit = defineEmits<{ open: []; toggle: []; recreate: []; report: []; deleteReport: [] }>();
 const STATUS: Record<string, string> = { DONE: "已分析", RUNNING: "分析中", FAILED: "分析失败", PARTIAL: "部分分析", NONE: "未分析" };
 </script>
 
@@ -34,6 +34,10 @@ const STATUS: Record<string, string> = { DONE: "已分析", RUNNING: "分析中"
         <span class="metric" :title="`点赞${video.metricsFetchedAt ? ` · 获取于 ${dateTime(video.metricsFetchedAt)}` : ' · 尚未获取'}`"><VIcon name="heart" :size="13" />{{ count(video.likeCount) }}</span>
         <span class="metric" :title="`评论${video.metricsFetchedAt ? ` · 获取于 ${dateTime(video.metricsFetchedAt)}` : ' · 尚未获取'}`"><VIcon name="message" :size="13" />{{ count(video.commentCount) }}</span>
         <button type="button" class="recreate" :aria-label="`复刻 ${video.title}`" @click.stop="emit('recreate')"><VIcon name="layers" :size="13" />复刻</button>
+      </div>
+      <div v-if="['DONE', 'PARTIAL'].includes(video.analysisStatus)" class="report-actions" aria-label="分析报告操作">
+        <button type="button" class="report-link" :aria-label="`查看 ${video.title} 的分析报告`" @click.stop="emit('report')"><VIcon name="file" :size="13" />查看报告</button>
+        <button type="button" class="delete-report" :aria-label="`删除 ${video.title} 的分析报告`" @click.stop="emit('deleteReport')"><VIcon name="trash" :size="13" />删除报告</button>
       </div>
     </div>
   </article>
@@ -66,6 +70,12 @@ const STATUS: Record<string, string> = { DONE: "已分析", RUNNING: "分析中"
 .metric { display: inline-flex; align-items: center; gap: 4px; }
 .recreate { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 26px; padding: 0 6px; margin-left: auto; border: 0; border-radius: 6px; background: var(--primary-soft); color: var(--primary-text); font-size: 11.5px; flex: none; }
 .recreate:hover { background: var(--primary-soft-2); }
+.report-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--border); padding-top: 7px; }
+.report-actions button { display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 5px; background: none; padding: 4px 2px; color: var(--text-2); font-size: 12px; }
+.report-actions button:hover { background: var(--surface-muted); color: var(--text); }
+.report-actions .delete-report { color: var(--muted); }
+.report-actions .delete-report:hover { color: var(--danger); background: var(--danger-soft); }
+.compact .report-actions { grid-column: 1 / -1; justify-content: flex-end; gap: 18px; padding-top: 4px; }
 .list, .compact { display: grid; align-items: center; grid-template-columns: 22px 152px minmax(0, 1fr); gap: 16px; padding: 12px 14px; }
 .list .sel, .compact .sel { position: static; border-color: var(--border-strong); background: var(--surface); box-shadow: none; }
 .list .sel.on, .compact .sel.on { background: var(--primary); border-color: var(--primary); }

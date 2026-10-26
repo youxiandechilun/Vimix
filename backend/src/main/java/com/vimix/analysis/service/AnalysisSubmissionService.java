@@ -67,6 +67,24 @@ public class AnalysisSubmissionService {
         return accept(userId, key, "DISTILL", creatorId, resolved, points, prefix, "distill:" + creatorId + ":" + clientKey);
     }
 
+    /** 已接收的样本可以退出目录，原请求仍须返回原任务；新提交随后再检查报告可见性。 */
+    public Optional<TaskRow> replayDistill(long userId, long creatorId, String clientKey, String seriesName,
+            List<Long> analysisIds, Long modelId, long points) {
+        String prefix = "distill:" + creatorId + ":" + Tokens.sha256(clientKey).substring(0, 32) + ":";
+        String content = seriesName + "\n" + analysisIds.stream().sorted().distinct().map(String::valueOf)
+                .collect(java.util.stream.Collectors.joining(","));
+        String key = prefix + Tokens.sha256(content).substring(0, 32);
+        var existing = submissions.distillByClientKey(userId, prefix);
+        if (existing.isEmpty()) existing = tasks.findByKey(userId, "distill:" + creatorId + ":" + clientKey);
+        existing.ifPresent(task -> {
+            validateReplay(task, modelId, points);
+            if (task.idempotencyKey().startsWith(prefix) && !key.equals(task.idempotencyKey())) {
+                throw new BusinessException(ErrorCode.CONFLICT, "相同提交标识的系列或样本不同，请重新确认");
+            }
+        });
+        return existing;
+    }
+
     private Submission accept(long userId, String key, String type, long resourceId, Resolved resolved, long points,
             String distillPrefix, String legacyKey) {
         Submission result = transactions.execute(ignored -> {

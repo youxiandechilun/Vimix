@@ -14,6 +14,7 @@ import java.time.Clock;
 import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -49,9 +50,32 @@ public class AnalysisService {
         return new AnalysisView(row, parse(row.reportJson()));
     }
 
+    /** 面向资料库的读取；执行中任务和已选项目仍由 get 按原版本读取依据。 */
+    public AnalysisView getVisible(long userId, long analysisId) {
+        AnalysisRow row = mapper.findVisible(userId, analysisId).orElseThrow(BusinessException::notFound);
+        return new AnalysisView(row, parse(row.reportJson()));
+    }
+
+    /** 编辑与删除在同一参考视频行上串行化，已删除的基版不得被迟到编辑重新保存。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public AnalysisView edit(long userId, long analysisId, String contentType, String summary, VideoAnalysisReport report) {
+        var original = mapper.find(userId, analysisId).orElseThrow(BusinessException::notFound);
+        mapper.lockReference(userId, original.referenceVideoId()).orElseThrow(BusinessException::notFound);
+        var base = getVisible(userId, analysisId).row();
+        var saved = save(userId, base.referenceVideoId(), contentType, summary, report, base.modelCode(), null, true, base.isDev());
+        return getVisible(userId, saved.id());
+    }
+
     public AnalysisView latest(long userId, long referenceId) {
         return mapper.versions(userId, referenceId).stream().findFirst()
                 .map(row -> new AnalysisView(row, parse(row.reportJson()))).orElse(null);
+    }
+
+    public AnalysisView latestForProject(long userId, long referenceId, long projectId) {
+        AnalysisView visible = latest(userId, referenceId);
+        AnalysisRow bound = mapper.latestProjectBinding(userId, referenceId, projectId).orElse(null);
+        return bound != null && (visible == null || bound.versionNo() > visible.row().versionNo())
+                ? new AnalysisView(bound, parse(bound.reportJson())) : visible;
     }
 
     public List<AnalysisRow> latestByCreator(long userId, long creatorId) {
@@ -68,9 +92,10 @@ public class AnalysisService {
     }
 
     /** status: COMPLETE / PARTIAL（覆盖不全，例如未接入转写或音频解释）。 */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public AnalysisRow save(long userId, long referenceId, String contentType, String summary, VideoAnalysisReport report,
             String modelCode, Long taskId, boolean editedByUser, boolean isDev) {
+        mapper.lockReference(userId, referenceId).orElseThrow(BusinessException::notFound);
         references.get(userId, referenceId);
         if (summary == null || summary.isBlank() || report == null || report.coverage() == null) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "分析需包含摘要与覆盖说明");

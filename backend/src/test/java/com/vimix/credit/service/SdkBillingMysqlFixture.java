@@ -102,7 +102,7 @@ abstract class SdkBillingMysqlFixture {
                     "upgrade/004_comment_avatar.sql",
                     "upgrade/011_model_connections.sql", "upgrade/012_sdk_billing.sql", "upgrade/013_model_catalog_deletion.sql",
                     "upgrade/015_agent_transcription_evidence.sql", "upgrade/019_user_task_entries.sql",
-                    "upgrade/020_generation_review.sql")) {
+                    "upgrade/020_generation_review.sql", "upgrade/025_analysis_deletion.sql")) {
                 try (Reader reader = Files.newBufferedReader(root.resolve(script))) { runner.runScript(reader); }
             }
         }
