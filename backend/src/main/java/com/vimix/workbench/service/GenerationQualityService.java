@@ -251,7 +251,14 @@ public class GenerationQualityService implements AgentUnitService.CompletionHand
         var row=quality.byReviewTask(task.id()).orElseThrow();
         var report="completed".equals(result.status()) ? VideoQualityReport.parse(result.finalText(),json)
                 : VideoQualityReport.uncertain("验收模型未完成，生成文件保留待检查");
-        quality.finish(row.stepId(),report.verdict(),json.writeValueAsString(report),clock.instant());
+        String stored=json.writeValueAsString(report);
+        if ("completed".equals(result.status()) && "内容验收没有返回有效结构，结果保留待检查".equals(report.summary())) {
+            // 原始输出只随所属验收记录保存，项目删除时一起清理；不另留失去归属的调试文件。
+            String raw=result.finalText()==null ? "" : result.finalText();
+            stored=json.writeValueAsString(Map.of("verdict",report.verdict(),"summary",report.summary(),"checks",report.checks(),
+                    "rawModelResponse",raw.substring(0,Math.min(raw.length(),16000))));
+        }
+        quality.finish(row.stepId(),report.verdict(),stored,clock.instant());
         tasks.updateStatus(task.id(),"PASS".equals(report.verdict()) ? "SUCCEEDED" : "PARTIAL",null,report.summary(),clock.instant());
         tasks.updateProgress(task.id(),1,1,clock.instant());
     }
