@@ -45,7 +45,7 @@ class AdminLocalModelControllerTest {
         assertEquals(1, models.size());
         assertEquals(new AdminLocalModelController.LocalModelView("local-whisper", "本机 Whisper", "TRANSCRIPTION",
                 "LOCAL", "faster-whisper", "ON_DEMAND", "NOT_PROBED", "NO_CREDIT",
-                "默认 small；内存不足时尝试 base。按需启动，未执行转写可用性检测。"), models.getFirst());
+                "默认 large-v3，GPU CUDA／float16。按需启动，不自动降级；此页仅读取配置，不执行转写检测。"), models.getFirst());
         assertThrows(UnsupportedOperationException.class, models::clear);
     }
 
@@ -78,7 +78,7 @@ class AdminLocalModelControllerTest {
             assertEquals("ON_DEMAND", local.path("execution").asString());
             assertEquals("NOT_PROBED", local.path("status").asString());
             assertEquals("NO_CREDIT", local.path("billing").asString());
-            assertEquals("默认 small；内存不足时尝试 base。按需启动，未执行转写可用性检测。", local.path("note").asString());
+            assertEquals("默认 large-v3，GPU CUDA／float16。按需启动，不自动降级；此页仅读取配置，不执行转写检测。", local.path("note").asString());
         }
         verify(authentication).authenticate("invalid-test-token");
         verify(authentication).authenticate("users-test-token");

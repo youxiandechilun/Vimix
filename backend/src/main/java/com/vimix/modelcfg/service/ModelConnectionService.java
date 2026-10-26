@@ -68,6 +68,9 @@ public class ModelConnectionService {
         boolean keyChanged = !key.isEmpty() && (previous == null || !sameKey(previous, key));
         if (previous != null) {
             List<Long> linked = mapper.lockModels(id);
+            if (urlChanged && !ModelCatalogService.isLocalSpeechUrl(url) && mapper.zeroPriceModelCount(id, now) > 0) {
+                throw bad("该供应商包含零积分本机配音，请先配置正数价格，再改为非本机服务地址");
+            }
             if (urlChanged || keyChanged) {
                 for (long model : linked) requireRouteChangeAllowed(model);
             }

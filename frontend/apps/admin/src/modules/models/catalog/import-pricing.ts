@@ -1,4 +1,5 @@
 import type { ModelKind, ModelRow, ModelView, PriceInput } from '../types';
+import { unitPriceIssue } from '../local-speech-price';
 
 export interface ImportPriceDraft {
   configured: boolean;
@@ -28,21 +29,22 @@ export function hasRetainedPrice(model: ModelRow, price: ImportPriceDraft | unde
     && price.retainedFor.kind === model.kind && price.retainedFor.protocol === model.protocol);
 }
 
-export function importPriceIssue(model: ModelRow, price: ImportPriceDraft | undefined): string | null {
+export function importPriceIssue(model: ModelRow, price: ImportPriceDraft | undefined, providerBaseUrl?: string | null): string | null {
   if (!price?.configured) return model.enabled && !hasRetainedPrice(model, price) ? '启用前请填写这个模型的独立价格' : null;
   if (model.kind === 'TEXT') {
     if ([price.rateUncachedInput, price.rateOutput, price.rateCacheRead, price.rateCacheWrite]
       .some(value => value === null || !Number.isFinite(value) || value < 0)) return '请完整填写四项文字模型价格，可为 0';
-  } else if (price.unitPrice === null || !Number.isFinite(price.unitPrice) || price.unitPrice < 0.000001) {
-    return '每成功单位积分至少为 0.000001';
+  } else {
+    // 新候选的行内 URL 不作为供应商凭据来源；只有实际供应商地址能放行免费配音。
+    return unitPriceIssue(model, price.unitPrice, providerBaseUrl === undefined ? (model.id > 0 ? model.baseUrl : null) : providerBaseUrl);
   }
   return null;
 }
 
-export function selectedPrices(models: ModelRow[], prices: ReadonlyMap<string, ImportPriceDraft>): ImportPrice[] {
+export function selectedPrices(models: ModelRow[], prices: ReadonlyMap<string, ImportPriceDraft>, providerBaseUrl?: string | null): ImportPrice[] {
   return models.flatMap<ImportPrice>(model => {
     const price = prices.get(model.modelId);
-    const issue = importPriceIssue(model, price);
+    const issue = importPriceIssue(model, price, providerBaseUrl);
     if (issue) throw new Error(`${model.modelId}：${issue}`);
     if (!price?.configured) return [];
     const reason = catalogSaveReason;

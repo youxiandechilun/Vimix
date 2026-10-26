@@ -88,7 +88,7 @@ public class GenerationPlanner {
         return value;
     }
 
-    public static boolean automatic(String stage) { return List.of("AUTO", "CONTINUOUS").contains(stage); }
+    public static boolean automatic(String stage) { return "AUTO".equals(stage) || "CONTINUOUS".equals(stage); }
 
     public Quote quote(long userId, PlanDetail plan, List<ShotRow> shots, Long imageModelId, Long videoModelId,
             String requestedStage, Map<Long, Long> imageSelections) {

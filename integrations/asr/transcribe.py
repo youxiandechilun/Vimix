@@ -1,65 +1,120 @@
-"""本机口播转写：faster-whisper（CTranslate2，CPU int8）把一段音频转成带时间戳的分句 JSON。
+"""本机口播转写：faster-whisper（CTranslate2）把音频转成带时间戳的分句 JSON。
 
-由后端以项目 .venv 的 Python 调用：python -I transcribe.py --audio <wav> [--model small] [--models-dir <dir>]
+默认 large-v3 / CUDA float16；VIMIX_WHISPER_MODEL、VIMIX_WHISPER_DEVICE、VIMIX_WHISPER_COMPUTE_TYPE 可覆盖。
+显式 CPU 兼容用法：python -I transcribe.py --audio <wav> --device cpu --model small --compute-type int8
 输出（stdout，UTF-8 JSON）：{"language","durationSec","model","segments":[{"startSec","endSec","text","noSpeechProb"}]}
-首次运行会从 Hugging Face 下载模型到 models-dir（small 约 480MB），之后离线可用。不上传音频，不调用任何云服务。
+优先使用 models-dir/<model> 的已验证本机模型，否则从 Hugging Face 下载；--offline 强制离线。
+可先运行 download_model.py 下载并验证 large-v3。不上传音频，不调用收费服务。
+GPU 与本机口播共用文件锁；本次进程结束释放显存。任何加载或推理失败都会明确报错，不切换小模型或 CPU。
 """
 
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
+import gc
+import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 
 
+_DLL_HANDLES = []
+
+
+def cuda_dll_directories(project_root: Path) -> list[Path]:
+    """只在当前进程注册受控运行库，不修改系统 PATH 或加载另一环境的 Python 包。"""
+    candidates = [Path(p) for p in os.environ.get("VIMIX_CUDA_DLL_DIR", "").split(os.pathsep) if p]
+    for path in sys.path:
+        if path and Path(path).name == "site-packages":
+            candidates.extend((Path(path) / "nvidia").glob("*/bin"))
+    candidates.extend((project_root / "data" / "runtime" / "cuda-libs" / "nvidia").glob("*/bin"))
+    candidates.append(project_root / "data" / "runtime" / "speech-venv" / "Lib" / "site-packages" / "torch" / "lib")
+    return list(dict.fromkeys(p.resolve() for p in candidates if p.is_dir()))
+
+
+def configure_cuda_dlls(project_root: Path) -> None:
+    if os.name != "nt":
+        return
+    directories = cuda_dll_directories(project_root)
+    for directory in directories:
+        _DLL_HANDLES.append(os.add_dll_directory(str(directory)))
+    if directories:
+        os.environ["PATH"] = os.pathsep.join(str(p) for p in directories) + os.pathsep + os.environ.get("PATH", "")
+
+
+def gpu_guard(project_root: Path):
+    lock_module = project_root / "integrations" / "audio_gpu_lock.py"
+    spec = importlib.util.spec_from_file_location("vimix_audio_gpu_lock", lock_module)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("本机音频 GPU 互斥组件不可用")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    # 即使调用者指定另一模型目录，仍与 TTS 共用同一张显卡的互斥锁。
+    return module.gpu_lock(project_root / "data" / "run" / "local-audio-gpu.lock", timeout=600)
+
+
 def main(argv: list[str]) -> int:
-    sys.stdout.reconfigure(encoding="utf-8")
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser()
     parser.add_argument("--audio", required=True, type=Path)
-    parser.add_argument("--model", default="small")
-    parser.add_argument("--models-dir", type=Path, default=None)
+    project_root = Path(__file__).resolve().parents[2]
+    parser.add_argument("--device", choices=("cuda", "cpu"), default=os.getenv("VIMIX_WHISPER_DEVICE", "cuda"))
+    parser.add_argument("--model", default=os.getenv("VIMIX_WHISPER_MODEL", "large-v3"))
+    parser.add_argument("--compute-type", choices=("float16", "float32", "int8", "int8_float16", "bfloat16"),
+                        default=os.getenv("VIMIX_WHISPER_COMPUTE_TYPE"))
+    parser.add_argument("--models-dir", type=Path, default=project_root / "data" / "models" / "whisper")
     parser.add_argument("--language", default=None, help="留空自动识别；中文短视频可传 zh")
     parser.add_argument("--threads", type=int, default=2)
+    parser.add_argument("--offline", action="store_true", help="仅使用已下载模型，不访问下载服务")
     args = parser.parse_args(argv)
     if not args.audio.is_file():
         print(json.dumps({"error": "音频文件不存在"}, ensure_ascii=False))
         return 2
 
-    from faster_whisper import WhisperModel  # 延迟导入：参数错误时不加载模型
+    args.compute_type = args.compute_type or ("float16" if args.device == "cuda" else "int8")
+    try:
+        if args.device == "cuda":
+            configure_cuda_dlls(project_root)
+        from faster_whisper import WhisperModel
+        from opencc import OpenCC
 
-    # 与后端、数据库和桌面端同机运行：限制线程数；系统可提交内存不足（mkl_malloc 失败）时退到更小的 base 模型
-    used = None
-    for name in dict.fromkeys([args.model, "base"]):
-        try:
-            model = WhisperModel(name, device="cpu", compute_type="int8", cpu_threads=max(1, args.threads),
-                                 download_root=str(args.models_dir) if args.models_dir else None)
-            segments, info = model.transcribe(
-                str(args.audio), language=args.language, vad_filter=True, beam_size=5, condition_on_previous_text=False,
-                temperature=0.0,  # 采样回退在纯音乐片段上会触发 CTranslate2 内存分配失败；贪心解码配合下方置信度过滤即可
-            )
-            segments = list(segments)  # 生成器在迭代时才解码，放进 try 以便同样能回退
-            used = name
-            break
-        except RuntimeError as error:
-            if "mkl_malloc" not in str(error) and "memory" not in str(error).lower():
-                raise
-            print(f"{name} 模型内存不足，尝试更小的模型", file=sys.stderr)
-    if used is None:
-        print(json.dumps({"error": "内存不足：系统可提交内存已接近上限，无法加载转写模型"}, ensure_ascii=False))
+        guard = gpu_guard(project_root) if args.device == "cuda" else nullcontext()
+        with guard:
+            model = None
+            try:
+                local_model = args.models_dir / args.model
+                model_source = str(local_model) if (local_model / "verified-model.json").is_file() else args.model
+                model = WhisperModel(model_source, device=args.device, compute_type=args.compute_type,
+                                     cpu_threads=max(1, args.threads), download_root=str(args.models_dir),
+                                     local_files_only=args.offline)
+                segments, info = model.transcribe(
+                    str(args.audio), language=args.language, vad_filter=True, beam_size=5, condition_on_previous_text=False,
+                    temperature=0.0,
+                )
+                segments = list(segments)
+                simplify = OpenCC("t2s").convert
+                out = []
+                for s in segments:
+                    text = simplify(s.text.strip()) if info.language == "zh" else s.text.strip()
+                    if text and s.no_speech_prob < 0.6 and s.avg_logprob > -1.0:
+                        out.append({"startSec": round(s.start, 2), "endSec": round(s.end, 2), "text": text,
+                                    "noSpeechProb": round(s.no_speech_prob, 3)})
+                print(json.dumps({"language": info.language if out else None, "durationSec": round(info.duration, 2),
+                                  "model": args.model, "device": args.device, "computeType": args.compute_type,
+                                  "segments": out}, ensure_ascii=False))
+            finally:
+                # 失败路径也在交还 GPU 锁前释放模型；进程随后退出，彻底回收 CUDA 上下文。
+                del model
+                gc.collect()
+    except Exception as error:
+        print(f"本机 Whisper {args.model}/{args.device}/{args.compute_type} 失败：{error}", file=sys.stderr)
+        print(json.dumps({"error": str(error), "model": args.model, "device": args.device,
+                          "computeType": args.compute_type}, ensure_ascii=False))
         return 3
-    from opencc import OpenCC
-
-    simplify = OpenCC("t2s").convert  # Whisper 常输出繁体，统一为简体
-    out = []
-    for s in segments:
-        text = simplify(s.text.strip()) if info.language == "zh" else s.text.strip()
-        # 无人声段（纯音乐、环境声）上 Whisper 会“幻听”出文字：丢弃无语音概率高或几乎不含信息的片段
-        if text and s.no_speech_prob < 0.6 and s.avg_logprob > -1.0:
-            out.append({"startSec": round(s.start, 2), "endSec": round(s.end, 2), "text": text,
-                        "noSpeechProb": round(s.no_speech_prob, 3)})
-    print(json.dumps({"language": info.language if out else None, "durationSec": round(info.duration, 2), "model": used,
-                      "segments": out}, ensure_ascii=False))
     return 0
 
 

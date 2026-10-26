@@ -18,7 +18,7 @@ public class AdminLocalModelController {
     // 对应 TranscriptService 调用 integrations/asr/transcribe.py 的现有执行链。
     private static final List<LocalModelView> MODELS = List.of(new LocalModelView(
             "local-whisper", "本机 Whisper", "TRANSCRIPTION", "LOCAL", "faster-whisper", "ON_DEMAND",
-            "NOT_PROBED", "NO_CREDIT", "默认 small；内存不足时尝试 base。按需启动，未执行转写可用性检测。"));
+            "NOT_PROBED", "NO_CREDIT", "默认 large-v3，GPU CUDA／float16。按需启动，不自动降级；此页仅读取配置，不执行转写检测。"));
 
     @GetMapping
     public ApiResponse<List<LocalModelView>> list(AdminPrincipal admin) {

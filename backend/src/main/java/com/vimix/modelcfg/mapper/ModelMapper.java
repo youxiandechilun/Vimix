@@ -34,6 +34,13 @@ public interface ModelMapper {
     @Select("SELECT " + COLUMNS + " FROM model_config WHERE id = #{id} FOR UPDATE")
     Optional<ModelRow> lockForUpdate(@Param("id") long id);
 
+    /** 免费本机语音必须核对实际连接，不信任 model_config 中兼容保留的 URL 镜像。 */
+    @Select("SELECT base_url FROM model_connection WHERE id = #{id}")
+    Optional<String> connectionBaseUrl(@Param("id") long id);
+
+    @Select("SELECT base_url FROM model_connection WHERE id = #{id} FOR SHARE")
+    Optional<String> lockConnectionBaseUrl(@Param("id") long id);
+
     @Select("SELECT " + COLUMNS + " FROM model_config WHERE code = #{code}")
     Optional<ModelRow> findByCode(@Param("code") String code);
 

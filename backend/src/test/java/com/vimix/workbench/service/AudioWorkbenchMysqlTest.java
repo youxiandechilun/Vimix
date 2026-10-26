@@ -178,6 +178,36 @@ class AudioWorkbenchMysqlTest extends ProjectConversationMysqlFixture {
         assertThrows(BusinessException.class,() -> timeline.save(owner,otherProject.id(),new SaveTimeline(0,1,List.of(track))));
     }
 
+    @Test void freeLocalSpeechDeliversWithZeroBalanceAndNoCreditLedgerOrAllocation() {
+        responseCode=200; long owner=unfundedUser(),local=freeLocalModel(); var project=project(owner); int before=calls.get();
+        var input=new SpeechService.Request(local,"本机免费中文口播。","alloy",1);
+        var quote=speech.quote(owner,project.id(),input);
+        assertEquals(0,quote.maxMicro()); assertEquals(before,calls.get());
+        assertTrue(speech.options(owner,project.id()).models().stream().anyMatch(m -> m.id()==local && m.priceReady()));
+        var submit=new SpeechService.Submit(local,input.text(),input.voice(),input.speed(),quote,key());
+        var task=speech.submit(owner,project.id(),submit);
+        assertEquals("SUCCEEDED",task.status()); assertEquals(1,tasks.candidatesByTask(task.id()).size());
+        assertEquals(0,billing.authorization(task.authorizationId()).maxMicro());
+        assertEquals(0,billing.authorization(task.authorizationId()).settledMicro());
+        assertEquals("RELEASED",billing.authorization(task.authorizationId()).status());
+        assertEquals(task.id(),speech.submit(owner,project.id(),submit).id()); assertEquals(before+1,calls.get());
+        assertFreeAccountUnchanged(owner);
+    }
+
+    @Test void freeLocalSpeechFailureAndUnknownRecoveryNeverWriteCreditMutations() {
+        long owner=unfundedUser(),local=freeLocalModel(); var project=project(owner);
+        responseCode=422; var failed=submit(owner,project.id(),local);
+        assertEquals("FAILED",failed.status()); assertEquals("RELEASED",billing.authorization(failed.authorizationId()).status());
+        responseCode=503; var unknown=submit(owner,project.id(),local); int after=calls.get();
+        assertEquals("UNKNOWN",unknown.status()); assertEquals("RECONCILING",billing.authorization(unknown.authorizationId()).status());
+        long step=tasks.steps(unknown.id()).getFirst().id();
+        jdbc.update("UPDATE task_step SET started_at=DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 6 MINUTE) WHERE id=?",step);
+        assertTrue(completion.expire(unknown.id(),step));
+        assertEquals("FAILED",tasks.find(unknown.id()).orElseThrow().status());
+        assertEquals("RELEASED",billing.authorization(unknown.authorizationId()).status());
+        assertEquals(after,calls.get()); assertFreeAccountUnchanged(owner);
+    }
+
     @Test void rejectedAndUnknownSpeechReleaseCreditsWithinDeadlineAndLateDeliveryCannotCharge() {
         long owner=fundedUser(); var project=project(owner);
         responseCode=404; var rejected=submit(owner,project.id());
@@ -269,8 +299,32 @@ class AudioWorkbenchMysqlTest extends ProjectConversationMysqlFixture {
     }
 
     private com.vimix.workbench.model.WorkbenchRows.TaskRow submit(long user,long project) {
-        var input=new SpeechService.Request(modelId,"测试口播","alloy",1); var quote=speech.quote(user,project,input);
-        return speech.submit(user,project,new SpeechService.Submit(modelId,input.text(),input.voice(),input.speed(),quote,key()));
+        return submit(user,project,modelId);
+    }
+    private com.vimix.workbench.model.WorkbenchRows.TaskRow submit(long user,long project,long model) {
+        var input=new SpeechService.Request(model,"测试口播","alloy",1); var quote=speech.quote(user,project,input);
+        return speech.submit(user,project,new SpeechService.Submit(model,input.text(),input.voice(),input.speed(),quote,key()));
+    }
+    private long unfundedUser() {
+        long owner=user(); jdbc.update("INSERT INTO credit_account(user_id,balance_micro,updated_at) VALUES(?,0,UTC_TIMESTAMP(3))",owner);
+        return owner;
+    }
+    private long freeLocalModel() {
+        String code="free-"+key(),name="local-"+key();
+        jdbc.update("INSERT INTO model_connection(display_name,base_url,created_at,updated_at) VALUES(?,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))",
+                name,"http://127.0.0.1:"+server.getAddress().getPort()+"/v1");
+        long connection=jdbc.queryForObject("SELECT id FROM model_connection WHERE display_name=?",Long.class,name);
+        jdbc.update("INSERT INTO model_config(code,display_name,kind,protocol,provider,base_url,model_id,enabled,connection_id,created_at,updated_at)"
+                + " VALUES(?,'本机免费配音','SPEECH','openai-speech','local','https://stale-mirror.example/v1','tts-fixture',1,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))",code,connection);
+        long model=jdbc.queryForObject("SELECT id FROM model_config WHERE code=?",Long.class,code);
+        jdbc.update("INSERT INTO model_price_version(model_config_id,version_no,unit_price_micro,effective_at,enabled,created_at)"
+                + " VALUES(?,1,0,UTC_TIMESTAMP(3),1,UTC_TIMESTAMP(3))",model);
+        return model;
+    }
+    private void assertFreeAccountUnchanged(long owner) {
+        assertEquals(0L,jdbc.queryForObject("SELECT balance_micro+reserved_micro+version FROM credit_account WHERE user_id=?",Long.class,owner));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM credit_ledger WHERE user_id=?",Integer.class,owner));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM reservation_allocation a JOIN billing_authorization b ON b.id=a.authorization_id WHERE b.user_id=?",Integer.class,owner));
     }
     private long fundedUser() {
         long owner=user(); jdbc.update("INSERT INTO credit_account(user_id,balance_micro,updated_at) VALUES(?,10000000,UTC_TIMESTAMP(3))",owner);

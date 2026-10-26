@@ -102,12 +102,17 @@ public class ModelCatalogImportService {
             long id = saved.model().id();
             PriceInput price = prices.get(new Identity(row.modelId(), row.kind(), row.protocol()));
             PriceRow current = models.currentPrice(id, clock.instant()).orElse(null);
+            if (price != null && !"TEXT".equals(row.kind()) && unitMicro(price) == 0
+                    && !ModelCatalogService.isFreeLocalSpeech(saved.model(), 0L, connection.baseUrl())) {
+                throw bad("只有本机口播配音可设为 0 积分");
+            }
             if (price != null && !samePrice(current, row.kind(), price)) {
                 saved = adminModels.addPrice(admin, id, withReason(price, input.reason()));
                 current = models.currentPrice(id, clock.instant()).orElse(null);
             }
             if (row.enabled() && (current == null || ("TEXT".equals(saved.model().kind())
-                    ? !current.textReady() : !current.mediaReady()))) {
+                    ? !current.textReady() : !current.mediaReady()
+                    && !ModelCatalogService.isFreeLocalSpeech(saved.model(), current.unitPriceMicro(), connection.baseUrl())))) {
                 throw bad("模型 " + row.modelId() + " 尚未配置有效价格，请配置价格后启用，或先停用保存");
             }
             if (saved.model().enabled() != row.enabled()) {
@@ -186,14 +191,16 @@ public class ModelCatalogImportService {
                 }
             }
         } else {
-            unitMicro(price);
+            long unit = unitMicro(price);
+            if (unit == 0 && !"SPEECH".equals(kind)) throw bad("只有本机口播配音可设为 0 积分");
         }
     }
 
     private static long unitMicro(PriceInput price) {
         BigDecimal points = price.unitPricePointsDecimal() != null ? price.unitPricePointsDecimal()
                 : price.unitPricePoints() == null ? null : BigDecimal.valueOf(price.unitPricePoints());
-        if (points == null || points.signum() <= 0) throw bad("每成功单位固定积分需为正数");
+        // 此处只校验数值；实际供应商地址在 AdminModelService.addPrice 绑定后校验。
+        if (points == null || points.signum() < 0) throw bad("每成功单位固定积分需为非负数");
         try { return points.movePointRight(6).longValueExact(); }
         catch (ArithmeticException ex) { throw bad("固定积分最多 6 位小数，且不能超出支持范围"); }
     }
