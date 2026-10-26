@@ -128,7 +128,7 @@ class YuanAiVideoAdapterTest {
     @Test void imageSubmissionIsRealMultipartFileWithFixed720pAndNoImageUrlObject() throws Exception {
         Path first = dir.resolve("approved.png");
         Files.write(first, png);
-        adapter().submit(input(6000, first));
+        adapter().submit(withModel(input(6000, first),model("grok-imagine-video-6s","yuanai-video","/v1",6)));
         String multipart = new String(submitted, StandardCharsets.ISO_8859_1);
         assertTrue(submitType.startsWith("multipart/form-data; boundary="), submitType);
         assertTrue(multipart.contains("name=\"input_reference\"; filename=\"approved.png\"\r\nContent-Type: image/png"));
@@ -137,6 +137,17 @@ class YuanAiVideoAdapterTest {
         assertTrue(multipart.contains(new String(png, StandardCharsets.ISO_8859_1)));
         assertFalse(multipart.contains("image_url"));
         assertFalse(multipart.contains("data:image"));
+    }
+    @Test void version15UsesTheDocumentedDataUriWithoutAnotherSubmission() throws Exception {
+        Path first=dir.resolve("approved.png");Files.write(first,png);
+        var result=adapter().submit(input(5000,first));
+        var body=JsonMapper.builder().build().readTree(submitted);
+        assertTrue(submitType.startsWith("application/json"));
+        assertEquals("grok-imagine-video-1.5-6s",body.path("model").asString());assertEquals("720p",body.path("resolution").asString());
+        assertEquals("5",body.path("seconds").asString());assertEquals("16:9",body.path("aspect_ratio").asString());
+        String image=body.path("input_reference").asString();assertTrue(image.startsWith("data:image/png;base64,"));
+        org.junit.jupiter.api.Assertions.assertArrayEquals(png,java.util.Base64.getDecoder().decode(image.substring(image.indexOf(',')+1)));
+        assertEquals("task_original",result.providerTaskId());assertEquals(1,submits.get());
     }
 
     @Test void originAndVersionedBaseBothUseOneV1Segment() {

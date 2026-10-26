@@ -18,7 +18,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Grok 视频（YuanAI）协议，依据用户提供的 2026-10-22 文档；不采用 xAI 官方接口。
- * 文生视频为 JSON，图生视频为 multipart input_reference 文件；固定请求 720p，1–6 秒。
+ * 固定请求720p、1–6秒；1.5型号优先文档已实测的JSON Data URI，普通型号使用multipart。
  * 720p 为文档允许值，附件实测仅覆盖 480p；实际输出规格需单独验证。
  * 创建时的原始任务 ID 始终由调用方保存，查询响应的 video_ ID 不替代它。
  */
@@ -47,9 +47,14 @@ public class YuanAiVideoAdapter implements MediaAdapter {
         fields.put("aspect_ratio", input.aspectRatio() == null ? "9:16" : input.aspectRatio());
         fields.put("resolution", "720p");
         String path = apiPath(input.model(), "/videos");
-        JsonNode result = input.inputImage() == null
-                ? http.post(input.model(), path, fields)
-                : http.postMultipart(input.model(), path, fields, List.of(Map.entry("input_reference", input.inputImage())));
+        JsonNode result;
+        if(input.inputImage()==null) result=http.post(input.model(),path,fields);
+        else if("grok-imagine-video-1.5-6s".equals(input.model().modelId())) {
+            // 用户提供的YuanAI实测：此型号支持Data URI；普通-6s型号不能套用这一结论。
+            Map<String,Object> body=new LinkedHashMap<>(fields);
+            body.put("input_reference",MediaHttp.dataUri(input.inputImage()));
+            result=http.post(input.model(),path,body);
+        } else result=http.postMultipart(input.model(),path,fields,List.of(Map.entry("input_reference",input.inputImage())));
         String taskId = MediaResponses.taskId(result);
         if (!validTaskId(taskId)) {
             throw new UnknownResultException("视频服务已响应但没有有效原始任务 ID，需核对上游记录，不能重新提交", null);

@@ -12,6 +12,10 @@ import time
 import urllib.parse
 
 
+class PreRequestConnectionError(OSError):
+    """两次连接/握手均失败；HTTP请求头及正文从未发送。"""
+
+
 class _Prefix(io.RawIOBase):
     def __init__(self, prefix, stream): self.prefix=io.BytesIO(prefix);self.stream=stream
     def readable(self): return True
@@ -34,19 +38,29 @@ def exchange(spec):
         left=deadline-time.monotonic()
         if left<=0:raise TimeoutError('物理网卡请求达到整体时限')
         return min(limit,left)
-    sock=socket.socket(socket.AF_INET,socket.SOCK_STREAM);response=None;output=None
+    sock=None;response=None;output=None
     try:
-        if os.name=='nt':
-            index=int(spec.get('interfaceIndex',0))
-            if index<=0:raise OSError('Windows直连缺少明确网卡编号')
-            sock.setsockopt(socket.IPPROTO_IP,31,socket.htonl(index))  # IP_UNICAST_IF
-        sock.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
-        sock.setsockopt(socket.SOL_SOCKET,socket.SO_SNDBUF,16384)
-        sock.bind((spec['bind'],0));sock.settimeout(remaining(float(spec.get('connectTimeoutSec',15))));sock.connect((address,port))
-        if target.scheme=='https':
-            context=ssl.create_default_context()
-            if spec.get('tlsMax')=='TLSv1.2':context.minimum_version=context.maximum_version=ssl.TLSVersion.TLSv1_2
-            sock=context.wrap_socket(sock,server_hostname=host)
+        # 仅连接/握手可重试。循环之后才发送第一个HTTP字节，禁止以此重发POST。
+        for attempt in range(2):
+            try:
+                sock=socket.socket(socket.AF_INET,socket.SOCK_STREAM)
+                if os.name=='nt':
+                    index=int(spec.get('interfaceIndex',0))
+                    if index<=0:raise OSError('Windows直连缺少明确网卡编号')
+                    sock.setsockopt(socket.IPPROTO_IP,31,socket.htonl(index))  # IP_UNICAST_IF
+                sock.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
+                sock.setsockopt(socket.SOL_SOCKET,socket.SO_SNDBUF,16384)
+                sock.bind((spec['bind'],0));sock.settimeout(remaining(float(spec.get('connectTimeoutSec',15))));sock.connect((address,port))
+                if target.scheme=='https':
+                    context=ssl.create_default_context()
+                    if spec.get('tlsMax')=='TLSv1.2' or attempt:
+                        context.minimum_version=context.maximum_version=ssl.TLSVersion.TLSv1_2
+                    sock=context.wrap_socket(sock,server_hostname=host)
+                break
+            except OSError as error:
+                if sock:sock.close()
+                sock=None
+                if attempt:raise PreRequestConnectionError(type(error).__name__) from None
         headers={k:v for k,vs in spec.get('requestHeaders',{}).items() for v in vs if k.lower() not in ('host','connection','content-length','expect')}
         headers.update(Host=host+((':'+str(port)) if port not in (80,443) else ''),Connection='close')
         if size:headers.update({'Content-Length':str(size),'Expect':'100-continue'})
@@ -96,7 +110,7 @@ def exchange(spec):
     finally:
         if output and not spec.get('stream'):output.close()
         if response:response.close()
-        sock.close()
+        if sock:sock.close()
 
 
 if __name__=='__main__':
@@ -104,4 +118,5 @@ if __name__=='__main__':
         spec=json.loads(sys.stdin.buffer.read().decode('utf-8'));result=exchange(spec)
         if not spec.get('stream'):print(json.dumps(result),flush=True)
     except Exception as error:
-        print('native request failed '+type(error).__name__,file=sys.stderr);raise SystemExit(1)
+        print('native request failed '+type(error).__name__,file=sys.stderr)
+        raise SystemExit(72 if isinstance(error,PreRequestConnectionError) else 1)

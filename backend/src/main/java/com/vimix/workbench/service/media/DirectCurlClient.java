@@ -99,6 +99,8 @@ final class DirectCurlClient extends HttpClient {
                 String error=Files.exists(errors)?new String(Files.readAllBytes(errors),StandardCharsets.UTF_8):"";
                 error=error.replaceAll("(?i)(https?://[^\\s?]+)\\?\\S+","$1?[redacted]");
                 log.warn("媒体直连传输中断 code={} detail={}",child.exitValue(),error.substring(0,Math.min(error.length(),240)));
+                if(child.exitValue()==72 && nativeScript!=null && "POST".equals(request.method()))
+                    throw new MediaAdapter.RejectedException("REQUEST_NOT_SENT","连接或TLS握手失败，HTTP请求尚未发出；本单位未提交、未扣生成积分");
                 throw new IOException("媒体直连传输未完成，传输进程退出码="+child.exitValue());
             }
             String raw=Files.readString(headers,StandardCharsets.ISO_8859_1);int status=0;Map<String,List<String>> fields=new LinkedHashMap<>();

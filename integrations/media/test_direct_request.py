@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 SCRIPT=Path(__file__).with_name('direct_request.py')
 loader=importlib.util.spec_from_file_location('direct_request',SCRIPT)
@@ -61,6 +62,21 @@ class NativeRequestTest(unittest.TestCase):
     def test_model_may_wait_longer_than_twenty_seconds(self):
         file=self.root/'request';file.write_bytes(b'{}');spec=self.spec('/slow-model');spec.update(method='POST',bodyFile=str(file),timeoutSec=26)
         result=transport.exchange(spec);self.assertEqual(200,result['http']);self.assertGreaterEqual(result['elapsedSec'],21)
+    def test_connection_retry_never_sends_http_bytes(self):
+        class Unreachable:
+            def setsockopt(self,*_):pass
+            def bind(self,*_):pass
+            def settimeout(self,*_):pass
+            def connect(self,*_):raise ConnectionResetError()
+            def close(self):pass
+            def sendall(self,*_):raise AssertionError('HTTP must not be sent after a failed connection')
+        with patch.object(transport.socket,'socket',side_effect=lambda *_:Unreachable()) as factory:
+            with self.assertRaises(transport.PreRequestConnectionError):transport.exchange(self.spec())
+            self.assertEqual(2,factory.call_count)
+    def test_no_request_exit_code_is_distinct_from_unknown_result(self):
+        spec=self.spec();spec.update(url='http://127.0.0.1:1/',resolve='127.0.0.1:1:127.0.0.1',connectTimeoutSec=1)
+        result=subprocess.run([sys.executable,'-I',str(SCRIPT)],input=json.dumps(spec).encode(),capture_output=True)
+        self.assertEqual(72,result.returncode);self.assertEqual(b'',result.stdout)
 
 
 if __name__=='__main__':unittest.main()

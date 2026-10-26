@@ -80,4 +80,14 @@ class MediaDirectNetworkTest {
             assertTrue(error.getMessage().contains("退出码=55"));
         }
     }
+    @Test void provenHandshakeFailureIsNotAnUnknownSubmittedGeneration() throws Exception {
+        Path failed=root.resolve("no-http.py");Files.writeString(failed,"import sys\nsys.stdin.buffer.read()\nraise SystemExit(72)\n");
+        String python=System.getenv().getOrDefault("VIMIX_PYTHON",System.getProperty("os.name").startsWith("Windows")
+                ? Path.of("../.venv/Scripts/python.exe").toAbsolutePath().normalize().toString() : "python3");
+        try(var client=MediaHttp.networkClient(Map.of("VIMIX_MEDIA_DIRECT_BIND","127.0.0.1","VIMIX_PYTHON",python,"VIMIX_MEDIA_NATIVE_SCRIPT",failed.toString()))) {
+            var request=HttpRequest.newBuilder(URI.create("http://127.0.0.1:1/")).POST(HttpRequest.BodyPublishers.ofString("{} ")).build();
+            var error=assertThrows(MediaAdapter.RejectedException.class,()->client.send(request,HttpResponse.BodyHandlers.ofString()));
+            assertEquals("REQUEST_NOT_SENT",error.errorCode());assertFalse(error.retryable());
+        }
+    }
 }
