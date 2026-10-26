@@ -15,7 +15,7 @@ CONTENT = bytes(range(256)) * 1050
 
 
 class DirectDownloadTest(unittest.TestCase):
-    def perform(self, mode):
+    def perform(self, mode, native=False):
         requests = []
         interrupted = set()
         class Handler(BaseHTTPRequestHandler):
@@ -42,6 +42,7 @@ class DirectDownloadTest(unittest.TestCase):
                 spec = dict(url=f'http://download.test:{port}/original-video', requestHeaders={'Authorization': ['Bearer private-test']},
                             bind='127.0.0.1', resolve=f'download.test:{port}:127.0.0.1', output=str(root/'out'),
                             headers=str(root/'headers'), cache=str(root/'cache'), timeoutSec=10)
+                if native:spec.update(nativeScript=str(Path(__file__).with_name('direct_request.py')),interfaceIndex=1)
                 if mode == 'bad-range':
                     with self.assertRaises(OSError): module.retrieve(spec)
                     self.assertFalse((root/'out').exists())
@@ -62,6 +63,8 @@ class DirectDownloadTest(unittest.TestCase):
     def test_interrupted_chunks_resume_verified_prefix(self): self.perform('interrupt')
     def test_bad_content_range_is_rejected(self): self.perform('bad-range')
     def test_upstream_error_is_preserved_without_regeneration(self): self.perform('error')
+    def test_native_interface_transport_assembles_ranges(self):self.perform('normal',True)
+    def test_native_interface_transport_resumes_partial_ranges(self):self.perform('interrupt',True)
 
 
 if __name__ == '__main__': unittest.main()

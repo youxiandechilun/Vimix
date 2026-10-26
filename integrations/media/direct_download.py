@@ -1,6 +1,7 @@
 """物理网卡直连的有界断点下载。仅GET；逐段验证Content-Range，失败保留断点，不调用生成接口。"""
 from __future__ import annotations
 import concurrent.futures
+import importlib.util
 import hashlib
 import json
 import os
@@ -20,15 +21,28 @@ def retrieve(spec: dict) -> None:
     config='url = '+quoted(spec['url'])+'\n'+''.join('header = '+quoted(k+': '+v)+'\n' for k,vs in spec['requestHeaders'].items() if k.lower()!='range' for v in vs)
     base=[curl,'--config','-','--noproxy','*','--interface',spec['bind'],'--resolve',spec['resolve'],'--http1.1','--connect-timeout','5','--max-filesize',str(1024*1024*1024),'--silent','--show-error']
     if spec.get('tlsMax')=='TLSv1.2':base+=['--tlsv1.2','--tls-max','1.2']
+    native=None
+    if spec.get('nativeScript'):
+        module=importlib.util.spec_from_file_location('vimix_direct_request',spec['nativeScript'])
+        native=importlib.util.module_from_spec(module);module.loader.exec_module(native)
     def transfer(begin,end,target,head,seconds,etag=None):
-        command=base+['--max-time',str(max(1,min(seconds,deadline-time.monotonic()))),'--range',f'{begin}-{end}','--dump-header',str(head),'--output',str(target)]
-        if etag:command+=['--header','If-Range: '+etag]
-        p=subprocess.run(command,input=config,text=True,encoding='utf-8',capture_output=True)
+        if native:
+            values={k:vs for k,vs in spec['requestHeaders'].items() if k.lower() not in ('range','if-range')}
+            values['Range']=[f'bytes={begin}-{end}']
+            if etag:values['If-Range']=[etag]
+            request=dict(spec,method='GET',bodyFile=None,requestHeaders=values,output=str(target),headers=str(head),
+                         timeoutSec=max(.1,min(seconds,deadline-time.monotonic())),connectTimeoutSec=5,stream=False)
+            try:native.exchange(request);code=0
+            except (OSError,TimeoutError):code=28
+        else:
+            command=base+['--max-time',str(max(1,min(seconds,deadline-time.monotonic()))),'--range',f'{begin}-{end}','--dump-header',str(head),'--output',str(target)]
+            if etag:command+=['--header','If-Range: '+etag]
+            p=subprocess.run(command,input=config,text=True,encoding='utf-8',capture_output=True);code=p.returncode
         raw=head.read_text(encoding='iso-8859-1') if head.exists() else ''
         blocks=re.split(r'(?m)(?=^HTTP/)',raw);last=next((b for b in reversed(blocks) if b.startswith('HTTP/')),'')
         match=re.match(r'HTTP/\S+\s+(\d+)',last);status=int(match[1]) if match else 0
         fields={k.lower():v.strip() for k,v in re.findall(r'(?m)^([^:\r\n]+):\s*([^\r\n]*)',last)}
-        return p.returncode,status,fields,last
+        return code,status,fields,last
     probe=result.with_suffix('.probe');probe_header=headers.with_suffix('.probe')
     response=None
     for _ in range(4):

@@ -51,4 +51,33 @@ class MediaDirectNetworkTest {
             assertEquals(expected.length,response.headers().firstValueAsLong("Content-Length").orElseThrow());
         } finally {server.stop(0);}
     }
+    @Test void nativeInterfaceTransportUploadsCompleteRequest() throws Exception {
+        byte[] body="原生上传".repeat(12000).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        server.createContext("/",ex->{
+            byte[] received=ex.getRequestBody().readAllBytes();
+            byte[] response=java.util.Arrays.equals(body,received) ? "exact".getBytes() : "different".getBytes();
+            ex.sendResponseHeaders(200,response.length);ex.getResponseBody().write(response);ex.close();
+        });server.start();
+        String python=System.getenv().getOrDefault("VIMIX_PYTHON",System.getProperty("os.name").startsWith("Windows")
+                ? Path.of("../.venv/Scripts/python.exe").toAbsolutePath().normalize().toString() : "python3");
+        try(var client=MediaHttp.networkClient(Map.of("VIMIX_MEDIA_DIRECT_BIND","127.0.0.1","VIMIX_PYTHON",python,
+                "VIMIX_MEDIA_NATIVE_SCRIPT",Path.of("../integrations/media/direct_request.py").toAbsolutePath().normalize().toString()))) {
+            var request=HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+server.getAddress().getPort()+"/"))
+                    .timeout(Duration.ofSeconds(15)).POST(HttpRequest.BodyPublishers.ofByteArray(body)).build();
+            var response=client.send(request,HttpResponse.BodyHandlers.ofString());
+            assertEquals(200,response.statusCode());assertEquals("exact",response.body());
+        } finally {server.stop(0);}
+    }
+    @Test void localizedTransportErrorCannotHideTheActualExitCode() throws Exception {
+        Path failed=root.resolve("failed.py");
+        Files.writeString(failed,"import sys\nsys.stdin.buffer.read()\nsys.stderr.buffer.write(bytes([129]))\nraise SystemExit(55)\n");
+        String python=System.getenv().getOrDefault("VIMIX_PYTHON",System.getProperty("os.name").startsWith("Windows")
+                ? Path.of("../.venv/Scripts/python.exe").toAbsolutePath().normalize().toString() : "python3");
+        try(var client=MediaHttp.networkClient(Map.of("VIMIX_MEDIA_DIRECT_BIND","127.0.0.1","VIMIX_PYTHON",python,"VIMIX_MEDIA_NATIVE_SCRIPT",failed.toString()))) {
+            var request=HttpRequest.newBuilder(URI.create("http://127.0.0.1:1/")).POST(HttpRequest.BodyPublishers.ofString("{} ")).build();
+            var error=assertThrows(java.io.IOException.class,()->client.send(request,HttpResponse.BodyHandlers.ofString()));
+            assertTrue(error.getMessage().contains("退出码=55"));
+        }
+    }
 }
