@@ -51,7 +51,12 @@ public class ChatService implements CompletionHandler {
     private static final long MAX_IMAGE_BYTES = 5L * 1024 * 1024;
 
     public record SendRequest(String text, String clientMessageId, Long textModelId, String reasoningEffort,
-            Long maxPoints, Long candidateId, List<CreativeReferenceService.Reference> references, String audioIntent) {
+            Long maxPoints, Long candidateId, List<CreativeReferenceService.Reference> references, String audioIntent,
+            List<Long> audioAssetIds) {
+        public SendRequest(String text, String clientMessageId, Long textModelId, String reasoningEffort, Long maxPoints,
+                Long candidateId, List<CreativeReferenceService.Reference> references, String audioIntent) {
+            this(text, clientMessageId, textModelId, reasoningEffort, maxPoints, candidateId, references, audioIntent, null);
+        }
         public SendRequest(String text, String clientMessageId, Long textModelId, String reasoningEffort, Long maxPoints,
                 Long candidateId, List<CreativeReferenceService.Reference> references) {
             this(text, clientMessageId, textModelId, reasoningEffort, maxPoints, candidateId, references, null);
@@ -145,7 +150,9 @@ public class ChatService implements CompletionHandler {
                 ? candidateFeedback.prepare(userId, projectId, req.candidateId(), resolved.model().acceptsImages())
                 : references.prepare(userId, projectId, req.references(), resolved.model().acceptsImages());
         long points = req.maxPoints() == null ? DEFAULT_TURN_POINTS : Math.max(1, Math.min(req.maxPoints(), 500));
-        var preparation = req.audioIntent() == null ? audio.prepare(userId, projectId) : audio.prepare(userId, projectId, req.audioIntent());
+        var preparation = req.audioAssetIds() != null
+                ? audio.prepare(userId, projectId, req.audioIntent(), req.audioAssetIds())
+                : req.audioIntent() == null ? audio.prepare(userId, projectId) : audio.prepare(userId, projectId, req.audioIntent());
         AuthorizationRow auth = billing.authorize(new AuthorizationRequest(userId, "chat:" + projectId + ":"
                 + req.clientMessageId(), "CHAT", projectId, null, null, resolved.model().id(), resolved.price().id(),
                 points * CreditModels.MICRO, 0, 0, resolved.model().isDev()));

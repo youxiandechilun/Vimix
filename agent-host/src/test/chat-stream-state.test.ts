@@ -20,7 +20,7 @@ test("只转发正文，完整消息覆盖草稿；恢复discard移除原片段�
   const state = new ChatStreamState();
   state.apply(event("assistant.message.started", { messageId: "message-first" }));
   state.apply(event("assistant.message.delta", { messageId: "message-first", text: "失败草稿" }));
-  for (const type of ["assistant.reasoning.delta", "tool.arguments.delta", "tool.requested", "private.event"]) {
+  for (const type of ["tool.requested", "private.event"]) {
     assert.equal(state.apply(event(type, { messageId: "message-first", text: "private-arguments" })), false);
   }
   assert.equal(JSON.stringify(state.snapshot(1)).includes("private-arguments"), false);
@@ -31,6 +31,47 @@ test("只转发正文，完整消息覆盖草稿；恢复discard移除原片段�
   state.apply(committed("message-second", "完整成功消息"));
   assert.deepEqual(state.snapshot(3).messages, [{ sdkMessageId: "message-second", text: "完整成功消息" }]);
   assert.equal(JSON.stringify(state.snapshot(3)).includes("private-thought"), false);
+});
+
+test("推理和工具参数只更新活动阶段，连接中不覆盖正在进行的模型工作，也不泄露内容", () => {
+  const state = new ChatStreamState();
+  state.apply(event("model.route.selected", {}));
+  assert.equal(state.snapshot(1).progressText, "正在连接模型…");
+  state.apply(event("assistant.reasoning.delta", { text: "private-reasoning" }));
+  assert.equal(state.snapshot(2).progressText, "正在思考并组织回复…");
+  state.apply(event("tool.arguments.delta", { text: "private-arguments" }));
+  assert.equal(state.snapshot(3).progressText, "正在准备下一步操作…");
+  assert.deepEqual(state.snapshot(3).messages, []);
+  assert.equal(JSON.stringify(state.snapshot(3)).includes("private"), false);
+  state.apply(event("assistant.message.delta", { messageId: "m", text: "真实正文" }));
+  assert.equal(state.snapshot(4).progressText, "正在生成回复…");
+});
+
+test("真实delta按一帧窗口上报，诊断只包含计数和时延且最终状态只上报一次", async context => {
+  const events = new EventEmitter();
+  const timers: { callback: () => void; ms: number }[] = [];
+  const realSetTimeout = globalThis.setTimeout;
+  context.mock.method(globalThis, "setTimeout", (callback: () => void, ms?: number) => {
+    if (ms === 16) { timers.push({ callback, ms }); return { unref() {} } as ReturnType<typeof setTimeout>; }
+    return realSetTimeout(callback, ms);
+  });
+  const seen: ChatStreamSnapshot[] = [];
+  const metrics: unknown[] = [];
+  const stream = followChatStream({ events, eventCursor: () => 0, replay: () => [] }, "run-test",
+    async value => { seen.push(value); }, { timing: value => metrics.push(value) });
+  events.emit("run-test", event("assistant.message.delta", { messageId: "m", text: "一" }));
+  events.emit("run-test", event("assistant.message.delta", { messageId: "m", text: "二" }));
+  assert.equal(timers.length, 1);
+  timers.shift()?.callback();
+  await delay(0);
+  assert.equal(seen[0]?.messages[0]?.text, "一二");
+  events.emit("run-test", event("assistant.message.delta", { messageId: "m", text: "三" }));
+  await stream.stop();
+  await stream.stop();
+  assert.equal(seen.at(-1)?.messages[0]?.text, "一二三");
+  assert.equal(metrics.length, 1);
+  assert.ok(JSON.stringify(metrics).includes('"deltaEvents":3'));
+  assert.equal(JSON.stringify(metrics).includes("一"), false);
 });
 
 test("工具阶段只接受中文白名单，结束后更新阶段，不带出参数或工具结果", () => {

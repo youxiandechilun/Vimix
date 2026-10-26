@@ -12,7 +12,7 @@ import { useCollectionLayout } from "@/composables/useCollectionLayout";
 import { usePageSize } from "@/composables/usePageSize";
 import ModalDialog from "@/components/common/ModalDialog.vue";
 import { assetApi, workbenchApi } from "@/api/modules";
-import { errorMessage } from "@/api/http";
+import { errorMessage, getToken } from "@/api/http";
 import { useLibrary } from "@/stores/library";
 import { useToast } from "@/stores/toast";
 import type { Asset, ProfileView } from "@/types/content";
@@ -43,6 +43,13 @@ const facts = ref("");
 const items = ref<ProfileView["items"]>([]);
 const saving = ref(false);
 const using = ref(false);
+type DeleteTarget = { id: number; name: string; type: ProfileType };
+const deleteTarget = ref<DeleteTarget | null>(null);
+const deleteError = ref("");
+const deleting = ref(false);
+let deleteToken: string | null = null;
+let loadRequest = 0;
+let profileRequest = 0;
 const pickerOpen = ref(false);
 const pickable = ref<Asset[]>([]);
 const pickerType = ref<"IMAGE" | "VIDEO">("IMAGE");
@@ -54,28 +61,31 @@ const pickerError = ref("");
 let pickerRequest = 0;
 const shown = computed(() => profiles.value.filter((p) => (!type.value || p.profile.profileType === type.value) && (!keyword.value.trim() || `${p.profile.name} ${p.profile.description ?? ''}`.toLocaleLowerCase().includes(keyword.value.trim().toLocaleLowerCase()))));
 async function load(): Promise<void> {
+  const request = ++loadRequest;
   loading.value = true;
   loadError.value = "";
-  try { profiles.value = await assetApi.profiles(); }
-  catch (e) { loadError.value = errorMessage(e); }
-  finally { loading.value = false; }
+  try { const result = await assetApi.profiles(); if (request === loadRequest) profiles.value = result; }
+  catch (e) { if (request === loadRequest) loadError.value = errorMessage(e); }
+  finally { if (request === loadRequest) loading.value = false; }
 }
 async function openRouteProfile(): Promise<void> {
   if (route.path !== pagePath || !route.params.profileId || !route.path.startsWith("/assets/profiles")) return;
   const id = Number(route.params.profileId);
+  const request = ++profileRequest;
   try {
     const profile = profiles.value.find((p) => p.profile.id === id) ?? await assetApi.profile(id);
-    if (route.path === pagePath && Number(route.params.profileId) === id) select(profile);
+    if (request === profileRequest && route.path === pagePath && Number(route.params.profileId) === id) select(profile);
   }
-  catch (e) { toast.error(errorMessage(e)); }
+  catch (e) { if (request === profileRequest && route.path === pagePath) toast.error(errorMessage(e)); }
 }
 onMounted(async () => { await load(); await openRouteProfile(); });
 useReturnRefresh(() => { if (!editorOpen.value) return load(); });
 watch([() => route.path, () => route.query.type], ([path, value]) => { if (path === "/assets/profiles") type.value = queryType(value); });
 watch(() => route.params.profileId, () => { void openRouteProfile(); });
-onDeactivated(() => { editorOpen.value = false; pickerOpen.value = false; });
-onBeforeUnmount(() => { pickerRequest++; });
+onDeactivated(() => { editorOpen.value = false; pickerOpen.value = false; if (!deleting.value) deleteTarget.value = null; });
+onBeforeUnmount(() => { pickerRequest++; loadRequest++; profileRequest++; });
 function select(p: ProfileView): void {
+  if (deleting.value) return;
   currentId.value = p.profile.id;
   editType.value = p.profile.profileType;
   name.value = p.profile.name;
@@ -90,6 +100,7 @@ function selectType(value: ProfileType | null): void {
   void router.replace({ path: "/assets/profiles", query: { ...route.query, type: value ?? undefined } });
 }
 function startNew(): void {
+  if (deleting.value) return;
   currentId.value = null;
   editType.value = type.value ?? "PERSON";
   name.value = ""; description.value = ""; facts.value = ""; items.value = [];
@@ -97,13 +108,13 @@ function startNew(): void {
   editorOpen.value = true;
 }
 function closeEditor(): void {
-  if (saving.value) return;
+  if (saving.value || deleting.value || deleteTarget.value) return;
   editorOpen.value = false;
   pickerOpen.value = false;
   if (route.params.profileId) void router.replace({ path: "/assets/profiles", query: route.query });
 }
 async function save(): Promise<void> {
-  if (!name.value.trim() || saving.value) return;
+  if (!name.value.trim() || saving.value || deleting.value || deleteTarget.value) return;
   saving.value = true;
   try {
     await assetApi.saveProfile(currentId.value, { profileType: editType.value, name: name.value.trim(), description: description.value.trim() || null, factsText: facts.value.trim() || null, items: items.value.map((i) => ({ assetId: i.assetId, angleLabel: i.angleLabel?.trim() || null })) });
@@ -145,7 +156,7 @@ function pick(a: Asset): void {
   else items.value.push({ assetId: a.id, angleLabel: "", url: a.url, assetName: a.name, assetType: a.assetType });
 }
 async function useInCreation(): Promise<void> {
-  if (!currentId.value || using.value) return;
+  if (!currentId.value || using.value || saving.value || deleting.value || deleteTarget.value) return;
   using.value = true;
   try {
     const projectId = library.projects[0]?.id ?? (await workbenchApi.create({ creatorId: null, mode: "SAME_STYLE" })).project.id;
@@ -155,6 +166,52 @@ async function useInCreation(): Promise<void> {
     void router.push(`/workbench/${projectId}`);
   } catch (e) { toast.error(errorMessage(e)); }
   finally { using.value = false; }
+}
+function requestDelete(profile: ProfileView): void {
+  if (saving.value || using.value || deleting.value) return;
+  deleteError.value = "";
+  deleteToken = getToken();
+  deleteTarget.value = { id: profile.profile.id, name: profile.profile.name, type: profile.profile.profileType };
+}
+function requestDeleteCurrent(): void {
+  if (currentId.value === null || saving.value || using.value || deleting.value) return;
+  const saved = profiles.value.find(p => p.profile.id === currentId.value);
+  deleteError.value = "";
+  deleteToken = getToken();
+  deleteTarget.value = { id: currentId.value, name: saved?.profile.name ?? name.value, type: editType.value };
+}
+function dismissDelete(): void {
+  if (deleting.value) return;
+  deleteTarget.value = null;
+  deleteError.value = "";
+}
+async function confirmDelete(): Promise<void> {
+  const target = deleteTarget.value;
+  if (!target || deleting.value) return;
+  if (deleteToken !== getToken()) { dismissDelete(); return; }
+  const token = getToken();
+  deleting.value = true;
+  deleteError.value = "";
+  try { await assetApi.removeProfile(target.id); }
+  catch (error) { if (token === getToken()) deleteError.value = errorMessage(error); return; }
+  finally { deleting.value = false; }
+  if (token !== getToken()) { deleteTarget.value = null; return; }
+  // 作废删除前的列表／详情读取，避免迟到响应把已删除资料放回界面。
+  loadRequest++; profileRequest++;
+  loading.value = false;
+  loadError.value = "";
+  profiles.value = profiles.value.filter(profile => profile.profile.id !== target.id);
+  if (currentId.value === target.id) {
+    currentId.value = null; editorOpen.value = false; pickerOpen.value = false; items.value = [];
+  }
+  deleteTarget.value = null;
+  if (Number(route.params.profileId) === target.id && route.path.startsWith("/assets/profiles/")) {
+    void router.replace({ path: "/assets/profiles", query: route.query });
+  }
+  window.dispatchEvent(new CustomEvent("vimix:profile-deleted", { detail: { profileId: target.id } }));
+  toast.success("资料已删除，原始素材和已生成结果已保留");
+  try { await library.refresh(); }
+  catch (error) { toast.error(`资料已删除，创作列表刷新失败：${errorMessage(error)}`); }
 }
 </script>
 
@@ -168,10 +225,10 @@ async function useInCreation(): Promise<void> {
         <div v-if="loading && !profiles.length" class="skeleton" style="height: 280px" />
       <LibraryEmpty v-else-if="loadError" icon="alert" title="暂时无法加载资料" :description="loadError"><button type="button" class="btn" @click="load">重新加载</button></LibraryEmpty>
       <LibraryEmpty v-else-if="!shown.length" :icon="keyword ? 'search' : 'users'" :title="keyword ? '没有找到相关资料' : '建立你的创作资料库'" :description="keyword ? '换个名称搜索，或查看其他类型的资料。' : '把人物形象、商品特点和参考素材放在一起，创作时直接选用。'"><button v-if="keyword" type="button" class="btn" @click="keyword = ''">清空搜索</button><button v-else type="button" class="btn primary" @click="startNew"><VIcon name="plus" :size="16" />新建资料</button></LibraryEmpty>
-      <div v-else class="library-collection" :class="layout"><button v-for="p in shown" :key="p.profile.id" type="button" class="profile-card card" :aria-label="`编辑${p.profile.profileType === 'PERSON' ? '人物' : '商品'}资料：${p.profile.name}`" @click="select(p)"><span class="profile-cover"><img v-if="p.items.find(i => i.assetType === 'IMAGE' && i.url)?.url" :src="p.items.find(i => i.assetType === 'IMAGE' && i.url)!.url!" :alt="p.profile.name" loading="lazy" /><VIcon v-else :name="p.profile.profileType === 'PERSON' ? 'user' : 'box'" :size="44" :stroke="1.4" /><span class="profile-kind tag">{{ p.profile.profileType === 'PERSON' ? '人物' : '商品' }}</span></span><span class="profile-info"><strong class="profile-name">{{ p.profile.name }}</strong><span class="profile-desc">{{ p.profile.description || p.profile.factsText || '尚未填写文字说明' }}</span><span class="profile-meta"><span>{{ p.items.length }} 个关联素材</span><VIcon name="arrow-right" :size="16" /></span></span></button></div>
+      <div v-else class="library-collection" :class="layout"><article v-for="p in shown" :key="p.profile.id" class="profile-card card"><button type="button" class="profile-open" :disabled="deleting" :aria-label="`编辑${p.profile.profileType === 'PERSON' ? '人物' : '商品'}资料：${p.profile.name}`" @click="select(p)"><span class="profile-cover"><img v-if="p.items.find(i => i.assetType === 'IMAGE' && i.url)?.url" :src="p.items.find(i => i.assetType === 'IMAGE' && i.url)!.url!" :alt="p.profile.name" loading="lazy" /><VIcon v-else :name="p.profile.profileType === 'PERSON' ? 'user' : 'box'" :size="44" :stroke="1.4" /><span class="profile-kind tag">{{ p.profile.profileType === 'PERSON' ? '人物' : '商品' }}</span></span><span class="profile-info"><strong class="profile-name">{{ p.profile.name }}</strong><span class="profile-desc">{{ p.profile.description || p.profile.factsText || '尚未填写文字说明' }}</span><span class="profile-meta"><span>{{ p.items.length }} 个关联素材</span><VIcon name="arrow-right" :size="16" /></span></span></button><button type="button" class="btn profile-delete" :aria-label="`删除${p.profile.profileType === 'PERSON' ? '人物' : '商品'}资料：${p.profile.name}`" :disabled="deleting || saving || using" @click.stop="requestDelete(p)"><VIcon name="trash" :size="15" />删除</button></article></div>
       </ContentTransition>
     </div>
-    <ModalDialog :open="editorOpen" :title="pickerOpen ? '选择已有素材' : `${currentId ? '编辑' : '新建'}${editType === 'PERSON' ? '人物' : '商品'}资料`" :width="760" @close="closeEditor">
+    <ModalDialog :open="editorOpen && !deleteTarget" :title="pickerOpen ? '选择已有素材' : `${currentId ? '编辑' : '新建'}${editType === 'PERSON' ? '人物' : '商品'}资料`" :width="760" @close="closeEditor">
       <ContentTransition :view-key="pickerOpen ? 'picker' : 'editor'">
         <template v-if="pickerOpen">
           <div class="picker-toolbar">
@@ -204,14 +261,28 @@ async function useInCreation(): Promise<void> {
         <div><div class="media-heading"><strong>参考素材 <span class="muted">{{ items.length }}</span></strong><button type="button" class="link-btn" @click="openPicker"><VIcon name="plus" :size="15" />选择已有素材</button></div><div class="angles"><div v-for="(i, idx) in items" :key="i.assetId" class="angle"><div class="angle-image"><img v-if="i.url && i.assetType === 'IMAGE'" :src="i.url" :alt="i.assetName" /><video v-else-if="i.url" :src="i.url + '#t=0.1'" preload="metadata" muted /><button type="button" class="remove-angle" :aria-label="`移除 ${i.assetName}`" @click="items.splice(idx, 1)"><VIcon name="close" :size="13" /></button></div><input v-model="i.angleLabel" class="input angle-label" placeholder="角度，如：正面" :aria-label="`${i.assetName} 的角度`" maxlength="50" /></div><button v-if="!items.length" type="button" class="add-media" @click="openPicker"><VIcon name="image" :size="24" /><span>添加图片或视频，补充不同角度</span><VIcon name="plus" :size="18" /></button></div></div>
       </form>
       </ContentTransition>
-      <template #footer><button v-if="pickerOpen" type="button" class="btn primary" @click="pickerOpen = false">完成选择</button><template v-else><button v-if="currentId" type="button" class="btn soft use-button" :disabled="using || saving" @click="useInCreation">{{ using ? '正在加入…' : '用于创作' }}</button><button type="button" class="btn" :disabled="saving" @click="closeEditor">取消</button><button type="submit" form="profile-form" class="btn primary" :disabled="saving || !name.trim()">{{ saving ? '保存中…' : '保存资料' }}</button></template></template>
+      <template #footer><button v-if="pickerOpen" type="button" class="btn primary" @click="pickerOpen = false">完成选择</button><template v-else><button v-if="currentId" type="button" class="btn profile-delete-detail" :disabled="using || saving || deleting" @click="requestDeleteCurrent"><VIcon name="trash" :size="16" />删除资料</button><button v-if="currentId" type="button" class="btn soft use-button" :disabled="using || saving" @click="useInCreation">{{ using ? '正在加入…' : '用于创作' }}</button><button type="button" class="btn" :disabled="saving" @click="closeEditor">取消</button><button type="submit" form="profile-form" class="btn primary" :disabled="saving || !name.trim()">{{ saving ? '保存中…' : '保存资料' }}</button></template></template>
+    </ModalDialog>
+    <ModalDialog :open="deleteTarget !== null" title="删除资料" :width="480" @close="dismissDelete">
+      <p class="delete-question">确定删除{{ deleteTarget?.type === 'PERSON' ? '人物' : '商品' }}资料“{{ deleteTarget?.name }}”吗？</p>
+      <p class="delete-impact">删除后无法恢复，创作中已选用的这份资料会取消选用；元素替换需要重新选择资料。原始素材和已生成结果会保留。</p>
+      <p v-if="deleteError" class="delete-error" role="alert">{{ deleteError }}</p>
+      <p v-if="deleting" class="muted" role="status">正在删除，请稍候…</p>
+      <template #footer><button type="button" class="btn" :disabled="deleting" @click="dismissDelete">取消</button><button type="button" class="btn danger" :disabled="deleting || !deleteTarget" @click="confirmDelete">{{ deleting ? '删除中…' : '确认删除' }}</button></template>
     </ModalDialog>
   </div>
 </template>
 
 <style scoped>
 .picker-pagination { margin-top: 16px; }
-.profile-card { padding: 0; display: flex; flex-direction: column; min-width: 0; overflow: hidden; text-align: left; box-shadow: none; transition: border-color .15s; }
+.profile-card { position: relative; padding: 0; display: flex; flex-direction: column; min-width: 0; overflow: hidden; text-align: left; box-shadow: none; transition: border-color .15s; }
+.profile-open { display: flex; flex: 1; flex-direction: column; width: 100%; min-width: 0; padding: 0; border: 0; background: transparent; text-align: left; color: inherit; border-radius: inherit; }
+.profile-open:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.profile-delete { position: absolute; right: 10px; top: 10px; min-height: 30px; padding: 5px 9px; background: var(--surface); box-shadow: var(--shadow-sm); font-size: 12px; }
+.profile-delete-detail { color: var(--danger); margin-right: auto; }
+.delete-question { overflow-wrap: anywhere; }
+.delete-impact { color: var(--text-2); line-height: 1.7; }
+.delete-error { color: var(--danger); line-height: 1.6; }
 .profile-card:hover { border-color: var(--primary); }
 .profile-cover { position: relative; width: 100%; aspect-ratio: 16 / 10; display: flex; align-items: center; justify-content: center; color: var(--muted); background: var(--surface-muted); overflow: hidden; }
 .profile-cover img { width: 100%; height: 100%; object-fit: cover; }
@@ -221,6 +292,8 @@ async function useInCreation(): Promise<void> {
 .profile-desc { font-size: 12px; line-height: 1.7; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 40px; }
 .profile-meta { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 4px; }
 .list .profile-card, .compact .profile-card { flex-direction: row; align-items: center; padding: 12px; gap: 16px; }
+.list .profile-open, .compact .profile-open { flex-direction: row; align-items: center; gap: 16px; }
+.list .profile-delete, .compact .profile-delete { position: static; flex: none; box-shadow: none; }
 .list .profile-cover { width: 120px; height: 96px; flex: none; border-radius: 8px; }
 .list .profile-info { padding: 0; gap: 6px; }
 .list .profile-desc { min-height: 0; }
@@ -246,6 +319,7 @@ async function useInCreation(): Promise<void> {
 .angle-label { height: 32px; font-size: 12px; margin-top: 6px; padding: 0 8px; }
 .add-media { width: 100%; min-height: 84px; display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 12px; border: 1px dashed var(--border-strong); border-radius: 10px; background: var(--surface-soft); color: var(--muted); font-size: 13px; }
 .use-button { margin-right: auto; }
+.profile-delete-detail + .use-button { margin-right: 0; }
 .picker-toolbar { display: flex; align-items: center; margin-bottom: 16px; font-size: 13px; }
 .picker-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .pick-asset { display: flex; flex-direction: column; position: relative; gap: 8px; padding: 5px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); min-width: 0; text-align: left; }

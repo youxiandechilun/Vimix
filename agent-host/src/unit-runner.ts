@@ -112,9 +112,12 @@ export class UnitRunner {
       const submitted = await kernel.submit(session.id, { text: req.text, assetIds, clientMessageId: req.unitId });
       sdkRunId = submitted.runId;
       this.active.set(req.unitId, { kernel, runId: sdkRunId });
+      let streamTiming = "";
       const stream = req.purpose === "CHAT" ? followChatStream(kernel.store, sdkRunId,
         (snapshot, signal) => this.backend.chatStream(req.unitId, req.unitToken, snapshot, signal),
-        { secrets: [req.route.apiKey ?? "", req.unitToken, this.config.internalToken] }) : null;
+        { secrets: [req.route.apiKey ?? "", req.unitToken, this.config.internalToken],
+          // 只记录计数和时延，不记录正文、推理、工具参数或凭据。
+          timing: value => { streamTiming = ` | chat-stream:${JSON.stringify(value)}`; } }) : null;
       if (stream) this.streams.set(req.unitId, stream);
       const progress = stream ?? followRecoveryProgress(kernel.store, sdkRunId,
         (text, signal) => this.backend.progress(req.unitId, req.unitToken, text, signal));
@@ -123,7 +126,7 @@ export class UnitRunner {
       error = run.error ?? null;
       let trace: string;
       ({ finalText, trace } = collect(kernel, sdkRunId));
-      this.onTrace(req.unitId, `skills:${skillIds.join(",")} | ${trace}`);
+      this.onTrace(req.unitId, `skills:${skillIds.join(",")} | ${trace}${streamTiming}`);
     } catch (caught) {
       error = caught instanceof Error ? caught.message : "工作单元执行失败";
       if (kernel && sdkRunId) {

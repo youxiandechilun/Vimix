@@ -45,7 +45,8 @@ async function mount(context, options = {}) {
   const successes = [], errors = [];
   const snapshots = new Map([[8, options.initial ?? detail(8)], [9, detail(9, { ruleVersionId: null, selections: [] })]]);
   context.mock.method(modelApi, 'preferences', async () => [{ kind: 'TEXT', selectedModelId: 41, reasoningEffort: null,
-    options: [{ id: 41, displayName: '可用文本模型', priceReady: true, reasoningEfforts: [], acceptsImages: false }] }]);
+    options: [{ id: 41, displayName: '可用文本模型', priceReady: true, reasoningEfforts: [], acceptsImages: false }] },
+    ...(options.transcriptionLocal ? [{ kind: 'TRANSCRIPTION', status: 'LOCAL', selectedModelId: null, effective: null, options: [] }] : [])]);
   context.mock.method(creatorApi, 'list', async () => creators);
   context.mock.method(creatorApi, 'rules', async () => rules);
   context.mock.method(creatorApi, 'transcripts', async () => []);
@@ -59,12 +60,12 @@ async function mount(context, options = {}) {
   context.mock.method(workbenchApi, 'messages', async () => options.messages ?? []);
   context.mock.method(workbenchApi, 'context', async () => null);
   context.mock.method(workbenchApi, 'draft', async (id, value) => { calls.draft.push([id, value]); return null; });
-  context.mock.method(workbenchApi, 'send', async (...args) => { calls.send.push(args); return []; });
+  context.mock.method(workbenchApi, 'send', async (...args) => { calls.send.push(args); return options.send ? options.send(...args) : []; });
   context.mock.method(workbenchApi, 'select', async (...args) => { calls.select.push(args); return options.select ? options.select(...args) : []; });
   context.mock.method(workbenchApi, 'setup', async (...args) => { calls.setup.push(args); return options.setup ? options.setup(...args) : snapshots.get(args[0]); });
   context.mock.method(workbenchApi, 'create', async (...args) => {
     calls.create.push(args);
-    const created = options.created ?? detail(55, { ruleVersionId: 72, selections: [choice('RULE', 72, 55)] });
+    const created = options.create ? await options.create(...args) : options.created ?? detail(55, { ruleVersionId: 72, selections: [choice('RULE', 72, 55)] });
     snapshots.set(created.project.id, created);
     return structuredClone(created);
   });
@@ -335,4 +336,113 @@ test('更换图片设计参考图后只准备明确引用与设计草稿，保�
   assert.match(draft, /^保留我先前写下的创作想法/); assert.match(draft, /设计名称：新品海报/); assert.match(draft, /商品事实/);
   await click(labeled(state.view, '发送'));
   assert.equal(state.calls.send.length, 1); assert.deepEqual(state.calls.send[0][1].references, [{ type: 'ASSET', id: 92 }]);
+});
+
+test('发送成功收起本轮素材和资料标签，保留项目选择与请求等待期间的新输入，下一轮不再次转写旧音频', async context => {
+  const pending = deferred();
+  const assets = [{ id: 91, assetType: 'IMAGE', name: '人物参考图', url: '/reference.png' },
+    { id: 95, assetType: 'AUDIO', name: '口播参考', url: '/voice.wav' }];
+  const initial = detail(8, { selections: [choice('RULE', 71), choice('ASSET', 91), choice('ASSET', 95)] });
+  const state = await mount(context, { initial, assetGet: async id => ({ asset: assets.find(asset => asset.id === id) }),
+    send: () => pending.promise });
+  assert.ok(labeled(state.view, '移除 人物参考图'));
+  assert.ok(labeled(state.view, '移除创作规则 规则甲 · v2'));
+  await type(state.view, '按参考图整理方案');
+  await click(labeled(state.view, '发送'));
+  await type(state.view, '下一条还没发送的新想法');
+  pending.resolve([]); await settle(); await settle();
+  assert.equal(labeled(state.view, '移除 人物参考图'), undefined);
+  assert.equal(labeled(state.view, '移除 口播参考'), undefined);
+  assert.equal(labeled(state.view, '移除创作规则 规则甲 · v2'), undefined);
+  assert.equal(labeled(state.view, '对话输入').props.value, '下一条还没发送的新想法');
+  assert.deepEqual(state.calls.select, []);
+  assert.deepEqual(state.snapshots.get(8).selections, initial.selections);
+  assert.deepEqual(state.calls.send[0][1].audioAssetIds, []);
+  await click(labeled(state.view, '发送'));
+  assert.deepEqual(state.calls.send[1][1].audioAssetIds, []);
+  assert.equal(state.calls.send[1][1].audioIntent, 'ARRANGE');
+});
+
+test('发送失败保留文字和附件，允许原样重试', async context => {
+  let fail = true;
+  const state = await mount(context, { initial: detail(8, { selections: [choice('ASSET', 91)] }),
+    send: async () => { if (fail) throw new Error('模拟连接失败'); return []; } });
+  await type(state.view, '失败后保留');
+  await click(labeled(state.view, '发送')); await settle();
+  assert.equal(labeled(state.view, '对话输入').props.value, '失败后保留');
+  assert.ok(labeled(state.view, '移除 上传图片'));
+  assert.match(state.errors.at(-1), /模拟连接失败/);
+  fail = false;
+  await click(labeled(state.view, '发送')); await settle();
+  assert.equal(labeled(state.view, '移除 上传图片'), undefined);
+  assert.equal(labeled(state.view, '对话输入').props.value, '');
+});
+
+test('素材卡拖入真实输入框只选用一次；格式不合法和发送期间的拖入均不提交', async context => {
+  const pending = deferred();
+  const state = await mount(context, { select: async (_pid, type, id) => [choice(type, id)], send: () => pending.promise });
+  document.querySelector = () => labeled(state.view, '对话输入');
+  const composer = () => state.view.nodes().find(node => String(node.props.class).includes('composer card'));
+  const transfer = data => ({ dataTransfer: { types: ['application/x-vimix-source'], getData: () => JSON.stringify(data) }, preventDefault() {} });
+  composer().props.onDrop(transfer({ kind: 'ASSET', id: -1, type: 'IMAGE', name: '非法资料', url: null }));
+  await settle(); assert.deepEqual(state.calls.select, []);
+  composer().props.onDrop(transfer({ kind: 'ASSET', id: 91, type: 'IMAGE', name: '上传图片', url: null }));
+  await settle(); await settle();
+  assert.deepEqual(state.calls.select, [[8, 'ASSET', 91, true]]);
+  assert.ok(labeled(state.view, '移除 上传图片'));
+  await type(state.view, '开始分析'); await click(labeled(state.view, '发送'));
+  composer().props.onDrop(transfer({ kind: 'PROFILE', id: 12, type: 'PERSON', name: '人物', url: null }));
+  await settle(); assert.equal(state.calls.select.length, 1);
+  pending.resolve([]); await settle(); await settle();
+  composer().props.onDrop(transfer({ kind: 'ASSET', id: 91, type: 'IMAGE', name: '上传图片', url: null }));
+  await settle(); await settle();
+  assert.ok(labeled(state.view, '移除 上传图片'), '再次拖入已选素材可重新加入本轮');
+});
+
+test('转写只提交本轮待发音频，成功后的普通对话不再次提交历史音频', async context => {
+  const state = await mount(context, { transcriptionLocal: true, initial: detail(8, { selections: [choice('ASSET', 95)] }),
+    assetGet: async () => ({ asset: { id: 95, assetType: 'AUDIO', name: '待转写人声', url: '/fixture.wav' } }) });
+  await type(state.view, '请转写这个人声');
+  await click(button(state.view, '转写人声')); await settle();
+  assert.equal(labeled(state.view, '发送').props.disabled, false);
+  await click(labeled(state.view, '发送')); await settle();
+  assert.equal(state.calls.send[0][1].audioIntent, 'TRANSCRIBE');
+  assert.deepEqual(state.calls.send[0][1].audioAssetIds, [95]);
+  await type(state.view, '把文案写短一点'); await click(labeled(state.view, '发送'));
+  assert.equal(state.calls.send[1][1].audioIntent, 'ARRANGE');
+  assert.deepEqual(state.calls.send[1][1].audioAssetIds, []);
+});
+
+test('五个用于音轨编排的音频不会被误当成超过四个转写附件', async context => {
+  const ids = [95, 96, 97, 98, 99];
+  const state = await mount(context, { initial: detail(8, { selections: ids.map(id => choice('ASSET', id)) }),
+    assetGet: async id => ({ asset: { id, assetType: 'AUDIO', name: `编排音轨${id}`, url: '/fixture.wav' } }) });
+  await type(state.view, '把这些音轨加入方案'); await click(labeled(state.view, '发送'));
+  assert.equal(state.calls.send[0][1].audioIntent, 'ARRANGE');
+  assert.deepEqual(state.calls.send[0][1].audioAssetIds, []);
+});
+
+test('新建聊天等待期间切换项目不发送旧流程，也不改写新项目草稿', async context => {
+  const pending = deferred();
+  const state = await mount(context, { path: '/workbench/new', create: () => pending.promise });
+  await type(state.view, '新建页尚未发出的内容'); await click(labeled(state.view, '发送'));
+  assert.equal(state.calls.create.length, 1);
+  await state.router.push('/workbench/9'); await settle();
+  await type(state.view, '项目九的新内容');
+  pending.resolve(detail(55)); await settle(); await settle();
+  assert.deepEqual(state.calls.send, []);
+  assert.equal(labeled(state.view, '对话输入').props.value, '项目九的新内容');
+  assert.equal(state.router.currentRoute.value.path, '/workbench/9');
+  assert.deepEqual(state.errors, []);
+});
+
+test('发送接口在换项目后迟到失败不弹出旧错误、不影响新输入', async context => {
+  const pending = deferred();
+  const state = await mount(context, { send: () => pending.promise });
+  await type(state.view, '旧项目内容'); await click(labeled(state.view, '发送'));
+  await state.router.push('/workbench/9'); await settle();
+  await type(state.view, '保留项目九输入');
+  pending.reject(new Error('旧请求失败')); await settle(); await settle();
+  assert.deepEqual(state.errors, []);
+  assert.equal(labeled(state.view, '对话输入').props.value, '保留项目九输入');
 });

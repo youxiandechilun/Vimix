@@ -45,7 +45,7 @@ export async function mountComponent(context, component, initialProps, { plugins
     addEventListener(name, callback) { if (!listeners.has(name)) listeners.set(name, new Set()); listeners.get(name).add(callback); },
     removeEventListener(name, callback) { listeners.get(name)?.delete(callback); } };
   const previous = new Map();
-  for (const [key, value] of Object.entries({ document, Document: class Document {}, ShadowRoot: class ShadowRoot {}, HTMLElement: Element, requestAnimationFrame: callback => setImmediate(callback),
+  for (const [key, value] of Object.entries({ document, Document: class Document {}, ShadowRoot: class ShadowRoot {}, HTMLElement: Element, requestAnimationFrame: callback => setImmediate(callback), cancelAnimationFrame: handle => clearImmediate(handle),
     window: { innerWidth: 1280, innerHeight: 720,
       addEventListener(name, callback) { if (!windowListeners.has(name)) windowListeners.set(name, new Set()); windowListeners.get(name).add(callback); },
       removeEventListener(name, callback) { windowListeners.get(name)?.delete(callback); },

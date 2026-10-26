@@ -6,6 +6,7 @@ import com.vimix.asset.model.AssetRows.ProfileRow;
 import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
 import com.vimix.common.web.GeneratedId;
+import com.vimix.workbench.mapper.ProjectMapper;
 import java.time.Clock;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -28,11 +29,13 @@ public class ProfileService {
     private final AssetMapper mapper;
     private final AssetService assets;
     private final Clock clock;
+    private final ProjectMapper projects;
 
-    public ProfileService(AssetMapper mapper, AssetService assets, Clock clock) {
+    public ProfileService(AssetMapper mapper, AssetService assets, Clock clock, ProjectMapper projects) {
         this.mapper = mapper;
         this.assets = assets;
         this.clock = clock;
+        this.projects = projects;
     }
 
     public List<ProfileRow> list(long userId, ProfileType type) {
@@ -78,9 +81,20 @@ public class ProfileService {
         return get(userId, id);
     }
 
+    @Transactional
     public void delete(long userId, long id) {
-        mapper.profile(userId, id).orElseThrow(BusinessException::notFound);
-        mapper.deleteProfile(userId, id);
+        // 在第一次一致性读取前串行化本用户的选用／任务提交，防止检查后又加入资料。
+        mapper.lockProfileOwnerProjects(userId);
+        mapper.lockProfile(userId, id).orElseThrow(BusinessException::notFound);
+        for (long projectId : mapper.profileProjectReferences(userId, id)) {
+            if (projects.hasUnfinishedWork(userId, projectId)) {
+                throw new BusinessException(ErrorCode.CONFLICT,
+                        "这份人物／商品资料正在被创作任务使用，请等待任务结束后再删除");
+            }
+        }
+        mapper.clearProfileSelections(userId, id);
+        if (mapper.deleteProfile(userId, id) != 1) throw BusinessException.notFound();
+        // FK 只清资料与素材的关联。源素材、冻结的任务对象、元素绑定及生成结果均保留。
     }
 
     private void replaceItems(long userId, long profileId, List<ProfileItem> items) {

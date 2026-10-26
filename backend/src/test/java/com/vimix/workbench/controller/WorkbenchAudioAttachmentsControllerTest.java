@@ -1,0 +1,52 @@
+package com.vimix.workbench.controller;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.vimix.common.auth.AuthInterceptor;
+import com.vimix.common.auth.CurrentUser;
+import com.vimix.common.auth.PrincipalArgumentResolver;
+import com.vimix.common.web.GlobalExceptionHandler;
+import com.vimix.workbench.service.ChatService;
+import com.vimix.workbench.service.WorkbenchViewService;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+class WorkbenchAudioAttachmentsControllerTest {
+    private final ChatService chat = mock(ChatService.class);
+    private final WorkbenchViewService views = mock(WorkbenchViewService.class);
+    private final MockMvc mvc = MockMvcBuilders.standaloneSetup(
+            new WorkbenchController(null, chat, views, null, null, null, null, null, null))
+            .setCustomArgumentResolvers(new PrincipalArgumentResolver())
+            .setControllerAdvice(new GlobalExceptionHandler()).build();
+
+    @Test void httpPreservesExplicitEmptyAndSelectedAudioIdsWhileAbsentFieldRemainsLegacyNull() throws Exception {
+        for (String extra : List.of(",\"audioAssetIds\":[]", ",\"audioAssetIds\":[5,9]", "")) {
+            mvc.perform(post("/api/v1/projects/3/messages")
+                    .requestAttr(AuthInterceptor.USER_ATTR, new CurrentUser(7))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"text\":\"本轮附件\",\"clientMessageId\":\"turn\",\"audioIntent\":\"TRANSCRIBE\"" + extra + "}"))
+                    .andExpect(status().isOk());
+        }
+        var requests = ArgumentCaptor.forClass(ChatService.SendRequest.class);
+        verify(chat, times(3)).send(eq(7L), eq(3L), requests.capture());
+        assertEquals(List.of(), requests.getAllValues().get(0).audioAssetIds());
+        assertEquals(List.of(5L, 9L), requests.getAllValues().get(1).audioAssetIds());
+        assertNull(requests.getAllValues().get(2).audioAssetIds());
+    }
+
+    @Test void moreThanFourIdsIsRejectedAtTheHttpBoundaryBeforeChatOrBilling() throws Exception {
+        mvc.perform(post("/api/v1/projects/3/messages")
+                .requestAttr(AuthInterceptor.USER_ATTR, new CurrentUser(7))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"text\":\"附件\",\"clientMessageId\":\"turn\",\"audioAssetIds\":[1,2,3,4,5]}"))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(chat);
+    }
+}

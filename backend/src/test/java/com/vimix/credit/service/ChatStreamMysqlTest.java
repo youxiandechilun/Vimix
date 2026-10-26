@@ -30,6 +30,28 @@ class ChatStreamMysqlTest extends ChatStreamHttpFixture {
     }
 
     @Test
+    void smallHostUpdatesFlushThroughHttpSseBeforeModelCompletionAndKeepActivityStages() throws Exception {
+        var owner = chatting(); var other = chatting();
+        try (var server = http(owner.userId(), other.userId()); var stream = connect(server, owner, "owner")) {
+            stream.next("chat.sync");
+            String text = ""; long revision = 0;
+            for (String delta : List.of("真", "实", "逐", "块")) {
+                Thread.sleep(25);
+                text += delta;
+                assertEquals(200, post(server, owner, "/chat-stream", snapshot(++revision, "live", text)).statusCode());
+                assertEquals(text, stream.next("chat.snapshot").get("content").asString());
+                assertEquals("RUNNING", tasks.find(owner.taskId()).orElseThrow().status());
+                assertEquals("", projects.message(owner.agentMessageId()).orElseThrow().content());
+            }
+            for (String stage : List.of("正在思考并组织回复…", "正在准备下一步操作…")) {
+                var activity = new UnitChatSnapshot(++revision, List.of(new AssistantDraft("live", text)), stage);
+                assertEquals(200, post(server, owner, "/chat-stream", activity).statusCode());
+                assertEquals(stage, stream.next("chat.snapshot").get("progressText").asString());
+            }
+        }
+    }
+
+    @Test
     void textArrivesBeforeCompletionAndRecoveryReplacesDiscardedDraftWithoutPersistence() throws Exception {
         var owner = chatting(); var other = chatting();
         try (var server = http(owner.userId(), other.userId()); var stream = connect(server, owner, "owner")) {

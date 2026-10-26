@@ -92,6 +92,23 @@ public interface AssetMapper {
             + " WHERE id = #{id} AND user_id = #{userId}")
     Optional<ProfileRow> profile(@Param("userId") long userId, @Param("id") long id);
 
+    /** 与选用、元素替换和任务提交保持 project → profile 的锁顺序。 */
+    @Select("SELECT id FROM project WHERE user_id = #{userId} ORDER BY id FOR UPDATE")
+    List<Long> lockProfileOwnerProjects(@Param("userId") long userId);
+
+    @Select("SELECT id, user_id, profile_type, name, description, facts_text, created_at, updated_at FROM asset_profile"
+            + " WHERE id = #{id} AND user_id = #{userId} FOR UPDATE")
+    Optional<ProfileRow> lockProfile(@Param("userId") long userId, @Param("id") long id);
+
+    @Select("SELECT p.id FROM project p WHERE p.user_id = #{userId} AND ("
+            + " EXISTS(SELECT 1 FROM project_selection s WHERE s.project_id = p.id AND s.item_type = 'PROFILE' AND s.item_id = #{id})"
+            + " OR EXISTS(SELECT 1 FROM project_element_binding b WHERE b.project_id = p.id AND b.profile_id = #{id})) ORDER BY p.id")
+    List<Long> profileProjectReferences(@Param("userId") long userId, @Param("id") long id);
+
+    @Delete("DELETE s FROM project_selection s JOIN project p ON p.id = s.project_id"
+            + " WHERE p.user_id = #{userId} AND s.item_type = 'PROFILE' AND s.item_id = #{id}")
+    int clearProfileSelections(@Param("userId") long userId, @Param("id") long id);
+
     @Insert("INSERT INTO asset_profile (user_id, profile_type, name, description, facts_text, created_at, updated_at)"
             + " VALUES (#{userId}, #{type}, #{name}, #{description}, #{facts}, #{now}, #{now})")
     @Options(useGeneratedKeys = true, keyProperty = "key.id")

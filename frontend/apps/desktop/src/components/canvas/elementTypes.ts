@@ -44,6 +44,17 @@ export interface DragSource {
 
 export const DRAG_MIME = "application/x-vimix-source";
 
+export function parseDragSource(raw: string): DragSource | null {
+  if (!raw || raw.length > 65536) return null;
+  try {
+    const source = JSON.parse(raw) as Partial<DragSource> | null;
+    if (!source || !Number.isSafeInteger(source.id) || source.id! <= 0 || typeof source.name !== "string"
+      || typeof source.type !== "string" || !(source.url === null || typeof source.url === "string")) return null;
+    const types = source.kind === "ASSET" ? ["IMAGE", "VIDEO", "AUDIO", "TEXT"] : source.kind === "PROFILE" ? ["PERSON", "PRODUCT"] : [];
+    return types.includes(source.type) ? source as DragSource : null;
+  } catch { return null; }
+}
+
 export function accepts(type: ElementType, source: DragSource): boolean {
   const meta = TYPE_META[type];
   return source.kind === "PROFILE" ? meta.profile === source.type : (meta.assets as string[]).includes(source.type);

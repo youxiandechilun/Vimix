@@ -10,10 +10,21 @@ export interface UnitChatStream {
   cancel(): void;
 }
 
+export interface ChatStreamTiming {
+  deltaEvents: number;
+  deltaCharacters: number;
+  firstDeltaMs: number | null;
+  maxDeltaGapMs: number;
+  snapshots: number;
+  reportFailures: number;
+  maxReportMs: number;
+}
+
 /** 展示传输独立于模型执行：单在途请求，后续变化合并为最新完整快照。 */
 export function followChatStream(source: EventSource, runId: string,
   report: (snapshot: ChatStreamSnapshot, signal: AbortSignal) => Promise<void>,
-  options: { mergeMs?: number; reportTimeoutMs?: number; stopTimeoutMs?: number; secrets?: readonly string[] } = {},
+  options: { mergeMs?: number; reportTimeoutMs?: number; stopTimeoutMs?: number; secrets?: readonly string[];
+    timing?: (value: ChatStreamTiming) => void } = {},
 ): UnitChatStream {
   const state = new ChatStreamState(options.secrets);
   const lifetime = new AbortController();
@@ -25,8 +36,22 @@ export function followChatStream(source: EventSource, runId: string,
   let timer: ReturnType<typeof setTimeout> | undefined;
   let draining: Promise<void> | undefined;
   let completion: Promise<void> | undefined;
+  const started = performance.now();
+  const timing: ChatStreamTiming = { deltaEvents: 0, deltaCharacters: 0, firstDeltaMs: null,
+    maxDeltaGapMs: 0, snapshots: 0, reportFailures: 0, maxReportMs: 0 };
+  let lastDelta: number | null = null;
+  let reportedTiming = false;
+
+  function finishTiming(): void {
+    if (reportedTiming) return;
+    reportedTiming = true;
+    try { options.timing?.({ ...timing }); } catch { /* 诊断不影响单元结果。 */ }
+  }
 
   async function boundedReport(snapshot: ChatStreamSnapshot): Promise<void> {
+    const requestStarted = performance.now();
+    timing.snapshots++;
+    let failed = false;
     const controller = new AbortController();
     let timeout: ReturnType<typeof setTimeout> | undefined;
     let abort: (() => void) | undefined;
@@ -38,8 +63,10 @@ export function followChatStream(source: EventSource, runId: string,
     });
     try {
       await Promise.race([Promise.resolve().then(() => report(snapshot, controller.signal)), stopped]);
-    } catch { /* 正文展示故障不改变 SDK 运行、工具执行或账单。 */ }
+    } catch { failed = true; /* 正文展示故障不改变 SDK 运行、工具执行或账单。 */ }
     finally {
+      if (failed || controller.signal.aborted) timing.reportFailures++;
+      timing.maxReportMs = Math.max(timing.maxReportMs, Math.round(performance.now() - requestStarted));
       if (timeout) clearTimeout(timeout);
       if (abort) lifetime.signal.removeEventListener("abort", abort);
     }
@@ -58,7 +85,8 @@ export function followChatStream(source: EventSource, runId: string,
 
   function schedule(): void {
     if (timer || draining || cancelled) return;
-    timer = setTimeout(() => { timer = undefined; void drain(); }, options.mergeMs ?? 100);
+    // SDK 已按 32ms 合并原始 delta；这里仅合并一帧，避免再次攒成整段。
+    timer = setTimeout(() => { timer = undefined; void drain(); }, options.mergeMs ?? 16);
     timer.unref();
   }
 
@@ -68,6 +96,14 @@ export function followChatStream(source: EventSource, runId: string,
       if (event.seq !== null) {
         if (event.seq <= cursor) return;
         cursor = event.seq;
+      }
+      if (event.type === "assistant.message.delta" && typeof event.data.text === "string" && event.data.text) {
+        const now = performance.now();
+        timing.deltaEvents++;
+        timing.deltaCharacters += event.data.text.length;
+        timing.firstDeltaMs ??= Math.round(now - started);
+        if (lastDelta !== null) timing.maxDeltaGapMs = Math.max(timing.maxDeltaGapMs, Math.round(now - lastDelta));
+        lastDelta = now;
       }
       if (!state.apply(event)) return;
       dirty = true;
@@ -108,7 +144,7 @@ export function followChatStream(source: EventSource, runId: string,
         completion = (async () => {
           const deadline = setTimeout(() => { cancelled = true; dirty = false; lifetime.abort(); }, options.stopTimeoutMs ?? 5_000);
           try { await drain(); }
-          finally { clearTimeout(deadline); lifetime.abort(); state.clear(); }
+          finally { clearTimeout(deadline); lifetime.abort(); state.clear(); finishTiming(); }
         })();
       }
       return completion;

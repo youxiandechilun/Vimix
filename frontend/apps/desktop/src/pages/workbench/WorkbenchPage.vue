@@ -22,6 +22,8 @@ import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useWorkbench } from "@/composables/useWorkbench";
 import { useWorkbenchContext } from "@/composables/use-workbench-context";
 import { useWorkbenchDraft } from "@/composables/use-workbench-draft";
+import { useWorkbenchPendingContext } from "@/composables/use-workbench-pending-context";
+import type { DragSource } from "@/components/canvas/elementTypes";
 import { useWorkbenchCanvasEntry } from "@/composables/use-workbench-canvas-entry";
 import { prepareImageDesignReferences, resolveImageDesignReference } from "@/composables/image-design-handoff";
 import { useCandidateActions } from "@/composables/use-candidate-actions";
@@ -125,6 +127,8 @@ async function canvasGenerated(): Promise<void> {
   await Promise.allSettled([wb.refreshMessages(), wb.refreshDetail(), wb.refreshEstimate()]);
 }
 const candidateScope = computed(() => `${ownerId.value}:${route.fullPath}`);
+let sendEpoch = 0;
+watch(candidateScope, () => { sendEpoch++; }, { flush: "sync" });
 const candidateActions = useCandidateActions(candidateScope, wb.refreshMessages,
   (message, failed) => failed ? toast.error(message) : toast.success(message));
 const currentTextModel = computed(() => wb.textPref.value?.options.find(m => m.id === modelId.value) ?? null);
@@ -155,6 +159,9 @@ const ruleVersionId = computed(() => project.value
 const referenceVideoId = computed(() => project.value ? project.value.referenceVideoId : draftReference.value);
 const canvasRefreshKey = computed(() => `${mode.value}:${referenceVideoId.value}:${wb.detail.value?.latestPlan?.id ?? ''}:${referenceAnalysisRevision.value}:${wb.messages.value.map(message => `${message.id}:${message.status}:${message.status === 'RUNNING' ? '' : message.content.length}:${message.task?.status ?? ''}:${message.task?.candidates.map(candidate => `${candidate.id}-${candidate.status}-${candidate.selectedForCompose}-${candidate.selectedForVideo}`).join(',') ?? ''}`).join('|')}`);
 const { sources: selectedSources } = useWorkbenchContext({ selections, ruleVersionId, creatorId, ownerId, projectId });
+const pendingContext = useWorkbenchPendingContext({ ownerId, projectId });
+const pendingAssets = computed(() => wb.selectedAssets.value.filter(asset => pendingContext.pending("ASSET", asset.id)));
+const pendingSources = computed(() => selectedSources.value.filter(source => pendingContext.pending(source.itemType, source.itemId)));
 const crumbs = computed(() => [creator.value?.nickname ?? "未选博主", project.value?.title ?? "新建创作"]);
 const focusMessageId = computed(() => {
   if (route.query.message) return Number(route.query.message);
@@ -211,7 +218,7 @@ async function ensureProject(title?: string): Promise<number> {
 }
 
 async function send(): Promise<void> {
-  const content = text.value.trim() || (wb.selectedAssets.value.some(asset => asset.assetType === "IMAGE")
+  const content = text.value.trim() || (pendingAssets.value.some(asset => asset.assetType === "IMAGE")
     ? "请分析本轮图片中的人物、商品、场景、颜色、构图与可见文字，区分可直接观察的特征、推测和需要我补充的商品事实。先给出分析与适合的创作方向，不直接调用图片或视频生成。" : "");
   if (!content || sending.value || modelSaving.value || selectionBusy.value || deletingProject.value || canvasBusy.value) return;
   if (!wb.textPref.value?.options.some(model => model.id === modelId.value && model.priceReady)) {
@@ -221,20 +228,31 @@ async function send(): Promise<void> {
   const submittedDraft = composerDraft.capture();
   const sourcePath = route.fullPath;
   const ownerId = session.profile?.id;
+  const sourceToken = getToken(), sourceEpoch = sendEpoch;
+  const current = () => sourceEpoch === sendEpoch && sourceToken === getToken() && isCurrentPage(sourcePath, ownerId);
+  const submittedModelId = modelId.value, submittedEffort = effort.value, submittedAudioIntent = audioIntent.value;
+  const submittedContext = pendingContext.capture([
+    ...selections.value, ...selectedSources.value.map(source => ({ itemType: source.itemType, itemId: source.itemId })),
+  ]);
+  const submittedReferenceObjects = new Set(references.value);
   const submittedReferences = references.value.map(({ type, id }) => ({ type, id }));
+  const audioAssetIds = submittedAudioIntent === "TRANSCRIBE"
+    ? pendingAssets.value.filter(asset => asset.assetType === "AUDIO").map(asset => asset.id) : [];
   sending.value = true;
   const isNew = !projectId.value;
   try {
     const id = await ensureProject(content);
-    if (session.profile?.id !== ownerId) return;
-    await workbenchApi.send(id, { text: content, clientMessageId: newKey(), textModelId: modelId.value,
-      reasoningEffort: effort.value, maxPoints: maxTextPoints, references: submittedReferences, audioIntent: audioIntent.value });
+    if (!current()) return;
+    await workbenchApi.send(id, { text: content, clientMessageId: newKey(), textModelId: submittedModelId,
+      reasoningEffort: submittedEffort, maxPoints: maxTextPoints, references: submittedReferences, audioIntent: submittedAudioIntent, audioAssetIds });
     composerDraft.complete(submittedDraft);
-    if (!isCurrentPage(sourcePath, ownerId)) return;
-    references.value = [];
+    if (!current()) return;
+    pendingContext.complete(submittedContext, id);
+    references.value = references.value.filter(reference => !submittedReferenceObjects.has(reference));
+    audioIntent.value = "ARRANGE";
     if (isNew) {
       await library.refresh();
-      if (isCurrentPage(sourcePath, ownerId)) {
+      if (current()) {
         composerDraft.moveToProject(id);
         void router.replace(`/workbench/${id}`);
       }
@@ -243,7 +261,7 @@ async function send(): Promise<void> {
       void wb.refreshEstimate();
     }
   } catch (error) {
-    if (!handleShortfall(error, route.fullPath, () => void send())) toast.error(errorMessage(error));
+    if (current() && !handleShortfall(error, sourcePath, () => { if (current()) void send(); })) toast.error(errorMessage(error));
   } finally {
     sending.value = false;
   }
@@ -324,6 +342,7 @@ async function saveSelection(type: string, id: number, selected: boolean): Promi
     if (!isCurrentPage(sourcePath, ownerId)) return false;
     const nextSelections = await workbenchApi.select(pid, type, id, selected);
     if (!isCurrentPage(sourcePath, ownerId)) return false;
+    pendingContext.include(type, id);
     if (isNew) {
       return await openCreatedProject(pid, sourcePath, ownerId);
     }
@@ -347,6 +366,21 @@ async function toggleSelection(type: string, id: number, selected: boolean): Pro
     if (await saveSelection(type, id, selected)) toast.success(selected ? "已加入创作资料" : "已移除创作资料");
   } finally { selectionBusy.value = false; }
 }
+
+async function dropSource(source: DragSource): Promise<void> {
+  if (selectionBusy.value || sending.value || deletingProject.value || canvasBusy.value) return;
+  await toggleSelection(source.kind, source.id, true);
+  if (pageActive) void nextTick(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="对话输入"]')?.focus());
+}
+
+function profileDeleted(event: Event): void {
+  const id = (event as CustomEvent<{ profileId?: number }>).detail?.profileId;
+  if (!Number.isSafeInteger(id) || !selections.value.some(item => item.itemType === "PROFILE" && item.itemId === id)) return;
+  void wb.refreshDetail();
+  void wb.refreshEstimate();
+}
+if (typeof window !== "undefined") window.addEventListener("vimix:profile-deleted", profileDeleted);
+onBeforeUnmount(() => { if (typeof window !== "undefined") window.removeEventListener("vimix:profile-deleted", profileDeleted); });
 
 function chooseRule(id: number | null): void {
   if (selectionBusy.value || sending.value || deletingProject.value || canvasBusy.value) return;
@@ -579,11 +613,11 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
         </template>
       </MessageList>
       <div class="bottom">
-        <ChatComposer v-model="text" :placeholder="placeholder" :sending="sending || modelSaving" :assets="wb.selectedAssets.value"
-                      :sources="selectedSources" :references="references" :audio-intent="audioIntent" :selection-busy="selectionBusy || deletingProject || canvasBusy"
+        <ChatComposer v-model="text" :placeholder="placeholder" :sending="sending || modelSaving" :assets="pendingAssets"
+                      :sources="pendingSources" :references="references" :audio-intent="audioIntent" :selection-busy="selectionBusy || deletingProject || canvasBusy"
                       :max-text-points="maxTextPoints"
                       :models="wb.textPref.value?.options ?? []" :model-id="modelId" :effort="effort"
-                      :estimate="wb.estimate.value" @send="send" @remove-asset="(a) => toggleSelection('ASSET', a.id, false)"
+                      :estimate="wb.estimate.value" @send="send" @drop-source="dropSource" @remove-asset="(a) => toggleSelection('ASSET', a.id, false)"
                       @remove-source="source => source.itemType === 'RULE' && !project ? chooseRule(null) : toggleSelection(source.itemType, source.itemId, false)"
                       @pick-assets="showMaterialsPanel" @upload="uploadAsset"
                       @reference-asset="referenceAsset" @remove-reference="references.splice($event, 1)" @image-design="startImageDesign"
