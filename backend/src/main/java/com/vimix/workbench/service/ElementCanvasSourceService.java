@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 
@@ -22,7 +23,12 @@ import org.springframework.stereotype.Service;
 public class ElementCanvasSourceService {
     public record Source(String source, Long referenceId, String referenceTitle, Long durationMs, AnalysisRow analysis,
             VideoAnalysisReport report, Long planId, Integer planVersionNo, List<CanvasShot> shots,
-            List<VideoElement> elements) {
+            List<VideoElement> elements, Map<String,ProjectCanvasElementStore.Entry> metadata,
+            List<ElementCanvasService.SelectedMaterial> selectedMaterials,String revisionSeed) {
+        public Source(String source,Long referenceId,String referenceTitle,Long durationMs,AnalysisRow analysis,
+                VideoAnalysisReport report,Long planId,Integer planVersionNo,List<CanvasShot> shots,List<VideoElement> elements) {
+            this(source,referenceId,referenceTitle,durationMs,analysis,report,planId,planVersionNo,shots,elements,Map.of(),List.of(),"");
+        }
         Long analysisId() { return analysis == null ? null : analysis.id(); }
     }
 
@@ -40,14 +46,22 @@ public class ElementCanvasSourceService {
     private final PlanService plans;
     private final AssetService assets;
     private final StorageService storage;
+    private final ProjectCanvasElementStore elementStore;
 
     public ElementCanvasSourceService(ReferenceService references, AnalysisService analyses, PlanService plans,
             AssetService assets, StorageService storage) {
+        this(references,analyses,plans,assets,storage,null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ElementCanvasSourceService(ReferenceService references,AnalysisService analyses,PlanService plans,
+            AssetService assets,StorageService storage,ProjectCanvasElementStore elementStore) {
         this.references = references;
         this.analyses = analyses;
         this.plans = plans;
         this.assets = assets;
         this.storage = storage;
+        this.elementStore=elementStore;
     }
 
     public Source load(long userId, ProjectRow project) {
@@ -68,15 +82,18 @@ public class ElementCanvasSourceService {
             }
         }
         var plan = plans.latest(project.id());
+        var materials=elementStore==null?List.<ElementCanvasService.SelectedMaterial>of():
+                elementStore.materials(userId,project.id(),plan==null?null:plan.id(),List.of());
         return new Source("REFERENCE", ref.id(), ref.title(), ref.durationMs(), latest == null ? null : latest.row(),
                 report, plan == null ? null : plan.id(), plan == null ? null : plan.versionNo(), shots,
-                report == null || report.elements() == null ? List.of() : report.elements());
+                report == null || report.elements() == null ? List.of() : report.elements(),Map.of(),materials,
+                elementStore==null?"":elementStore.revisionSeed(project.id(),materials));
     }
 
     private Source creation(long userId, ProjectRow project) {
         var latest = plans.latest(project.id());
         if (latest == null) {
-            return new Source("CREATION", null, null, null, null, null, null, null, List.of(), CREATION_ELEMENTS);
+            return creationSource(userId,project.id(),null,null,null,List.of());
         }
         var detail = plans.detail(userId, latest.id());
         List<Long> assetIds = detail.shots().stream()
@@ -98,8 +115,24 @@ public class ElementCanvasSourceService {
                     .filter(Objects::nonNull).findFirst().orElse(null);
             shots.add(new CanvasShot(shot.shotNo(), startMs / 1000.0, durationMs / 1000.0, shot.visual(), preview));
         }
-        return new Source("CREATION", null, null, durationMs, null, null, latest.id(), latest.versionNo(), shots,
-                CREATION_ELEMENTS);
+        return creationSource(userId,project.id(),durationMs,latest.id(),latest.versionNo(),shots);
+    }
+
+    private Source creationSource(long userId,long projectId,Long duration,Long planId,Integer version,List<CanvasShot> shots) {
+        if(elementStore==null) return new Source("CREATION",null,null,duration,null,null,planId,version,shots,CREATION_ELEMENTS);
+        var entries=elementStore.entries(userId,projectId,planId);
+        Map<String,ProjectCanvasElementStore.Entry> metadata=new java.util.LinkedHashMap<>();
+        entries.forEach(entry -> metadata.put(entry.element().id(),entry));
+        List<VideoElement> elements=new ArrayList<>(entries.stream().map(ProjectCanvasElementStore.Entry::element).toList());
+        Set<String> bound=elementStore.boundIds(projectId);
+        for(var legacy:CREATION_ELEMENTS) if(bound.contains(legacy.id()) && !metadata.containsKey(legacy.id())) elements.add(legacy);
+        var materials=elementStore.materials(userId,projectId,planId,entries);
+        return new Source("CREATION",null,null,duration,null,null,planId,version,shots,List.copyOf(elements),Map.copyOf(metadata),
+                materials,elementStore.revisionSeed(projectId,materials));
+    }
+
+    static VideoElement legacyElement(String id) {
+        return CREATION_ELEMENTS.stream().filter(e -> e.id().equals(id)).findFirst().orElse(null);
     }
 
     private static VideoElement slot(String id, String type, String name, String description) {

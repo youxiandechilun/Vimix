@@ -75,6 +75,19 @@ public interface ProjectConversationMapper {
             + " asset_id, profile_id, text_value, #{now} FROM project_element_binding WHERE project_id = #{sourceId}")
     int copyElementBindings(@Param("sourceId") long sourceId, @Param("targetId") long targetId, @Param("now") Instant now);
 
+    @Select("SELECT DISTINCT plan_version_id FROM project_canvas_element WHERE project_id = #{sourceId}"
+            + " AND plan_version_id IS NOT NULL ORDER BY plan_version_id")
+    List<Long> canvasElementPlanIds(@Param("sourceId") long sourceId);
+
+    @Insert("INSERT INTO project_canvas_element (project_id, element_id, element_type, name, description, asset_ids_json,"
+            + " plan_version_id, shot_nos_json, author, created_at, updated_at)"
+            + " SELECT #{targetId}, element_id, element_type, name, description, asset_ids_json,"
+            + " #{targetPlanId,jdbcType=BIGINT}, shot_nos_json, author, #{now}, #{now}"
+            + " FROM project_canvas_element WHERE project_id = #{sourceId}"
+            + " AND plan_version_id <=> #{sourcePlanId,jdbcType=BIGINT}")
+    int copyCanvasElements(@Param("sourceId") long sourceId, @Param("targetId") long targetId,
+            @Param("sourcePlanId") Long sourcePlanId, @Param("targetPlanId") Long targetPlanId, @Param("now") Instant now);
+
     @Select("SELECT " + ProjectMapper.MESSAGE_COLUMNS + " FROM project_message WHERE project_id = #{id}"
             + " AND id > #{afterId} ORDER BY id LIMIT 200")
     List<MessageRow> messagesToFork(@Param("id") long id, @Param("afterId") long afterId);

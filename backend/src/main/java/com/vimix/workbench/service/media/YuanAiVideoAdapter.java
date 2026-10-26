@@ -88,13 +88,17 @@ public class YuanAiVideoAdapter implements MediaAdapter {
                 http.download(content, file, input.model());
             } catch (MediaHttp.DownloadException ex) {
                 String mediaUrl = resultUrl(result);
-                if ((ex.statusCode() != 404 && ex.statusCode() != 405) || mediaUrl.isBlank()) throw ex;
+                if ((ex.statusCode() != 404 && ex.statusCode() != 405 && !MediaResponses.transientStatus(ex.statusCode())) || mediaUrl.isBlank()) throw ex;
                 // 文档允许独立媒体 URL；绝不携带 API 密钥。
                 http.download(mediaUrl, file, null);
             }
             MediaResultFiles.validateVideo(file);
             return new Poll("SUCCEEDED", http.trimToPlan(file, input.durationMs()), null);
         } catch (IOException ex) {
+            if (ex instanceof MediaHttp.DownloadException downloadFailure) {
+                return new Poll(MediaResponses.transientStatus(downloadFailure.statusCode()) ? "RUNNING" : "UNKNOWN", null,
+                        "上游已完成视频，但结果下载返回 HTTP " + downloadFailure.statusCode() + "，尚未取得可播放文件", "RESULT_DOWNLOAD_FAILED");
+            }
             return MediaResultFiles.downloadFailure(ex);
         }
     }

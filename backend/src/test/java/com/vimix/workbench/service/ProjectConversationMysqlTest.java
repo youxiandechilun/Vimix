@@ -5,6 +5,10 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
 import com.vimix.workbench.model.WorkbenchRows.ElementBindingRow;
+import com.vimix.workbench.mapper.ProjectCanvasElementMapper;
+import com.vimix.workbench.mapper.ProjectCanvasElementMapper.ElementRow;
+import com.vimix.common.web.GeneratedId;
+import com.vimix.workbench.model.WorkbenchRows.ShotRow;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -145,6 +149,67 @@ class ProjectConversationMysqlTest extends ProjectConversationMysqlFixture {
         assertEquals(1, count("project_element_binding", target.id()));
         var copied = elementBindings.list(target.id()).getFirst();
         assertNull(copied.analysisId()); assertEquals("安静的旅行故事", copied.textValue());
+    }
+
+    @Test void forkKeepsMultipleCharactersScenesAndUnscopedElementsWithIndependentPlanAndShotIdentity() {
+        long owner = user(); var source = project(owner);
+        long oldPlan = plan(source.id(), 1), latestPlan = plan(source.id(), 2);
+        var secondShot = new GeneratedId();
+        plans.insertShot(secondShot, new ShotRow(0, latestPlan, 2, 3000, "两人到达侧廊", null, null, null,
+                "IMAGE_TO_VIDEO", "侧廊人物参考", null, false));
+        var elements = mapper(ProjectCanvasElementMapper.class);
+        var now = clock.instant();
+        elements.upsert(new ElementRow(source.id(), "character-yichuan", "CHARACTER", "熠川", "男主身份",
+                "[501]", latestPlan, "[1,2]", "MODEL", now, now), now);
+        elements.upsert(new ElementRow(source.id(), "character-liuruyan", "CHARACTER", "柳如烟", "主视与侧视属于同一人",
+                "[502,503]", latestPlan, "[2]", "MODEL", now, now), now);
+        elements.upsert(new ElementRow(source.id(), "scene-arena", "SCENE", "演武台", "旧版本场景关系保留",
+                "[501]", oldPlan, "[1]", "USER", now, now), now);
+        elements.upsert(new ElementRow(source.id(), "scene-corridor", "SCENE", "侧廊", "无独立场景图",
+                "[]", latestPlan, "[2]", "USER", now, now), now);
+        elements.upsert(new ElementRow(source.id(), "plot-global", "PLOT", "整体要求", "不假定出现在全部镜头",
+                "[]", null, "[]", "USER", now, now), now);
+        elementBindings.upsert(new ElementBindingRow(source.id(), "character-yichuan", null, "CHARACTER",
+                "REPLACE", 501L, null, "沿用人物素材", null), now);
+        String requestKey = key(); var target = service.fork(owner, source.id(), requestKey);
+        assertEquals(target.id(), service.fork(owner, source.id(), requestKey).id());
+        assertEquals(5, count("project_canvas_element", target.id()));
+        var copied = elements.list(target.id()).stream().collect(java.util.stream.Collectors.toMap(ElementRow::elementId, e -> e));
+        var targetPlans = plans.allVersions(target.id()).stream().collect(java.util.stream.Collectors.toMap(p -> p.versionNo(), p -> p.id()));
+        assertEquals(targetPlans.get(2), copied.get("character-yichuan").planVersionId());
+        assertEquals(targetPlans.get(2), copied.get("character-liuruyan").planVersionId());
+        assertEquals(targetPlans.get(1), copied.get("scene-arena").planVersionId());
+        assertEquals(targetPlans.get(2), copied.get("scene-corridor").planVersionId());
+        assertNull(copied.get("plot-global").planVersionId());
+        assertArrayEquals(new Integer[] {1,2}, json.readValue(copied.get("character-yichuan").shotNosJson(), Integer[].class));
+        assertArrayEquals(new Integer[] {2}, json.readValue(copied.get("character-liuruyan").shotNosJson(), Integer[].class));
+        assertArrayEquals(new Long[] {502L,503L}, json.readValue(copied.get("character-liuruyan").assetIdsJson(), Long[].class));
+        assertEquals("USER", copied.get("scene-arena").author()); assertEquals("MODEL", copied.get("character-yichuan").author());
+        var targetSecondShot = plans.shots(targetPlans.get(2)).stream().filter(s -> s.shotNo() == 2).findFirst().orElseThrow();
+        assertNotEquals(secondShot.value(), targetSecondShot.id());
+        var binding = elementBindings.list(target.id()).getFirst();
+        assertEquals("character-yichuan", binding.elementId()); assertEquals(501L, binding.assetId());
+        assertEquals(0, count("business_task", target.id())); assertEquals(0, count("billing_authorization", target.id()));
+        jdbc.update("UPDATE project_canvas_element SET name='分叉女主修改',asset_ids_json='[504]' WHERE project_id=? AND element_id='character-liuruyan'", target.id());
+        var original = elements.list(source.id()).stream().filter(e -> e.elementId().equals("character-liuruyan")).findFirst().orElseThrow();
+        assertEquals("柳如烟", original.name()); assertEquals(latestPlan, original.planVersionId());
+        assertArrayEquals(new Long[] {502L,503L}, json.readValue(original.assetIdsJson(), Long[].class));
+        projectService.delete(owner, source.id());
+        assertEquals(0, count("project_canvas_element", source.id())); assertEquals(5, count("project_canvas_element", target.id()));
+        assertEquals(2, plans.shots(targetPlans.get(2)).size());
+    }
+
+    @Test void forkRejectsForeignCanvasPlanLinksAndRollsBackInsteadOfDroppingElements() {
+        long owner = user(), other = user(); var source = project(owner); var foreign = project(other);
+        long foreignPlan = plan(foreign.id(), 1);
+        var elements = mapper(ProjectCanvasElementMapper.class); var now = clock.instant();
+        elements.upsert(new ElementRow(source.id(), "character-invalid", "CHARACTER", "错误版本关系", "仍保留原资料",
+                "[]", foreignPlan, "[1]", "MODEL", now, now), now);
+        assertEquals(ErrorCode.CONFLICT, assertThrows(BusinessException.class,
+                () -> service.fork(owner, source.id(), key())).code());
+        assertEquals(1, projectService.list(owner).size()); assertEquals(1, count("project_canvas_element", source.id()));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM project_fork_request WHERE user_id=?", Integer.class, owner));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM project_canvas_element c JOIN project p ON p.id=c.project_id WHERE p.user_id=?", Integer.class, owner));
     }
 
     @ParameterizedTest @ValueSource(strings = { "QUEUED", "RUNNING", "CANCEL_REQUESTED", "UNKNOWN" })

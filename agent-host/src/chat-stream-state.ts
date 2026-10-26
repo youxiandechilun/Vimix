@@ -9,6 +9,8 @@ export const CHAT_SEGMENTS_LIMIT = 64;
 const TOOL_PROGRESS: Readonly<Record<string, string>> = {
   vimix_project_get: "正在读取项目信息…",
   vimix_plan_save: "正在保存创作方案…",
+  vimix_canvas_save: "正在整理人物、场景与素材…",
+  vimix_canvas_bind: "正在更新画布元素…",
   vimix_analysis_get: "正在读取视频分析…",
   vimix_media_evidence: "正在提取视频证据…",
   vimix_analysis_save: "正在保存视频分析…",

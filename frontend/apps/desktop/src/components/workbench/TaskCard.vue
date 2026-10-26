@@ -4,17 +4,19 @@ import VIcon from "@/components/common/VIcon.vue";
 import CandidateTile from "./CandidateTile.vue";
 import DiscardedCandidates from "./DiscardedCandidates.vue";
 import type { CandidateView, TaskView } from "@/types/content";
+import type { TaskRecoveryFeedback } from "@/composables/use-task-result-recovery";
 
 /** 原会话中的任务卡：处理进度与成功交付分开呈现，依赖失败不得冒充已经提交。 */
-const props = withDefaults(defineProps<{ task: TaskView; candidateBusyIds?: number[] }>(), { candidateBusyIds: () => [] });
+const props = withDefaults(defineProps<{ task: TaskView; candidateBusyIds?: number[]; recoveryBusy?: boolean; recoveryFeedback?: TaskRecoveryFeedback }>(), { candidateBusyIds: () => [], recoveryBusy: false });
 const emit = defineEmits<{ cancel: []; save: [c: CandidateView]; discard: [c: CandidateView]; select: [c: CandidateView, selected: boolean];
   restore: [c: CandidateView]; restoreAll: [candidates: CandidateView[]]; modify: [c: CandidateView]; optimize: [c: CandidateView]; chooseImage: [c: CandidateView];
   reference: [c: CandidateView]; addAudio: [c: CandidateView];
-  discardRest: []; compose: []; adjust: []; continueVideo: []; resume: []; openPlan: [planId: number]; viewTask: [taskId: number] }>();
+  discardRest: []; compose: []; adjust: []; continueVideo: []; resume: []; recover: []; openPlan: [planId: number]; viewTask: [taskId: number] }>();
 const expanded = ref(false);
 const notSubmitted = (step: TaskView["steps"][number]) => ["DEPENDENCY_FAILED", "MEDIA_NOT_SUBMITTED"].includes(step.errorCode ?? "");
 
 const running = computed(() => ["QUEUED", "RUNNING", "CANCEL_REQUESTED"].includes(props.task.status));
+const recovering = computed(() => props.recoveryBusy || props.task.recoveryInProgress === true);
 const automatic = computed(() => props.task.generationStage === "AUTO" || props.task.generationStage === "CONTINUOUS");
 const isImageDesign = computed(() => props.task.outputKind === "POSTER" || props.task.outputKind === "PRODUCT_IMAGE");
 const title = computed(() => props.task.taskType === "SPEECH" ? "生成口播配音" : props.task.outputKind === "POSTER" || props.task.outputKind === "PRODUCT_IMAGE" ? "生成宣传图片" : props.task.taskType === "COMPOSE" ? "合成成片" : props.task.generationStage === "CONTINUOUS" ? "连续生成视频" : props.task.generationStage === "AUTO" ? "自动生成分镜" : props.task.generationStage === "IMAGES" ? "生成图片" : props.task.generationStage === "VIDEOS" ? "生成视频" : props.task.taskType === "REDO_SHOT" ? "重做镜头" : "生成镜头");
@@ -27,7 +29,7 @@ const summary = computed(() => {
   const s = props.task.steps;
   const runningStep = s.find((x) => x.status === "RUNNING");
   const queued = s.filter((x) => x.status === "QUEUED").length;
-  const failed = s.filter((x) => x.status === "FAILED" && !notSubmitted(x)).length;
+  const failed = s.filter((x) => x.status === "FAILED" && !x.resultRecovered && !notSubmitted(x)).length;
   const skipped = s.filter(notSubmitted).length;
   const parts: string[] = [];
   if (runningStep) parts.push(isImageDesign.value && runningStep.stepType === "IMAGE" ? "宣传图片生成中" : `镜头 ${runningStep.shotNo ?? "-"} ${runningStep.stepType === "IMAGE" ? "关键帧" : "视频"}处理中`);
@@ -63,7 +65,7 @@ const stepStatus: Record<string, string> = { QUEUED: "等待", RUNNING: "处理�
           <span class="tag" :class="task.status === 'FAILED' ? 'danger' : task.status === 'UNKNOWN' || task.status === 'PARTIAL' ? 'warn' : running ? 'info' : ''">{{ statusText }}</span>
           <span v-if="task.isDev" class="tag dev">开发模拟</span>
         </div>
-        <div v-if="summary || task.progressText || task.errorMessage" class="muted small">{{ task.errorMessage ?? task.progressText ?? summary }}</div>
+        <div v-if="summary || task.progressText || task.errorMessage || task.recoveryNote" class="muted small">{{ task.recoveryNote || task.errorMessage || task.progressText || summary }}</div>
       </div>
       <button v-if="task.steps.length" type="button" class="link-btn" :aria-expanded="expanded" @click="expanded = !expanded">
         {{ expanded ? "收起步骤" : "展开步骤" }}<VIcon :name="expanded ? 'chevron-up' : 'chevron-down'" :size="16" />
@@ -74,8 +76,8 @@ const stepStatus: Record<string, string> = { QUEUED: "等待", RUNNING: "处理�
       <li v-for="s in task.steps" :key="s.stepNo">
         <span class="no">{{ s.stepNo }}</span>
         <span class="grow">{{ isImageDesign && s.stepType === 'IMAGE' ? '图片' : `镜头 ${s.shotNo ?? '-'} · ${s.stepType === 'IMAGE' ? '图片' : '视频'}` }}</span>
-        <span class="tag" :class="s.status === 'FAILED' ? 'danger' : s.status === 'SUCCEEDED' ? '' : 'gray'">{{ notSubmitted(s) ? '未提交' : stepStatus[s.status] ?? s.status }}</span>
-        <span v-if="s.errorMessage" class="muted small err">{{ s.errorMessage }}</span>
+        <span class="tag" :class="s.resultRecovered ? '' : s.status === 'FAILED' ? 'danger' : s.status === 'SUCCEEDED' ? '' : 'gray'">{{ s.resultRecovered ? '已找回 · 未扣费' : notSubmitted(s) ? '未提交' : stepStatus[s.status] ?? s.status }}</span>
+        <span v-if="s.errorMessage" class="muted small err">{{ s.resultRecovered ? '原截止原因：' : '' }}{{ s.errorMessage }}</span>
       </li>
     </ol>
     <p v-if="automatic && running && !task.progressText" class="automatic-note muted">{{ task.generationStage === 'CONTINUOUS' ? '正在依次续接上一段末帧，全部完成后自动拼接。' : '正在生成各镜头的首帧与视频，全部完成后自动拼接。' }}</p>
@@ -83,8 +85,14 @@ const stepStatus: Record<string, string> = { QUEUED: "等待", RUNNING: "处理�
       <span class="muted small">{{ deliverySummary }}</span>
       <button v-if="task.planVersionId" type="button" class="btn" @click="emit('openPlan', task.planVersionId)">查看原方案</button>
       <button v-if="task.continuationTaskId" type="button" class="btn soft" @click="emit('viewTask', task.continuationTaskId)">查看后续任务</button>
-      <button v-else-if="task.canResume" type="button" class="btn primary" @click="emit('resume')"><VIcon name="play-fill" :size="14" />继续生成</button>
+      <button v-else-if="task.canResume" type="button" class="btn primary" :disabled="recovering" @click="emit('resume')"><VIcon name="play-fill" :size="14" />继续生成</button>
     </div>
+    <div v-if="task.canRecoverResult || recovering" class="recovery-actions">
+      <button type="button" class="btn soft sm" :disabled="recovering" @click="emit('recover')"><VIcon name="refresh" :size="14" />{{ recovering ? '正在核实并取回…' : '核实并找回结果' }}</button>
+      <span class="muted">只查询原请求并取回已完成文件，不发起新生成、不扣费。</span>
+    </div>
+    <p v-if="recoveryFeedback" class="recovery-feedback" :class="{ failed: recoveryFeedback.failed }" :role="recoveryFeedback.failed ? 'alert' : 'status'">{{ recoveryFeedback.text }}</p>
+    <p v-if="task.recoveredResultCount && task.errorMessage" class="automatic-note muted">原截止记录：{{ task.errorMessage }}。已找回的结果可继续使用，原未交付费用不补扣。</p>
     <p v-if="automatic && summary" class="automatic-note muted">{{ summary }}；未交付不扣生成积分。</p>
     <p v-if="automatic && !task.canResume && !task.continuationTaskId && task.resumeUnavailableReason && ['PARTIAL', 'FAILED', 'UNKNOWN'].includes(task.status)" class="automatic-note muted">{{ task.resumeUnavailableReason }}</p>
     <details v-if="automatic && visible.length" class="process-results" :open="!running">
@@ -127,6 +135,8 @@ const stepStatus: Record<string, string> = { QUEUED: "等待", RUNNING: "处理�
 .err { flex-basis: 100%; margin-left: 32px; }
 .tiles { display: flex; flex-wrap: wrap; gap: 12px; }
 .automatic-note { margin: 0; padding-inline: 4px; font-size: 13px; line-height: 1.7; }
+.recovery-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; line-height: 1.6; }.recovery-actions button { flex-shrink: 0; }.recovery-actions > span { flex: 1; min-width: 180px; }
+.recovery-feedback { margin: 0; padding-inline: 4px; font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }.recovery-feedback.failed { color: var(--danger); }
 .process-results summary { cursor: pointer; font-size: 13px; color: var(--text-2); padding: 6px 2px; }
 .process-results .tiles { margin-top: 10px; }
 .actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

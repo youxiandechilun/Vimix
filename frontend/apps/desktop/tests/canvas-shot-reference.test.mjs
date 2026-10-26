@@ -25,11 +25,13 @@ function snapshot(source) {
 }
 
 async function mount(context, source, embedded) {
+  context.mock.method(globalThis, "fetch", async () => { throw new Error("画布组件测试禁止未声明的真实接口请求"); });
   const pinia = createPinia(); setActivePinia(pinia); useSession().profile = { id: 1 };
   context.mock.method(VueFlow, "setup", (_props, { emit }) => () => h("canvas-flow-host", {
     onShot: node => emit("nodeClick", { node }),
   }));
   context.mock.method(canvasApi, "get", async () => snapshot(source));
+  context.mock.method(workbenchApi, "messages", async () => []);
   context.mock.method(assetApi, "list", async () => ({ list: [], total: 0 }));
   context.mock.method(assetApi, "profiles", async () => []);
   context.mock.method(referenceApi, "frames", async () => []);

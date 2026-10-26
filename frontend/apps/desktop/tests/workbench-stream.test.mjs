@@ -73,6 +73,28 @@ for (const terminal of ["SUCCEEDED", "PARTIAL"]) test(`自动成片片段完成�
   assert.equal(workbenchApi.confirm.mock.calls.length, 0);
 });
 
+test("原任务虽已暂停，免费取回仍在进行时保持GET轮询；找回完成后停止", async context => {
+  const timers = new Map(); let timerId = 0;
+  const realSet = globalThis.setTimeout, realClear = globalThis.clearTimeout;
+  context.mock.method(globalThis, "setTimeout", (callback, delay, ...args) => {
+    if (delay === 2000) { const id = ++timerId; timers.set(id, callback); return id; }
+    return realSet(callback, delay, ...args);
+  });
+  context.mock.method(globalThis, "clearTimeout", id => { if (!timers.delete(id)) realClear(id); });
+  let reads = 0;
+  context.mock.method(workbenchApi, "messages", async () => [message({ kind: "NOTICE", status: "COMPLETE", chatTask: null,
+    task: { id: 7, taskType: "GENERATE", status: "PARTIAL", recoveryInProgress: ++reads === 1, recoveredResultCount: reads > 1 ? 1 : 0, candidates: reads > 1 ? [{ id: 88, kind: "VIDEO" }] : [] } })]);
+  context.mock.method(workbenchApi, "get", async () => ({ project: { id: 1 }, selections: [] }));
+  context.mock.method(workbenchApi, "context", async () => null); context.mock.method(modelApi, "preferences", async () => []);
+  context.mock.method(creativeApi, "designs", async () => []);
+  context.mock.method(workbenchApi, "recoverTaskResults", async () => assert.fail("轮询只读GET，不自行重复核实或生成"));
+  const { state } = scopeFor(context, () => useWorkbench(ref(1), ref(10))); await settle();
+  assert.equal(state.running.value, true); assert.equal(timers.size, 1);
+  const [id, callback] = [...timers][0]; timers.delete(id); callback(); await settle();
+  assert.equal(reads, 2); assert.equal(state.running.value, false); assert.equal(timers.size, 0);
+  assert.equal(state.messages.value[0].task.candidates[0].id, 88);
+});
+
 test("真实HTTP SSE使用Bearer GET，正确解析跨UTF-8/CRLF分块、注释和多行data，残缺末帧不发布", async context => {
   let authorization; let method;
   const payload = ": heartbeat\r\n\r\n" + frame("chat.sync", { projectId: 1, drafts: [] })

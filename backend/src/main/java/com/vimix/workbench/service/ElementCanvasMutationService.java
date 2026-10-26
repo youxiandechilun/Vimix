@@ -23,7 +23,7 @@ public class ElementCanvasMutationService {
         if (request.expectedRevision() == null || !request.expectedRevision().equals(canvas.revision(userId, projectId))) {
             throw new BusinessException(ErrorCode.VERSION_CONFLICT, "画布已更新，请重新读取当前画布后再修改");
         }
-        if (request.elementId() == null || request.elementId().length() > 8) {
+        if (request.elementId() == null || request.elementId().length() > 64) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "请选择明确的画布元素");
         }
         return canvas.bind(userId, projectId, request.elementId(),

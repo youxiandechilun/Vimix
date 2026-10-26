@@ -3,6 +3,7 @@ import type { BackendClient } from "./backend-client.js";
 import type { ToolSpec } from "./tool-spec.js";
 import { CREATIVE_TOOL_SPECS } from "./creative-tools.js";
 import { AUDIO_TOOL_SPECS } from "./audio-tools.js";
+import { canvasElementsSchema } from "./canvas-schema.js";
 
 /**
  * Vimix 业务工具：经 SDK 公开 KernelIntegration 注册，由 SDK 负责调度、Schema 校验与执行记录；
@@ -55,6 +56,8 @@ export const TOOL_SPECS: readonly ToolSpec[] = [
         keepNotes: { type: "string", maxLength: 1000 },
         changeNotes: { type: "string", maxLength: 1000 },
         shots: { type: "array", items: shotSchema, minItems: 1, maxItems: 120 },
+        expectedCanvasRevision: { type: "string", minLength: 64, maxLength: 64, description: "提供elements时必填，来自刚读取的project_get.canvas.revision，防止覆盖用户同时编辑的画布。" },
+        elements: { ...canvasElementsSchema, description: "创作项目需同时保存本方案的人物和各场景，每个独立实体一项，关联其真实素材与本方案镜头号。修改现有实体沿用id。不要只保存分镜而让画布停留在空占位；参考复刻分析使用原分析元素及canvas_bind。" },
       },
       required: ["title", "script", "shots"],
       additionalProperties: false,

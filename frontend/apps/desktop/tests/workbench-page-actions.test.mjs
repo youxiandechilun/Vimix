@@ -131,6 +131,29 @@ test('暂停NOTICE显示原任务真实交付数量、大图入口与继续按�
   assert.equal(submissions.length, 1); assert.equal(submissions[0][0], 7); assert.equal(submissions[0][2], '9000000');
 });
 
+test('原任务免费核实入口贯通页面并刷新找回视频，核实期间不能另开续跑报价', async context => {
+  const pending = deferred(); let updated = false;
+  const task = { id: 7, taskType: 'GENERATE', planVersionId: 1, generationStage: 'CONTINUOUS', status: 'PARTIAL', canResume: true, canRecoverResult: true,
+    continuationTaskId: null, progressDone: 1, progressTotal: 2, errorMessage: '原核实截止未交付', progressText: null, isDev: false,
+    steps: [{ stepNo: 1, stepType: 'IMAGE', status: 'SUCCEEDED', shotNo: 1 }, { stepNo: 2, stepType: 'VIDEO', status: 'FAILED', shotNo: 1, errorCode: 'MEDIA_RECONCILIATION_EXPIRED', errorMessage: '已免扣费' }], candidates: [] };
+  const message = value => ({ id: 100, role: 'AGENT', kind: 'NOTICE', status: 'COMPLETE', content: '自动成片暂停', createdAt: '2026-10-26T00:00:00Z', plan: null, task: value, chatTask: null });
+  const recover = context.mock.method(workbenchApi, 'recoverTaskResults', () => pending.promise);
+  for (const method of ['confirm', 'generationResume', 'generationResumeQuote']) context.mock.method(workbenchApi, method, () => assert.fail('免费核实不允许收费生成或报价'));
+  const state = await mount(context, { messages: [message(task)] });
+  context.mock.method(workbenchApi, 'messages', async () => [message(updated ? { ...task, canRecoverResult: false, recoveredResultCount: 1, recoveryNote: '已找回原视频，未扣费',
+    steps: task.steps.map(s => s.stepNo === 2 ? { ...s, resultRecovered: true } : s), candidates: [{ id: 88, kind: 'VIDEO', title: '找回的第一段视频', shotNo: 1, shotId: 12,
+      planVersionId: 1, status: 'AVAILABLE', url: '/isolated-late-video.mp4', expiresAt: '2099-01-01T00:00:00Z', isDev: false }] } : task)]);
+  await click(button(state.view, '核实并找回结果'));
+  assert.equal(recover.mock.calls.length, 1); assert.deepEqual(recover.mock.calls[0].arguments, [7]);
+  assert.equal(button(state.view, '正在核实并取回…').props.disabled, true); assert.equal(button(state.view, '继续生成').props.disabled, true);
+  assert.equal(state.view.nodes().filter(node => node.props.role === 'dialog').length, 0);
+  updated = true; pending.resolve({ taskId: 7, items: [{ stepNo: 2, status: 'RECOVERED', candidateId: 88, message: '已取回', retrievedAt: null, expiresAt: null }] });
+  await settle(); await settle(); await settle();
+  assert.match(textOf(state.view.host), /已找回原视频，未扣费/); assert.match(textOf(state.view.host), /已交付 0 张图片、1 段视频/);
+  assert.ok(state.view.nodes().some(node => node.tag === 'video' && node.props.src === '/isolated-late-video.mp4#t=0.5'));
+  assert.match(textOf(state.view.host), /原截止记录：原核实截止未交付/); assert.deepEqual(state.calls.send, []);
+});
+
 test('待核实任务不提供继续生成，已续跑的旧任务只引导后续任务，普通通知不猜测任务ID', async context => {
   const task = { id: 7, taskType: 'GENERATE', planVersionId: 1, generationStage: 'CONTINUOUS', status: 'UNKNOWN', canResume: false,
     resumeUnavailableReason: '原视频结果仍待核实', continuationTaskId: null, progressDone: 1, progressTotal: 2, steps: [], candidates: [], isDev: false };

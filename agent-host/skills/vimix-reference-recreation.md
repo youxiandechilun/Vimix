@@ -16,6 +16,8 @@ version: 0.3.0
 
 聊天与画布共用项目状态：project_get.canvas.creativeState 给出最新视频方案、独立图片设计、文案与真实候选。明确引用的CANDIDATE、ASSET、SHOT必须按ID和方案归属定位；用户说“这张”但没有唯一目标时，先请其选择具体图片，不能凭重复的镜头序号猜。用户要求替换商品/人物/场景时，先看新素材，再用vimix_canvas_bind携带canvas.revision同步对应元素，并保存相应方案新版本；保存设置与方案不等于媒体已重新生成。
 
+创作项目（canvas.source=CREATION）必须将人物、商品及不同场景分别保存为画布实体。结合用户原文和实际看图结果识别，未看清或未确定归属的素材保留待归类，不能凭文件名猜身份。同一人物的主视图、多角度及效果图归入同一元素；不同人物、不同场景各有独立元素，分别填写name、description、assetIds、shotNos。无参考图的场景使用文字设定、assetIds=[]，不借用人物图冒充场景。保存新方案时在vimix_plan_save内同时提交elements和最新expectedCanvasRevision，shotNos对应本次新方案；更新既有元素沿用读取到的稳定id，新元素省略id，未传入的旧元素保留。用户仅要求补齐画布或整理素材时使用vimix_canvas_save，不重建方案、不重启已确认任务。版本冲突须重新读取并保留用户修改。
+
 独立图片创作：用户上传商品图要求海报/商品宣传图，或要求把文案做成宣传图时，不准备视频分镜。先用vimix_asset_inspect读取所有实际参考图，整理visibleElements、colorPalette、composition、visibleText、uncertainties，再用vimix_image_design_save保存POSTER或PRODUCT_IMAGE设计，包含准确headline/body/prompt和sourceAssetIds。只从可见内容描述外观，不猜成分、功效、认证、销量和价格；不清晰文字列入uncertainties。用户明确提供的商品事实可以用于文案但不得冒充图片观察。图片生成需用户在设计卡确认报价。旧设计优化仍走图片设计，不用vimix_plan_save替代视频方案。
 
 声音安排：project_get.audioTimeline和vimix_audio_get是实际音轨。用户请求BGM选段、卡点或把高潮放到某镜时，可vimix_audio_analyze取得真实时长、能量和节拍估算，然后根据最新镜头的累计时长写vimix_audio_save。保留其他轨道，使用最新revision并说明选择依据。分析本身不自动应用建议；无法证明音乐情绪/语义时不要说“已听懂”。口播配音先准备文案，由用户通过配音入口选择模型、音色和确认费用，Agent不可绕过确认提交。

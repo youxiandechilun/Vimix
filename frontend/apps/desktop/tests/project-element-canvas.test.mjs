@@ -22,7 +22,7 @@ const snapshot = (id = 8, overrides = {}) => ({ projectId: id, projectTitle: `�
   referenceId: null, referenceTitle: null, analysis: null, report: null, planId: null, planVersionNo: null, shots: [], elements: [element()], ...overrides });
 function setup(context, options = {}) {
   setActivePinia(createPinia());
-  const errors = []; const successes = []; const calls = { get: [], bind: [], upload: [], send: [], generated: 0 };
+  const errors = []; const successes = []; const calls = { get: [], bind: [], saveElements: [], upload: [], send: [], generated: 0 };
   const projectId = ref(8); const ownerId = ref(1); const token = ref('isolated-token'); const refreshKey = ref(0);
   context.mock.method(useToast(), 'error', value => errors.push(value));
   context.mock.method(useToast(), 'success', value => successes.push(value));
@@ -32,6 +32,9 @@ function setup(context, options = {}) {
   context.mock.method(canvasApi, 'get', async id => { calls.get.push(id); return options.get ? options.get(id, calls.get.length) : snapshot(id); });
   context.mock.method(canvasApi, 'bind', async (id, elementId, body) => {
     calls.bind.push([id, elementId, body]); return options.bind ? options.bind(id, body) : snapshot(id, { elements: [element(body.text)] });
+  });
+  context.mock.method(canvasApi, 'saveElements', async (id, body) => {
+    calls.saveElements.push([id, body]); return options.saveElements ? options.saveElements(id, body) : snapshot(id, { revision: 'saved', elements: body.elements.map(draft => ({ ...element(), element: { ...draft, shots: draft.shotNos }, origin: 'USER' })) });
   });
   context.mock.method(modelApi, 'preferences', async () => options.preferences ? options.preferences() : [{ kind: 'TEXT', selectedModelId: 3,
     options: [{ id: 3, priceReady: true }], reasoningEffort: 'high' }]);
@@ -286,4 +289,55 @@ test('创作画布按当前方案累加分段时间并带原口播、方式和�
   assert.deepEqual(nodes().map(node => [node.data.start, node.data.end]), [[0, 1], [1, 4]]);
   assert.equal(nodes()[1].data.editTo, '/workbench/8/plan?plan=71&shot=712');
   assert.equal(nodes()[1].data.aspectRatio, '9:16');
+});
+
+test('独立元素保存只提交选中的稳定ID及素材，不调用生成；拒绝旧revision编辑', async context => {
+  const app = setup(context, { get: id => snapshot(id, { revision: 'v1' }) }); await flush();
+  const draft = { id: 'character-b', type: 'CHARACTER', name: '第二个人物', description: '独立要求', assetIds: [21, 22], shotNos: [2] };
+  assert.equal(await app.state.saveElement(draft, 'v1'), true);
+  assert.deepEqual(app.calls.saveElements, [[8, { expectedRevision: 'v1', elements: [draft] }]]);
+  assert.deepEqual(app.calls.send, []); assert.equal(app.calls.generated, 0);
+  assert.equal(await app.state.saveElement(draft, 'v1'), false);
+  assert.equal(app.calls.saveElements.length, 1); assert.match(app.errors.at(-1), /画布已更新/);
+});
+
+for (const field of ['projectId', 'ownerId', 'token']) test(`元素保存中切换${field}不污染新上下文、不误报保存成功`, async context => {
+  const pending = deferred(); const app = setup(context, { get: id => snapshot(id, { revision: 'v1' }), saveElements: () => pending.promise }); await flush();
+  const saving = app.state.saveElement({ type: 'SCENE', name: '旧场景', description: '旧内容', assetIds: [], shotNos: [] }, 'v1');
+  app[field].value = field === 'token' ? 'new-token' : 9; await flush(); const latest = app.state.canvas.value;
+  pending.resolve(snapshot(8, { projectTitle: '旧项目保存响应' })); assert.equal(await saving, false);
+  assert.equal(app.state.canvas.value, latest); assert.deepEqual(app.successes, []); assert.equal(app.state.busy.value, false);
+});
+
+test('画布以稳定ID显示两个人物和多个场景，未分类素材单独可见，旧版本关联不误连新镜头', async context => {
+  context.mock.method(referenceApi, 'frames', async () => []);
+  const entity = (id, type, name, assets = [], planVersionId = 70) => ({ ...element(), element: { id, type, name, description: `${name}独立描述`, shots: [1] }, assets, origin: 'MODEL', planVersionId });
+  const people = [entity('person-a', 'CHARACTER', '小雨', [{ id: 21, name: '小雨照片', assetType: 'IMAGE', previewUrl: '/a.jpg' }]), entity('person-b', 'CHARACTER', '阿哲', [{ id: 22, name: '阿哲照片', assetType: 'IMAGE', previewUrl: '/b.jpg' }])];
+  const unclassified = { kind: 'ASSET', id: 24, name: '用户已选未分类图片', type: 'IMAGE', previewUrl: '/other.jpg', assetIds: [24], classified: false };
+  const canvas = ref(snapshot(8, { planId: 70, shots: [{ no: 1, startSec: 0, endSec: 3 }],
+    elements: [...people, entity('scene-a', 'SCENE', '雨夜街道'), entity('scene-b', 'SCENE', '咖啡馆', [], 69)],
+    selectedMaterials: [unclassified, { ...unclassified, id: 21, classified: true }] }));
+  let graph; const classify = []; const selectedId = ref(null);
+  await mountComponent(context, { setup() {
+    graph = useElementCanvasGraph({ id: 'canvas-entities-test', canvas, graphKey: ref('creation'), selectedId, dropOn: async () => {}, classify: material => classify.push(material) });
+    return () => h('div');
+  } }, {});
+  assert.deepEqual(graph.nodes.value.filter(node => node.type === 'element').map(node => node.id), ['el-person-a', 'el-person-b', 'el-scene-a', 'el-scene-b']);
+  assert.deepEqual(graph.nodes.value.find(node => node.id === 'lane-character').data, { label: '人物', count: 2 });
+  assert.deepEqual(graph.nodes.value.find(node => node.id === 'lane-scene').data, { label: '场景', count: 2 });
+  assert.equal(graph.nodes.value.find(node => node.id === 'el-person-b').data.view.assets[0].previewUrl, '/b.jpg');
+  assert.equal(graph.nodes.value.filter(node => node.type === 'material').length, 1);
+  graph.nodes.value.find(node => node.type === 'material').data.onClassify(); assert.equal(classify[0].id, 24);
+  assert.deepEqual(graph.edges.value, [], '创作画布默认隐藏跨镜头连线，避免多个角色与场景同时交叉');
+  selectedId.value = 'person-a'; await flush();
+  assert.deepEqual(graph.edges.value.map(edge => [edge.source, edge.target]), [['el-person-a', 'shot-1']]);
+  selectedId.value = 'scene-a'; await flush();
+  assert.deepEqual(graph.edges.value.map(edge => [edge.source, edge.target]), [['el-scene-a', 'shot-1']]);
+  selectedId.value = 'scene-b'; await flush();
+  assert.deepEqual(graph.edges.value, [], '旧方案的同号镜头不应映射到新方案，即使用户选中该场景');
+  selectedId.value = null; await flush();
+  assert.deepEqual(graph.edges.value, [], '取消选择后恢复清晰画布');
+  canvas.value = snapshot(8, { elements: [], selectedMaterials: [unclassified] }); await flush();
+  assert.equal(graph.nodes.value.filter(node => node.type === 'element').length, 0, '不伪造七个分类占位');
+  assert.equal(graph.nodes.value.filter(node => node.type === 'material').length, 1, '尚未识别时素材仍真实可见');
 });

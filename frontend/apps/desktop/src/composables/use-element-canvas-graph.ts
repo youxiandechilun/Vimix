@@ -2,7 +2,8 @@ import { computed, nextTick, reactive, ref, watch, type Ref } from "vue";
 import { useVueFlow, type Edge, type Node } from "@vue-flow/core";
 import { LANES, TYPE_META, type DragSource } from "@/components/canvas/elementTypes";
 import { useFrames } from "@/composables/useFrames";
-import type { CanvasElementView, CanvasView } from "@/types/content";
+import type { CanvasElementView, CanvasSelectedMaterial, CanvasView } from "@/types/content";
+import { currentShotNos } from "@/components/canvas/canvas-elements";
 import { resourceNodes, type ResourceActions } from "@/components/canvas/creative-resources";
 import { planTimeline } from "@/utils/plan-timeline";
 
@@ -13,6 +14,7 @@ interface GraphOptions {
   selectedId: Ref<string | null>;
   dropOn: (view: CanvasElementView, source: DragSource) => Promise<void>;
   resources?: ResourceActions;
+  classify?: (material: CanvasSelectedMaterial) => void;
 }
 const SHOT_STEP = 174;
 const ELEM_W = 220;
@@ -75,16 +77,21 @@ export function useElementCanvasGraph(options: GraphOptions) {
           editTo: `/workbench/${options.canvas.value!.projectId}/plan?plan=${plan.value.plan.id}&shot=${plan.value.shots.find(item => item.shotNo === shot.no)?.id ?? ''}` } : {}) }, selectable: false,
     }));
     if (isCreation.value) {
-      const top = shots.value.length ? 440 : 64;
-      const ordered = LANES.flatMap(lane => views.value.filter(view => lane.types.includes(view.element.type)));
-      ordered.forEach((view, index) => {
-        const id = `el-${view.element.id}`;
-        list.push({ id, type: "element", position: positions[id] ?? {
-          x: (index % columns.value) * (ELEM_W + 24), y: top + Math.floor(index / columns.value) * LANE_H },
-        data: { view, frame: null, active: view.element.id === options.selectedId.value, source: "CREATION",
-          onDropSource: (source: DragSource) => { void options.dropOn(view, source); } } });
-      });
-      return appendResources(list, top + Math.ceil(ordered.length / columns.value) * LANE_H);
+      let top = shots.value.length ? 440 : 64;
+      for (const lane of LANES) {
+        const members = views.value.filter(view => lane.types.includes(view.element.type));
+        if (!members.length) continue;
+        list.push({ id: `lane-${lane.key}`, type: "lane", position: { x: 0, y: top }, data: { label: lane.label, count: members.length }, draggable: false, selectable: false });
+        members.forEach((view, index) => {
+          const id = `el-${view.element.id}`;
+          list.push({ id, type: "element", position: positions[id] ?? {
+            x: (index % columns.value) * (ELEM_W + 24), y: top + 48 + Math.floor(index / columns.value) * 280 },
+          data: { view, frame: null, active: view.element.id === options.selectedId.value, source: "CREATION",
+            onDropSource: (source: DragSource) => { void options.dropOn(view, source); } } });
+        });
+        top += 48 + Math.ceil(members.length / columns.value) * 280;
+      }
+      return appendMaterialsAndResources(list, top);
     }
     LANES.forEach((lane, laneIndex) => {
       const y = LANE_TOP + laneIndex * LANE_H;
@@ -107,8 +114,22 @@ export function useElementCanvasGraph(options: GraphOptions) {
             source: "REFERENCE", onDropSource: (source: DragSource) => { void options.dropOn(view, source); } } });
       }
     });
-    return appendResources(list, LANE_TOP + LANES.length * LANE_H);
+    return appendMaterialsAndResources(list, LANE_TOP + LANES.length * LANE_H);
   });
+
+  function appendMaterialsAndResources(list: Node[], top: number): Node[] {
+    const materials = options.canvas.value?.selectedMaterials?.filter(material => !material.classified) ?? [];
+    if (materials.length) {
+      list.push({ id: "lane-material", type: "lane", position: { x: 0, y: top }, data: { label: "待分类素材", count: materials.length }, draggable: false, selectable: false });
+      materials.forEach((material, index) => {
+        const id = `material-${material.kind}-${material.id}`;
+        list.push({ id, type: "material", position: positions[id] ?? { x: index % columns.value * 244, y: top + 48 + Math.floor(index / columns.value) * 250 },
+          data: { material, onClassify: isCreation.value && options.classify ? () => options.classify!(material) : undefined } });
+      });
+      top += 48 + Math.ceil(materials.length / columns.value) * 250;
+    }
+    return appendResources(list, top);
+  }
 
   function appendResources(list: Node[], top: number): Node[] {
     if (!options.resources) return list;
@@ -116,7 +137,9 @@ export function useElementCanvasGraph(options: GraphOptions) {
     return [...list, ...resources.map(node => ({ ...node, position: positions[node.id] ?? node.position }))];
   }
 
-  const edges = computed<Edge[]>(() => views.value.flatMap(view => (view.element.shots ?? [])
+  const edges = computed<Edge[]>(() => views.value
+    .filter(view => !isCreation.value || view.element.id === options.selectedId.value)
+    .flatMap(view => (options.canvas.value ? currentShotNos(view, options.canvas.value) : [])
     .filter(no => no >= 1 && no <= shots.value.length).map(no => ({
       id: `e-${view.element.id}-${no}`, source: `el-${view.element.id}`, target: `shot-${no}`, sourceHandle: "top", targetHandle: "bottom",
       animated: view.action === "REPLACE",
@@ -132,7 +155,9 @@ export function useElementCanvasGraph(options: GraphOptions) {
     await nextTick();
     if (key !== options.graphKey.value) return;
     if (isCreation.value && !shots.value.length) {
-      await flow.fitView({ padding: 0.12, maxZoom: 1 });
+      const entities = nodes.value.filter(node => node.type === "element");
+      const first = (entities.length ? entities : nodes.value.filter(node => node.type === "material")).slice(0, 6);
+      await flow.fitView({ nodes: first.map(node => node.id), padding: 0.1, maxZoom: 1 });
       return;
     }
     const width = (node: Node) => node.type === "element" ? ELEM_W : node.type === "shot" ? isCreation.value ? 220 : 150 : 160;
@@ -144,5 +169,10 @@ export function useElementCanvasGraph(options: GraphOptions) {
   flow.onNodesInitialized(initializeViewport);
   function onDragStop(event: { node: Node }): void { positions[event.node.id] = { ...event.node.position }; }
   async function focusResources(): Promise<void> { await flow.fitView({ nodes: nodes.value.filter(node => node.type === "resource").map(node => node.id), padding: .15, maxZoom: 1 }); }
-  return { nodes, edges, onDragStop, focusResources };
+  async function focusGroup(key: string): Promise<void> {
+    const types = LANES.find(lane => lane.key === key)?.types ?? [];
+    const matching = nodes.value.filter(node => key === "material" ? node.type === "material" : node.type === "element" && types.includes(node.data.view.element.type));
+    if (matching.length) await flow.fitView({ nodes: matching.map(node => node.id), padding: .15, maxZoom: 1 });
+  }
+  return { nodes, edges, onDragStop, focusResources, focusGroup };
 }

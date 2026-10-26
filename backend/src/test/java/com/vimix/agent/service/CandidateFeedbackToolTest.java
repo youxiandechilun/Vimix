@@ -39,14 +39,19 @@ class CandidateFeedbackToolTest {
     private final JsonMapper json = JsonMapper.builder().build();
     private final AgentAudioToolService audio = mock(AgentAudioToolService.class);
     private final ModelCatalogService catalog = mock(ModelCatalogService.class);
+    private final ElementCanvasService canvas = mock(ElementCanvasService.class);
     private final com.vimix.workbench.service.ProjectAgentContextService contexts = mock(com.vimix.workbench.service.ProjectAgentContextService.class);
+    private final com.vimix.workbench.service.ProjectCanvasElementService elements = mock(com.vimix.workbench.service.ProjectCanvasElementService.class);
     private final AgentToolService service = new AgentToolService(tasks, briefs, plans, mock(AnalysisService.class),
             mock(RuleService.class), mock(ReferenceService.class), mock(MediaEvidenceService.class),
             mock(CommentService.class), mock(StorageService.class), catalog, json,
-            mock(TranscriptService.class), mock(ElementCanvasService.class), mock(AgentTranscriptMapper.class), mock(AgentCreativeToolService.class), audio, contexts);
+            mock(TranscriptService.class), canvas, mock(AgentTranscriptMapper.class), mock(AgentCreativeToolService.class), audio, contexts, elements);
 
     @BeforeEach
     void prepare() {
+        var referenceCanvas = mock(ElementCanvasService.CanvasView.class);
+        when(referenceCanvas.source()).thenReturn("REFERENCE");
+        when(canvas.view(7, 3)).thenReturn(referenceCanvas);
         when(catalog.resolve(anyLong(), any(), any())).thenThrow(new com.vimix.common.web.BusinessException(
                 com.vimix.common.web.ErrorCode.MODEL_UNAVAILABLE, "测试账号尚未配置媒体模型"));
         when(audio.handle(any(), eq("vimix_audio_get"), any())).thenReturn(com.vimix.agent.model.AgentModels.ToolReply.ok("{}"));
@@ -127,6 +132,57 @@ class CandidateFeedbackToolTest {
         assertEquals("16:9", draft.getValue().aspectRatio());
         assertEquals(3000, draft.getValue().shots().getFirst().durationMs());
         assertTrue(reply.content().getFirst().text().contains("尚未开始生成"));
+    }
+
+    @Test
+    void planAndDistinctCharactersScenesUseOneRevisionCheckedSave() {
+        when(plans.latest(3)).thenReturn(plan(30));
+        when(elements.savePlanAndElements(eq(7L), eq(3L), any(), eq("AGENT"), eq(30L), eq(false), eq(30L), any()))
+                .thenReturn(detail(plan(31)));
+        var args = (tools.jackson.databind.node.ObjectNode) planArgs();
+        args.put("expectedCanvasRevision", "a".repeat(64));
+        args.set("elements", json.readTree("""
+                [{"id":"CEperson1","type":"CHARACTER","name":"人物甲","description":"彩色与黑白是同一人","assetIds":[100,101],"shotNos":[1]},
+                 {"type":"CHARACTER","name":"人物乙","description":"第二人物主视图","assetIds":[200],"shotNos":[2]},
+                 {"type":"SCENE","name":"侧廊","description":"只有文字设定","assetIds":[],"shotNos":[2]}]
+                """));
+        var reply = service.handle(unit(null), "vimix_plan_save", args);
+        assertFalse(reply.isError());
+        var request = org.mockito.ArgumentCaptor.forClass(com.vimix.workbench.service.ProjectCanvasElementService.SaveRequest.class);
+        verify(elements).savePlanAndElements(eq(7L), eq(3L), any(), eq("AGENT"), eq(30L), eq(false), eq(30L), request.capture());
+        assertEquals("a".repeat(64), request.getValue().expectedRevision());
+        assertEquals(3, request.getValue().elements().size());
+        assertEquals(List.of(100L, 101L), request.getValue().elements().getFirst().assetIds());
+        assertNull(request.getValue().elements().get(1).id());
+        assertTrue(request.getValue().elements().get(2).assetIds().isEmpty());
+        verify(plans, never()).save(anyLong(), anyLong(), any(), anyString(), any(), anyBoolean(), any());
+        verify(tasks).unitSaved("unit", 31L, null, null);
+    }
+
+    @Test
+    void canvasConflictDoesNotReportNewPlanSaved() {
+        when(plans.latest(3)).thenReturn(plan(30));
+        when(elements.savePlanAndElements(anyLong(), anyLong(), any(), anyString(), any(), anyBoolean(), any(), any()))
+                .thenThrow(new com.vimix.common.web.BusinessException(com.vimix.common.web.ErrorCode.VERSION_CONFLICT, "画布已更新"));
+        var args = (tools.jackson.databind.node.ObjectNode) planArgs();
+        args.put("expectedCanvasRevision", "a".repeat(64));
+        args.set("elements", json.readTree("[{\"type\":\"SCENE\",\"name\":\"侧廊\",\"description\":\"文字设定\",\"assetIds\":[],\"shotNos\":[1]}]"));
+        var reply = service.handle(unit(null), "vimix_plan_save", args);
+        assertTrue(reply.isError());
+        assertEquals("画布已更新", reply.content().getFirst().text());
+        verify(tasks, never()).unitSaved(anyString(), any(), any(), any());
+    }
+
+    @Test
+    void creationPlanCannotLeavePeopleAndScenesOnlyInChatText() {
+        var creation = mock(ElementCanvasService.CanvasView.class);
+        when(creation.source()).thenReturn("CREATION");
+        when(canvas.view(7, 3)).thenReturn(creation);
+        var reply = service.handle(unit(null), "vimix_plan_save", planArgs());
+        assertTrue(reply.isError());
+        assertTrue(reply.content().getFirst().text().contains("同步画布元素"));
+        verify(plans, never()).save(anyLong(), anyLong(), any(), anyString(), any(), anyBoolean(), any());
+        verify(tasks, never()).unitSaved(anyString(), any(), any(), any());
     }
 
     @Test

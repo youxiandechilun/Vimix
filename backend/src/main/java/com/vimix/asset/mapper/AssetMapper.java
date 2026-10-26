@@ -64,6 +64,9 @@ public interface AssetMapper {
             + " JOIN project p ON p.id = v.project_id WHERE sa.asset_id = #{assetId} AND p.user_id = #{userId}"
             + " UNION ALL SELECT 'PROJECT', p.id, CONCAT(p.title,' · 音轨 ',t.label) FROM project_audio_track t"
             + " JOIN project p ON p.id=t.project_id WHERE t.asset_id=#{assetId} AND p.user_id=#{userId}"
+            + " UNION ALL SELECT 'PROJECT',p.id,CONCAT(p.title,' · 元素 ',e.name) FROM project_canvas_element e"
+            + " JOIN project p ON p.id=e.project_id WHERE p.user_id=#{userId}"
+            + " AND JSON_CONTAINS(e.asset_ids_json,CAST(#{assetId} AS JSON))"
             + " UNION ALL SELECT 'PROFILE', pr.id, pr.name FROM asset_profile_item i JOIN asset_profile pr ON pr.id = i.profile_id"
             + " WHERE i.asset_id = #{assetId} AND pr.user_id = #{userId}")
     List<AssetReference> references(@Param("userId") long userId, @Param("assetId") long assetId);

@@ -34,12 +34,14 @@ public class CreativeReferenceService {
     private final CandidateMediaAccess media;
     private final CandidateFeedbackContextService feedback;
     private final JsonMapper json;
+    private final ProjectCanvasElementStore canvasElements;
 
     public CreativeReferenceService(ProjectService projects, PlanService plans, AssetService assets, ProfileService profiles,
             StorageService storage, TaskMapper tasks, CandidateMediaAccess media, CandidateFeedbackContextService feedback,
-            JsonMapper json) {
+            JsonMapper json, ProjectCanvasElementStore canvasElements) {
         this.projects = projects; this.plans = plans; this.assets = assets; this.profiles = profiles; this.storage = storage;
         this.tasks = tasks; this.media = media; this.feedback = feedback; this.json = json;
+        this.canvasElements = canvasElements;
     }
 
     public Context prepare(long userId, long projectId, List<Reference> references, boolean vision) {
@@ -99,7 +101,9 @@ public class CreativeReferenceService {
     }
 
     public AssetRow selectedAsset(long userId, long projectId, long assetId) {
+        projects.get(userId, projectId);
         LinkedHashSet<Long> allowed = new LinkedHashSet<>();
+        allowed.addAll(canvasElements.allowedAssets(userId, projectId));
         for (var selection : projects.selections(userId, projectId)) {
             if ("ASSET".equals(selection.itemType())) allowed.add(selection.itemId());
             if ("PROFILE".equals(selection.itemType())) profiles.get(userId, selection.itemId()).items()

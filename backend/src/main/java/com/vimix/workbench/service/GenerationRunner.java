@@ -202,6 +202,7 @@ public class GenerationRunner {
             return "FAILED";
         }
         if (!completion.begin(task.id(),step.id())) return "CANCELLED";
+        log.info("媒体单位开始 task={} step={} kind={} model={}",task.id(),step.stepNo(),step.stepType(),model.id());
         String providerTaskId = null;
         boolean requestStarted = false;
         try {
@@ -210,6 +211,7 @@ public class GenerationRunner {
             MediaAdapter.Submission submission = adapter.submit(input);
             providerTaskId = submission.providerTaskId();
             if (!completion.submitted(task.id(),step.id(),providerTaskId)) return "CANCELLED";
+            log.info("媒体单位受理 task={} step={} asynchronous={}",task.id(),step.stepNo(),submission.resultFile()==null);
             Path result = submission.resultFile();
             if (result == null) {
                 MediaAdapter.Poll poll = pollUntilDone(adapter, input, submission.providerTaskId(),task.id(),step.id());
@@ -245,6 +247,7 @@ public class GenerationRunner {
 
     /** 结果入库为 24 小时候选，并按成功单位结算。 */
     private boolean deliver(TaskRow task, StepRow step, int shotNo, ModelRow model, Path result) {
+        log.info("媒体结果文件已取得 task={} step={}，开始统一规格和保存",task.id(),step.stepNo());
         String aspectRatio=inputMapper.find(step.id()).map(InputRow::aspectRatio).orElse("9:16");
         if (frames!=null) result="VIDEO".equals(step.stepType())
                 ? frames.video(result,result.getParent(),"delivery-"+step.id(),aspectRatio)
@@ -257,6 +260,7 @@ public class GenerationRunner {
                 object.id(), null, "AVAILABLE", false, model.isDev(), generated,
                 generated.plus(Duration.ofHours(properties.candidateTtlHours()))));
         if (!accepted) storage.deleteIfUnreferenced(object.id());
+        log.info("媒体交付登记 task={} step={} accepted={}",task.id(),step.stepNo(),accepted);
         return accepted;
     }
 
@@ -350,11 +354,18 @@ public class GenerationRunner {
                 .filter(java.util.Objects::nonNull).findFirst().orElse(clock.instant());
         Instant deadline = started.plus(POLL_LIMIT);
         long delay = 3000;
+        String lastState = null;
+        int attempt = 0;
         while (clock.instant().isBefore(deadline)) {
             if (tasks.steps(taskId).stream().noneMatch(s -> s.id()==stepId && Set.of("RUNNING","UNKNOWN").contains(s.status()))) {
                 return new MediaAdapter.Poll("UNKNOWN",null,"该生成单位已经结束");
             }
             MediaAdapter.Poll poll = adapter.poll(input, providerTaskId);
+            attempt++;
+            if (!java.util.Objects.equals(lastState,poll.status()) || poll.errorCode()!=null) {
+                log.info("媒体查询 task={} stepId={} attempt={} status={} code={}",taskId,stepId,attempt,poll.status(),poll.errorCode());
+                lastState=poll.status();
+            }
             if (!"RUNNING".equals(poll.status())) {
                 return poll;
             }

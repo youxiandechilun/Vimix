@@ -39,6 +39,8 @@ public class GenerationResumeService {
     private final TransactionTemplate transactions;
     private final JsonMapper json;
     private final Clock clock;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private GenerationLateRecoveryMapper lateRecoveries;
 
     public GenerationResumeService(TaskMapper tasks, ProjectMapper projects, GenerationReviewMapper review,
             GenerationInputMapper inputs, GenerationContinuationMapper continuations, AutomaticVideoMapper automatic,
@@ -87,6 +89,10 @@ public class GenerationResumeService {
                 review.lockPlan(source.planVersionId()).orElseThrow(BusinessException::notFound);
                 var next=continuations.next(taskId);
                 if (next.isPresent()) return owned(userId,next.get());
+                // 找回下载期间不允许收费续跑抢先建立 child；完成找回后旧报价也必须重新确认。
+                Prepared latest=prepare(userId,taskId);
+                if (!sameRecoveryAndQuote(prepared,latest))
+                    throw new BusinessException(ErrorCode.AUTHORIZATION_CHANGED,"原请求结果或未交付数量已变化，请重新确认继续报价",latest.quote());
                 guardOtherGeneration(userId,source.projectId());
                 // 项目锁与提交/取消共用；最终再次验证冻结源任务，未知单位绝不重新请求。
                 TaskRow locked=tasks.lockTask(taskId).orElseThrow(BusinessException::notFound);
@@ -150,6 +156,8 @@ public class GenerationResumeService {
     private Prepared prepare(long userId,long taskId) {
         TaskRow source=owned(userId,taskId);
         if (continuations.next(taskId).isPresent()) throw new BusinessException(ErrorCode.TASK_ALREADY_SUBMITTED,"该任务已经继续，请查看后续任务");
+        if (lateRecoveries!=null && lateRecoveries.checking(taskId,clock.instant()))
+            throw new BusinessException(ErrorCode.VERSION_CONFLICT,"正在核实并找回原请求结果，请完成后再确认继续生成");
         guardOtherGeneration(userId,source.projectId());
         var run=automatic.find(taskId).orElseThrow(()->new BusinessException(ErrorCode.BAD_REQUEST,"该任务不是可继续的自动成片任务"));
         if ("SUCCEEDED".equals(source.status()) && !"FAILED".equals(run.state()))
@@ -162,12 +170,17 @@ public class GenerationResumeService {
         List<String> blockers=new ArrayList<>();
         Map<String,Long> models=new HashMap<>();
         var candidates=tasks.candidatesByTask(taskId);
+        Map<Long,Long> recovered=new HashMap<>();
+        if (lateRecoveries!=null) lateRecoveries.byTask(taskId).stream()
+                .filter(r->r.userId()==userId && "RECOVERED".equals(r.state()) && r.candidateId()!=null)
+                .forEach(r->recovered.put(r.stepId(),r.candidateId()));
         for (StepRow step:steps) {
             InputRow row=inputs.find(step.id()).orElseThrow(()->new BusinessException(ErrorCode.BAD_REQUEST,"旧任务缺少冻结输入，无法安全继续，请创建新方案"));
             frozen.put(step.id(),row);
-            if ("SUCCEEDED".equals(step.status())) {
+            if ("SUCCEEDED".equals(step.status()) || recovered.containsKey(step.id())) {
                 CandidateRow candidate=candidates.stream().filter(c->c.userId()==userId && c.projectId()==source.projectId()
-                        && Objects.equals(c.stepId(),step.id())).findFirst()
+                        && Objects.equals(c.stepId(),step.id())
+                        && (!recovered.containsKey(step.id()) || c.id()==recovered.get(step.id()))).findFirst()
                         .orElseThrow(()->new BusinessException(ErrorCode.BAD_REQUEST,"已生成结果已不可用，请先恢复结果或创建新方案"));
                 requireCandidate(candidate,step); reused.put(step.id(),candidate); continue;
             }
@@ -216,5 +229,13 @@ public class GenerationResumeService {
     private static String digest(String value) {
         try { return HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8))).substring(0,32); }
         catch (java.security.NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
+    }
+
+    private static boolean sameRecoveryAndQuote(Prepared before,Prepared after) {
+        Map<Long,Long> a=new HashMap<>(),b=new HashMap<>();
+        before.reused().forEach((id,c)->a.put(id,c.id())); after.reused().forEach((id,c)->b.put(id,c.id()));
+        return a.equals(b) && before.quote().totalMicro()==after.quote().totalMicro()
+                && before.quote().units().equals(after.quote().units()) && before.quote().lines().equals(after.quote().lines())
+                && after.quote().blockers().isEmpty();
     }
 }

@@ -12,6 +12,7 @@ import com.vimix.workbench.model.WorkbenchRows.AgentUnitRow;
 import com.vimix.workbench.service.CreativeReferenceService;
 import com.vimix.workbench.service.ElementCanvasMutationService;
 import com.vimix.workbench.service.ImageDesignService;
+import com.vimix.workbench.service.ProjectCanvasElementService;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.stereotype.Service;
@@ -29,11 +30,14 @@ public class AgentCreativeToolService {
     private final TaskMapper tasks;
     private final ModelCatalogService catalog;
     private final JsonMapper json;
+    private final ProjectCanvasElementService elements;
 
     public AgentCreativeToolService(CreativeReferenceService references, ElementCanvasMutationService canvas,
-            ImageDesignService designs, ImageDesignMapper inspections, TaskMapper tasks, ModelCatalogService catalog, JsonMapper json) {
+            ImageDesignService designs, ImageDesignMapper inspections, TaskMapper tasks, ModelCatalogService catalog, JsonMapper json,
+            ProjectCanvasElementService elements) {
         this.references = references; this.canvas = canvas; this.designs = designs; this.inspections = inspections;
         this.tasks = tasks; this.catalog = catalog; this.json = json;
+        this.elements = elements;
     }
 
     public ToolReply handle(AgentUnitRow unit, String tool, JsonNode args) {
@@ -44,6 +48,12 @@ public class AgentCreativeToolService {
             case "vimix_canvas_bind" -> {
                 var view = canvas.apply(unit.userId(), unit.projectId(), json.treeToValue(args, ElementCanvasMutationService.Command.class));
                 yield ToolReply.ok("画布设置已保存，当前 revision=" + view.revision() + "。关联方案如需变化，请继续保存方案新版本；尚未生成媒体。");
+            }
+            case "vimix_canvas_save" -> {
+                var view = elements.save(unit.userId(), unit.projectId(),
+                        json.treeToValue(args, ProjectCanvasElementService.SaveRequest.class), "AGENT");
+                yield ToolReply.ok("人物、场景与素材已保存到画布，当前 revision=" + view.revision()
+                        + "。已有方案与生成任务保持原版本，尚未生成媒体。请重新读取项目以获取各元素稳定ID。");
             }
             case "vimix_image_design_save" -> {
                 var task = tasks.find(unit.taskId()).orElseThrow(BusinessException::notFound);
