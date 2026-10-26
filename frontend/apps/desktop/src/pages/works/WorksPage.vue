@@ -17,6 +17,7 @@ import { useToast } from "@/stores/toast";
 import type { PlanVersion } from "@/types/api";
 import type { Work } from "@/types/content";
 import { dateOnly, duration } from "@/utils/format";
+import "@/styles/library.css";
 
 /** UI-18：作品库只保存用户选定的最终结果，按来源分组再按类型浏览；期限按保存时会员权益计算。 */
 type WorkType = Work["workType"];
@@ -132,8 +133,9 @@ function recoveryLink(): void {
 </script>
 
 <template>
-  <div ref="pageViewport" class="page" @click="menuFor = null">
+  <div class="page library-page" @click="menuFor = null">
     <ContentTransition :view-key="group ?? 'all'" preserve><PageHeader :title="title" description="保存选定的创作成果，随时预览、导出或再次使用。" /></ContentTransition>
+    <div ref="pageViewport" class="library-content" role="region" aria-label="作品内容" tabindex="0">
     <PendingWorkResults :group="group" :keyword="keyword" @saved="saved" />
     <h2 class="saved-heading">已保存作品</h2>
       <div class="tools">
@@ -185,6 +187,7 @@ function recoveryLink(): void {
     </ContentTransition>
     <CollectionPagination v-model="page" v-model:page-size="pageSize" class="work-pagination" :total="total" :loading="loading" label="作品库分页" />
     <div class="note"><VIcon name="volume" />{{ retentionNote }}</div>
+    </div>
     <ModalDialog :open="!!deletionTarget" title="删除作品" @close="actions.closeDeletion">
       <p>确定删除“{{ deletionTarget?.title }}”？删除后不再显示在作品库，也无法在恢复区找回。原始素材和进行中任务正在使用的文件不受影响。</p>
       <p v-if="deletionError" class="delete-error" role="alert">{{ deletionError }}</p>

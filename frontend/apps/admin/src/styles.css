@@ -25,9 +25,9 @@
   --el-color-info: #606266;
 }
 
-* { box-sizing: border-box; scrollbar-width: none; }
+* { box-sizing: border-box; scrollbar-width: none !important; }
 /* 页面、表格、弹窗及下拉层隐藏滚动条，保留原有滚动能力。 */
-*::-webkit-scrollbar { display: none; width: 0; height: 0; }
+*::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }
 .el-scrollbar__bar { display: none !important; }
 html, body, #app { min-height: 100%; margin: 0; }
 html { height: 100%; }

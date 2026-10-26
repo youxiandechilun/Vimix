@@ -127,7 +127,7 @@ function kindLabel(a: Asset): string {
 .drop-hint { position: absolute; z-index: 3; inset: 0; display: grid; place-items: center; border-radius: inherit; background: var(--surface); color: var(--text); font-size: 14px; pointer-events: none; }
 /* 资料向输入框上方展开，不参与底部占位，避免重新挤压对话区。 */
 .composer.has-context { border-top-color: transparent; border-start-start-radius: 0; border-start-end-radius: 0; }
-.context-tray { position: absolute; inset-inline: -1px; bottom: calc(100% - 1px); max-height: min(30dvh, 240px); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 14px 14px 0; background: var(--surface); border: 1px solid var(--border); border-bottom: 0; border-radius: 24px 24px 0 0; }
+.context-tray { position: absolute; inset-inline: -1px; bottom: calc(100% - 1px); max-height: min(30dvh, 240px); overflow: auto; overscroll-behavior: contain; padding: 14px 14px 0; background: var(--surface); border: 1px solid var(--border); border-bottom: 0; border-radius: 24px 24px 0 0; }
 .context-tray :deep(.source-chips) { max-height: none; overflow: visible; }
 .audio-note { margin: 0 0 8px; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .audio-use { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }.audio-use button { border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text-2); padding: 5px 8px; font-size: 12px; }.audio-use button[aria-pressed=true] { color: var(--text); border-color: var(--primary); background: var(--primary-soft); }

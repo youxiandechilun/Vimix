@@ -26,7 +26,8 @@ watch(() => props.shots, () => { expanded.value = false; });
 </template>
 
 <style scoped>
-ol { list-style: none; padding: 0; margin: 0; max-height: 440px; overflow: auto; overscroll-behavior: contain; }
+/* 时间轴随聊天一起滚动，展开分镜和提示词时不再形成吞掉滚轮的内层滚动区。 */
+ol { list-style: none; padding: 0; margin: 0; }
 li { padding: 12px 0; border-top: 1px solid var(--border); }
 .segment-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 12px; color: var(--muted); }
 .segment-meta strong { color: var(--text); }.segment-meta time { font-variant-numeric: tabular-nums; }
