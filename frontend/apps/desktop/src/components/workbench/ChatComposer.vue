@@ -9,6 +9,7 @@ import type { ContextSource } from "@/composables/use-workbench-context";
 import type { ModelOption } from "@/types/api";
 import type { Asset, ContextEstimate } from "@/types/content";
 import type { ComposerReference } from "@/types/creative";
+import { DRAG_MIME, parseDragSource, type DragSource } from "@/components/canvas/elementTypes";
 import { points } from "@/utils/format";
 
 /** 底部常驻输入：左下紧凑“+”添加素材，已选素材为可移除标签；Enter 发送、Shift+Enter 换行。 */
@@ -16,8 +17,27 @@ const props = withDefaults(defineProps<{ modelValue: string; placeholder: string
   models: ModelOption[]; modelId: number | null; effort: string | null; estimate: ContextEstimate | null;
   maxTextPoints: number; sources?: ContextSource[]; selectionBusy?: boolean; references?: ComposerReference[]; audioIntent?: "ARRANGE" | "TRANSCRIBE" }>(), { sources: () => [], selectionBusy: false, references: () => [], audioIntent: "ARRANGE" });
 const emit = defineEmits<{ "update:modelValue": [value: string]; send: []; removeAsset: [asset: Asset]; pickAssets: [];
-  upload: [file: File]; modelChange: [modelId: number | null, effort: string | null]; removeSource: [source: ContextSource]; contextHeight: [height: number]; removeReference: [index: number]; referenceAsset: [asset: Asset]; imageDesign: []; audioIntentChange: [intent: "ARRANGE" | "TRANSCRIBE"] }>();
+  upload: [file: File]; modelChange: [modelId: number | null, effort: string | null]; removeSource: [source: ContextSource]; contextHeight: [height: number]; removeReference: [index: number]; referenceAsset: [asset: Asset]; imageDesign: []; audioIntentChange: [intent: "ARRANGE" | "TRANSCRIBE"]; dropSource: [source: DragSource] }>();
 const menu = ref(false);
+const dropOver = ref(false);
+function dragOver(event: DragEvent): void {
+  if (props.sending || props.selectionBusy || !event.dataTransfer?.types.includes(DRAG_MIME)) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "copy";
+  dropOver.value = true;
+}
+function dragLeave(event: DragEvent): void {
+  if (!(event.relatedTarget instanceof Node) || !(event.currentTarget as HTMLElement).contains(event.relatedTarget)) dropOver.value = false;
+}
+function drop(event: DragEvent): void {
+  dropOver.value = false;
+  if (!event.dataTransfer?.types.includes(DRAG_MIME)) return;
+  event.preventDefault();
+  if (props.sending || props.selectionBusy) return;
+  const source = parseDragSource(event.dataTransfer.getData(DRAG_MIME));
+  if (source) emit("dropSource", source);
+}
+watch(() => props.sending || props.selectionBusy, busy => { if (busy) dropOver.value = false; });
 const fileInput = ref<HTMLInputElement | null>(null);
 const hasContext = computed(() => props.sources.length > 0 || props.assets.length > 0 || props.references.length > 0);
 const contextTray = ref<HTMLElement | null>(null);
@@ -59,7 +79,8 @@ function kindLabel(a: Asset): string {
 </script>
 
 <template>
-  <div class="composer card" :class="{ 'has-context': hasContext }">
+  <div class="composer card" :class="{ 'has-context': hasContext, 'drop-over': dropOver }" @dragover="dragOver" @dragleave="dragLeave" @drop="drop">
+    <span v-if="dropOver" class="drop-hint">松开以加入本轮对话</span>
     <div v-if="hasContext" ref="contextTray" class="context-tray" role="region" aria-label="已选文件与创作资料" tabindex="0">
       <SelectedSourceChips :sources="sources" :busy="sending || selectionBusy" @remove="emit('removeSource', $event)" />
       <div v-if="references.length" class="references" aria-label="本轮明确引用"><span v-for="(reference, index) in references" :key="`${reference.type}:${reference.id}`" class="reference"><img v-if="reference.previewUrl && reference.type !== 'SHOT'" :src="reference.previewUrl" alt="" /><VIcon v-else name="message" :size="14" />{{ reference.label }}<button type="button" :disabled="sending || selectionBusy" :aria-label="`取消引用 ${reference.label}`" @click="emit('removeReference', index)"><VIcon name="close" :size="13" /></button></span></div>
@@ -102,6 +123,8 @@ function kindLabel(a: Asset): string {
 
 <style scoped>
 .composer { position: relative; z-index: 2; padding: 14px 14px 12px; border-radius: 24px; box-shadow: var(--shadow-composer); }
+.composer.drop-over { outline: 2px solid var(--primary); outline-offset: 2px; }
+.drop-hint { position: absolute; z-index: 3; inset: 0; display: grid; place-items: center; border-radius: inherit; background: var(--surface); color: var(--text); font-size: 14px; pointer-events: none; }
 /* 资料向输入框上方展开，不参与底部占位，避免重新挤压对话区。 */
 .composer.has-context { border-top-color: transparent; border-start-start-radius: 0; border-start-end-radius: 0; }
 .context-tray { position: absolute; inset-inline: -1px; bottom: calc(100% - 1px); max-height: min(30dvh, 240px); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 14px 14px 0; background: var(--surface); border: 1px solid var(--border); border-bottom: 0; border-radius: 24px 24px 0 0; }

@@ -110,6 +110,9 @@ public interface ProjectMapper {
             + " WHERE a.id = #{analysisId} AND a.user_id = #{userId} AND r.user_id = #{userId} AND a.deleted_at IS NULL")
     Optional<AnalysisSelectionTarget> analysisSelectionTarget(@Param("userId") long userId, @Param("analysisId") long analysisId);
 
+    @Select("SELECT id FROM asset_profile WHERE id = #{profileId} AND user_id = #{userId} FOR SHARE")
+    Optional<Long> profileSelectionTarget(@Param("userId") long userId, @Param("profileId") long profileId);
+
     @Select("SELECT " + MESSAGE_COLUMNS + " FROM project_message WHERE project_id = #{projectId} ORDER BY id DESC LIMIT #{limit}")
     List<MessageRow> recentMessages(@Param("projectId") long projectId, @Param("limit") int limit);
 

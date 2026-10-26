@@ -113,6 +113,7 @@ public class ProjectService {
             mapper.updateRuleSelection(id, next, now);
         } else if (selected) {
             if ("ANALYSIS".equals(type)) validateAnalysis(userId, current.creatorId(), itemId);
+            if ("PROFILE".equals(type)) mapper.profileSelectionTarget(userId, itemId).orElseThrow(BusinessException::notFound);
             mapper.addSelection(id, type, itemId, clock.instant());
         } else {
             mapper.removeSelection(id, type, itemId);

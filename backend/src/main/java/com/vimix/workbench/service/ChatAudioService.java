@@ -56,27 +56,62 @@ public class ChatAudioService {
     }
 
     public Preparation prepare(long userId,long projectId,String audioIntent) {
-        if (audioIntent!=null && !java.util.Set.of("ARRANGE","TRANSCRIBE").contains(audioIntent)) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST,"音频用途无效，请选择配乐编排或转写人声");
-        }
+        validateIntent(audioIntent);
         if ("ARRANGE".equals(audioIntent)) { projects.get(userId,projectId); return new Preparation(List.of(),null); }
         var ids = projects.selections(userId, projectId).stream().filter(s -> "ASSET".equals(s.itemType()))
                 .map(s -> s.itemId()).toList();
+        return prepareInputs(userId, projectId, audioIntent, ids, false);
+    }
+
+    /** 新客户端显式提交本轮附件，空列表不能重新转写项目里历史选用的音频。 */
+    public Preparation prepare(long userId, long projectId, String audioIntent, List<Long> audioAssetIds) {
+        if (audioAssetIds == null) return prepare(userId, projectId, audioIntent);
+        validateIntent(audioIntent);
+        if (audioAssetIds.size() > MAX_AUDIO_FILES || audioAssetIds.stream().anyMatch(id -> id == null || id <= 0)
+                || new java.util.HashSet<>(audioAssetIds).size() != audioAssetIds.size()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "本轮最多转写 4 个音频素材，素材编号须为不重复的正整数");
+        }
+        if (audioAssetIds.isEmpty()) {
+            projects.get(userId, projectId);
+            return new Preparation(List.of(), null);
+        }
+        var selected = projects.selections(userId, projectId).stream().filter(s -> "ASSET".equals(s.itemType()))
+                .map(s -> s.itemId()).collect(java.util.stream.Collectors.toSet());
+        if (!selected.containsAll(audioAssetIds)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请先把本轮音频素材加入当前创作");
+        }
+        return prepareInputs(userId, projectId, audioIntent, List.copyOf(audioAssetIds), true);
+    }
+
+    private Preparation prepareInputs(long userId, long projectId, String audioIntent, List<Long> ids, boolean explicit) {
+        var selectedAssets = assets.byIds(userId, ids);
+        if (explicit && !selectedAssets.stream().map(a -> a.id()).collect(java.util.stream.Collectors.toSet())
+                .containsAll(ids)) throw BusinessException.notFound();
         List<AudioInput> inputs = new ArrayList<>();
         var nonSpeech=audio==null || "TRANSCRIBE".equals(audioIntent) ? List.<Long>of() : audio.nonSpeechAssetIds(projectId);
-        for (var asset : assets.byIds(userId, ids)) {
-            if (!"AUDIO".equals(asset.assetType()) || asset.objectId() == null) continue;
-            if (nonSpeech.contains(asset.id())) continue;
+        for (var asset : selectedAssets) {
+            if (!"AUDIO".equals(asset.assetType()) || asset.objectId() == null) {
+                if (explicit) throw new BusinessException(ErrorCode.BAD_REQUEST, "本轮转写只支持有音频文件的素材");
+                continue;
+            }
+            if (!explicit && nonSpeech.contains(asset.id())) continue;
             ObjectRow object = storage.object(asset.objectId());
-            if (object.ownerUserId() != userId || !object.mimeType().startsWith("audio/")) {
+            if (object.ownerUserId() != userId || object.mimeType() == null || !object.mimeType().startsWith("audio/")) {
                 throw BusinessException.notFound();
             }
+            if ("ARRANGE".equals(audioIntent) || nonSpeech.contains(asset.id())) continue;
             inputs.add(new AudioInput(asset.id(), asset.name(), object));
         }
         if (inputs.size() > MAX_AUDIO_FILES) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "每轮最多转写 4 个音频素材，请减少所选音频");
         }
         return new Preparation(List.copyOf(inputs), inputs.isEmpty() ? null : transcripts.quote(userId));
+    }
+
+    private static void validateIntent(String audioIntent) {
+        if (audioIntent != null && !java.util.Set.of("ARRANGE", "TRANSCRIBE").contains(audioIntent)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "音频用途无效，请选择配乐编排或转写人声");
+        }
     }
 
     /** 转写完成才启动文字单元，失败不让文字模型凭素材名称猜测内容。 */

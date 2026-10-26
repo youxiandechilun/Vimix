@@ -211,7 +211,7 @@ export const workbenchApi = {
   remove: (id: number) => http.del<null>(`/api/v1/projects/${id}`),
   messages: (id: number, signal?: AbortSignal) => http.get<MessageView[]>(`/api/v1/projects/${id}/messages`, signal),
   stream: (id: number, signal: AbortSignal) => openEventStream(`/api/v1/projects/${id}/messages/stream`, signal),
-  send: (id: number, body: { text: string; clientMessageId: string; textModelId: number | null; reasoningEffort: string | null; maxPoints: number; candidateId?: number | null; references?: import("@/types/creative").ChatReference[]; audioIntent?: "ARRANGE" | "TRANSCRIBE" }) =>
+  send: (id: number, body: { text: string; clientMessageId: string; textModelId: number | null; reasoningEffort: string | null; maxPoints: number; candidateId?: number | null; references?: import("@/types/creative").ChatReference[]; audioIntent?: "ARRANGE" | "TRANSCRIBE"; audioAssetIds?: number[] }) =>
     http.post<MessageView[]>(`/api/v1/projects/${id}/messages`, body),
   context: (id: number, signal?: AbortSignal) => http.get<ContextEstimate>(`/api/v1/projects/${id}/context`, signal),
   plan: (id: number, signal?: AbortSignal) => http.get<PlanDetail>(`/api/v1/plans/${id}`, signal),

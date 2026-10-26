@@ -8,6 +8,7 @@ import VIcon from "@/components/common/VIcon.vue";
 import ReferenceSection from "./ReferenceSection.vue";
 import CreatorProfilePanel from "./CreatorProfilePanel.vue";
 import AssetGrid from "./AssetGrid.vue";
+import ProfileGrid from "./ProfileGrid.vue";
 import TranscriptList from './TranscriptList.vue';
 import { useCreatorMaterials } from './use-creator-materials';
 import type { Creator, Selection } from "@/types/content";
@@ -24,6 +25,7 @@ const emit = defineEmits<{ toggle: [type: string, id: number, selected: boolean]
   viewCreator: []; closeCreatorProfile: [] }>();
 const router = useRouter();
 const tab = ref<"videos" | "copy" | "rules">("videos");
+const resourceTab = ref<"ASSET" | "PERSON" | "PRODUCT">("ASSET");
 const { videos, transcripts, rules, loading, errors, load } = useCreatorMaterials(computed(() => props.creator?.id ?? null));
 function readSplit(): number {
   try {
@@ -139,21 +141,30 @@ function onKeyResize(event: KeyboardEvent): void {
     </section>
     <div class="handle" role="separator" aria-orientation="horizontal" aria-label="调整上下分区高度" tabindex="0"
          @pointerdown="startDrag" @keydown="onKeyResize"><span /></div>
-    <section class="bottom card">
-      <AssetGrid :selections="selections" :selection-busy="selectionBusy" @toggle="(id, v) => toggle('ASSET', id, v)" />
+    <section class="bottom card" aria-label="我的创作资源">
+      <div class="resource-tabs" role="tablist" aria-label="我的资源类型">
+        <button v-for="[value, label] in ([['ASSET', '我的素材'], ['PERSON', '人物'], ['PRODUCT', '商品']] as const)" :key="value" type="button" role="tab"
+                :aria-selected="resourceTab === value" :class="{ on: resourceTab === value }" @click="resourceTab = value">{{ label }}</button>
+      </div>
+      <AssetGrid v-show="resourceTab === 'ASSET'" compact :selections="selections" :selection-busy="selectionBusy" @toggle="(id, v) => toggle('ASSET', id, v)" />
+      <ProfileGrid v-if="resourceTab !== 'ASSET'" :type="resourceTab" :selections="selections" :selection-busy="selectionBusy" @toggle="(id, v) => toggle('PROFILE', id, v)" />
     </section>
   </aside>
 </template>
 
 <style scoped>
-.side { width: var(--side-width); flex: none; height: 100%; display: flex; flex-direction: column; padding: 54px 12px 12px 0; }
-.card { border-radius: 14px; box-shadow: none; display: flex; flex-direction: column; min-height: 0; padding: 16px 18px; }
+.side { width: var(--side-width); min-width: 0; flex: none; height: 100%; display: flex; flex-direction: column; padding: 54px 12px 12px 0; }
+.card { border-radius: 14px; box-shadow: none; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 14px; }
 .top { flex-grow: 0; flex-shrink: 0; }
 .top-stack { position: relative; flex: 1; min-height: 0; }
 .materials-view { height: 100%; min-height: 0; }
 .materials-view[hidden] { display: none; }
 .top-content { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-.bottom { flex: 1; }
+.bottom { flex: 1; overflow: hidden; }
+.bottom > :deep(.assets), .bottom > :deep(.profiles) { flex: 1; height: auto; min-height: 0; }
+.resource-tabs { display: grid; grid-template-columns: minmax(0, 1.3fr) repeat(2, minmax(0, 1fr)); gap: 4px; flex: none; margin-bottom: 10px; border-bottom: 1px solid var(--border); }
+.resource-tabs button { min-width: 0; padding: 8px 2px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-2); font-size: 13px; }
+.resource-tabs button.on { border-bottom-color: var(--primary); color: var(--primary-text); font-weight: 600; }
 .head { display: flex; align-items: center; justify-content: space-between; }
 .creator { display: flex; align-items: center; gap: 12px; margin: 14px 0 12px; }
 .name { font-size: 18px; font-weight: 700; }

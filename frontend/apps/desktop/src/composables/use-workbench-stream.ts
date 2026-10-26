@@ -25,6 +25,32 @@ export function useWorkbenchStream(projectId: Ref<number | null>, identity: Ref<
   let reconnect: ReturnType<typeof setTimeout> | null = null;
   let idle: ReturnType<typeof setTimeout> | null = null;
   let fetchingUnknown = false;
+  let pendingDrafts: Map<number, ChatDraftSnapshot> | null = null;
+  let paintFrame: number | null = null;
+  let paintScheduled = false;
+  let paintVersion = 0;
+
+  function cancelPaint(): void {
+    paintVersion++;
+    if (paintFrame !== null && typeof cancelAnimationFrame === "function") cancelAnimationFrame(paintFrame);
+    paintFrame = null; paintScheduled = false; pendingDrafts = null;
+  }
+  function latestDrafts(): Map<number, ChatDraftSnapshot> { return pendingDrafts ?? drafts.value; }
+  function paint(next: Map<number, ChatDraftSnapshot>): void {
+    pendingDrafts = next;
+    if (paintScheduled) return;
+    paintScheduled = true;
+    const expectedPaint = ++paintVersion;
+    const apply = (): void => {
+      if (!active || expectedPaint !== paintVersion) return;
+      paintFrame = null; paintScheduled = false;
+      if (pendingDrafts) drafts.value = pendingDrafts;
+      pendingDrafts = null;
+    };
+    // 只绘制真实到达的内容，同一浏览器帧内合并快照；不拆字或延后回放完整回复。
+    if (typeof requestAnimationFrame === "function") paintFrame = requestAnimationFrame(apply);
+    else queueMicrotask(apply);
+  }
 
   function stop(): void {
     version++;
@@ -32,32 +58,33 @@ export function useWorkbenchStream(projectId: Ref<number | null>, identity: Ref<
     if (reconnect) clearTimeout(reconnect);
     if (idle) clearTimeout(idle);
     reconnect = null; idle = null;
+    cancelPaint();
   }
   function current(expected: number, id: number, owner: number): boolean {
     return active && version === expected && projectId.value === id && identity.value === owner;
   }
   function put(snapshot: ChatDraftSnapshot): void {
-    const previous = drafts.value.get(snapshot.messageId);
+    const previous = latestDrafts().get(snapshot.messageId);
     if (!previous || snapshot.revision > previous.revision) {
-      const next = new Map(drafts.value);
+      const next = new Map(latestDrafts());
       next.set(snapshot.messageId, snapshot);
-      drafts.value = next;
+      paint(next);
     }
   }
   function receive(event: WorkbenchStreamEvent, expected: number, id: number, owner: number): void {
     if (!current(expected, id, owner) || event.projectId !== id) return;
     if (event.type === "chat.sync") {
       // 每次新连接的完整集合为权威，允许服务重启后revision重新开始。
-      drafts.value = new Map(event.drafts.map(draft => [draft.messageId, draft]));
+      paint(new Map(event.drafts.map(draft => [draft.messageId, draft])));
     } else if (event.type === "chat.snapshot") put(event);
     else {
       void Promise.all([refresh(), completed()]).then(() => {
         if (!current(expected, id, owner)) return;
-        const next = new Map(drafts.value); next.delete(event.messageId); drafts.value = next;
+        const next = new Map(latestDrafts()); next.delete(event.messageId); paint(next);
       }).catch(() => undefined);
       return;
     }
-    if (!fetchingUnknown && [...drafts.value.keys()].some(messageId => !snapshots.value.some(message => message.id === messageId))) {
+    if (!fetchingUnknown && [...latestDrafts().keys()].some(messageId => !snapshots.value.some(message => message.id === messageId))) {
       fetchingUnknown = true;
       void refresh().finally(() => { fetchingUnknown = false; }).catch(() => undefined);
     }
@@ -111,10 +138,13 @@ export function useWorkbenchStream(projectId: Ref<number | null>, identity: Ref<
     })();
   }
   watch([projectId, identity], () => { stop(); drafts.value = new Map(); failures = 0; }, { flush: "sync" });
-  watch(streaming, value => { if (value) ensure(); else { stop(); drafts.value = new Map(); failures = 0; } }, { immediate: true });
+  watch([streaming, projectId, identity], ([value]) => {
+    if (value) ensure(); else { stop(); drafts.value = new Map(); failures = 0; }
+  }, { immediate: true });
   watch(snapshots, list => {
     const runningIds = new Set(list.filter(message => message.status === "RUNNING").map(message => message.id));
     drafts.value = new Map([...drafts.value].filter(([messageId]) => runningIds.has(messageId)));
+    if (pendingDrafts) pendingDrafts = new Map([...pendingDrafts].filter(([messageId]) => runningIds.has(messageId)));
   });
   onScopeDispose(() => { active = false; stop(); drafts.value = new Map(); });
   return { messages };

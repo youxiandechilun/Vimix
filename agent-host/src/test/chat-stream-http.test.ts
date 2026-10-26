@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
-import { parseUnitRequest } from "../contracts.js";
-import { assertResult, billingCallbacks, harness, object } from "./sdk-test-harness.js";
+import { parseUnitRequest, type TextAdapter } from "../contracts.js";
+import { assertResult, billingCallbacks, event, harness, object } from "./sdk-test-harness.js";
 
-function request(unitId: string, baseUrl: string, tools: string[] = []) {
+function request(unitId: string, baseUrl: string, tools: string[] = [], adapter: TextAdapter = "openai-completions") {
   return parseUnitRequest({ unitId, unitToken: "sdk-test-unit", billingAccount: "user:42", purpose: "CHAT",
     instructions: "读取项目后直接回复。", text: "本机流式测试", maxSteps: 3, tools,
-    route: { adapter: "openai-completions", model: "offline-chat-stream", baseUrl, apiKey: "sdk-fixture-key",
+    route: { adapter, model: "offline-chat-stream", baseUrl, apiKey: "sdk-fixture-key",
       contextWindow: 32000, maxOutputTokens: 4096 } });
 }
 
@@ -28,6 +28,64 @@ function snapshots(callbacks: readonly { pathname: string; body: Record<string, 
 function text(snapshot: Record<string, unknown>): string {
   assert.ok(Array.isArray(snapshot.messages));
   return snapshot.messages.map(value => String(object(value).text)).join("\n\n");
+}
+
+for (const adapter of ["openai-completions", "openai-responses", "anthropic-messages"] as const) {
+  test(`${adapter} 原始小delta经SDK和宿主HTTP连续到达，未收到completed前每次正文都可见`, { timeout: 12_000 }, async context => {
+    let write: ((text: string) => void) | undefined;
+    let finish: (() => void) | undefined;
+    let completeText = "";
+    let calls = 0;
+    const fixture = await harness(context, (body, _request, response) => {
+      calls++;
+      assert.equal(body.stream, true, "必须向原始模型请求流式响应");
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
+      response.flushHeaders();
+      if (adapter === "openai-responses") {
+        response.write(event("response.output_item.added", { output_index: 0, item: { id: "reasoning", type: "reasoning", summary: [] } })
+          + event("response.output_item.done", { output_index: 0, item: { id: "reasoning", type: "reasoning", summary: [] } })
+          + event("response.output_item.added", { output_index: 1, item: { id: "message", type: "message", role: "assistant", content: [] } }));
+      } else if (adapter === "anthropic-messages") {
+        response.write(event("message_start", { message: { id: "anthropic", type: "message", role: "assistant", content: [],
+          model: "offline-chat-stream", usage: { input_tokens: 100, output_tokens: 0 } } })
+          + event("content_block_start", { index: 0, content_block: { type: "text", text: "" } }));
+      }
+      write = delta => {
+        completeText += delta;
+        response.write(adapter === "openai-completions" ? frame({ content: delta })
+          : adapter === "openai-responses" ? event("response.output_text.delta", {
+            output_index: 1, content_index: 0, item_id: "message", delta,
+          }) : event("content_block_delta", { index: 0, delta: { type: "text_delta", text: delta } }));
+      };
+      finish = () => response.end(adapter === "openai-completions" ? frame({}, "stop") + "data: [DONE]\n\n"
+        : adapter === "openai-responses" ? event("response.completed", { response: {
+          id: "responses", status: "completed", usage: { input_tokens: 100, output_tokens: 7 }, output: [
+            { id: "reasoning", type: "reasoning", summary: [] },
+            { id: "message", type: "message", role: "assistant", content: [{ type: "output_text", text: completeText }] },
+          ],
+        } }) : event("content_block_stop", { index: 0 })
+          + event("message_delta", { delta: { stop_reason: "end_turn" }, usage: { output_tokens: 7 } })
+          + event("message_stop", {}));
+    });
+    const unitId = `u_small_delta_${adapter.replaceAll("-", "_")}`;
+    const running = fixture.runner.run(request(unitId, fixture.baseUrl, [], adapter));
+    context.after(() => { fixture.runner.cancel(unitId); });
+    await waitUntil(() => Boolean(write), "上游流应已打开");
+    let expected = "";
+    for (const delta of ["真", "实", "🙂", "逐", "块"]) {
+      await delay(45);
+      write?.(delta); expected += delta;
+      await waitUntil(() => snapshots(fixture.callbacks).some(value => text(value) === expected), "终态前应收到当前真实小块");
+      assert.equal(fixture.results.length, 0, "不能依赖完整message或终态回调展示正文");
+    }
+    finish?.(); await running;
+    assert.equal(calls, 1);
+    assertResult(fixture.results[0]?.body, unitId, expected);
+    assert.ok(snapshots(fixture.callbacks).filter(value => text(value)).length >= 5);
+    assert.ok(fixture.traces.some(value => value.includes(" | chat-stream:")
+      && JSON.parse(value.split(" | chat-stream:")[1] ?? "{}").deltaEvents >= 5));
+    await fixture.assertClean();
+  });
 }
 
 test("真实本机HTTP在模型完成前收到正文，工具完成后不再停在项目读取阶段", { timeout: 10_000 }, async context => {

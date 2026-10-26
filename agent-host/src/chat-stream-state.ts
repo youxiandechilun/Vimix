@@ -52,6 +52,13 @@ export class ChatStreamState {
       this.progressText = "正在生成回复…";
       return true;
     }
+    // 只消费活动信号，不保存或发布推理正文、工具参数。连接成功后不能继续显示“连接中”。
+    if (event.type === "assistant.reasoning.delta" && typeof data.text === "string" && data.text) {
+      return this.progress("正在思考并组织回复…");
+    }
+    if (event.type === "tool.arguments.delta" && typeof data.text === "string" && data.text) {
+      return this.progress("正在准备下一步操作…");
+    }
     if (event.type === "assistant.message.discarded") {
       if (!messageId(data.messageId)) return false;
       this.messages.delete(data.messageId);
@@ -69,6 +76,7 @@ export class ChatStreamState {
         }
       }
       this.put(data.messageId, this.redact(text, true));
+      if (text) this.progressText = "正在生成回复…";
       if (this.draftId === data.messageId) { this.draftId = ""; this.draft = ""; }
       return true;
     }
