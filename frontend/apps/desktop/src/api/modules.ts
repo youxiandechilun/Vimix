@@ -226,6 +226,7 @@ export const workbenchApi = {
   quote: (id: number, stage: GenerationStage = "IMAGES", signal?: AbortSignal) => http.get<Quote>(`/api/v1/plans/${id}/quote?stage=${stage}`, signal),
   generationResumeQuote: (taskId: number, signal?: AbortSignal) => http.get<Quote>(`/api/v1/tasks/${taskId}/generation-resume-quote`, signal),
   generationResume: (taskId: number, idempotencyKey: string, expectedTotalMicro: string) => http.post<TaskView>(`/api/v1/tasks/${taskId}/generation-resume`, { idempotencyKey, expectedTotalMicro: Number(expectedTotalMicro) }),
+  recoverTaskResults: (taskId: number) => http.post<import("@/types/content").TaskResultRecovery>(`/api/v1/tasks/${taskId}/recover-results`),
   confirm: (id: number, idempotencyKey: string, expectedTotalMicro: string, stage: GenerationStage = "IMAGES", imageSelections: ImageSelection[] = [], models: { imageModelId?: number; videoModelId?: number } = {}) =>
     http.post<TaskRow>(`/api/v1/plans/${id}/confirm`, { idempotencyKey, expectedTotalMicro: Number(expectedTotalMicro), stage, imageSelections, ...models }),
   shotQuote: (shotId: number, stage: GenerationStage = "IMAGES", signal?: AbortSignal) => http.get<Quote>(`/api/v1/shots/${shotId}/quote?stage=${stage}`, signal),
@@ -251,6 +252,8 @@ export const workbenchApi = {
 export const canvasApi = {
   open: (referenceId: number) => http.post<{ projectId: number }>(`/api/v1/references/${referenceId}/canvas`),
   get: (projectId: number) => http.get<CanvasView>(`/api/v1/projects/${projectId}/canvas`),
+  saveElements: (projectId: number, body: { expectedRevision: string; elements: import("@/types/content").CanvasElementDraft[] }) =>
+    http.put<CanvasView>(`/api/v1/projects/${projectId}/canvas/elements`, body),
   bind: (projectId: number, elementId: string, body: { action: ElementAction; assetId?: number | null; profileId?: number | null; text?: string | null; expectedRevision?: string }) =>
     http.put<CanvasView>(`/api/v1/projects/${projectId}/canvas/elements/${encodeURIComponent(elementId)}`, body),
   reset: (projectId: number, elementId: string) =>

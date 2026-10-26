@@ -31,7 +31,7 @@ export function useWorkbench(projectId: Ref<number | null>, ownerId?: Ref<number
   let active = true;
 
   const running = computed(() => snapshots.value.some(message => message.status === "RUNNING"
-    || (message.task && ["QUEUED", "RUNNING", "CANCEL_REQUESTED"].includes(message.task.status))));
+    || (message.task && (message.task.recoveryInProgress || ["QUEUED", "RUNNING", "CANCEL_REQUESTED"].includes(message.task.status)))));
   const { messages } = useWorkbenchStream(projectId, identity, snapshots, refreshMessages, async () => {
     await Promise.all([refreshDetail(), refreshEstimate()]);
   });

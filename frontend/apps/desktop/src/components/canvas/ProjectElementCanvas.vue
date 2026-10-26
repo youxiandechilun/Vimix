@@ -11,6 +11,8 @@ import VIcon from "@/components/common/VIcon.vue";
 import ElementNode from "@/components/canvas/ElementNode.vue";
 import ShotNode from "@/components/canvas/ShotNode.vue";
 import CreativeResourceNode from "@/components/canvas/CreativeResourceNode.vue";
+import CanvasMaterialNode from "@/components/canvas/CanvasMaterialNode.vue";
+import CanvasElementEditor from "@/components/canvas/CanvasElementEditor.vue";
 import CandidateImagePreview from "@/components/workbench/CandidateImagePreview.vue";
 import ImageDesignDialog from "@/components/creation/ImageDesignDialog.vue";
 import CreativeHistoryDialog from "@/components/creation/CreativeHistoryDialog.vue";
@@ -18,11 +20,12 @@ import ModalDialog from "@/components/common/ModalDialog.vue";
 import PlanTimeline from "@/components/workbench/PlanTimeline.vue";
 import { useCandidateActions } from "@/composables/use-candidate-actions";
 import { useToast } from "@/stores/toast";
-import { DRAG_MIME, TYPE_META, type DragSource } from "@/components/canvas/elementTypes";
+import { DRAG_MIME, LANES, TYPE_META, type DragSource } from "@/components/canvas/elementTypes";
+import { elementAssets, elementState, materialSource, currentShotNos } from "@/components/canvas/canvas-elements";
 import { useProjectElementCanvas } from "@/composables/use-project-element-canvas";
 import { useElementCanvasGraph } from "@/composables/use-element-canvas-graph";
 import { useSession } from "@/stores/session";
-import type { CandidateView, CanvasElementView } from "@/types/content";
+import type { CandidateView, CanvasElementAsset, CanvasElementDraft, CanvasElementView, CanvasSelectedMaterial } from "@/types/content";
 import type { ComposerReference, ImageDesign, ImageDesignReanalysis } from "@/types/creative";
 import { planTime, planTimeline, videoAspectLabel } from "@/utils/plan-timeline";
 
@@ -32,7 +35,7 @@ const session = useSession();
 const state = useProjectElementCanvas({ projectId: computed(() => props.projectId), ownerId: computed(() => session.profile?.id ?? null),
   token: computed(() => session.token), refreshKey: computed(() => props.refreshKey), onGenerated: () => emit("generated") });
 const { canvas, loading, refreshing, loadError, refreshError, images, audios, profiles, busy, generating,
-  isCreation, views, graphKey, writable, actionLabel, load, bind, generate, prepareGenerate,
+  isCreation, views, graphKey, writable, load, bind, generate, prepareGenerate,
   blockingTask, generationBlocked, generationDialogOpen, generationPreview, generationError } = state;
 const selectedId = ref<string | null>(null);
 const selected = computed(() => views.value.find(view => view.element.id === selectedId.value) ?? null);
@@ -45,6 +48,22 @@ const preview = ref<CandidateView | null>(null);
 const editDesign = ref<ImageDesign | null>(null);
 const historyOpen = ref(false);
 const planOpen = ref(false);
+const editing = ref<{ view?: CanvasElementView; material?: CanvasSelectedMaterial } | null>(null);
+const selectedMaterials = computed(() => canvas.value?.selectedMaterials ?? []);
+const selectedAssets = computed(() => selected.value ? elementAssets(selected.value) : []);
+const selectedShots = computed(() => selected.value && canvas.value ? currentShotNos(selected.value, canvas.value) : []);
+const elementGroups = computed(() => LANES.map(lane => ({ key: lane.key, label: lane.label, count: views.value.filter(view => lane.types.includes(view.element.type)).length })).filter(group => group.count));
+const unclassifiedCount = computed(() => selectedMaterials.value.filter(material => !material.classified).length);
+const editorLibrary = computed<CanvasElementAsset[]>(() => {
+  const all = new Map<number, CanvasElementAsset>();
+  for (const asset of [...images.value, ...audios.value]) all.set(asset.id, { id: asset.id, name: asset.name, assetType: asset.assetType, previewUrl: asset.url });
+  for (const view of views.value) for (const asset of [...(view.assets ?? []), ...elementAssets(view)]) all.set(asset.id, asset);
+  for (const material of selectedMaterials.value) for (const [index, id] of material.assetIds.entries()) if (!all.has(id)) all.set(id, {
+    id, name: material.name, assetType: ['PERSON', 'PRODUCT'].includes(material.type) ? 'IMAGE' : material.type,
+    previewUrl: index === 0 ? material.previewUrl : null,
+  });
+  return [...all.values()];
+});
 const currentPlan = computed(() => {
   const plan = canvas.value?.creativeState?.latestPlan;
   return plan && plan.plan.outputKind !== "POSTER" && plan.plan.outputKind !== "PRODUCT_IMAGE" ? plan : null;
@@ -54,7 +73,7 @@ const historyDialog = ref<InstanceType<typeof CreativeHistoryDialog> | null>(nul
 const toast = useToast();
 const candidateActions = useCandidateActions(computed(() => `${session.profile?.id}:${session.token}:${props.projectId}`), async () => { await load(); historyDialog.value?.reload(); emit("generated"); },
   (message, failed) => failed ? toast.error(message) : toast.success(message));
-const { nodes, edges, onDragStop, focusResources } = useElementCanvasGraph({ id: graphId, canvas, graphKey, selectedId, dropOn,
+const { nodes, edges, onDragStop, focusResources, focusGroup } = useElementCanvasGraph({ id: graphId, canvas, graphKey, selectedId, dropOn, classify: material => openEditor(undefined, material),
   resources: { candidate: candidate => emit("candidate", candidate), modify: candidate => emit("modify", candidate), preview: candidate => { preview.value = candidate; },
     copy: value => emit("copy", value), design: design => { editDesign.value = design; }, designReference: design => emit("referenceDesign", design), generate: id => emit("generateDesign", id) } });
 const resourceCount = computed(() => (canvas.value?.creativeState?.candidates.length ?? 0) + (canvas.value?.creativeState?.copyBlocks.length ?? 0) + (canvas.value?.creativeState?.designs.length ?? 0));
@@ -68,7 +87,7 @@ const voiceLines = computed(() => {
   return (canvas.value?.report?.transcript ?? []).filter(line => element.startSec == null || line.startSec == null
     || (line.startSec >= element.startSec - 0.5 && line.startSec <= (element.endSec ?? Infinity)));
 });
-watch(graphKey, () => { selectedId.value = null; draftText.value = ""; tab.value = "library"; planOpen.value = false; }, { flush: "sync" });
+watch(graphKey, () => { selectedId.value = null; draftText.value = ""; tab.value = "library"; planOpen.value = false; editing.value = null; }, { flush: "sync" });
 watch(selected, value => { if (!value && tab.value === "detail") tab.value = "library"; });
 
 function onNodeClick(event: { node: Node }): void {
@@ -95,6 +114,17 @@ function onNodeClick(event: { node: Node }): void {
 async function dropOn(view: CanvasElementView, source: DragSource): Promise<void> {
   selectedId.value = view.element.id;
   await state.dropOn(view, source);
+}
+function openEditor(view?: CanvasElementView, material?: CanvasSelectedMaterial): void {
+  if (!writable.value || busy.value || !isCreation.value) return;
+  editing.value = { view, material };
+}
+async function saveElement(draft: CanvasElementDraft, revision: string): Promise<void> {
+  const context = editing.value;
+  if (await state.saveElement(draft, revision)) {
+    if (editing.value === context) editing.value = null;
+    if (draft.id) selectedId.value = draft.id;
+  }
 }
 function dragStart(event: DragEvent, source: DragSource): void {
   if (!writable.value || busy.value) { event.preventDefault(); return; }
@@ -125,6 +155,7 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
       </div>
       <span v-if="!embedded" class="muted small">共 {{ views.length }} 个{{ isCreation ? "创作要素" : "元素" }}，已{{ isCreation ? "设置" : "处理" }} {{ replacedCount }} 个</span>
       <div class="toolbar-actions">
+        <button v-if="isCreation" type="button" class="btn soft sm" :disabled="!writable || busy" @click="openEditor()"><VIcon name="plus" :size="15" />新增元素</button>
         <button v-if="currentPlan" type="button" class="btn ghost sm" @click="planOpen = true">方案时间轴 · {{ videoAspectLabel(currentPlan.plan.aspectRatio) }}</button>
         <button v-if="resourceCount" type="button" class="btn ghost sm" @click="focusResources()">创作结果 {{ resourceCount }}</button>
         <button type="button" class="btn ghost sm" @click="historyOpen = true">全部记录</button>
@@ -148,6 +179,10 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
     </div>
     <div v-else-if="canvas" class="main" :class="{ 'side-open': sideOpen }" :aria-busy="refreshing">
       <div class="flow">
+        <nav v-if="elementGroups.length || unclassifiedCount" class="group-nav" aria-label="定位画布元素">
+          <button v-for="group in elementGroups" :key="group.key" type="button" @click="focusGroup(group.key)">{{ group.label }} <span>{{ group.count }}</span></button>
+          <button v-if="unclassifiedCount" type="button" @click="focusGroup('material')">待分类 <span>{{ unclassifiedCount }}</span></button>
+        </nav>
         <VueFlow :id="graphId" :nodes="nodes" :edges="edges" :min-zoom="0.2" :max-zoom="1.6" :nodes-connectable="false"
                  :elements-selectable="false" @node-click="onNodeClick" @node-drag-stop="onDragStop">
           <Background :gap="22" pattern-color="var(--border-strong)" />
@@ -155,9 +190,11 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
           <template #node-element="p"><ElementNode :data="p.data" /></template>
           <template #node-shot="p"><ShotNode :data="p.data" /></template>
           <template #node-resource="p"><CreativeResourceNode :data="p.data" /></template>
+          <template #node-material="p"><CanvasMaterialNode :data="p.data" /></template>
           <template #node-lane="p"><div class="lane"><strong>{{ p.data.label }}</strong><span>{{ p.data.count }}</span></div></template>
         </VueFlow>
-        <p class="hint"><VIcon name="info" :size="14" />{{ embedded ? "点卡片设置，或展开素材后拖入。" : isCreation ? "先设置创作要素，再生成方案。已有方案的分镜显示在上方；点卡片配置，或拖入素材。" : "把素材拖到元素卡片上即可替换；点卡片查看详情、改写文字或去掉。" }}</p>
+        <p v-if="!views.length && !selectedMaterials.length && isCreation" class="canvas-empty">尚无人物或场景元素。选用素材后可在这里分类，也可以新增文字元素。</p>
+        <p class="hint"><VIcon name="info" :size="14" />{{ isCreation ? "点选人物或场景查看关联镜头；参考素材不代表已生成画面。" : "把素材拖到元素卡片上即可替换；点卡片查看详情、改写文字或去掉。" }}</p>
       </div>
 
       <aside v-show="sideOpen" :id="`${graphId}-side`" class="side card" aria-label="画布素材与详情">
@@ -169,12 +206,20 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
 
         <section v-if="tab === 'detail' && selected && meta" class="detail" role="region" aria-label="元素详情" tabindex="0">
           <div class="dh" :style="{ '--c': meta.color }">
-            <span class="type"><VIcon :name="meta.icon" :size="14" />{{ meta.label }} · {{ selected.element.id }}</span>
-            <span class="tag" :class="selected.action === 'KEEP' ? 'gray' : ''">{{ actionLabel(selected.action) }}</span>
+            <span class="type"><VIcon :name="meta.icon" :size="14" />{{ meta.label }}</span>
+            <span class="tag" :class="selected.action === 'KEEP' ? 'gray' : ''">{{ elementState(selected, canvas.source) }}</span>
           </div>
           <h3>{{ selected.element.name }}</h3>
+          <button v-if="isCreation" type="button" class="btn soft sm" :disabled="!writable || busy" @click="openEditor(selected)"><VIcon name="edit" :size="14" />编辑此{{ meta.label }}</button>
           <button type="button" class="btn ghost sm" @click="emit('copy', { content: `请调整画布元素「${selected.element.name}」：\n${selected.replacement?.text || selected.element.description}` })">引用到对话调整</button>
           <p class="desc">{{ selected.element.description }}</p>
+          <p v-if="isCreation && selectedShots.length" class="muted small">适用当前方案镜头 {{ selectedShots.join('、') }}</p>
+          <p v-else-if="isCreation && selected.planVersionId && selected.planVersionId !== canvas.planId" class="muted small">原镜头关联属于旧方案；可编辑并重新选择当前镜头。</p>
+          <section v-if="selectedAssets.length" class="linked-materials" aria-label="关联素材">
+            <h4>关联素材 · {{ selectedAssets.length }} 份</h4>
+            <div v-for="asset in selectedAssets" :key="asset.id" class="linked-material"><img v-if="asset.assetType === 'IMAGE' && asset.previewUrl" :src="asset.previewUrl" :alt="asset.name" /><audio v-else-if="asset.assetType === 'AUDIO' && asset.previewUrl" :src="asset.previewUrl" controls /><VIcon v-else name="file" :size="22" /><span>{{ asset.name }}<small>{{ asset.assetType === 'IMAGE' ? '参考图，不是生成结果' : '已关联素材' }}</small></span></div>
+          </section>
+          <p v-else-if="isCreation && ['CHARACTER', 'PRODUCT', 'SCENE'].includes(selected.element.type)" class="muted small">文字{{ meta.label }} · 尚未关联参考图，可直接保留文字要求。</p>
           <p v-if="!isCreation" class="muted small">出现在镜头 {{ (selected.element.shots ?? []).join("、") || "—" }}<template v-if="selected.element.evidence"> · 依据 {{ selected.element.evidence }}</template></p>
           <div v-if="voiceLines.length" class="lines">
             <p v-for="(l, i) in voiceLines" :key="i"><span class="muted">{{ l.startSec == null ? '未提供时间戳，未定位到片段' : `${l.startSec.toFixed(1)}s` }}</span>{{ l.text }}</p>
@@ -190,7 +235,7 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
           </div>
 
           <div class="actions">
-            <button type="button" class="btn sm" :disabled="!writable || busy || selected.action === 'KEEP'" @click="bind(selected, { action: 'KEEP' })">{{ isCreation ? "清除设置" : "恢复原样" }}</button>
+            <button type="button" class="btn sm" :disabled="!writable || busy || selected.action === 'KEEP'" @click="bind(selected, { action: 'KEEP' })">{{ isCreation ? "恢复原内容" : "恢复原样" }}</button>
             <button v-if="meta.removable" type="button" class="btn sm danger" :disabled="!writable || busy || selected.action === 'REMOVE'" @click="bind(selected, { action: 'REMOVE' })">{{ isCreation ? "不使用" : "去掉" }}</button>
           </div>
 
@@ -214,7 +259,7 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
                 <input type="file" :disabled="!writable || busy" :accept="meta.assets[0] === 'IMAGE' ? 'image/png,image/jpeg,image/webp' : 'audio/*'" hidden @change="uploadFor(meta.assets[0]!, $event)" /></label>
             </div>
           </template>
-          <template v-if="meta.text">
+          <template v-if="meta.text && !isCreation">
             <h4>{{ isCreation ? `${meta.label}要求` : meta.text }}</h4>
             <textarea v-model="draftText" class="input" rows="4" :disabled="!writable || busy" :placeholder="selected.element.description" />
             <button type="button" class="btn soft sm" :disabled="!writable || busy || !draftText.trim()" @click="bind(selected, { action: 'REPLACE', text: draftText })">{{ isCreation ? "保存文字要求" : "用这段文字替换" }}</button>
@@ -223,6 +268,18 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
         </section>
 
         <section v-else class="library" role="region" aria-label="我的素材" tabindex="0">
+          <template v-if="selectedMaterials.length">
+            <h4>项目已选素材 · {{ selectedMaterials.length }}</h4>
+            <p class="muted small">这些素材已用于当前项目，尚未归类的素材也会显示在画布中。</p>
+            <div class="grid project-materials">
+              <div v-for="material in selectedMaterials" :key="`${material.kind}-${material.id}`" class="src" :draggable="writable && !busy" @dragstart="dragStart($event, materialSource(material))">
+                <img v-if="material.previewUrl && ['IMAGE', 'PERSON', 'PRODUCT'].includes(material.type)" :src="material.previewUrl" :alt="material.name" draggable="false" /><VIcon v-else :name="material.type === 'AUDIO' ? 'audio' : 'file'" :size="22" />
+                <span :title="material.name">{{ material.name }}</span><small class="muted">{{ material.classified ? '已关联元素' : '待分类' }}</small>
+                <button v-if="isCreation && !material.classified" type="button" class="btn ghost sm" :disabled="!writable || busy" @click="openEditor(undefined, material)">分类为元素</button>
+              </div>
+            </div>
+            <h4>素材库</h4>
+          </template>
           <div class="seg">
             <button type="button" :class="{ on: libraryTab === 'PROFILE' }" @click="libraryTab = 'PROFILE'">人物／商品资料</button>
             <button type="button" :class="{ on: libraryTab === 'IMAGE' }" @click="libraryTab = 'IMAGE'">图片</button>
@@ -250,6 +307,7 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
         </section>
       </aside>
     </div>
+    <CanvasElementEditor v-if="editing && canvas" :canvas="canvas" :view="editing.view" :material="editing.material" :library="editorLibrary" :busy="busy" :disabled="!writable" @close="editing = null" @save="saveElement" />
     <ModalDialog v-if="currentPlan && planOpen" :open="true" title="当前创作方案时间轴" :width="880" @close="planOpen = false">
       <h3>{{ currentPlan.plan.title }} · v{{ currentPlan.plan.versionNo }}</h3>
       <p class="muted small">{{ videoAspectLabel(currentPlan.plan.aspectRatio) }} · {{ currentPlan.shots.length }} 段 · 总时长 {{ planTime(planDuration) }}</p>
@@ -298,7 +356,10 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
 .flow :deep(.vue-flow__controls-button:hover) { background: var(--surface-muted); }
 .flow :deep(.vue-flow__edge-textbg) { fill: var(--surface); }
 .flow :deep(.vue-flow__edge-text) { fill: var(--text); }
-.hint { position: absolute; left: 12px; top: 10px; max-width: calc(100% - 24px); margin: 0; display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; background: var(--surface-overlay); color: var(--muted); font-size: 12px; box-shadow: var(--shadow); }
+.hint { position: absolute; left: 12px; bottom: 12px; max-width: calc(100% - 70px); margin: 0 0 0 38px; display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; background: var(--surface-overlay); color: var(--muted); font-size: 12px; box-shadow: var(--shadow); pointer-events: none; }
+.group-nav { position: absolute; z-index: 5; top: 10px; left: 10px; max-width: calc(100% - 20px); display: flex; gap: 5px; overflow-x: auto; padding: 3px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-overlay); }
+.group-nav button { border: 0; border-radius: 5px; background: transparent; color: var(--text); padding: 5px 8px; white-space: nowrap; font-size: 12px; }.group-nav button:hover { background: var(--surface-muted); }.group-nav span { color: var(--muted); margin-left: 3px; }
+.canvas-empty { position: absolute; top: 35%; width: 100%; padding: 24px; text-align: center; color: var(--muted); font-size: 13px; pointer-events: none; }
 .lane { width: 150px; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-left: 4px solid var(--primary); background: var(--surface-overlay); border-radius: 6px; color: var(--text); }
 .lane span { color: var(--muted); font-size: 12px; }
 .side { width: 340px; flex: none; display: flex; flex-direction: column; min-height: 0; min-width: 0; padding: 0; overflow: hidden; }
@@ -318,14 +379,15 @@ h4 { margin: 10px 0 0; font-size: 13px; color: var(--text); }
 .lines { background: var(--surface-soft); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; max-height: 160px; overflow: auto; }
 .lines p { margin: 0 0 4px; font-size: 12px; line-height: 1.5; display: flex; gap: 8px; }
 .current { display: flex; gap: 10px; align-items: center; padding: 8px; border: 1px solid var(--primary-soft); background: var(--primary-soft); border-radius: var(--radius-sm); }
-.current img { width: 48px; height: 64px; object-fit: cover; border-radius: 6px; }
+.current img { width: 48px; height: 64px; object-fit: contain; border-radius: 6px; }
 .current audio { width: 150px; height: 32px; }
 .current p { margin: 2px 0 0; }
 .current .grow { min-width: 0; }
 .actions { display: flex; gap: 8px; }
+.linked-materials { display: flex; flex-direction: column; gap: 8px; }.linked-material { display: flex; gap: 9px; align-items: center; min-width: 0; padding: 7px; border: 1px solid var(--border); border-radius: 7px; }.linked-material img { width: 80px; height: 76px; object-fit: contain; background: var(--surface-soft); border-radius: 4px; flex: none; }.linked-material > span { min-width: 0; font-size: 12px; overflow-wrap: anywhere; }.linked-material small { display: block; color: var(--muted); font-size: 11px; margin-top: 4px; }.linked-material audio { max-width: 150px; height: 32px; }
 .picks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .pick { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); font-size: 12px; color: var(--text); cursor: pointer; min-height: 72px; justify-content: center; }
-.pick img { width: 100%; height: 70px; object-fit: cover; border-radius: 6px; }
+.pick img { width: 100%; height: 70px; object-fit: contain; border-radius: 6px; }
 .pick span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick.on { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-soft); }
 .pick.upload { border-style: dashed; color: var(--muted); }
@@ -333,8 +395,8 @@ h4 { margin: 10px 0 0; font-size: 13px; color: var(--text); }
 .seg button { flex: 1; height: 30px; border: 0; border-radius: 999px; background: none; color: var(--muted); font-size: 12px; font-weight: 600; }
 .seg button.on { background: var(--surface); color: var(--primary-text); box-shadow: var(--shadow); }
 .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.src { display: flex; flex-direction: column; gap: 4px; padding: 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); cursor: grab; font-size: 12px; align-items: flex-start; }
-.src img { width: 100%; height: 110px; object-fit: cover; border-radius: 6px; }
+.src { display: flex; flex-direction: column; gap: 4px; padding: 6px; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); cursor: grab; font-size: 12px; align-items: flex-start; }
+.src img { width: 100%; height: 110px; object-fit: contain; border-radius: 6px; background: var(--surface-soft); }
 .src span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .src:active { cursor: grabbing; }
 .grid > p { grid-column: 1 / -1; }

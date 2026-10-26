@@ -33,7 +33,11 @@ public class WorkbenchViewService {
         }
     }
 
-    public record StepView(int stepNo, String stepType, Integer shotNo, String status, String errorMessage, String errorCode) {
+    public record StepView(int stepNo, String stepType, Integer shotNo, String status, String errorMessage, String errorCode,
+            boolean resultRecovered) {
+        public StepView(int stepNo,String stepType,Integer shotNo,String status,String errorMessage,String errorCode) {
+            this(stepNo,stepType,shotNo,status,errorMessage,errorCode,false);
+        }
         public StepView(int stepNo,String stepType,Integer shotNo,String status,String errorMessage) {
             this(stepNo,stepType,shotNo,status,errorMessage,null);
         }
@@ -47,7 +51,14 @@ public class WorkbenchViewService {
     public record TaskView(long id, String taskType, String status, Integer progressDone, Integer progressTotal,
             String errorMessage, String progressText, List<StepView> steps, List<CandidateView> candidates, boolean isDev,
             Long planVersionId, String generationStage, String outputKind, boolean canResume,
-            String resumeUnavailableReason, Long continuationTaskId) {
+            String resumeUnavailableReason, Long continuationTaskId,boolean canRecoverResult,boolean recoveryInProgress,
+            int recoveredResultCount,String recoveryNote) {
+        public TaskView(long id,String taskType,String status,Integer progressDone,Integer progressTotal,
+                String errorMessage,String progressText,List<StepView> steps,List<CandidateView> candidates,boolean isDev,
+                Long planVersionId,String generationStage,String outputKind,boolean canResume,String resumeUnavailableReason,Long continuationTaskId) {
+            this(id,taskType,status,progressDone,progressTotal,errorMessage,progressText,steps,candidates,isDev,
+                    planVersionId,generationStage,outputKind,canResume,resumeUnavailableReason,continuationTaskId,false,false,0,null);
+        }
         public TaskView(long id,String taskType,String status,Integer progressDone,Integer progressTotal,
                 String errorMessage,String progressText,List<StepView> steps,List<CandidateView> candidates,boolean isDev,
                 Long planVersionId,String generationStage,String outputKind) {
@@ -70,6 +81,8 @@ public class WorkbenchViewService {
     private final AutomaticVideoMapper automatic;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.vimix.workbench.mapper.GenerationContinuationMapper continuations;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.vimix.workbench.mapper.GenerationLateRecoveryMapper lateRecoveries;
 
     public WorkbenchViewService(ProjectMapper projectMapper, TaskMapper tasks, PlanService plans, CandidateMediaAccess media,
             JsonMapper json, Clock clock, GenerationReviewMapper review) {
@@ -127,13 +140,25 @@ public class WorkbenchViewService {
         boolean terminal=(java.util.Set.of("FAILED","PARTIAL","CANCELLED").contains(t.status())
                 || "SUCCEEDED".equals(t.status()) && autoRun!=null && "FAILED".equals(autoRun.state()))
                 && !steps.isEmpty() && steps.stream().allMatch(s->java.util.Set.of("SUCCEEDED","FAILED","CANCELLED").contains(s.status()));
-        boolean canResume=autoRun!=null && terminal && next==null;
+        var recoveryRows=lateRecoveries==null ? List.<com.vimix.workbench.mapper.GenerationLateRecoveryMapper.RecoveryRow>of()
+                : lateRecoveries.byTask(t.id());
+        var recoveredIds=recoveryRows.stream().filter(r->r.userId()==t.userId() && "RECOVERED".equals(r.state()) && r.candidateId()!=null)
+                .filter(r->candidates.stream().anyMatch(c->c.id()==r.candidateId() && java.util.Set.of("AVAILABLE","SAVED").contains(c.status())))
+                .map(r->r.stepId()).collect(Collectors.toSet());
+        boolean checking=recoveryRows.stream().anyMatch(r->GenerationLateRecoveryService.active(r,now));
+        boolean canResume=autoRun!=null && terminal && next==null && !checking;
         String resumeReason=autoRun==null || canResume ? null : next!=null ? "已创建后续任务"
-                : "UNKNOWN".equals(t.status()) ? "正在核实原请求，请等待核实结束" : null;
+                : checking ? "正在核实并找回原请求结果" : "UNKNOWN".equals(t.status()) ? "正在核实原请求，请等待核实结束" : null;
+        boolean canRecover=terminal && next==null && !checking && steps.stream().filter(GenerationLateRecoveryService::eligible)
+                .anyMatch(s->recoveryRows.stream().noneMatch(r->r.stepId()==s.id() && r.candidateId()!=null));
+        String recoveryNote=checking ? "正在核实原请求并下载结果，未新增扣费"
+                : recoveredIds.isEmpty() ? null : "已找回 "+recoveredIds.size()+" 项结果，未新增扣费；原截止记录保持不变，保留期从取回时间计算";
+        // progressDone 始终为已处理的步骤数；找回结果通过独立元数据表达，不让处理进度倒退。
         return new TaskView(t.id(), t.taskType(), status, t.progressDone(), t.progressTotal(), error,
                 progress, steps.stream().map(s -> new StepView(s.stepNo(), s.stepType(), shotNos.get(s.id()), s.status(),
-                        s.errorMessage(),s.errorCode())).toList(), candidates, t.isDev(), t.planVersionId(), stage,
-                t.planVersionId() == null ? null : plans.planRow(t.planVersionId()).outputKind(),canResume,resumeReason,next);
+                        s.errorMessage(),s.errorCode(),recoveredIds.contains(s.id()))).toList(), candidates, t.isDev(), t.planVersionId(), stage,
+                t.planVersionId() == null ? null : plans.planRow(t.planVersionId()).outputKind(),canResume,resumeReason,next,
+                canRecover,checking,recoveredIds.size(),recoveryNote);
     }
 
     private MessageView view(MessageRow m, TaskRow chatTask) {

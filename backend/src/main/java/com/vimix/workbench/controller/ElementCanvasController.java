@@ -5,6 +5,7 @@ import com.vimix.common.web.ApiResponse;
 import com.vimix.workbench.service.ElementCanvasService;
 import com.vimix.workbench.service.ElementCanvasService.BindRequest;
 import com.vimix.workbench.service.ElementCanvasService.CanvasView;
+import com.vimix.workbench.service.ProjectCanvasElementService;
 import java.util.Map;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -21,9 +22,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class ElementCanvasController {
 
     private final ElementCanvasService canvas;
+    private final ProjectCanvasElementService elements;
 
-    public ElementCanvasController(ElementCanvasService canvas) {
+    public ElementCanvasController(ElementCanvasService canvas,ProjectCanvasElementService elements) {
         this.canvas = canvas;
+        this.elements=elements;
     }
 
     @PostMapping("/references/{id}/canvas")
@@ -40,6 +43,12 @@ public class ElementCanvasController {
     public ApiResponse<CanvasView> bind(CurrentUser user, @PathVariable long id, @PathVariable String elementId,
             @RequestBody BindRequest request) {
         return ApiResponse.ok(canvas.bind(user.userId(), id, elementId, request));
+    }
+
+    @PutMapping("/projects/{id}/canvas/elements")
+    public ApiResponse<CanvasView> saveElements(CurrentUser user,@PathVariable long id,
+            @RequestBody ProjectCanvasElementService.SaveRequest request) {
+        return ApiResponse.ok(elements.save(user.userId(),id,request,"USER"));
     }
 
     @DeleteMapping("/projects/{id}/canvas/elements/{elementId}")

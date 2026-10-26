@@ -228,14 +228,14 @@ class MediaFailureContractTest {
     void completedVideoRetriesOnlyDownloadsAndNeverCreatesAgain(String protocol) {
         MediaAdapter adapter = adapter(protocol);
         var submission = adapter.submit(input(protocol, 1000));
-        temporaryDownloadFailures = 1;
+        temporaryDownloadFailures = "yuanai-video".equals(protocol) ? 2 : 1;
         assertEquals("RUNNING", adapter.poll(input(protocol, 0), submission.providerTaskId()).status());
         var done = adapter.poll(input(protocol, 0), submission.providerTaskId());
         assertEquals("SUCCEEDED", done.status(), done.error());
         assertNotNull(done.resultFile());
         assertEquals(1, posts.get());
         assertEquals(2, queries.get());
-        assertEquals(2, downloads.get());
+        assertEquals("yuanai-video".equals(protocol) ? 3 : 2, downloads.get());
     }
 
     @ParameterizedTest @ValueSource(strings = {"openai-video", "ark-video", "yuanai-video"})

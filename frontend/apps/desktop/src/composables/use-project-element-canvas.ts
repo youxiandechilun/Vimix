@@ -4,7 +4,7 @@ import { ApiError, errorMessage, newKey } from "@/api/http";
 import { useToast } from "@/stores/toast";
 import { ACTION_LABEL, type DragSource } from "@/components/canvas/elementTypes";
 import { generationGuardText, unfinishedTask } from "@/utils/generation-guard";
-import type { Asset, CanvasElementView, CanvasView, ElementAction, ProfileView, TaskView } from "@/types/content";
+import type { Asset, CanvasElementDraft, CanvasElementView, CanvasView, ElementAction, ProfileView, TaskView } from "@/types/content";
 
 interface CanvasOptions {
   projectId: Readonly<Ref<number>>;
@@ -120,7 +120,7 @@ export function useProjectElementCanvas(options: CanvasOptions) {
       const result = await canvasApi.bind(pid, view.element.id, { ...body, expectedRevision: canvas.value?.revision });
       if (!current(version)) return;
       canvas.value = result;
-      toast.success(`${view.element.name}：${body.action === "KEEP" ? (isCreation.value ? "已清除设置" : "恢复原样") : actionLabel(body.action)}`);
+      toast.success(`${view.element.name}：${body.action === "KEEP" ? (isCreation.value ? "已恢复原内容" : "恢复原样") : actionLabel(body.action)}`);
     } catch (cause) {
       if (current(version)) {
         if (cause instanceof ApiError && cause.code === "VERSION_CONFLICT") refreshError.value = "画布已经在对话或其他窗口中更新，请刷新后再保存。未保存文字仍会保留。";
@@ -136,6 +136,28 @@ export function useProjectElementCanvas(options: CanvasOptions) {
 
   async function dropOn(view: CanvasElementView, source: DragSource): Promise<void> {
     await bind(view, source.kind === "PROFILE" ? { action: "REPLACE", profileId: source.id } : { action: "REPLACE", assetId: source.id });
+  }
+
+  async function saveElement(draft: CanvasElementDraft, expectedRevision: string): Promise<boolean> {
+    if (!writable.value || !isCreation.value || busy.value) return false;
+    if (canvas.value?.revision !== expectedRevision) {
+      toast.error("画布已更新，请关闭编辑后重新打开，核对最新内容再保存。"); return false;
+    }
+    const version = scopeVersion.value;
+    readSequence++; refreshing.value = false; refreshError.value = ""; busy.value = true;
+    try {
+      const result = await canvasApi.saveElements(options.projectId.value, { expectedRevision, elements: [draft] });
+      if (!current(version)) return false;
+      canvas.value = result; toast.success(`${draft.name}已保存`); return true;
+    } catch (cause) {
+      if (current(version)) {
+        if (cause instanceof ApiError && cause.code === "VERSION_CONFLICT") refreshError.value = "画布已更新，请刷新后重新编辑；当前未保存内容仍保留。";
+        toast.error(errorMessage(cause));
+      }
+      return false;
+    } finally {
+      if (current(version)) { busy.value = false; if (refreshQueued) { refreshQueued = false; void load(); } }
+    }
   }
 
   async function uploadFor(view: CanvasElementView, kind: "IMAGE" | "AUDIO", file: File): Promise<void> {
@@ -230,5 +252,5 @@ export function useProjectElementCanvas(options: CanvasOptions) {
 
   return { canvas, loading, refreshing, loadError, refreshError, images, audios, profiles, busy, generating,
     blockingTask, generationBlocked, generationDialogOpen, generationPreview, generationError, prepareGenerate,
-    isCreation, views, graphKey, writable, actionLabel, load, bind, dropOn, uploadFor, generate };
+    isCreation, views, graphKey, writable, actionLabel, load, bind, saveElement, dropOn, uploadFor, generate };
 }

@@ -238,7 +238,7 @@ public class ChatService implements CompletionHandler {
                 List.of("vimix-reference-recreation"),
                 ruleSkill == null ? List.of() : List.of(ruleSkill),
                 List.of("vimix_project_get", "vimix_plan_save", "vimix_analysis_get", "vimix_asset_inspect",
-                        "vimix_canvas_bind", "vimix_image_design_save", "vimix_audio_get", "vimix_audio_save", "vimix_audio_analyze"), 20));
+                        "vimix_canvas_bind", "vimix_canvas_save", "vimix_image_design_save", "vimix_audio_get", "vimix_audio_save", "vimix_audio_analyze"), 20));
     }
 
     private void failed(TaskRow task, long messageId, RuntimeException ex) {
@@ -342,6 +342,12 @@ public class ChatService implements CompletionHandler {
                 + (ruleSkill == null ? "" : "项目已选用博主创作规则 Skill「" + ruleSkill.name() + "」：准备方案前先用 skill_load"
                         + " 加载它，按其中的策略、表达结构与视听方法组织方案；规则只约束风格，不是用户商品或人物事实。\n")
                 + "用户需要方案、脚本或分镜时：先用 vimix_project_get 读取项目资料，再用 vimix_plan_save 保存方案。"
+                + "创作项目的canvas.source=CREATION时，必须把各个人物、商品和不同场景分别整理为elements，不能只写在聊天正文或分镜提示词中。"
+                + "先核对用户说明与实际图片，必要时用vimix_asset_inspect分批看完相关素材；同一人物的多角度或不同效果图归到同一元素，不同人物、不同地点各有独立元素。"
+                + "每个元素填写名称、描述、真实assetIds及实际出现的shotNos，没有图片的场景只保存文字设定并明确缺图，不借用人物图冒充场景图。"
+                + "vimix_plan_save同时携带elements与刚读取的expectedCanvasRevision，画布和新方案一起保存；已存在元素沿用读取到的id，不能重复创建。"
+                + "用户只要求整理已有素材或补画布时，使用vimix_canvas_save，保留当前方案与运行中的任务，不另建方案或调用媒体生成。"
+                + "识别不确定的素材保持待归类，不能凭文件名猜人物身份。写入版本冲突时重新读取当前画布，保留用户最新设置后再调整。"
                 + "无论用户提供逐秒/分段的详细提示还是一句话需求，都先分析并保存可编辑方案，不能先生成再补方案。"
                 + "详细输入保留各段顺序、时间要求与口播原文，不能任意省略或改写；一句话需求则补全画面、每段时长、口播、字幕与声音安排，说明可修改之处。"
                 + "用户指定总时长时提交targetDurationSec，各段时长必须精确相加覆盖该目标；每段明确画面、文案、字幕、声音、生成方式和提示词。"

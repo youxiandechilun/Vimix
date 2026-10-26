@@ -18,7 +18,8 @@ public class ProjectAgentContextService {
     public record Turn(long messageId, String role, String text, boolean truncated) {}
     public record Conversation(List<Turn> turns, boolean truncated, int characterCount) {}
     public record CanvasContext(long projectId, String source, Long planId, String revision,
-            List<ElementCanvasService.ElementView> elements, State creativeState) {}
+            List<ElementCanvasService.ElementView> elements, State creativeState,
+            List<ElementCanvasService.SelectedMaterial> selectedMaterials) {}
     private static final int MAX_TURNS = 12;
     private static final int MAX_HISTORY_CHARACTERS = 24_000;
     private final ProjectBriefService briefs;
@@ -46,7 +47,7 @@ public class ProjectAgentContextService {
             if (elementBrief != null) result.set("elementCanvas", json.valueToTree(elementBrief));
         }
         result.set("canvas", json.valueToTree(new CanvasContext(projectId, view.source(), view.planId(), view.revision(),
-                view.elements(), limited(view.creativeState()))));
+                view.elements(), limited(view.creativeState()),view.selectedMaterials())));
         result.set("audioTimeline", json.valueToTree(audio.get(userId, projectId)));
         result.set("conversation", json.valueToTree(conversation(projectId, excludeClientMessageId)));
         result.put("contextPolicy", "conversation是最近已完成的业务对话资料；truncated表示历史或单条文字被裁切。"

@@ -88,13 +88,27 @@ public class StorageService {
 
     /** 由暂存文件建立受控对象；同一所有者同一内容复用已有对象。 */
     public ObjectRow commit(long ownerUserId, Scope scope, Staged staged) {
+        return commit(ownerUserId,scope,staged,false);
+    }
+
+    /**
+     * 与业务记录同事务提交。新文件使用独占路径，事务回滚只清本次文件；
+     * 相同内容的既有对象仍复用，回滚不会删除别的任务正在使用的文件。
+     */
+    public ObjectRow commitTransactional(long ownerUserId,Scope scope,Staged staged) {
+        if (!org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive())
+            throw new IllegalStateException("事务文件提交需要活动事务");
+        return commit(ownerUserId,scope,staged,true);
+    }
+
+    private ObjectRow commit(long ownerUserId,Scope scope,Staged staged,boolean transactional) {
         Optional<ObjectRow> existing = mapper.findByHash(ownerUserId, scope.name(), staged.sha256());
         if (existing.isPresent()) {
             discard(staged.path());
             return existing.get();
         }
         String key = scope.name().toLowerCase() + "/" + ownerUserId + "/" + staged.sha256().substring(0, 2) + "/"
-                + staged.sha256() + "." + staged.probe().extension();
+                + staged.sha256() + (transactional ? "-"+UUID.randomUUID() : "") + "." + staged.probe().extension();
         Path target = resolveKey(key);
         try {
             Files.createDirectories(target.getParent());
@@ -113,9 +127,19 @@ public class StorageService {
                 discard(target);
                 throw new BusinessException(ErrorCode.NOT_FOUND, "用户已不存在，文件未保存");
             }
+            if (transactional) org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override public void afterCompletion(int status) {
+                            if (status==STATUS_ROLLED_BACK) discard(target);
+                        }
+                    });
             return mapper.find(id.value()).orElseThrow();
         } catch (DuplicateKeyException ex) {
+            if (transactional) discard(target);
             return mapper.findByHash(ownerUserId, scope.name(), staged.sha256()).orElseThrow();
+        } catch (RuntimeException ex) {
+            if (transactional) discard(target);
+            throw ex;
         }
     }
 

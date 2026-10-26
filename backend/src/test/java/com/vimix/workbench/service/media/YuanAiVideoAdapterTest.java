@@ -52,6 +52,8 @@ class YuanAiVideoAdapterTest {
     private int queryHttpStatus = 200;
     private boolean nested;
     private int contentStatus = 200;
+    private int mediaStatus = 200;
+    private boolean browserHeadersRequired;
     private String contentRedirect;
     private boolean invalidContent;
     private final AtomicInteger submits = new AtomicInteger();
@@ -75,6 +77,12 @@ class YuanAiVideoAdapterTest {
         media.createContext("/result.mp4", ex -> {
             mediaReads.incrementAndGet();
             mediaAuth.add(String.valueOf(ex.getRequestHeaders().getFirst("Authorization")));
+            if (mediaStatus != 200 || browserHeadersRequired && (ex.getRequestHeaders().getFirst("User-Agent") == null
+                    || !ex.getRequestHeaders().getFirst("User-Agent").startsWith("Mozilla/5.0")
+                    || !String.valueOf(ex.getRequestHeaders().getFirst("Accept")).contains("video/*"))) {
+                ex.sendResponseHeaders(mediaStatus == 200 ? 403 : mediaStatus, 0);
+                ex.close(); return;
+            }
             binary(ex);
         });
         media.start();
@@ -188,11 +196,41 @@ class YuanAiVideoAdapterTest {
 
     @Test void failedDownloadRetriesContentWithOriginalIdWithoutPostingAgain() {
         contentStatus = 503;
-        assertEquals("RUNNING", adapter().poll(input(3000, null), "task_original").status());
+        mediaStatus = 503;
+        var waiting = adapter().poll(input(3000, null), "task_original");
+        assertEquals("RUNNING", waiting.status());
+        assertEquals("RESULT_DOWNLOAD_FAILED", waiting.errorCode());
+        assertTrue(waiting.error().contains("上游已完成视频"));
+        assertTrue(waiting.error().contains("503"));
         contentStatus = 200;
         assertEquals("SUCCEEDED", adapter().poll(input(3000, null), "task_original").status());
         assertEquals(0, submits.get());
         assertEquals(2, contentAuth.size());
+    }
+
+    @Test void gateway502FallsBackToCompletedMediaWithBrowserHeadersAndNoApiKey() {
+        contentStatus = 502;
+        browserHeadersRequired = true;
+        var result = adapter().poll(input(3000, null), "task_original");
+        assertEquals("SUCCEEDED", result.status(), result.error());
+        assertNotNull(result.resultFile());
+        assertEquals(1, mediaReads.get());
+        assertEquals(List.of("null"), mediaAuth, "独立结果地址不携带API Key");
+        assertTrue(paths.contains("GET /v1/videos/task_original/content"));
+        assertFalse(paths.stream().anyMatch(path -> path.contains("video_changed")));
+        assertEquals(0, submits.get());
+    }
+
+    @Test void completedButForbiddenMediaIsADownloadProblemWithoutResubmission() {
+        contentStatus = 502;
+        mediaStatus = 403;
+        var result = adapter().poll(input(3000, null), "task_original");
+        assertEquals("UNKNOWN", result.status());
+        assertEquals("RESULT_DOWNLOAD_FAILED", result.errorCode());
+        assertTrue(result.error().contains("上游已完成视频"));
+        assertTrue(result.error().contains("403"));
+        assertEquals(List.of("null"), mediaAuth);
+        assertEquals(0, submits.get());
     }
 
     @Test void contentAuthorizationFailurePreservesUnknownResultInsteadOfPretendingFailure() {

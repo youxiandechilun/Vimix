@@ -9,19 +9,21 @@ import TaskCard from "./TaskCard.vue";
 import ImageDesignCard from "@/components/creation/ImageDesignCard.vue";
 import type { ImageDesign } from "@/types/creative";
 import type { CandidateView, MessageView, TaskView } from "@/types/content";
+import type { TaskRecoveryFeedback } from "@/composables/use-task-result-recovery";
 import { chatTime } from "@/utils/format";
 import { unfinishedTask } from "@/utils/generation-guard";
 
 /** 用户消息靠右、Agent 回复靠左；执行状态与错误不冒充已完成回复。 */
 const props = defineProps<{ messages: MessageView[]; userName: string; userAvatar: string | null; latestPlanId: number | null;
-  focusMessageId: number | null; focusRequestKey?: number; candidateBusyIds?: number[]; bottomClearance?: number; designs?: ImageDesign[] }>();
+  focusMessageId: number | null; focusRequestKey?: number; candidateBusyIds?: number[]; bottomClearance?: number; designs?: ImageDesign[];
+  recoveryBusyIds?: number[]; recoveryFeedback?: Record<number, TaskRecoveryFeedback> }>();
 const emit = defineEmits<{
   openPlan: [planId: number]; confirmPlan: [planId: number]; cancelTask: [task: TaskView];
   save: [c: CandidateView]; discard: [c: CandidateView]; select: [c: CandidateView, selected: boolean];
   discardRest: [task: TaskView]; compose: []; adjust: []; openWork: [workId: number];
   restore: [c: CandidateView]; restoreAll: [cs: CandidateView[]]; modify: [c: CandidateView]; optimize: [c: CandidateView];
   chooseImage: [c: CandidateView]; continueVideo: [task: TaskView];
-  resumeGeneration: [task: TaskView]; viewTask: [taskId: number];
+  resumeGeneration: [task: TaskView]; recoverResults: [task: TaskView]; viewTask: [taskId: number];
   reference: [c: CandidateView]; addAudio: [c: CandidateView]; referenceText: [message: MessageView];
   editDesign: [design: ImageDesign];
   referenceDesign: [design: ImageDesign];
@@ -114,6 +116,7 @@ function designFor(planId: number): ImageDesign | undefined { return props.desig
                     :generation-task="generationTask(m.plan.id)" @view-task="id => emit('viewTask', id)"
                     @open="m.plan.outputKind === 'POSTER' || m.plan.outputKind === 'PRODUCT_IMAGE' ? emit('confirmPlan', m.plan.id) : emit('openPlan', m.plan.id)" @confirm="emit('confirmPlan', m.plan.id)" />
           <TaskCard v-if="m.task" :task="m.task" :candidate-busy-ids="candidateBusyIds" @cancel="emit('cancelTask', m.task)"
+                    :recovery-busy="recoveryBusyIds?.includes(m.task.id)" :recovery-feedback="recoveryFeedback?.[m.task.id]" @recover="emit('recoverResults', m.task)"
                     @resume="emit('resumeGeneration', m.task)" @open-plan="id => emit('openPlan', id)" @view-task="id => emit('viewTask', id)"
                     @save="(c) => emit('save', c)" @discard="(c) => emit('discard', c)" @select="(c, v) => emit('select', c, v)"
                     @discard-rest="emit('discardRest', m.task)" @compose="emit('compose')" @adjust="emit('adjust')"

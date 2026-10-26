@@ -50,7 +50,14 @@ public class ElementCanvasService {
             List<Long> assetIds) {
     }
 
-    public record ElementView(VideoElement element, String action, Replacement replacement, boolean stale) {
+    public record ElementAsset(long id,String name,String assetType,String previewUrl) { }
+    public record SelectedMaterial(String kind,long id,String name,String type,String previewUrl,List<Long> assetIds,boolean classified) { }
+
+    public record ElementView(VideoElement element, String action, Replacement replacement, boolean stale,
+            List<ElementAsset> assets,String origin,Long planVersionId,List<Long> shotIds) {
+        public ElementView(VideoElement element,String action,Replacement replacement,boolean stale) {
+            this(element,action,replacement,stale,List.of(),"REFERENCE",null,List.of());
+        }
     }
 
     public record CanvasShot(int no, double startSec, double endSec, String caption, String previewUrl) {
@@ -58,7 +65,8 @@ public class ElementCanvasService {
 
     public record CanvasView(long projectId, String projectTitle, String source, String projectMode, Long referenceId,
             String referenceTitle, Long durationMs, AnalysisRow analysis, VideoAnalysisReport report, Long planId,
-            Integer planVersionNo, List<CanvasShot> shots, List<ElementView> elements, String revision, State creativeState) {
+            Integer planVersionNo, List<CanvasShot> shots, List<ElementView> elements, String revision, State creativeState,
+            List<SelectedMaterial> selectedMaterials) {
     }
 
     private final ElementBindingMapper mapper;
@@ -108,12 +116,16 @@ public class ElementCanvasService {
         for (VideoElement e : source.elements()) {
             ElementBindingRow b = bound.get(e.id());
             if (b != null && !matchesSource(source, e, b)) b = null;
+            var data=source.metadata().get(e.id());
             views.add(new ElementView(e, b == null ? "KEEP" : b.action(), b == null ? null : replacement(userId, b),
-                    b != null && !Objects.equals(b.analysisId(), source.analysisId())));
+                    b != null && !Objects.equals(b.analysisId(), source.analysisId()), data==null?List.of():data.assets(),
+                    data==null?("REFERENCE".equals(source.source())?"REFERENCE":b==null?"PLACEHOLDER":"USER"):data.origin(),
+                    data==null?null:data.planVersionId(),data==null?List.of():data.shotIds()));
         }
         return new CanvasView(projectId, project.title(), source.source(), project.mode(), source.referenceId(),
                 source.referenceTitle(), source.durationMs(), source.analysis(), source.report(), source.planId(),
-                source.planVersionNo(), source.shots(), views, revision(source, bound), creativeState.get(userId, projectId));
+                source.planVersionNo(), source.shots(), views, revision(source, bound), creativeState.get(userId, projectId),
+                source.selectedMaterials());
     }
 
     public String revision(long userId, long projectId) {
@@ -125,7 +137,7 @@ public class ElementCanvasService {
         String values = bindings.values().stream().sorted(java.util.Comparator.comparing(ElementBindingRow::elementId))
                 .map(Object::toString).collect(Collectors.joining("|"));
         return Tokens.sha256(source.source() + ":" + source.referenceId() + ":" + source.analysisId() + ":"
-                + source.planId() + ":" + values);
+                + source.planId() + ":" + values + ":" + source.revisionSeed());
     }
 
     @Transactional
@@ -137,6 +149,7 @@ public class ElementCanvasService {
         ProjectRow project = projects.get(userId, projectId);
         var source = sources.load(userId, project);
         VideoElement element = source.elements().stream().filter(e -> e.id().equals(elementId)).findFirst().orElse(null);
+        if(element==null && "CREATION".equals(source.source())) element=ElementCanvasSourceService.legacyElement(elementId);
         if (element == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "当前画布里没有这个元素，请刷新画布");
         }
@@ -203,7 +216,7 @@ public class ElementCanvasService {
         if (canvas.elements().stream().anyMatch(ElementView::stale)) {
             throw new BusinessException(ErrorCode.VERSION_CONFLICT, "参考分析已更新，请在元素画布重新确认旧版本设置后再生成方案");
         }
-        if (canvas.elements().stream().allMatch(v -> "KEEP".equals(v.action()))) return null;
+        if (canvas.elements().stream().allMatch(v -> "KEEP".equals(v.action()) && Set.of("PLACEHOLDER","REFERENCE").contains(v.origin()))) return null;
         List<Map<String, Object>> items = new ArrayList<>();
         for (ElementView v : canvas.elements()) {
             Map<String, Object> item = new LinkedHashMap<>();
@@ -213,6 +226,10 @@ public class ElementCanvasService {
             item.put("original", v.element().description());
             item.put("shots", v.element().shots());
             item.put("action", v.action());
+            item.put("origin",v.origin());
+            item.put("assetIds",v.assets().stream().map(ElementAsset::id).toList());
+            item.put("planVersionId",v.planVersionId());
+            item.put("shotIds",v.shotIds());
             if (v.replacement() != null) {
                 item.put("replacement", v.replacement());
             }
@@ -226,7 +243,9 @@ public class ElementCanvasService {
         out.put("planVersionNo", canvas.planVersionNo());
         out.put("elements", items);
         out.put("rule", "CREATION".equals(canvas.source())
-                ? "这些元素是用户对整次创作的要求，不是参考视频分析事实。KEEP 表示未指定，REPLACE 表示明确创作设置，REMOVE 表示不使用。"
+                ? "这些元素是本项目已整理的人物、场景或其他创作要求，不是参考视频分析事实。每个稳定ID代表独立元素；同一元素多张素材是多角度，不代表多人。"
+                        + "MODEL/USER来源的KEEP沿用已保存描述及assetIds，PLACEHOLDER的KEEP才表示未指定；REPLACE优先按replacement，REMOVE表示不使用。"
+                        + "shotIds与planVersionId限定到精确版本，不把旧版本的镜头关系套到新方案。"
                         + "结合用户当前要求及已选风格规则安排剧情与镜头；人物／商品／场景素材只在实际出现该元素的镜头写入 replacement.assetIds，"
                         + "不要因 shots 为空虚构该元素出现在全部镜头。剧情和口播按 replacement.text 编写；音乐、音效使用选定音频。"
                         + "没有方案时先生成可编辑方案，有方案时据此修改新版本；保留用户其他整体要求。"
@@ -273,9 +292,20 @@ public class ElementCanvasService {
         var source = sources.load(userId, project);
         Map<String, VideoElement> elements = source.elements().stream().collect(Collectors.toMap(VideoElement::id,
                 Function.identity()));
-        return mapper.list(projectId).stream().filter(b -> elements.containsKey(b.elementId()))
+        List<ElementBindingRow> effective=new ArrayList<>(mapper.list(projectId).stream().filter(b -> elements.containsKey(b.elementId()))
                 .filter(b -> matchesSource(source, elements.get(b.elementId()), b))
-                .filter(b -> Objects.equals(source.analysisId(), b.analysisId())).toList();
+                .filter(b -> Objects.equals(source.analysisId(), b.analysisId())).toList());
+        Set<String> overridden=effective.stream().map(ElementBindingRow::elementId).collect(Collectors.toSet());
+        for(var entry:source.metadata().values()) {
+            var element=entry.element();
+            if(overridden.contains(element.id()) || !Set.of("VOICE","MUSIC","SFX").contains(element.type())) continue;
+            for(var asset:entry.assets()) {
+                if("TEXT".equals(asset.assetType())) continue;
+                effective.add(new ElementBindingRow(projectId,element.id(),null,element.type(),"REPLACE",asset.id(),null,
+                        element.description(),null));
+            }
+        }
+        return List.copyOf(effective);
     }
 
     private static boolean matchesSource(ElementCanvasSourceService.Source source, VideoElement element,

@@ -228,6 +228,19 @@ export interface CanvasElementView {
   replacement: ElementReplacement | null;
   /** 选择基于旧分析版本，需要重新确认 */
   stale: boolean;
+  assets?: CanvasElementAsset[];
+  origin?: "MODEL" | "USER" | "PLACEHOLDER" | "REFERENCE";
+  shotIds?: number[];
+  planVersionId?: number | null;
+}
+
+export interface CanvasElementAsset { id: number; name: string; assetType: string; previewUrl: string | null }
+export interface CanvasSelectedMaterial {
+  kind: "ASSET" | "PROFILE"; id: number; name: string; type: string; previewUrl: string | null;
+  assetIds: number[]; classified: boolean;
+}
+export interface CanvasElementDraft {
+  id?: string; type: ElementType; name: string; description: string; assetIds: number[]; shotNos: number[];
 }
 
 export interface CanvasShot {
@@ -254,6 +267,7 @@ export interface CanvasView {
   planVersionNo: number | null;
   shots: CanvasShot[];
   elements: CanvasElementView[];
+  selectedMaterials?: CanvasSelectedMaterial[];
 }
 
 export interface RuleBody {
@@ -489,14 +503,24 @@ export interface TaskView {
   canResume?: boolean;
   resumeUnavailableReason?: string | null;
   continuationTaskId?: number | null;
+  canRecoverResult?: boolean;
+  recoveryInProgress?: boolean;
+  recoveredResultCount?: number;
+  recoveryNote?: string | null;
   status: string;
   progressDone: number | null;
   progressTotal: number | null;
   errorMessage: string | null;
   progressText: string | null;
-  steps: { stepNo: number; stepType: string; shotNo: number | null; status: string; errorCode?: string | null; errorMessage: string | null }[];
+  steps: { stepNo: number; stepType: string; shotNo: number | null; status: string; errorCode?: string | null; errorMessage: string | null; resultRecovered?: boolean }[];
   candidates: CandidateView[];
   isDev: boolean;
+}
+
+export interface TaskResultRecovery {
+  taskId: number;
+  items: { stepNo: number; status: "RECOVERED" | "RUNNING" | "UNKNOWN" | "FAILED" | "CHECKING" | "UNAVAILABLE";
+    candidateId: number | null; message: string; retrievedAt: IsoTime | null; expiresAt: IsoTime | null }[];
 }
 
 export interface MessageView {

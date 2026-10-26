@@ -46,12 +46,25 @@ public class ProjectForkCopier {
         conversations.copyElementBindings(sourceId, targetId, now);
         audio.copyAssetTracks(sourceId, targetId, now);
         Map<Long, Long> planIds = copyPlans(sourceId, targetId, now);
+        copyCanvasElements(sourceId, targetId, planIds, now);
         long afterId = 0;
         while (true) {
             List<MessageRow> messages = conversations.messagesToFork(sourceId, afterId);
             for (MessageRow message : messages) copyMessage(message, targetId, planIds);
             if (messages.size() < 200) break;
             afterId = messages.getLast().id();
+        }
+    }
+
+    /** 元素身份与多角度素材保留，镜头号只关联到复制后的对应方案版本。 */
+    private void copyCanvasElements(long sourceId, long targetId, Map<Long, Long> planIds, Instant now) {
+        List<Long> referencedPlans = conversations.canvasElementPlanIds(sourceId);
+        if (referencedPlans.stream().anyMatch(id -> !planIds.containsKey(id))) {
+            throw new BusinessException(ErrorCode.CONFLICT, "原聊天的画布方案引用不完整，分叉未保存，请刷新后重试");
+        }
+        conversations.copyCanvasElements(sourceId, targetId, null, null, now);
+        for (Long sourcePlanId : referencedPlans) {
+            conversations.copyCanvasElements(sourceId, targetId, sourcePlanId, planIds.get(sourcePlanId), now);
         }
     }
 

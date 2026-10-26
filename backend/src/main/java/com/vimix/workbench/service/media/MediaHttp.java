@@ -111,6 +111,7 @@ final class MediaHttp {
         try {
             HttpResponse<String> response = http.send(request(model, path).GET().build(),
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            log.info("媒体查询响应 model={} protocol={} http={}",model.id(),model.protocol(),response.statusCode());
             return new Reply(response.statusCode(), parse(response.body()));
         } catch (IOException ex) {
             log.warn("媒体任务查询网络异常 {}：{}", path, ex.getMessage());
@@ -145,7 +146,9 @@ final class MediaHttp {
     private HttpRequest.Builder request(ModelRow model, String path) {
         var credentials = secrets.forModel(model);
         String base = credentials.baseUrl() == null ? "" : credentials.baseUrl().replaceAll("/+$", "");
-        return HttpRequest.newBuilder(URI.create(base + path)).timeout(REQUEST_TIMEOUT).header("Authorization", "Bearer " + credentials.apiKey());
+        return HttpRequest.newBuilder(URI.create(base + path)).timeout(REQUEST_TIMEOUT)
+                .header("User-Agent", MediaDownload.CLIENT_USER_AGENT).header("Accept", "application/json")
+                .header("Authorization", "Bearer " + credentials.apiKey());
     }
 
     String baseUrl(ModelRow model) { return model.connectionId() == null ? model.baseUrl() : secrets.forModel(model).baseUrl(); }

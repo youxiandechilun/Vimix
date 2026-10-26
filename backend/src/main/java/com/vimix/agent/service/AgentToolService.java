@@ -27,6 +27,7 @@ import com.vimix.workbench.service.PlanService.ShotDraft;
 import com.vimix.workbench.service.ElementCanvasService;
 import com.vimix.workbench.service.ProjectBriefService;
 import com.vimix.workbench.service.ProjectAgentContextService;
+import com.vimix.workbench.service.ProjectCanvasElementService;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -61,7 +62,8 @@ public class AgentToolService {
     }
 
     public record PlanArgs(String title, String topic, String script, String voicePlan, String subtitlePlan,
-            String keepNotes, String changeNotes, List<ShotArgs> shots, String aspectRatio, Double targetDurationSec) {
+            String keepNotes, String changeNotes, List<ShotArgs> shots, String aspectRatio, Double targetDurationSec,
+            String expectedCanvasRevision, List<ProjectCanvasElementService.ElementDraft> elements) {
     }
 
     private final TaskMapper tasks;
@@ -81,13 +83,14 @@ public class AgentToolService {
     private final AgentCreativeToolService creative;
     private final AgentAudioToolService audio;
     private final ProjectAgentContextService contexts;
+    private final ProjectCanvasElementService elements;
 
     public AgentToolService(TaskMapper tasks, ProjectBriefService briefs, PlanService plans, AnalysisService analyses,
             RuleService rules, ReferenceService references, MediaEvidenceService evidence, CommentService comments,
             StorageService storage,
             ModelCatalogService catalog, JsonMapper json, TranscriptService transcripts, ElementCanvasService canvas,
             AgentTranscriptMapper transcriptEvidence, AgentCreativeToolService creative, AgentAudioToolService audio,
-            ProjectAgentContextService contexts) {
+            ProjectAgentContextService contexts, ProjectCanvasElementService elements) {
         this.transcripts = transcripts;
         this.canvas = canvas;
         this.tasks = tasks;
@@ -105,6 +108,7 @@ public class AgentToolService {
         this.creative = creative;
         this.audio = audio;
         this.contexts = contexts;
+        this.elements = elements;
     }
 
     public ToolReply handle(AgentUnitRow unit, String tool, JsonNode args) {
@@ -119,7 +123,7 @@ public class AgentToolService {
                 case "vimix_media_evidence" -> mediaEvidence(unit, args);
                 case "vimix_analysis_save" -> analysisSave(unit, json.treeToValue(args, AnalysisSave.class));
                 case "vimix_profile_save" -> profileSave(unit, json.treeToValue(args, ProfileSave.class));
-                case "vimix_asset_inspect", "vimix_canvas_bind", "vimix_image_design_save" -> creative.handle(unit, tool, args);
+                case "vimix_asset_inspect", "vimix_canvas_bind", "vimix_canvas_save", "vimix_image_design_save" -> creative.handle(unit, tool, args);
                 case "vimix_audio_get", "vimix_audio_save", "vimix_audio_analyze" -> audio.handle(unit, tool, args);
                 default -> ToolReply.error("未注册的业务工具");
             };
@@ -168,6 +172,7 @@ public class AgentToolService {
     }
 
     private ToolReply planSave(AgentUnitRow unit, PlanArgs args) {
+        if (!"CHAT".equals(unit.purpose())) return ToolReply.error("创作方案只能用于当前项目聊天");
         if (unit.projectId() == null || args.shots() == null) {
             return ToolReply.error("缺少项目或镜头");
         }
@@ -186,6 +191,10 @@ public class AgentToolService {
         if (task.planVersionId() != null && !"VIDEO".equals(plans.planRow(task.planVersionId()).outputKind())) {
             return ToolReply.error("当前目标是独立图片设计，请使用 vimix_image_design_save 保存图片设计，不要创建视频方案");
         }
+        if (args.elements() == null && "CREATION".equals(canvas.view(unit.userId(), unit.projectId()).source())) {
+            return ToolReply.error("创作方案需要同步画布元素。请先读取当前项目，将各人物和不同场景分别整理为elements，关联真实assetIds及shotNos，"
+                    + "并携带最新expectedCanvasRevision重新保存；本轮尚未保存新方案。");
+        }
         List<ShotDraft> shots = args.shots().stream().map(s -> new ShotDraft((int) Math.round(s.durationSec() * 1000),
                 s.visual(), s.copy(), s.subtitle(), s.audioNote(), s.method(), s.prompt(), s.sourceRange(),
                 s.assetIds())).toList();
@@ -194,9 +203,14 @@ public class AgentToolService {
                 && (unit.savedPlanId() == null || latest.id() != unit.savedPlanId())))) {
             return ToolReply.error("方案已在本轮优化期间更新，请基于最新方案重新发起图片优化；本轮未保存旧方案。");
         }
-        var saved = plans.save(unit.userId(), unit.projectId(), new PlanDraft(args.title(), args.topic(), args.script(),
-                args.voicePlan(), args.subtitlePlan(), args.keepNotes(), args.changeNotes(), shots, args.aspectRatio()), "AGENT",
-                latest == null ? null : latest.id(), task.isDev(), task.planVersionId() == null ? null : latest.id());
+        var draft = new PlanDraft(args.title(), args.topic(), args.script(), args.voicePlan(), args.subtitlePlan(),
+                args.keepNotes(), args.changeNotes(), shots, args.aspectRatio());
+        var basisId = latest == null ? null : latest.id();
+        var expectedPlanId = task.planVersionId() == null ? null : latest.id();
+        var saved = args.elements() == null
+                ? plans.save(unit.userId(), unit.projectId(), draft, "AGENT", basisId, task.isDev(), expectedPlanId)
+                : elements.savePlanAndElements(unit.userId(), unit.projectId(), draft, "AGENT", basisId, task.isDev(),
+                        expectedPlanId, new ProjectCanvasElementService.SaveRequest(args.expectedCanvasRevision(), args.elements()));
         tasks.unitSaved(unit.unitId(), saved.plan().id(), null, null);
         return ToolReply.ok("已保存方案版本 v" + saved.plan().versionNo() + "（" + saved.shots().size()
                 + " 个镜头，总时长约 " + saved.totalDurationMs() / 1000 + " 秒）。用户一次确认模型和整条费用后，系统会自动生成首帧、视频并拼接；连续续接模式使用上一段末帧。尚未开始生成。");

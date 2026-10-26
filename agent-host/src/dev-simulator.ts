@@ -43,6 +43,8 @@ function planFrom(userText: string, project: Record<string, unknown> | null): Re
     ["使用演示：中景跟拍真实使用过程，节奏轻快", "用起来是这样的，简单两步就够了。", 5],
     ["结尾互动：人物微笑总结并引导评论", "你更喜欢哪一种？评论区告诉我。", 3],
   ] as const;
+  const canvas = project?.canvas as { source?: string; revision?: string; elements?: { element?: { id?: string; type?: string; name?: string } }[] } | undefined;
+  const plot = canvas?.elements?.find(view => view.element?.type === "PLOT" && view.element.id?.startsWith("CE"));
   return {
     title: `${subject.slice(0, 20)}（开发模拟方案）`,
     topic: subject,
@@ -51,6 +53,11 @@ function planFrom(userText: string, project: Record<string, unknown> | null): Re
     subtitlePlan: "每镜底部白色字幕，关键词加粗。",
     keepNotes: `保留${creator}的开场提问与快节奏切换。`,
     changeNotes: "主体与卖点替换为用户素材与事实说明。",
+    ...(canvas?.source === "CREATION" ? {
+      expectedCanvasRevision: canvas.revision,
+      elements: [{ ...(plot?.element?.id ? { id: plot.element.id } : {}), type: "PLOT", name: "开发模拟剧情",
+        description: `（开发模拟，未识别真实图片）${subject}`, assetIds: [], shotNos: [1, 2, 3, 4] }],
+    } : {}),
     shots: shots.map(([visual, copy, sec], i) => ({
       durationSec: sec,
       visual,

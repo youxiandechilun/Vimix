@@ -27,6 +27,7 @@ import type { DragSource } from "@/components/canvas/elementTypes";
 import { useWorkbenchCanvasEntry } from "@/composables/use-workbench-canvas-entry";
 import { prepareImageDesignReferences, resolveImageDesignReference } from "@/composables/image-design-handoff";
 import { useCandidateActions } from "@/composables/use-candidate-actions";
+import { useTaskResultRecovery } from "@/composables/use-task-result-recovery";
 import { useShortfall } from "@/composables/useShortfall";
 import { useLibrary } from "@/stores/library";
 import { useSession } from "@/stores/session";
@@ -45,6 +46,8 @@ const ui = useUi();
 const handleShortfall = useShortfall();
 const projectId = computed(() => (route.params.projectId ? Number(route.params.projectId) : null));
 const wb = useWorkbench(projectId, computed(() => session.profile?.id ?? null));
+const resultRecovery = useTaskResultRecovery(computed(() => `${session.profile?.id}:${session.token}:${projectId.value}`),
+  async () => { await Promise.all([wb.refreshMessages(), wb.refreshDetail()]); });
 useReturnRefresh(wb.load);
 
 const project = computed(() => wb.detail.value?.project ?? null);
@@ -478,7 +481,7 @@ function openConfirmation(planId: number, stage?: GenerationStage, shotId: numbe
 }
 
 function resumeGeneration(task: TaskView): void {
-  if (!task.canResume || !task.planVersionId || !task.generationStage || task.continuationTaskId) return;
+  if (!task.canResume || !task.planVersionId || !task.generationStage || task.continuationTaskId || task.recoveryInProgress || resultRecovery.busyIds.value.includes(task.id)) return;
   confirmStage.value = task.generationStage;
   confirmShotId.value = null;
   resumeTaskId.value = task.id;
@@ -606,6 +609,7 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
                   @save-script="saveScript" @open-plan="projectId && router.push(`/workbench/${projectId}/plan`)" />
     <section class="center conversation-pane" aria-label="聊天区域">
       <MessageList :messages="wb.messages.value" :designs="wb.designs.value" :user-name="session.profile?.nickname ?? '我'" :user-avatar="session.profile?.avatarUrl ?? null"
+                   :recovery-busy-ids="resultRecovery.busyIds.value" :recovery-feedback="resultRecovery.feedback.value" @recover-results="resultRecovery.recover"
                    :latest-plan-id="wb.detail.value?.latestPlan?.id ?? null" :focus-message-id="focusMessageId" :focus-request-key="focusRequestKey" :candidate-busy-ids="candidateActions.busyIds.value" :bottom-clearance="contextHeight"
                    @open-plan="(id) => router.push({ path: `/workbench/${projectId}/plan`, query: { plan: String(id) } })"
                    @confirm-plan="id => openConfirmation(id)" @cancel-task="cancelTask"

@@ -88,10 +88,11 @@ class UnifiedCreativeStateMysqlTest extends ProjectConversationMysqlFixture {
                 designs.saveFromAgent(owner, project.id(), unitId, draft(List.of(asset), "9:16"), false, null)).code());
         assertTrue(designs.list(owner, project.id()).isEmpty());
         var references = new CreativeReferenceService(projectService, planService, assets, mock(ProfileService.class),
-                storage, tasks, media, mock(CandidateFeedbackContextService.class), json);
+                storage, tasks, media, mock(CandidateFeedbackContextService.class), json, mock(ProjectCanvasElementStore.class));
         var catalog = mock(ModelCatalogService.class); var model = mock(ModelRow.class);
         when(model.acceptsImages()).thenReturn(true); when(catalog.model(99)).thenReturn(model);
-        var tools = new AgentCreativeToolService(references, mock(ElementCanvasMutationService.class), designs, designRows, tasks, catalog, json);
+        var tools = new AgentCreativeToolService(references, mock(ElementCanvasMutationService.class), designs, designRows, tasks, catalog, json,
+                mock(ProjectCanvasElementService.class));
         var unit = tasks.unit(unitId).orElseThrow();
         var result = tools.handle(unit, "vimix_asset_inspect", json.readTree("{\"assetIds\":[" + asset + "]}"));
         assertFalse(result.isError()); assertEquals("image", result.content().get(1).type());
@@ -196,7 +197,7 @@ class UnifiedCreativeStateMysqlTest extends ProjectConversationMysqlFixture {
         assertEquals(ErrorCode.VERSION_CONFLICT, assertThrows(BusinessException.class,
                 () -> feedback.prepare(owner, project.id(), candidate.value(), true)).code());
         var references = new CreativeReferenceService(projectService, planService, assets, mock(ProfileService.class), storage,
-                tasks, media, feedback, json);
+                tasks, media, feedback, json, mock(ProjectCanvasElementStore.class));
         assertEquals(ErrorCode.VERSION_CONFLICT, assertThrows(BusinessException.class, () -> references.prepare(owner,
                 project.id(), List.of(new CreativeReferenceService.Reference("SHOT", shot)), true)).code());
         var review = new GenerationReviewService(mapper(com.vimix.workbench.mapper.GenerationReviewMapper.class), tasks, planService, media, clock);

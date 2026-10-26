@@ -5,7 +5,8 @@ import VIcon from "@/components/common/VIcon.vue";
 import FrameThumbnail from "@/components/common/FrameThumbnail.vue";
 import type { FramePreview } from "@/composables/useFrames";
 import type { CanvasElementView } from "@/types/content";
-import { ACTION_LABEL, DRAG_MIME, TYPE_META, accepts, type DragSource } from "./elementTypes";
+import { DRAG_MIME, TYPE_META, accepts, parseDragSource, type DragSource } from "./elementTypes";
+import { elementAssets, elementState } from "./canvas-elements";
 
 /** 画布上的一个元素：原始描述＋替换状态；可把素材面板里的图片、音频或资料直接拖到卡片上替换。 */
 const props = defineProps<{
@@ -15,14 +16,15 @@ const props = defineProps<{
 const meta = computed(() => TYPE_META[props.data.view.element.type]);
 const over = ref<"ok" | "no" | null>(null);
 const rep = computed(() => props.data.view.replacement);
-const actionLabel = computed(() => props.data.source === "CREATION"
-  ? ({ KEEP: "未设置", REPLACE: "已设置", REMOVE: "不使用" }[props.data.view.action])
-  : ACTION_LABEL[props.data.view.action]);
+const actionLabel = computed(() => elementState(props.data.view, props.data.source));
+const assets = computed(() => elementAssets(props.data.view));
+const images = computed(() => assets.value.filter(asset => asset.assetType === "IMAGE" && asset.previewUrl));
+const description = computed(() => props.data.view.action === "REPLACE" && rep.value?.text ? rep.value.text : props.data.view.element.description);
 
 function parse(e: DragEvent): DragSource | null {
   try {
     const raw = e.dataTransfer?.getData(DRAG_MIME);
-    return raw ? (JSON.parse(raw) as DragSource) : null;
+    return raw ? parseDragSource(raw) : null;
   } catch {
     return null;
   }
@@ -55,19 +57,17 @@ function drop(e: DragEvent): void {
     <Handle id="top" type="source" :position="Position.Top" class="hd" />
     <div class="head">
       <span class="type"><VIcon :name="meta.icon" :size="13" />{{ meta.label }}</span>
-      <span class="eid">{{ data.view.element.id }}</span>
       <span class="state">{{ actionLabel }}</span>
     </div>
     <div class="body">
-      <div v-if="data.frame || (rep && rep.previewUrl && rep.assetType !== 'AUDIO')" class="thumbs">
+      <div v-if="data.frame || images.length" class="thumbs">
         <FrameThumbnail v-if="data.frame" :frame="data.frame" :label="`${data.view.element.name}封面`" class="orig" />
-        <template v-if="rep && data.view.action === 'REPLACE' && rep.previewUrl && rep.assetType !== 'AUDIO'">
-          <VIcon v-if="data.frame" name="arrow-right" :size="14" class="arrow" />
-          <img :src="rep.previewUrl" alt="" class="new" />
-        </template>
+        <img v-for="asset in images.slice(0, 3)" :key="asset.id" :src="asset.previewUrl!" :alt="asset.name" class="new" />
       </div>
+      <div v-else-if="data.source === 'CREATION' && ['CHARACTER', 'PRODUCT', 'SCENE'].includes(data.view.element.type)" class="text-only"><VIcon name="text" :size="20" /><span>文字{{ meta.label }} · 未关联参考图</span></div>
       <strong class="name">{{ data.view.element.name }}</strong>
-      <p class="desc">{{ data.view.element.description }}</p>
+      <p class="desc" :title="description">{{ description }}</p>
+      <p v-if="assets.length" class="asset-note">{{ assets.length }} 份关联素材<template v-if="images.length"> · 参考图</template></p>
       <p v-if="rep && data.view.action === 'REPLACE'" class="rep">
         <VIcon :name="rep.kind === 'TEXT' ? 'edit' : rep.assetType === 'AUDIO' ? 'audio' : rep.kind === 'PROFILE' ? 'user' : 'image'" :size="13" />
         {{ rep.kind === 'TEXT' ? rep.text : rep.name }}
@@ -86,15 +86,16 @@ function drop(e: DragEvent): void {
 .el.remove .name { text-decoration: line-through; }
 .head { display: flex; align-items: center; gap: 6px; padding: 7px 10px 0; }
 .type { display: inline-flex; align-items: center; gap: 3px; color: var(--c); font-weight: 700; }
-.eid { color: var(--faint); font-size: 11px; }
 .state { margin-left: auto; padding: 0 7px; border-radius: 999px; background: var(--surface-muted); color: var(--muted); font-size: 11px; line-height: 18px; }
 .replace .state { background: color-mix(in srgb, var(--c) 16%, var(--surface)); color: var(--c); font-weight: 700; }
 .body { padding: 6px 10px 10px; }
-.thumbs { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
-.thumbs img, .thumbs .orig { width: 54px; height: 72px; flex: none; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-soft); }
+.thumbs { display: flex; align-items: center; gap: 5px; margin: 5px 0 9px; height: 82px; }
+.thumbs img, .thumbs .orig { min-width: 0; width: 0; height: 82px; flex: 1; object-fit: contain; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-soft); }
+.text-only { height: 62px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; margin: 5px 0 9px; background: var(--surface-soft); color: var(--muted); border-radius: 6px; font-size: 11px; }
+.asset-note { margin: 6px 0 0; color: var(--muted); font-size: 11px; }
 .thumbs .new { border-color: var(--c); }
 .arrow { color: var(--c); }
-.name { display: block; font-size: 13px; color: var(--text); margin-bottom: 2px; }
+.name { display: block; font-size: 13px; color: var(--text); margin-bottom: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .desc { margin: 0; color: var(--muted); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .rep { margin: 6px 0 0; display: flex; align-items: flex-start; gap: 4px; color: var(--c); font-weight: 600; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .stale { margin: 6px 0 0; color: var(--warning); }

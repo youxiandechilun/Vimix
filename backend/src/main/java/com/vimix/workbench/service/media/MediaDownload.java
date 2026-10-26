@@ -28,6 +28,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** GET 下载的重定向、大小与整体时限；响应头后停滞也会取消订阅并关闭文件，不占用无限读取线程。 */
 final class MediaDownload {
+    static final String CLIENT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
     private static final long MAX_DOWNLOAD = 1024L * 1024 * 1024;
     private final HttpClient http;
     private final SecretResolver secrets;
@@ -76,7 +77,10 @@ final class MediaDownload {
             if (!List.of("http", "https").contains(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null) {
                 throw new InvalidDownloadException("下载地址协议无效");
             }
-            HttpRequest.Builder request = HttpRequest.newBuilder(uri).timeout(Duration.ofNanos(remaining(deadline))).GET();
+            // 部分媒体 CDN 拒绝 Java/Python 默认客户端标识；采用普通浏览器兼容头，不增加 Cookie 或跨域凭据。
+            HttpRequest.Builder request = HttpRequest.newBuilder(uri).timeout(Duration.ofNanos(remaining(deadline)))
+                    .header("User-Agent", CLIENT_USER_AGENT)
+                    .header("Accept", "video/*, image/*;q=0.9, */*;q=0.8").GET();
             if (authorization != null) request.header("Authorization", authorization);
             HttpResponse<Path> response = receive(request.build(), part, deadline);
             if (List.of(301, 302, 303, 307, 308).contains(response.statusCode())) {
