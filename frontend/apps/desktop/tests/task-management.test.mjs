@@ -147,6 +147,31 @@ test("关闭自动刷新会清除轮询，手动刷新仍可用，开启恢复�
   await state.refresh(); assert.equal(calls, 3);
 });
 
+test("任务列表使用自动链的服务端RUNNING状态继续刷新，发现合成任务并在全链完成后停止", async context => {
+  const timers = new Map(); let sequence = 0; let reads = 0;
+  const realSet = globalThis.setTimeout, realClear = globalThis.clearTimeout;
+  context.mock.method(globalThis, "setTimeout", (callback, delay, ...args) => {
+    if (delay === 3000) { const id = ++sequence; timers.set(id, callback); return id; }
+    return realSet(callback, delay, ...args);
+  });
+  context.mock.method(globalThis, "clearTimeout", id => { if (!timers.delete(id)) realClear(id); });
+  const source = status => task({ id: 81, taskType: "GENERATE", status, projectId: 8, referenceVideoId: null,
+    progressDone: 3, progressTotal: 3, progressText: status === "RUNNING" ? "片段已生成，正在自动拼接" : "已完成" });
+  const compose = status => task({ id: 82, taskType: "COMPOSE", status, projectId: 8, referenceVideoId: null });
+  const snapshots = [[source("RUNNING")], [source("RUNNING"), compose("QUEUED")], [source("SUCCEEDED"), compose("SUCCEEDED")]];
+  context.mock.method(taskApi, "list", async () => page(snapshots[Math.min(reads++, snapshots.length - 1)]));
+  const scope = effectScope(); context.after(() => scope.stop());
+  const state = scope.run(() => useTaskList(ref({ status: "", type: "", page: 1, pageSize: 20 }), ref(true), ref(true)));
+  await settle();
+  assert.equal(timers.size, 1); assert.equal(state.tasks.value[0].progressText, "片段已生成，正在自动拼接");
+  for (let step = 1; step <= 2; step++) {
+    const [id, callback] = [...timers][0]; timers.delete(id); callback(); await settle();
+    assert.equal(reads, step + 1);
+    assert.deepEqual(state.tasks.value.map(value => value.id), [81, 82]);
+    assert.equal(timers.size, step === 1 ? 1 : 0);
+  }
+});
+
 test("请求尚未完成时关自动刷新，结果仍显示但不排下一次轮询", async context => {
   let finish; const scheduled = [];
   const originalSetTimeout = globalThis.setTimeout;

@@ -50,7 +50,7 @@ class CompletionRetryTest {
         when(mapper.repeatConfig(3)).thenReturn(Optional.of(new RepeatConfigRow(3, true, 2L, null, null,
                 1_000_000, true, true, null)));
         repeat(mapper, generation).maybeAutoGenerate(1, 3, 2);
-        verify(mapper).insertNoticeOnce(eq(3L), eq("auto-plan-paused:2"), contains("检查图片后再确认"), any());
+        verify(mapper).insertNoticeOnce(eq(3L), eq("auto-plan-paused:2"), contains("确认模型和完整费用"), any());
         verify(generation, never()).confirm(anyLong(), anyLong(), any());
         verify(generation, never()).quote(anyLong(), anyLong(), any(), any());
     }

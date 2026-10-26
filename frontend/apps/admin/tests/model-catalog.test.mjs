@@ -12,7 +12,7 @@ const { ApiError } = await server.ssrLoadModule('/src/http/errors.ts');
 const { createHttpClient } = await server.ssrLoadModule('/src/http/client.ts');
 const { blankModel } = await server.ssrLoadModule('/src/modules/models/types.ts');
 const { blankImportPrice, importPriceIssue, selectedPrices, catalogSaveReason } = await server.ssrLoadModule('/src/modules/models/catalog/import-pricing.ts');
-const { applyProtocolCapabilities } = await server.ssrLoadModule('/src/modules/models/protocol-capabilities.ts');
+const { applyProtocolCapabilities, protocolLabels } = await server.ssrLoadModule('/src/modules/models/protocol-capabilities.ts');
 const models = [{ modelId: 'text-a', displayName: '文字 A' }, { modelId: 'text-b', displayName: '文字 B' }, { modelId: 'image-c', displayName: '图片 C' }];
 
 test('模型发现边界拒绝不完整响应和重复ID，丢弃多余凭据字段', () => {
@@ -74,10 +74,12 @@ test('目录 ID 不推测能力，保存前逐个校验类型、协议和实际�
 });
 
 test('6 秒视频接口由显式协议选择配置，不由 Grok 名称猜测；不能声明整段视频输入', () => {
+  assert.equal(protocolLabels['yuanai-video'], 'Grok 视频（YuanAI）');
   const draft = discoveredModelDraft({ modelId: 'grok-imagine-video-6s', displayName: 'Grok' }, 'VIDEO');
   assert.equal(draft.protocol, 'openai-video');
   assert.equal(draft.inputTypes, null);
   const configured = applyProtocolCapabilities({ ...draft, protocol: 'yuanai-video' });
+  assert.equal(configured.protocol, 'yuanai-video');
   assert.equal(configured.inputTypes, 'text,image');
   assert.equal(configured.maxDurationSeconds, 6);
   assert.equal(configured.supportsCancel, false);

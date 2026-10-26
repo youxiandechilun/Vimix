@@ -61,7 +61,7 @@ public class AgentToolService {
     }
 
     public record PlanArgs(String title, String topic, String script, String voicePlan, String subtitlePlan,
-            String keepNotes, String changeNotes, List<ShotArgs> shots) {
+            String keepNotes, String changeNotes, List<ShotArgs> shots, String aspectRatio, Double targetDurationSec) {
     }
 
     private final TaskMapper tasks;
@@ -138,12 +138,49 @@ public class AgentToolService {
         String prefix = "chat:" + unit.projectId() + ":";
         String excludeClientId = task.idempotencyKey() != null && task.idempotencyKey().startsWith(prefix)
                 ? task.idempotencyKey().substring(prefix.length()) : null;
-        return ToolReply.ok(json.writeValueAsString(contexts.context(unit.userId(), unit.projectId(), excludeClientId)));
+        var context = contexts.context(unit.userId(), unit.projectId(), excludeClientId);
+        String aspectRatio = context.path("latestPlanDetail").path("plan").path("aspectRatio").asString("9:16");
+        boolean landscape = "16:9".equals(aspectRatio);
+        context.set("mediaWorkflow", json.valueToTree(Map.of("video", mediaCapability(unit.userId(), com.vimix.modelcfg.model.ModelRows.Kind.VIDEO),
+                "image", mediaCapability(unit.userId(), com.vimix.modelcfg.model.ModelRows.Kind.IMAGE),
+                "output", Map.of("width", landscape ? 1280 : 720, "height", landscape ? 720 : 1280,
+                        "aspectRatio", aspectRatio, "fps", 30, "videoFormat", "MP4", "imageFormat", "PNG"),
+                "outputModes", List.of(Map.of("aspectRatio", "9:16", "width", 720, "height", 1280),
+                        Map.of("aspectRatio", "16:9", "width", 1280, "height", 720)),
+                "defaultMode", "CONTINUOUS", "modes", List.of("AUTO", "CONTINUOUS"))));
+        return ToolReply.ok(json.writeValueAsString(context));
+    }
+
+    private Map<String, Object> mediaCapability(long userId, com.vimix.modelcfg.model.ModelRows.Kind kind) {
+        try {
+            var model = catalog.resolve(userId, kind, null).model();
+            Map<String, Object> capability = new LinkedHashMap<>();
+            capability.put("available", true); capability.put("modelId", model.id());
+            capability.put("name", model.displayName()); capability.put("protocol", model.protocol());
+            capability.put("inputs", model.inputs());
+            if (kind == com.vimix.modelcfg.model.ModelRows.Kind.VIDEO) {
+                int hard = "yuanai-video".equals(model.protocol()) ? 6 : "ark-video".equals(model.protocol()) ? 10 : 15;
+                capability.put("maxDurationSeconds", model.maxDurationSeconds() == null ? hard : Math.min(hard, model.maxDurationSeconds()));
+                capability.put("resolution", "720p"); capability.put("continuation", model.inputs().contains("image"));
+            }
+            return capability;
+        } catch (BusinessException unavailable) { return Map.of("available", false, "reason", unavailable.getMessage()); }
     }
 
     private ToolReply planSave(AgentUnitRow unit, PlanArgs args) {
         if (unit.projectId() == null || args.shots() == null) {
             return ToolReply.error("缺少项目或镜头");
+        }
+        if (args.shots().isEmpty() || args.shots().size() > 120 || args.shots().stream().anyMatch(s ->
+                !Double.isFinite(s.durationSec()) || s.durationSec() < 1 || s.durationSec() > 60)) {
+            return ToolReply.error("请用1—120个镜头完整覆盖方案，每镜时长为1—60秒，并遵守所选视频模型的更短时长上限");
+        }
+        if (args.targetDurationSec() != null) {
+            long actual = args.shots().stream().mapToLong(s -> Math.round(s.durationSec() * 1000)).sum();
+            if (!Double.isFinite(args.targetDurationSec()) || args.targetDurationSec() < 1 || args.targetDurationSec() > 7200
+                    || Math.round(args.targetDurationSec() * 1000) != actual) {
+                return ToolReply.error("各段时长之和与目标总时长不一致，请保持用户时间顺序，调整分镜时长后再保存");
+            }
         }
         TaskRow task = tasks.find(unit.taskId()).orElseThrow();
         if (task.planVersionId() != null && !"VIDEO".equals(plans.planRow(task.planVersionId()).outputKind())) {
@@ -158,11 +195,11 @@ public class AgentToolService {
             return ToolReply.error("方案已在本轮优化期间更新，请基于最新方案重新发起图片优化；本轮未保存旧方案。");
         }
         var saved = plans.save(unit.userId(), unit.projectId(), new PlanDraft(args.title(), args.topic(), args.script(),
-                args.voicePlan(), args.subtitlePlan(), args.keepNotes(), args.changeNotes(), shots), "AGENT",
+                args.voicePlan(), args.subtitlePlan(), args.keepNotes(), args.changeNotes(), shots, args.aspectRatio()), "AGENT",
                 latest == null ? null : latest.id(), task.isDev(), task.planVersionId() == null ? null : latest.id());
         tasks.unitSaved(unit.unitId(), saved.plan().id(), null, null);
         return ToolReply.ok("已保存方案版本 v" + saved.plan().versionNo() + "（" + saved.shots().size()
-                + " 个镜头，总时长约 " + saved.totalDurationMs() / 1000 + " 秒）。生成需用户确认，尚未开始。");
+                + " 个镜头，总时长约 " + saved.totalDurationMs() / 1000 + " 秒）。用户一次确认模型和整条费用后，系统会自动生成首帧、视频并拼接；连续续接模式使用上一段末帧。尚未开始生成。");
     }
 
     private ToolReply analysisGet(AgentUnitRow unit, JsonNode args) {

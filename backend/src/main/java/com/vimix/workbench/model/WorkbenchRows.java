@@ -21,14 +21,20 @@ public final class WorkbenchRows {
 
     public record PlanRow(long id, long projectId, int versionNo, String status, String title, String topic,
             String scriptText, String voicePlan, String subtitlePlan, String keepNotes, String changeNotes,
-            String author, boolean isDev, Instant createdAt, Instant confirmedAt, String outputKind) {
+            String author, boolean isDev, Instant createdAt, Instant confirmedAt, String outputKind, String aspectRatio) {
         @org.apache.ibatis.annotations.AutomapConstructor
-        public PlanRow {}
+        public PlanRow { aspectRatio = aspectRatio == null || aspectRatio.isBlank() ? "9:16" : aspectRatio; }
+        public PlanRow(long id, long projectId, int versionNo, String status, String title, String topic,
+                String scriptText, String voicePlan, String subtitlePlan, String keepNotes, String changeNotes,
+                String author, boolean isDev, Instant createdAt, Instant confirmedAt, String outputKind) {
+            this(id, projectId, versionNo, status, title, topic, scriptText, voicePlan, subtitlePlan, keepNotes,
+                    changeNotes, author, isDev, createdAt, confirmedAt, outputKind, "9:16");
+        }
         public PlanRow(long id, long projectId, int versionNo, String status, String title, String topic,
                 String scriptText, String voicePlan, String subtitlePlan, String keepNotes, String changeNotes,
                 String author, boolean isDev, Instant createdAt, Instant confirmedAt) {
             this(id, projectId, versionNo, status, title, topic, scriptText, voicePlan, subtitlePlan, keepNotes,
-                    changeNotes, author, isDev, createdAt, confirmedAt, "VIDEO");
+                    changeNotes, author, isDev, createdAt, confirmedAt, "VIDEO", "9:16");
         }
     }
 

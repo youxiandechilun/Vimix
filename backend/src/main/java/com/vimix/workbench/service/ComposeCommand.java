@@ -4,13 +4,14 @@ import java.nio.file.Path;
 import com.vimix.audio.model.AudioModels.Mix;
 import com.vimix.audio.model.AudioModels.MixTrack;
 import com.vimix.audio.model.AudioModels.Cue;
+import com.vimix.workbench.service.media.VideoFrameSize;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
 /**
  * 成片的 FFmpeg 命令与字幕文件（纯函数，便于测试）：
- * 画面统一为 720x1280、30fps 后按镜头顺序拼接；音轨为各镜原声（没有音轨的镜头补静音）按 clipVolume 混入，
+ * 按确认方案统一为 720x1280 或 1280x720、30fps 后按镜头顺序拼接；音轨为各镜原声（没有音轨的镜头补静音）按 clipVolume 混入，
  * 再叠加用户口播与背景音乐（循环到成片长度）；字幕按每镜时长生成 ASS 后烧录。命令须在字幕文件所在目录执行。
  */
 final class ComposeCommand {
@@ -34,14 +35,23 @@ final class ComposeCommand {
     }
 
     static List<String> build(String ffmpeg, List<Clip> clips, Soundtrack sound, Path out) {
+        return build(ffmpeg,clips,sound,out,"9:16");
+    }
+
+    static List<String> build(String ffmpeg,List<Clip> clips,Soundtrack sound,Path out,String aspectRatio) {
         long total=Math.round(clips.stream().mapToDouble(Clip::durationSec).sum()*1000);
         List<MixTrack> tracks=new ArrayList<>();
         if (sound.voice()!=null) tracks.add(new MixTrack(sound.voice(),"VOICE",0,total,0,total,1,false,0,0));
         if (sound.music()!=null) tracks.add(new MixTrack(sound.music(),"MUSIC",0,total,0,total,sound.voice()!=null ? .25 : .6,true,0,0));
-        return build(ffmpeg,clips,new Mix(sound.clipVolume(),tracks,List.of()),out);
+        return build(ffmpeg,clips,new Mix(sound.clipVolume(),tracks,List.of()),out,aspectRatio);
     }
 
     static List<String> build(String ffmpeg, List<Clip> clips, Mix sound, Path out) {
+        return build(ffmpeg,clips,sound,out,"9:16");
+    }
+
+    static List<String> build(String ffmpeg,List<Clip> clips,Mix sound,Path out,String aspectRatio) {
+        VideoFrameSize size=VideoFrameSize.of(aspectRatio);
         List<String> cmd = new ArrayList<>(List.of(ffmpeg, "-hide_banner", "-loglevel", "error", "-y"));
         StringBuilder f = new StringBuilder();
         double total = 0;
@@ -49,8 +59,8 @@ final class ComposeCommand {
             Clip c = clips.get(i);
             cmd.addAll(List.of("-i", c.file().toString()));
             String d = num(c.durationSec());
-            f.append('[').append(i).append(":v]scale=720:1280:force_original_aspect_ratio=decrease,")
-                    .append("pad=720:1280:(ow-iw)/2:(oh-ih)/2,fps=30,format=yuv420p,setsar=1,tpad=stop_mode=clone:stop_duration=")
+            f.append('[').append(i).append(":v]").append(size.fit())
+                    .append(",fps=30,format=yuv420p,tpad=stop_mode=clone:stop_duration=")
                     .append(d).append(",trim=duration=").append(d)
                     .append(",setpts=PTS-STARTPTS[v").append(i).append("];");
             if (c.hasAudio()) {
@@ -100,16 +110,24 @@ final class ComposeCommand {
         return cmd;
     }
 
-    /** 竖屏底部字幕：微软雅黑、白字黑边；超过一行自动折行。 */
+    /** 字幕画布与方案画幅一致：微软雅黑、白字黑边；超过一行自动折行。 */
     static String ass(List<Clip> clips) { return ass(clips,List.of()); }
 
     static String ass(List<Clip> clips,List<Cue> voiceCues) {
-        return ass(clips,voiceCues,!voiceCues.isEmpty());
+        return ass(clips,voiceCues,"9:16");
+    }
+
+    static String ass(List<Clip> clips,List<Cue> voiceCues,String aspectRatio) {
+        return ass(clips,voiceCues,!voiceCues.isEmpty(),aspectRatio);
     }
 
     /** 新口播只替换其实际播放区间的旧字幕，其他镜头字幕继续保留。 */
     static String ass(List<Clip> clips,Mix sound) {
-        if (!sound.replacePlanSubtitles()) return ass(clips,sound.subtitles());
+        return ass(clips,sound,"9:16");
+    }
+
+    static String ass(List<Clip> clips,Mix sound,String aspectRatio) {
+        if (!sound.replacePlanSubtitles()) return ass(clips,sound.subtitles(),aspectRatio);
         List<Cue> combined=new ArrayList<>(); long at=0;
         var windows=sound.tracks().stream().filter(t -> "VOICE".equals(t.kind()))
                 .sorted(java.util.Comparator.comparingLong(MixTrack::projectStartMs)).toList();
@@ -128,30 +146,32 @@ final class ComposeCommand {
         }
         combined.addAll(sound.subtitles());
         combined.sort(java.util.Comparator.comparingLong(Cue::startMs));
-        return ass(clips,combined,true);
+        return ass(clips,combined,true,aspectRatio);
     }
 
-    private static String ass(List<Clip> clips,List<Cue> voiceCues,boolean authoritative) {
+    private static String ass(List<Clip> clips,List<Cue> voiceCues,boolean authoritative,String aspectRatio) {
+        VideoFrameSize size=VideoFrameSize.of(aspectRatio);
+        int lineChars=size.landscape() ? 24 : LINE_CHARS;
         StringBuilder s = new StringBuilder("""
                 [Script Info]
                 ScriptType: v4.00+
-                PlayResX: 720
-                PlayResY: 1280
+                PlayResX: %d
+                PlayResY: %d
                 WrapStyle: 0
 
                 [V4+ Styles]
                 Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV
-                Style: Default,Microsoft YaHei,46,&H00FFFFFF,&H00000000,&H64000000,1,0,1,3,1,2,60,60,190
+                Style: Default,Microsoft YaHei,%d,&H00FFFFFF,&H00000000,&H64000000,1,0,1,3,1,2,60,60,%d
 
                 [Events]
                 Format: Layer, Start, End, Style, Text
-                """);
+                """.formatted(size.width(),size.height(),size.landscape() ? 40 : 46,size.landscape() ? 54 : 190));
         if (authoritative) {
             double total=clips.stream().mapToDouble(Clip::durationSec).sum();
             for (var cue:voiceCues) {
                 double start=Math.max(0,cue.startMs()/1000.0),end=Math.min(total,cue.endMs()/1000.0);
                 if (end>start) s.append("Dialogue: 0,").append(time(start)).append(',').append(time(end))
-                        .append(",Default,").append(wrap(clean(cue.text()))).append('\n');
+                        .append(",Default,").append(wrap(clean(cue.text()),lineChars)).append('\n');
             }
             return s.toString();
         }
@@ -159,7 +179,7 @@ final class ComposeCommand {
         for (Clip c : clips) {
             if (c.subtitle() != null && !c.subtitle().isBlank()) {
                 s.append("Dialogue: 0,").append(time(at)).append(',').append(time(at + c.durationSec())).append(",Default,")
-                        .append(wrap(clean(c.subtitle()))).append('\n');
+                        .append(wrap(clean(c.subtitle()),lineChars)).append('\n');
             }
             at += c.durationSec();
         }
@@ -187,12 +207,12 @@ final class ComposeCommand {
         return text.replaceAll("\\{[^}]*}", "").replaceAll("[{}\\\\]", "").replaceAll("[\\r\\n]+", " ").strip();
     }
 
-    private static String wrap(String text) {
+    private static String wrap(String text,int lineChars) {
         StringBuilder out = new StringBuilder();
         int count = 0;
         for (int i = 0; i < text.length(); i++) {
             char ch = text.charAt(i);
-            if (count >= LINE_CHARS && (ch == '，' || ch == '。' || ch == ' ' || count >= LINE_CHARS + 4)) {
+            if (count >= lineChars && (ch == '，' || ch == '。' || ch == ' ' || count >= lineChars + 4)) {
                 if (ch != ' ') {
                     out.append(ch);
                 }

@@ -33,7 +33,7 @@ import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** 真实本地 HTTP 契约；请求形状来自用户提供的 YuanAI 2026-10-22 文档，不调用收费上游。 */
+/** 真实本地 HTTP 契约；720p 为文档允许值，附件实测仅覆盖 480p；不调用收费上游。 */
 class YuanAiVideoAdapterTest {
 
     @TempDir Path dir;
@@ -102,7 +102,7 @@ class YuanAiVideoAdapterTest {
         assertFalse(adapter().supports(model("grok-imagine-video-6s", "openai-video", "/v1", 6)));
     }
 
-    @Test void textSubmissionUsesExplicitStringSecondsResolutionAndAspect() {
+    @Test void textSubmissionUsesExplicitStringSecondsFixed720pAndAspect() {
         var result = adapter().submit(input(3000, null));
         assertEquals("task_original", result.providerTaskId());
         assertNull(result.resultFile());
@@ -110,14 +110,14 @@ class YuanAiVideoAdapterTest {
         assertEquals("grok-imagine-video-1.5-6s", body.path("model").asString());
         assertTrue(body.path("seconds").isString());
         assertEquals("3", body.path("seconds").asString());
-        assertEquals("480p", body.path("resolution").asString());
+        assertEquals("720p", body.path("resolution").asString());
         assertEquals("16:9", body.path("aspect_ratio").asString());
         assertTrue(body.path("size").isMissingNode());
         assertTrue(body.path("input_reference").isMissingNode());
         assertEquals("Bearer fixture-api-key", submitAuth);
     }
 
-    @Test void imageSubmissionIsRealMultipartFileWithNoImageUrlObject() throws Exception {
+    @Test void imageSubmissionIsRealMultipartFileWithFixed720pAndNoImageUrlObject() throws Exception {
         Path first = dir.resolve("approved.png");
         Files.write(first, png);
         adapter().submit(input(6000, first));
@@ -125,7 +125,7 @@ class YuanAiVideoAdapterTest {
         assertTrue(submitType.startsWith("multipart/form-data; boundary="), submitType);
         assertTrue(multipart.contains("name=\"input_reference\"; filename=\"approved.png\"\r\nContent-Type: image/png"));
         assertTrue(multipart.contains("name=\"seconds\"\r\n\r\n6\r\n"));
-        assertTrue(multipart.contains("name=\"resolution\"\r\n\r\n480p\r\n"));
+        assertTrue(multipart.contains("name=\"resolution\"\r\n\r\n720p\r\n"));
         assertTrue(multipart.contains(new String(png, StandardCharsets.ISO_8859_1)));
         assertFalse(multipart.contains("image_url"));
         assertFalse(multipart.contains("data:image"));

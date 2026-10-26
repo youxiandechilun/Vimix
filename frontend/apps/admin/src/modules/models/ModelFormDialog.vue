@@ -112,7 +112,7 @@ async function save(): Promise<void> {
         <el-form-item label="接收内容" prop="inputTypes"><el-select v-model="inputTypes" multiple placeholder="选择实际支持的内容" :disabled="form.protocol === 'yuanai-video'"><el-option v-for="option in inputOptions" :key="option.value" :value="option.value" :label="option.label" /></el-select></el-form-item>
         <el-form-item v-if="form.kind === 'VIDEO'" label="最长视频" prop="maxDurationSeconds"><el-input-number v-model="form.maxDurationSeconds" :min="1" :precision="0" :disabled="form.protocol === 'yuanai-video'" /><span class="inline-note">秒</span></el-form-item>
         <el-collapse class="advanced-options"><el-collapse-item title="更多参数" name="generation"><el-form-item label="取消生成"><el-switch v-model="form.supportsCancel" :disabled="form.protocol === 'yuanai-video'" /></el-form-item></el-collapse-item></el-collapse>
-        <p v-if="form.protocol === 'yuanai-video'" class="form-hint">按供应商配置的 URL 和 API Key 请求；文字／图片输入，最长 6 秒，480p，不支持取消。</p>
+        <p v-if="form.protocol === 'yuanai-video'" class="form-hint">按供应商配置的 URL 和 API Key 请求；文字／图片输入，每次最长 6 秒，固定请求 720p，不支持取消。</p>
       </template>
     </el-form>
     <template #footer><el-button :disabled="saving || isClosing" @click="close">{{ unconfirmed ? '关闭并核对列表' : '取消' }}</el-button><el-button type="primary" :disabled="unconfirmed || isClosing" :loading="saving" @click="save">保存</el-button></template>

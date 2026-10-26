@@ -67,6 +67,9 @@ public interface ProjectMapper {
             + " AND s.status IN ('QUEUED','RUNNING','CANCEL_REQUESTED'))"
             + " OR EXISTS(SELECT 1 FROM agent_unit u JOIN business_task t ON t.id = u.task_id"
             + " WHERE t.project_id = #{id} AND t.user_id = #{userId} AND u.status IN ('STARTING','RUNNING'))"
+            + " OR EXISTS(SELECT 1 FROM automatic_video_run a JOIN business_task t ON t.id=a.task_id"
+            + " WHERE a.project_id=#{id} AND a.user_id=#{userId} AND t.status='SUCCEEDED'"
+            + " AND a.state IN ('WAITING','COMPOSING'))"
             + " OR EXISTS(SELECT 1 FROM project_message m WHERE m.project_id = #{id}"
             + " AND m.role = 'AGENT' AND m.status = 'RUNNING'))")
     boolean hasUnfinishedWork(@Param("userId") long userId, @Param("id") long id);

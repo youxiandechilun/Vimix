@@ -14,7 +14,7 @@ export const providerProtocols = [
   { value: 'openai-completions', label: 'OpenAI 对话接口', kind: 'TEXT' },
   { value: 'openai-responses', label: 'OpenAI Responses', kind: 'TEXT' },
   { value: 'anthropic-messages', label: 'Anthropic 接口', kind: 'TEXT' },
-  { value: 'yuanai-video', label: 'Grok 生视频', kind: 'VIDEO' },
+  { value: 'yuanai-video', label: 'Grok 视频（YuanAI）', kind: 'VIDEO' },
   { value: 'openai-image', label: 'OpenAI 图片接口', kind: 'IMAGE' },
   { value: 'openai-video', label: 'OpenAI 视频接口', kind: 'VIDEO' },
   { value: 'openai-transcription', label: 'OpenAI 语音转写', kind: 'TRANSCRIPTION' },

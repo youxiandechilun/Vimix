@@ -90,6 +90,21 @@ async function upload(view) {
   await settle();
 }
 
+for (const outputKind of ['VIDEO', 'POSTER']) test(`工作台${outputKind}方案选择正确的默认生成流程，浏览方案不提交收费任务`, async context => {
+  const plan = { id: 6, projectId: 8, versionNo: 1, status: 'DRAFT', title: '测试创作', outputKind, shotCount: 1, totalDurationMs: 5000 };
+  const quoted = [], submitted = [];
+  context.mock.method(workbenchApi, 'plan', async () => ({ plan: { ...plan, scriptText: '测试文案' }, shots: [], shotAssets: {} }));
+  context.mock.method(workbenchApi, 'quote', async (_id, stage) => {
+    quoted.push(stage);
+    return { planVersionId: 6, stage, totalMicro: '0', availableMicro: '0', shortfallMicro: '0', blockers: [], lines: [], units: [] };
+  });
+  context.mock.method(workbenchApi, 'confirm', async (...args) => { submitted.push(args); });
+  const state = await mount(context, { initial: { ...detail(), latestPlan: plan }, messages: [{ id: 101, role: 'AGENT', kind: 'PLAN', status: 'COMPLETE', content: '', createdAt: '2026-10-26T00:00:00Z', plan, task: null, chatTask: null }] });
+  await click(button(state.view, outputKind === 'VIDEO' ? '生成完整视频' : '确认并生成图片'));
+  assert.deepEqual(quoted, [outputKind === 'VIDEO' ? 'CONTINUOUS' : 'IMAGES']);
+  assert.deepEqual(submitted, []);
+});
+
 test('真实页面setup延迟期间，取消资料、发送及再次切换来源均不发写请求，输入继续保留', async context => {
   const pending = deferred();
   const state = await mount(context, { setup: () => pending.promise });

@@ -11,6 +11,7 @@ import com.vimix.asset.mapper.StorageMapper;
 import com.vimix.work.mapper.WorkMapper;
 import com.vimix.workbench.mapper.GenerationReviewMapper;
 import com.vimix.workbench.mapper.GenerationInputMapper;
+import com.vimix.workbench.mapper.AutomaticVideoMapper;
 import com.vimix.workbench.mapper.MediaRecoveryMapper;
 import com.vimix.creator.mapper.ReferenceMapper;
 import com.vimix.common.config.SecretResolver;
@@ -79,6 +80,7 @@ abstract class SdkBillingMysqlFixture {
     protected WorkMapper workRows;
     protected GenerationReviewMapper generationReviews;
     protected GenerationInputMapper generationInputs;
+    protected AutomaticVideoMapper automaticVideos;
     protected MediaRecoveryMapper mediaRecovery;
 
     @BeforeAll
@@ -102,7 +104,8 @@ abstract class SdkBillingMysqlFixture {
                     "upgrade/004_comment_avatar.sql",
                     "upgrade/011_model_connections.sql", "upgrade/012_sdk_billing.sql", "upgrade/013_model_catalog_deletion.sql",
                     "upgrade/015_agent_transcription_evidence.sql", "upgrade/019_user_task_entries.sql",
-                    "upgrade/020_generation_review.sql", "upgrade/025_analysis_deletion.sql")) {
+                    "upgrade/020_generation_review.sql", "upgrade/025_analysis_deletion.sql",
+                    "upgrade/026_generation_dependencies.sql", "upgrade/027_automatic_video.sql", "upgrade/028_video_aspect_ratio.sql")) {
                 try (Reader reader = Files.newBufferedReader(root.resolve(script))) { runner.runScript(reader); }
             }
         }
@@ -112,7 +115,7 @@ abstract class SdkBillingMysqlFixture {
         for (Class<?> mapper : List.of(BillingMapper.class, CreditMapper.class, SdkBillingMapper.class, TaskMapper.class,
                 ProjectMapper.class, AgentTranscriptMapper.class, AnalysisSubmissionMapper.class,
                 ReferenceMapper.class, UserTaskMapper.class, StorageMapper.class, WorkMapper.class,
-                GenerationReviewMapper.class, GenerationInputMapper.class, MediaRecoveryMapper.class)) {
+                GenerationReviewMapper.class, GenerationInputMapper.class, AutomaticVideoMapper.class, MediaRecoveryMapper.class)) {
             config.addMapper(mapper);
         }
         var session = new SqlSessionTemplate(new SqlSessionFactoryBuilder().build(config));
@@ -127,6 +130,7 @@ abstract class SdkBillingMysqlFixture {
         workRows = session.getMapper(WorkMapper.class);
         generationReviews = session.getMapper(GenerationReviewMapper.class);
         generationInputs = session.getMapper(GenerationInputMapper.class);
+        automaticVideos = session.getMapper(AutomaticVideoMapper.class);
         mediaRecovery = session.getMapper(MediaRecoveryMapper.class);
         chatStreamHub = new ChatStreamHub(Clock.systemUTC());
         chatStreams = new ChatStreamService(projects, tasks, chatStreamHub);

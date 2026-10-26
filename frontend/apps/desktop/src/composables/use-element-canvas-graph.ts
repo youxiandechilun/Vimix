@@ -4,6 +4,7 @@ import { LANES, TYPE_META, type DragSource } from "@/components/canvas/elementTy
 import { useFrames } from "@/composables/useFrames";
 import type { CanvasElementView, CanvasView } from "@/types/content";
 import { resourceNodes, type ResourceActions } from "@/components/canvas/creative-resources";
+import { planTimeline } from "@/utils/plan-timeline";
 
 interface GraphOptions {
   id: string;
@@ -24,7 +25,15 @@ export function useElementCanvasGraph(options: GraphOptions) {
   const positions = reactive<Record<string, { x: number; y: number }>>({});
   const columns = ref(2);
   const isCreation = computed(() => options.canvas.value?.source === "CREATION");
-  const shots = computed(() => options.canvas.value?.shots ?? []);
+  const plan = computed(() => options.canvas.value?.creativeState?.latestPlan);
+  const shots = computed(() => {
+    const current = options.canvas.value;
+    if (isCreation.value && plan.value?.shots.length && plan.value.shots.every(shot => Number.isFinite(shot.durationMs))) {
+      return planTimeline(plan.value.shots).map(({ shot, startMs, endMs }) => ({ no: shot.shotNo, startSec: startMs / 1000, endSec: endMs / 1000,
+        caption: shot.visual, previewUrl: current?.shots.find(item => item.no === shot.shotNo)?.previewUrl ?? null }));
+    }
+    return current?.shots ?? [];
+  });
   const views = computed(() => options.canvas.value?.elements ?? []);
   let viewportInitialized = false;
   watch(options.graphKey, async () => {
@@ -59,12 +68,14 @@ export function useElementCanvasGraph(options: GraphOptions) {
 
   const nodes = computed<Node[]>(() => {
     const list: Node[] = shots.value.map((shot, index) => ({
-      id: `shot-${index + 1}`, type: "shot", position: positions[`shot-${index + 1}`] ?? { x: index * SHOT_STEP, y: 0 },
+      id: `shot-${index + 1}`, type: "shot", position: positions[`shot-${index + 1}`] ?? { x: index * (isCreation.value ? 244 : SHOT_STEP), y: 0 },
       data: { no: shot.no, start: shot.startSec, end: shot.endSec, frame: isCreation.value ? null : frames.preview(mid(index)),
-        previewUrl: shot.previewUrl, caption: shot.caption }, selectable: false,
+        previewUrl: shot.previewUrl, caption: shot.caption,
+        ...(isCreation.value && plan.value ? { planShot: plan.value.shots.find(item => item.shotNo === shot.no), aspectRatio: plan.value.plan.aspectRatio ?? "9:16",
+          editTo: `/workbench/${options.canvas.value!.projectId}/plan?plan=${plan.value.plan.id}&shot=${plan.value.shots.find(item => item.shotNo === shot.no)?.id ?? ''}` } : {}) }, selectable: false,
     }));
     if (isCreation.value) {
-      const top = shots.value.length ? LANE_TOP : 64;
+      const top = shots.value.length ? 440 : 64;
       const ordered = LANES.flatMap(lane => views.value.filter(view => lane.types.includes(view.element.type)));
       ordered.forEach((view, index) => {
         const id = `el-${view.element.id}`;
@@ -124,7 +135,7 @@ export function useElementCanvasGraph(options: GraphOptions) {
       await flow.fitView({ padding: 0.12, maxZoom: 1 });
       return;
     }
-    const width = (node: Node) => node.type === "element" ? ELEM_W : node.type === "shot" ? 150 : 160;
+    const width = (node: Node) => node.type === "element" ? ELEM_W : node.type === "shot" ? isCreation.value ? 220 : 150 : 160;
     const minX = Math.min(...nodes.value.map(node => node.position.x));
     const maxX = Math.max(...nodes.value.map(node => node.position.x + width(node)));
     const zoom = Math.min(1, Math.max(0.5, (flow.dimensions.value.width - 40) / (maxX - minX)));

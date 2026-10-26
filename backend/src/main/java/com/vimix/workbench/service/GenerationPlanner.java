@@ -38,10 +38,18 @@ public class GenerationPlanner {
      * referenceAssetIds 为保持外观用的参考图素材（本镜绑定图与所属资料的多角度图），不含 inputAssetId。
      */
     public record UnitPlan(int stepNo, String stepType, long shotId, int shotNo, String method, Long inputAssetId,
-            boolean fromPreviousImage, String prompt, int durationMs, List<Long> referenceAssetIds, Long inputCandidateId) {
+            boolean fromPreviousImage, String prompt, int durationMs, List<Long> referenceAssetIds, Long inputCandidateId,
+            Integer dependencyStepNo, String inputMode) {
 
         public UnitPlan {
             referenceAssetIds = referenceAssetIds == null ? List.of() : List.copyOf(referenceAssetIds);
+            inputMode = inputMode == null ? "DIRECT" : inputMode;
+        }
+
+        public UnitPlan(int stepNo, String stepType, long shotId, int shotNo, String method, Long inputAssetId,
+                boolean fromPreviousImage, String prompt, int durationMs, List<Long> referenceAssetIds, Long inputCandidateId) {
+            this(stepNo, stepType, shotId, shotNo, method, inputAssetId, fromPreviousImage, prompt, durationMs,
+                    referenceAssetIds, inputCandidateId, null, "DIRECT");
         }
     }
 
@@ -74,16 +82,19 @@ public class GenerationPlanner {
 
     public static String stage(String value) {
         if (value == null || value.isBlank()) return "IMAGES";
-        if (!List.of("IMAGES", "VIDEOS").contains(value)) {
+        if (!List.of("IMAGES", "VIDEOS", "AUTO", "CONTINUOUS").contains(value)) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "生成阶段无效");
         }
         return value;
     }
 
+    public static boolean automatic(String stage) { return List.of("AUTO", "CONTINUOUS").contains(stage); }
+
     public Quote quote(long userId, PlanDetail plan, List<ShotRow> shots, Long imageModelId, Long videoModelId,
             String requestedStage, Map<Long, Long> imageSelections) {
         String stage = stage(requestedStage);
         List<String> blockers = new ArrayList<>();
+        if (automatic(stage)) return automaticQuote(userId, plan, shots, imageModelId, videoModelId, stage);
         if ("VIDEOS".equals(stage) && !"VIDEO".equals(plan.plan().outputKind())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "海报和商品宣传图只生成静态图片，不能提交视频阶段");
         }
@@ -143,6 +154,54 @@ public class GenerationPlanner {
         return new Quote(plan.plan().id(), lines, total, available, Math.max(0, total - available), blockers, units, stage);
     }
 
+    private Quote automaticQuote(long userId, PlanDetail plan, List<ShotRow> shots, Long imageModelId,
+            Long videoModelId, String stage) {
+        if (!"VIDEO".equals(plan.plan().outputKind())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "静态图片设计不使用视频自动成片");
+        }
+        List<String> blockers = new ArrayList<>();
+        List<UnitPlan> units = new ArrayList<>();
+        Map<Long, List<Long>> groups = profiles.imageGroups(userId);
+        LinkedHashSet<Long> ids = new LinkedHashSet<>();
+        plan.shotAssets().values().forEach(values -> values.forEach(id -> {
+            ids.add(id); ids.addAll(groups.getOrDefault(id, List.of()));
+        }));
+        Map<Long, AssetListRow> assetMap = assets.byIds(userId, List.copyOf(ids)).stream()
+                .collect(Collectors.toMap(AssetListRow::id, a -> a));
+        Integer previousVideo = null;
+        for (ShotRow shot : shots.stream().sorted(java.util.Comparator.comparingInt(ShotRow::shotNo)).toList()) {
+            List<Long> images = plan.shotAssets().getOrDefault(shot.id(), List.of()).stream()
+                    .filter(id -> assetMap.containsKey(id) && "IMAGE".equals(assetMap.get(id).assetType())).toList();
+            List<Long> refs = references(images, groups, assetMap);
+            Integer source;
+            String mode;
+            if ("AUTO".equals(stage) || previousVideo == null) {
+                Long image = images.isEmpty() ? null : images.getFirst();
+                source = units.size() + 1;
+                units.add(new UnitPlan(source, "IMAGE", shot.id(), shot.shotNo(), image == null ? "TEXT_TO_IMAGE" : "IMAGE_EDIT",
+                        image, false, image == null ? shot.prompt() : EDIT_PROMPT_PREFIX + shot.prompt(), shot.durationMs(),
+                        without(refs, image), null));
+                mode = "GENERATED_IMAGE";
+            } else {
+                source = previousVideo;
+                mode = "PREVIOUS_VIDEO_LAST_FRAME";
+            }
+            int number = units.size() + 1;
+            units.add(new UnitPlan(number, "VIDEO", shot.id(), shot.shotNo(), "IMAGE_TO_VIDEO", null, false,
+                    shot.prompt(), shot.durationMs(), "AUTO".equals(stage) ? refs : List.of(), null, source, mode));
+            previousVideo = number;
+        }
+        if (units.isEmpty()) blockers.add("请先生成包含镜头的创作方案");
+        List<QuoteLine> lines = new ArrayList<>();
+        int imageCount = (int) units.stream().filter(u -> "IMAGE".equals(u.stepType())).count();
+        int videoCount = (int) units.stream().filter(u -> "VIDEO".equals(u.stepType())).count();
+        if (imageCount > 0) line(userId, Kind.IMAGE, imageModelId, imageCount, lines, blockers, units, assetMap);
+        if (videoCount > 0) line(userId, Kind.VIDEO, videoModelId, videoCount, lines, blockers, units, assetMap);
+        long total = lines.stream().mapToLong(QuoteLine::subtotalMicro).sum();
+        long available = credits.summary(userId).availableMicro();
+        return new Quote(plan.plan().id(), lines, total, available, Math.max(0, total - available), blockers, units, stage);
+    }
+
     public Quote imageEditQuote(long userId, PlanDetail plan, ShotRow shot, long candidateId, String prompt, Long modelId) {
         return imageEditQuote(userId, plan, shot, candidateId, prompt, modelId, List.of());
     }
@@ -188,13 +247,20 @@ public class GenerationPlanner {
         if (kind == Kind.VIDEO) {
             Integer maxDuration = resolved.model().maxDurationSeconds();
             boolean yuanAi = "yuanai-video".equals(resolved.model().protocol());
+            Integer protocolLimit = switch (resolved.model().protocol()) {
+                case "yuanai-video" -> 6;
+                case "openai-video" -> 15;
+                case "ark-video" -> 10;
+                default -> null;
+            };
+            if (protocolLimit != null) maxDuration = maxDuration == null ? protocolLimit : Math.min(maxDuration, protocolLimit);
             if (yuanAi) {
                 maxDuration = maxDuration == null ? 6 : Math.min(maxDuration, 6);
                 // 此协议的已验证输入为一张审核首帧；商品多角度图已在图片阶段合入首帧。
                 // 不把自动附加的本地资料图发送成未经验证的 reference_images 形状。
                 units.replaceAll(u -> "VIDEO".equals(u.stepType()) ? new UnitPlan(u.stepNo(), u.stepType(), u.shotId(),
                         u.shotNo(), u.method(), u.inputAssetId(), u.fromPreviousImage(), u.prompt(), u.durationMs(),
-                        List.of(), u.inputCandidateId()) : u);
+                        List.of(), u.inputCandidateId(), u.dependencyStepNo(), u.inputMode()) : u);
             }
             if (maxDuration != null) {
                 int limit = maxDuration;
@@ -206,7 +272,7 @@ public class GenerationPlanner {
                     .forEach(unit -> blockers.add("镜头 " + unit.shotNo() + " 的额外参考图超过协议支持的 " + referenceLimit
                             + " 张；请在图片阶段合成主体，或更换支持这些参考图的视频模型"));
             boolean needsImage = units.stream().anyMatch(u -> "VIDEO".equals(u.stepType())
-                    && (u.inputCandidateId() != null || u.fromPreviousImage()
+                    && (u.inputCandidateId() != null || u.fromPreviousImage() || !"DIRECT".equals(u.inputMode())
                     || (u.inputAssetId() != null && assetMap.get(u.inputAssetId()) != null
                     && "IMAGE".equals(assetMap.get(u.inputAssetId()).assetType()))));
             boolean needsVideo = units.stream().anyMatch(u -> "VIDEO_TO_VIDEO".equals(u.method()));

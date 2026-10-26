@@ -17,8 +17,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * YuanAI 中转视频协议，依据用户提供的 2026-10-22 实测文档；不采用 xAI 官方接口。
- * 文生视频为 JSON，图生视频为 multipart input_reference 文件；显式 480p，1–6 秒。
+ * Grok 视频（YuanAI）协议，依据用户提供的 2026-10-22 文档；不采用 xAI 官方接口。
+ * 文生视频为 JSON，图生视频为 multipart input_reference 文件；固定请求 720p，1–6 秒。
+ * 720p 为文档允许值，附件实测仅覆盖 480p；实际输出规格需单独验证。
  * 创建时的原始任务 ID 始终由调用方保存，查询响应的 video_ ID 不替代它。
  */
 @Component
@@ -44,7 +45,7 @@ public class YuanAiVideoAdapter implements MediaAdapter {
         fields.put("prompt", input.prompt());
         fields.put("seconds", String.valueOf((input.durationMs() + 999) / 1000));
         fields.put("aspect_ratio", input.aspectRatio() == null ? "9:16" : input.aspectRatio());
-        fields.put("resolution", "480p");
+        fields.put("resolution", "720p");
         String path = apiPath(input.model(), "/videos");
         JsonNode result = input.inputImage() == null
                 ? http.post(input.model(), path, fields)

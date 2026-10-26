@@ -18,6 +18,7 @@ import com.vimix.workbench.model.WorkbenchRows.TaskRow;
 import com.vimix.workbench.service.media.MediaAdapter;
 import com.vimix.workbench.service.media.MediaAdapter.Input;
 import com.vimix.workbench.service.media.MediaAdapter.Kind;
+import com.vimix.workbench.service.media.VideoFramePreparation;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -32,12 +33,13 @@ import java.util.concurrent.Executor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
  * 逐单位执行生成：结果先进入临时候选（自生成完成起最长 24 小时），成功单位按固定积分结算，
  * 技术失败未交付不扣，结果未知保留预占待核；不自动保存到作品库。
- * 只执行用户确认时冻结的媒体输入；图片任务绝不串行启动视频，未知结果只查询原供应商任务。
+ * 只执行用户确认时冻结的媒体输入及依赖；自动链仅推进未提交步骤，未知结果只查询原供应商任务。
  */
 @Component
 public class GenerationRunner {
@@ -57,6 +59,8 @@ public class GenerationRunner {
     private final Executor executor;
     private final Clock clock;
     private final MediaTaskCompletionService completion;
+    private final VideoFramePreparation frames;
+    private final Set<Long> runningTasks = ConcurrentHashMap.newKeySet();
     private final Set<Long> recovering = ConcurrentHashMap.newKeySet();
     private final Set<Long> interruptedRuns = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<Long,ExecutionHandle> executingSteps = new ConcurrentHashMap<>();
@@ -73,6 +77,14 @@ public class GenerationRunner {
             ModelCatalogService catalog, List<MediaAdapter> adapters, GenerationInputService inputs, StorageService storage,
             BillingService billing, VimixProperties properties, @Qualifier("jobExecutor") Executor executor, Clock clock,
             MediaTaskCompletionService completion) {
+        this(tasks,projectMapper,plans,inputMapper,catalog,adapters,inputs,storage,billing,properties,executor,clock,completion,null);
+    }
+
+    @Autowired
+    public GenerationRunner(TaskMapper tasks, ProjectMapper projectMapper, PlanService plans, GenerationInputMapper inputMapper,
+            ModelCatalogService catalog, List<MediaAdapter> adapters, GenerationInputService inputs, StorageService storage,
+            BillingService billing, VimixProperties properties, @Qualifier("jobExecutor") Executor executor, Clock clock,
+            MediaTaskCompletionService completion, VideoFramePreparation frames) {
         this.tasks = tasks;
         this.plans = plans;
         this.inputMapper = inputMapper;
@@ -85,17 +97,25 @@ public class GenerationRunner {
         this.executor = executor;
         this.clock = clock;
         this.completion = completion;
+        this.frames=frames;
     }
 
     public void start(long taskId) {
+        resume(taskId);
+    }
+
+    /** 可重复调度；进程内集合防并行，begin的持久行锁/CAS保证跨进程也只提交一次。 */
+    public void resume(long taskId) {
+        if (!runningTasks.add(taskId)) return;
         try { executor.execute(() -> {
             try {
                 run(taskId);
             } catch (RuntimeException ex) {
                 log.error("生成任务执行异常 task={}", taskId, ex);
                 interrupt(taskId);
-            } finally { Thread.interrupted(); }
+            } finally { runningTasks.remove(taskId); Thread.interrupted(); }
         }); } catch (RuntimeException rejected) {
+            runningTasks.remove(taskId);
             log.error("生成任务未能进入执行队列 task={}",taskId,rejected);
             interrupt(taskId);
         }
@@ -119,25 +139,46 @@ public class GenerationRunner {
 
     private void run(long taskId) {
         TaskRow task = tasks.find(taskId).orElseThrow();
-        // 重复启动或历史 UNKNOWN/RUNNING 任务不能再次提交供应商。
-        if (!"QUEUED".equals(task.status()) || tasks.claimQueued(taskId, clock.instant()) != 1) return;
+        boolean pipeline=inputMapper.hasDependencies(taskId);
+        if ("QUEUED".equals(task.status())) {
+            if (tasks.claimQueued(taskId, clock.instant())!=1) return;
+        } else if (!pipeline || !Set.of("RUNNING","UNKNOWN").contains(task.status())) return;
         List<StepRow> steps = tasks.steps(taskId);
         Path workDir = properties.dataPath().resolve("temporary").resolve("generation").resolve(String.valueOf(taskId));
-        int done = 0;
+        if (frames!=null) workDir=workDir.resolve(java.util.UUID.randomUUID().toString());
+        boolean previousFailed=false;
         try {
             Files.createDirectories(workDir);
             for (StepRow step : steps) {
                 if (Thread.interrupted()) { completion.interrupted(taskId); break; }
+                if (pipeline && Set.of("RUNNING","UNKNOWN").contains(step.status())) break;
+                if (pipeline && Set.of("FAILED","CANCELLED").contains(step.status())) previousFailed=true;
                 InputRow unit = inputMapper.find(step.id()).orElse(null);
                 if ("QUEUED".equals(step.status())) {
+                    if (pipeline && previousFailed) {
+                        completion.finish(taskId,step.id(),"FAILED",null,"DEPENDENCY_FAILED","前置镜头未成功交付，自动流程已停止，本步骤未提交，未扣积分");
+                        continue;
+                    }
+                    if (unit!=null && unit.sourceStepId()!=null) {
+                        var dependency=inputs.dependencyState(task.userId(),unit);
+                        if (dependency==GenerationInputService.DependencyState.WAITING) break;
+                        if (dependency==GenerationInputService.DependencyState.FAILED) {
+                            previousFailed=true;
+                            completion.finish(taskId,step.id(),"FAILED",null,"DEPENDENCY_FAILED","前置镜头未成功交付，本步骤未提交，未扣积分");
+                            continue;
+                        }
+                    }
                     var handle=new ExecutionHandle();
                     executingSteps.put(step.id(),handle);
-                    try { execute(task, step, unit, workDir); }
+                    String outcome;
+                    try { outcome=execute(task,step,unit,workDir); }
                     finally { handle.close(); executingSteps.remove(step.id(),handle); }
+                    if (pipeline && Set.of("UNKNOWN","CANCELLED").contains(outcome)) break;
+                    if (pipeline && "FAILED".equals(outcome)) previousFailed=true;
                 }
                 if (Thread.interrupted()) { completion.interrupted(taskId); break; }
-                done++;
-                tasks.updateProgress(taskId, done, steps.size(), clock.instant());
+                int done=(int)tasks.steps(taskId).stream().filter(s -> !Set.of("QUEUED","RUNNING","UNKNOWN").contains(s.status())).count();
+                tasks.updateProgress(taskId,done,steps.size(),clock.instant());
             }
         } catch (IOException ex) {
             log.error("生成工作目录不可用 task={}", taskId, ex);
@@ -183,8 +224,7 @@ public class GenerationRunner {
                 }
                 result = poll.resultFile();
             }
-            deliver(task, step, unit.shotNo(), model, result);
-            return "SUCCEEDED";
+            return deliver(task,step,unit.shotNo(),model,result) ? "SUCCEEDED" : "CANCELLED";
         } catch (MediaAdapter.UnknownResultException ex) {
             log.warn("生成单位结果未知 task={} step={}：{}", task.id(), step.stepNo(), ex.getMessage());
             completion.finish(task.id(),step.id(),"UNKNOWN",ex.providerTaskId()==null ? providerTaskId : ex.providerTaskId(),
@@ -204,7 +244,12 @@ public class GenerationRunner {
     }
 
     /** 结果入库为 24 小时候选，并按成功单位结算。 */
-    private ObjectRow deliver(TaskRow task, StepRow step, int shotNo, ModelRow model, Path result) {
+    private boolean deliver(TaskRow task, StepRow step, int shotNo, ModelRow model, Path result) {
+        String aspectRatio=inputMapper.find(step.id()).map(InputRow::aspectRatio).orElse("9:16");
+        if (frames!=null) result="VIDEO".equals(step.stepType())
+                ? frames.video(result,result.getParent(),"delivery-"+step.id(),aspectRatio)
+                : frames.image(result,result.getParent(),"delivery-"+step.id(),
+                        inputMapper.designAspectRatio(step.id()).isEmpty() && Set.of("9:16","16:9").contains(aspectRatio),aspectRatio);
         ObjectRow object = persistCandidate(task.userId(), result, Kind.valueOf(step.stepType()));
         Instant generated = clock.instant();
         boolean accepted=completion.deliver(new CandidateRow(0, task.userId(), task.projectId(), task.id(),
@@ -212,7 +257,7 @@ public class GenerationRunner {
                 object.id(), null, "AVAILABLE", false, model.isDev(), generated,
                 generated.plus(Duration.ofHours(properties.candidateTtlHours()))));
         if (!accepted) storage.deleteIfUnreferenced(object.id());
-        return object;
+        return accepted;
     }
 
     /**
@@ -228,6 +273,7 @@ public class GenerationRunner {
                 executor.execute(() -> { try { recoverSafely(step); } finally { recovering.remove(step.id()); } });
             } catch (RuntimeException ex) { recovering.remove(step.id()); log.warn("媒体复查排队失败 step={}",step.id()); }
         }
+        for (long taskId:inputMapper.resumableTasks(50)) resume(taskId);
     }
 
     private void recoverSafely(StepRow step) {
@@ -240,7 +286,10 @@ public class GenerationRunner {
             recover(current);
         }
         catch (RuntimeException ex) { log.warn("未知结果复查失败 step={}：{}", step.id(), ex.getMessage()); }
-        finally { handle.close(); executingSteps.remove(step.id(),handle); Thread.interrupted(); }
+        finally {
+            handle.close(); executingSteps.remove(step.id(),handle); Thread.interrupted();
+            if (inputMapper.hasDependencies(step.taskId())) resume(step.taskId());
+        }
     }
 
     private void recover(StepRow step) {
@@ -263,6 +312,7 @@ public class GenerationRunner {
                 .filter(s -> s.id() == step.shotId()).findFirst().orElse(null) : null;
         if (adapter == null || (frozen == null && shot == null)) return;
         Path workDir = properties.dataPath().resolve("temporary").resolve("recovery").resolve(String.valueOf(step.id()));
+        if (frames!=null) workDir=workDir.resolve(java.util.UUID.randomUUID().toString());
         try {
             Files.createDirectories(workDir);
             // 历史任务没有快照时仍只poll原任务，绝不重新submit。
@@ -275,8 +325,9 @@ public class GenerationRunner {
                     if (poll.resultFile() == null) {
                         return;
                     }
-                    deliver(task, step, frozen == null ? shot.shotNo() : frozen.shotNo(), model, poll.resultFile());
-                    log.info("未知结果已确认交付 task={} step={}", task.id(), step.stepNo());
+                    if (deliver(task,step,frozen==null ? shot.shotNo() : frozen.shotNo(),model,poll.resultFile())) {
+                        log.info("未知结果已确认交付 task={} step={}", task.id(), step.stepNo());
+                    }
                 }
                 case "FAILED" -> {
                     completion.finish(task.id(),step.id(),"FAILED",step.providerTaskId(),

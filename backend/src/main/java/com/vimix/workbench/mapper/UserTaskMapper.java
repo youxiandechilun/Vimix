@@ -15,14 +15,17 @@ import org.apache.ibatis.annotations.Select;
 @Mapper
 public interface UserTaskMapper {
     String TITLE = "COALESCE(NULLIF(p.title,''), NULLIF(r.title,''), NULLIF(c.nickname,''))";
+    String STATUS = "CASE WHEN t.status='SUCCEEDED' AND av.state IN ('WAITING','COMPOSING') THEN 'RUNNING'"
+            + " WHEN t.status='SUCCEEDED' AND av.state='FAILED' THEN 'PARTIAL' ELSE t.status END";
     String FROM = " FROM user_task_entry entry JOIN business_task t ON t.id = entry.task_id AND t.user_id = entry.user_id"
             + " LEFT JOIN reference_video r ON r.id = t.reference_video_id AND r.user_id = t.user_id"
             + " LEFT JOIN project p ON p.id = t.project_id AND p.user_id = t.user_id"
             + " LEFT JOIN agent_unit u ON u.unit_id = (SELECT x.unit_id FROM agent_unit x"
             + " WHERE x.task_id = t.id AND x.user_id = t.user_id ORDER BY x.created_at DESC, x.unit_id DESC LIMIT 1)"
-            + " LEFT JOIN creator c ON c.id = COALESCE(p.creator_id, r.creator_id, u.creator_id) AND c.user_id = t.user_id";
+            + " LEFT JOIN creator c ON c.id = COALESCE(p.creator_id, r.creator_id, u.creator_id) AND c.user_id = t.user_id"
+            + " LEFT JOIN automatic_video_run av ON av.task_id=t.id AND av.user_id=t.user_id";
     String FILTER = " WHERE t.user_id = #{userId}"
-            + "<if test='q.status != null'> AND t.status = #{q.status}</if>"
+            + "<if test='q.status != null'> AND (" + STATUS + ") = #{q.status}</if>"
             + "<if test='q.type != null'> AND t.task_type = #{q.type}</if>"
             + "<if test='q.keyword != null'> AND LOCATE(#{q.keyword}, COALESCE(" + TITLE + ",'')) &gt; 0</if>"
             + "<if test='q.creatorId != null'> AND c.id = #{q.creatorId}</if>"
@@ -45,8 +48,11 @@ public interface UserTaskMapper {
             + " LEFT JOIN video_analysis original ON original.id = (SELECT v.id FROM video_analysis v"
             + " WHERE v.task_id = t.id AND v.user_id = t.user_id AND v.reference_video_id = r.id"
             + " ORDER BY v.version_no ASC, v.id ASC LIMIT 1)";
-    String COLUMNS = "SELECT t.id, t.task_type, t.status, " + TITLE + " AS title, s.step_type, s.status AS step_status,"
-            + " t.progress_done, t.progress_total, t.error_code, t.error_message AS internal_error_message,"
+    String COLUMNS = "SELECT t.id, t.task_type, (" + STATUS + ") AS status, " + TITLE + " AS title,"
+            + " CASE WHEN t.status='SUCCEEDED' AND av.state IN ('WAITING','COMPOSING') THEN 'COMPOSE' ELSE s.step_type END AS step_type,"
+            + " s.status AS step_status, t.progress_done, t.progress_total,"
+            + " CASE WHEN t.status='SUCCEEDED' AND av.state='FAILED' THEN 'COMPOSE_FAILED' ELSE t.error_code END AS error_code,"
+            + " COALESCE(av.error_message,t.error_message) AS internal_error_message,"
             + " u.progress_text AS unit_progress_text,"
             + " t.reference_video_id, t.project_id, t.created_at, t.updated_at, c.id AS creator_id, c.nickname AS creator_name,"
             + " CASE WHEN " + COMPLETE_USAGE + " THEN metering.input_tokens ELSE NULL END AS input_tokens,"
@@ -84,7 +90,9 @@ public interface UserTaskMapper {
     @Delete("DELETE entry FROM user_task_entry entry JOIN business_task t"
             + " ON t.id = entry.task_id AND t.user_id = entry.user_id"
             + " WHERE entry.user_id = #{userId} AND entry.task_id = #{id}"
-            + " AND t.status IN ('SUCCEEDED','FAILED','PARTIAL','CANCELLED','UNKNOWN')")
+            + " AND t.status IN ('SUCCEEDED','FAILED','PARTIAL','CANCELLED','UNKNOWN')"
+            + " AND NOT EXISTS(SELECT 1 FROM automatic_video_run av WHERE av.task_id=t.id AND av.user_id=t.user_id"
+            + " AND t.status='SUCCEEDED' AND av.state IN ('WAITING','COMPOSING'))")
     int deleteRemovableEntry(@Param("userId") long userId, @Param("id") long id);
 
     default List<UserTaskRow> list(long userId, String status, String type, int limit, long offset) {

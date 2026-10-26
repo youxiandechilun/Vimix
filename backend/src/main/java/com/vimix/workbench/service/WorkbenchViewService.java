@@ -1,6 +1,7 @@
 package com.vimix.workbench.service;
 
 import com.vimix.workbench.mapper.GenerationReviewMapper;
+import com.vimix.workbench.mapper.AutomaticVideoMapper;
 import com.vimix.workbench.mapper.ProjectMapper;
 import com.vimix.workbench.mapper.TaskMapper;
 import com.vimix.workbench.model.WorkbenchRows.CandidateRow;
@@ -25,7 +26,11 @@ import tools.jackson.databind.json.JsonMapper;
 public class WorkbenchViewService {
 
     public record PlanSummary(long id, int versionNo, String title, String status, int shotCount, int totalDurationMs,
-            boolean isDev, String outputKind) {
+            boolean isDev, String outputKind, String aspectRatio) {
+        public PlanSummary(long id, int versionNo, String title, String status, int shotCount, int totalDurationMs,
+                boolean isDev, String outputKind) {
+            this(id, versionNo, title, status, shotCount, totalDurationMs, isDev, outputKind, "9:16");
+        }
     }
 
     public record StepView(int stepNo, String stepType, Integer shotNo, String status, String errorMessage) {
@@ -52,9 +57,16 @@ public class WorkbenchViewService {
     private final JsonMapper json;
     private final Clock clock;
     private final GenerationReviewMapper review;
+    private final AutomaticVideoMapper automatic;
 
     public WorkbenchViewService(ProjectMapper projectMapper, TaskMapper tasks, PlanService plans, CandidateMediaAccess media,
             JsonMapper json, Clock clock, GenerationReviewMapper review) {
+        this(projectMapper, tasks, plans, media, json, clock, review, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public WorkbenchViewService(ProjectMapper projectMapper, TaskMapper tasks, PlanService plans, CandidateMediaAccess media,
+            JsonMapper json, Clock clock, GenerationReviewMapper review, AutomaticVideoMapper automatic) {
         this.projectMapper = projectMapper;
         this.tasks = tasks;
         this.plans = plans;
@@ -62,6 +74,7 @@ public class WorkbenchViewService {
         this.json = json;
         this.clock = clock;
         this.review = review;
+        this.automatic = automatic;
     }
 
     public List<MessageView> messages(long projectId) {
@@ -75,7 +88,7 @@ public class WorkbenchViewService {
     public PlanSummary planSummary(PlanRow plan) {
         List<ShotRow> shots = plans.detail(plan).shots();
         return new PlanSummary(plan.id(), plan.versionNo(), plan.title(), plan.status(), shots.size(),
-                shots.stream().mapToInt(ShotRow::durationMs).sum(), plan.isDev(), plan.outputKind());
+                shots.stream().mapToInt(ShotRow::durationMs).sum(), plan.isDev(), plan.outputKind(), plan.aspectRatio());
     }
 
     public TaskView task(TaskRow t) {
@@ -86,9 +99,20 @@ public class WorkbenchViewService {
         List<CandidateView> candidates = tasks.candidatesByTask(t.id()).stream().map(c -> candidate(c, now)).toList();
         String progress = tasks.unitByTask(t.id()).map(u -> u.progressText()).orElse(null);
         if ("CHAT".equals(t.taskType())) progress = ChatProgressText.safe(progress);
-        return new TaskView(t.id(), t.taskType(), t.status(), t.progressDone(), t.progressTotal(), t.errorMessage(),
+        String stage = generationStage(t, steps);
+        String status = t.status();
+        String error = t.errorMessage();
+        if (automatic != null && GenerationPlanner.automatic(stage) && "SUCCEEDED".equals(status)) {
+            var run = automatic.find(t.id()).orElse(null);
+            if (run != null && java.util.Set.of("WAITING", "COMPOSING").contains(run.state())) {
+                status = "RUNNING"; progress = "片段已生成，正在自动拼接";
+            } else if (run != null && "FAILED".equals(run.state())) {
+                status = "PARTIAL"; error = run.errorMessage();
+            }
+        }
+        return new TaskView(t.id(), t.taskType(), status, t.progressDone(), t.progressTotal(), error,
                 progress, steps.stream().map(s -> new StepView(s.stepNo(), s.stepType(), shotNos.get(s.id()), s.status(),
-                        s.errorMessage())).toList(), candidates, t.isDev(), t.planVersionId(), generationStage(steps),
+                        s.errorMessage())).toList(), candidates, t.isDev(), t.planVersionId(), stage,
                 t.planVersionId() == null ? null : plans.planRow(t.planVersionId()).outputKind());
     }
 
@@ -128,7 +152,10 @@ public class WorkbenchViewService {
                 recovery.canRestore(), recovery.reason(), selected);
     }
 
-    private static String generationStage(List<StepRow> steps) {
+    private static String generationStage(TaskRow task, List<StepRow> steps) {
+        String prefix = "generate:" + task.planVersionId() + ":";
+        if (task.idempotencyKey() != null && task.idempotencyKey().startsWith(prefix + "continuous:")) return "CONTINUOUS";
+        if (task.idempotencyKey() != null && task.idempotencyKey().startsWith(prefix + "auto:")) return "AUTO";
         if (steps.isEmpty()) return null;
         if (steps.stream().allMatch(s -> "IMAGE".equals(s.stepType()))) return "IMAGES";
         if (steps.stream().allMatch(s -> "VIDEO".equals(s.stepType()))) return "VIDEOS";

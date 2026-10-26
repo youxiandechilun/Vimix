@@ -135,6 +135,7 @@ test("积分不足显示实际差额，保留报价与刷新入口且不发送�
   context.mock.method(workbenchApi, "confirm", async () => { writes++; });
   const view = await mountComponent(context, ConfirmGenerateDialog, { open: true, planId: 6 });
   assert.match(textOf(view.body), /积分不足，还差 1\.5 积分/);
+  assert.match(textOf(view.nodes().find(node => node.tag === "footer")), /还差 1\.5 积分/);
   assert.equal(await click(button(view, "确认并生成细节图片")), false);
   await click(button(view, "刷新报价"));
   assert.equal(workbenchApi.quote.mock.calls.length, 2); assert.equal(writes, 0);
@@ -152,16 +153,16 @@ test("明确价格拒绝后保留错误并允许重新报价，旧失败不会�
   assert.equal(calls.length, 1);
 });
 
-test("原重复任务弹窗仅解释分阶段流程，没有自动出片开关或保存请求", async context => {
+test("流程弹窗说明单次确认自动成片，不建立长期自动付费配置", async context => {
   let writes = 0;
   context.mock.method(workbenchApi, "saveRepeatConfig", async () => { writes++; });
   const view = await mountComponent(context, RepeatConfigDialog, { open: true, project: { title: "当前项目" }, creator: null, ruleName: null, assetNames: [] });
   assert.equal(view.nodes().filter(node => node.props.role === "switch" || node.tag === "input").length, 0);
-  assert.match(textOf(view.body), /确认方案/); assert.match(textOf(view.body), /查看并确认图片/); assert.match(textOf(view.body), /确认后生成视频/);
+  assert.match(textOf(view.body), /说出创作想法/); assert.match(textOf(view.body), /先审阅，再确认模型与费用/); assert.match(textOf(view.body), /自动生成并拼接/);
   assert.equal(button(view, "保存配置"), undefined); assert.equal(writes, 0);
 });
 
-test("方案编辑页只打开图片确认，由弹窗提交一次，父页成功后返回会话", async context => {
+test("方案编辑页默认打开连续成片确认，由弹窗提交一次，父页成功后返回会话", async context => {
   mockReads(context);
   context.mock.method(assetApi, "list", async () => ({ list: [] }));
   const calls = [], pushed = [];
@@ -177,9 +178,117 @@ test("方案编辑页只打开图片确认，由弹窗提交一次，父页成�
     provide(routeLocationKey, route); provide(routerKey, { push: async path => pushed.push(path) }); return () => h(PlanEditorPage);
   } };
   const view = await mountComponent(context, wrapper, {});
-  await click(view.nodes().filter(node => node.tag === "button" && textOf(node).trim() === "确认并生成细节图片").at(-1));
+  await click(button(view, "生成完整视频"));
   assert.equal(calls.length, 0);
-  await click(view.nodes().filter(node => node.tag === "button" && textOf(node).trim() === "确认并生成细节图片").at(-1));
-  assert.equal(calls.length, 1); assert.equal(calls[0][3], "IMAGES");
+  await click(button(view, "确认费用并自动成片"));
+  assert.equal(calls.length, 1); assert.equal(calls[0][3], "CONTINUOUS");
   assert.deepEqual(pushed, ["/workbench/8"]);
+});
+
+const automaticQuote = (stage, price = "7000000") => quote(stage, { totalMicro: price,
+  lines: [
+    { kind: "IMAGE", modelId: 10, modelName: "首帧图片模型", unitPriceMicro: "1000000", units: stage === "CONTINUOUS" ? 1 : 2, subtotalMicro: "1000000", isDev: false },
+    { kind: "VIDEO", modelId: 20, modelName: "分段视频模型", unitPriceMicro: "3000000", units: 2, subtotalMicro: "6000000", isDev: false },
+  ], units: [
+    { stepNo: 1, stepType: "IMAGE", shotNo: 1, shotId: 50, method: "TEXT_TO_IMAGE", inputCandidateId: null },
+    { stepNo: 2, stepType: "VIDEO", shotNo: 1, shotId: 50, method: "IMAGE_TO_VIDEO", inputCandidateId: null },
+    { stepNo: 3, stepType: "VIDEO", shotNo: 2, shotId: 51, method: "IMAGE_TO_VIDEO", inputCandidateId: null },
+  ] });
+const flowButton = (view, name) => view.nodes().find(node => node.tag === "button" && textOf(node).startsWith(name));
+
+test("连续成片一次展示图片和视频完整报价，显式传两种模型、空人工首帧选择和完整费用", async context => {
+  mockReads(context);
+  context.mock.method(workbenchApi, "quote", async (_id, stage) => automaticQuote(stage));
+  const calls = [];
+  context.mock.method(workbenchApi, "confirm", async (...args) => { calls.push(args); });
+  const view = await mountComponent(context, ConfirmGenerateDialog, { open: true, planId: 6, stage: "CONTINUOUS" });
+  assert.match(textOf(view.body), /每段以上一段的末帧继续/);
+  assert.match(textOf(view.body), /首帧图片模型/); assert.match(textOf(view.body), /分段视频模型/);
+  assert.equal(view.nodes().filter(node => node.tag === "select").length, 2);
+  assert.equal(flowButton(view, "连续续接").props["aria-pressed"], true);
+  assert.equal(calls.length, 0);
+  await click(button(view, "确认费用并自动成片"));
+  assert.equal(calls.length, 1); assert.equal(calls[0][2], "7000000"); assert.equal(calls[0][3], "CONTINUOUS");
+  assert.deepEqual(calls[0][4], []); assert.deepEqual(calls[0][5], { imageModelId: 10, videoModelId: 20 });
+});
+
+test("切换独立分镜先重新报价，提交使用新模式和新费用；可主动选择逐步审核", async context => {
+  mockReads(context);
+  let release;
+  context.mock.method(workbenchApi, "quote", async (_id, stage) => stage === "AUTO"
+    ? new Promise(resolve => { release = () => resolve(automaticQuote(stage, "8000000")); }) : stage === "IMAGES" ? quote(stage) : automaticQuote(stage));
+  const calls = [];
+  context.mock.method(workbenchApi, "confirm", async (...args) => { calls.push(args); });
+  const view = await mountComponent(context, ConfirmGenerateDialog, { open: true, planId: 6, stage: "CONTINUOUS" });
+  const footer = () => view.nodes().find(node => node.tag === "footer");
+  assert.match(textOf(footer()), /本次预占\s*7 积分/);
+  assert.match(textOf(footer()), /可用 9 积分/);
+  assert.ok(footer().contains(button(view, "确认费用并自动成片")));
+  await click(flowButton(view, "独立分镜"));
+  assert.equal(button(view, "确认费用并自动成片").props.disabled, true);
+  assert.match(textOf(footer()), /正在更新报价/);
+  assert.doesNotMatch(textOf(footer()), /7 积分/);
+  release(); await settle();
+  assert.match(textOf(footer()), /本次预占\s*8 积分/);
+  assert.match(textOf(view.body), /为每个镜头生成首帧图片和视频/);
+  await click(button(view, "确认费用并自动成片"));
+  assert.equal(calls[0][3], "AUTO"); assert.equal(calls[0][2], "8000000");
+  await click(flowButton(view, "逐步审核"));
+  assert.match(textOf(view.body), /本次只生成细节图片/);
+  assert.equal(view.nodes().filter(node => node.tag === "select").length, 1);
+});
+
+test("自动成片未知提交结果锁定模式与模型，重开重试仍复用原报价和幂等键", async context => {
+  mockReads(context);
+  context.mock.method(workbenchApi, "quote", async (_id, stage) => automaticQuote(stage));
+  const calls = [];
+  context.mock.method(workbenchApi, "confirm", async (...args) => { calls.push(args); if (calls.length === 1) throw new Error("提交连接中断"); });
+  const view = await mountComponent(context, ConfirmGenerateDialog, { open: true, planId: 6, stage: "CONTINUOUS" });
+  await click(flowButton(view, "独立分镜"));
+  await click(button(view, "确认费用并自动成片"));
+  await click(flowButton(view, "连续续接"));
+  assert.equal(flowButton(view, "独立分镜").props["aria-pressed"], true);
+  assert.equal(view.nodes().find(node => node.tag === "fieldset").props.disabled, true);
+  assert.ok(view.nodes().filter(node => node.tag === "select").every(node => node.props.disabled));
+  view.props.value = { ...view.props.value, open: false }; await settle();
+  view.props.value = { ...view.props.value, open: true }; await settle();
+  await click(button(view, "确认费用并自动成片"));
+  assert.deepEqual(calls[1], calls[0]);
+});
+
+test("独立宣传图片仍只生成图片，不显示自动视频方式", async context => {
+  mockReads(context);
+  context.mock.method(workbenchApi, "plan", async id => ({ ...plan(id), plan: { ...plan(id).plan, outputKind: "POSTER" } }));
+  const calls = [];
+  context.mock.method(workbenchApi, "confirm", async (...args) => { calls.push(args); });
+  const view = await mountComponent(context, ConfirmGenerateDialog, { open: true, planId: 6, stage: "IMAGES" });
+  assert.equal(flowButton(view, "连续续接"), undefined);
+  await click(button(view, "确认费用并生成图片"));
+  assert.equal(calls[0][3], "IMAGES");
+});
+
+test("自动成片切换视频模型后刷新全案报价，确认固定新视频模型且保留图片模型", async context => {
+  mockReads(context);
+  let videoModelId = 20;
+  context.mock.method(modelApi, "preferences", async () => [
+    { kind: "IMAGE", selectedModelId: 10, options: [{ id: 10, displayName: "首帧图片模型", priceReady: true }] },
+    { kind: "VIDEO", selectedModelId: videoModelId, options: [20, 21].map(id => ({ id, displayName: `视频模型${id}`, priceReady: true })) },
+  ]);
+  context.mock.method(modelApi, "update", async (kind, id) => { assert.equal(kind, "VIDEO"); videoModelId = id; });
+  context.mock.method(workbenchApi, "quote", async (_id, stage) => {
+    const result = automaticQuote(stage, videoModelId === 20 ? "7000000" : "8000000");
+    result.lines[1].modelId = videoModelId;
+    return result;
+  });
+  const calls = [];
+  context.mock.method(workbenchApi, "confirm", async (...args) => { calls.push(args); });
+  const view = await mountComponent(context, ConfirmGenerateDialog, { open: true, planId: 6, stage: "CONTINUOUS" });
+  await view.nodes().filter(node => node.tag === "select")[1].props.onChange({ target: { value: "21" } });
+  await settle();
+  assert.equal(workbenchApi.quote.mock.calls.length, 2);
+  assert.equal(view.nodes().filter(node => node.tag === "select")[0].props.value, 10);
+  assert.equal(view.nodes().filter(node => node.tag === "select")[1].props.value, 21);
+  await click(button(view, "确认费用并自动成片"));
+  assert.equal(calls[0][2], "8000000");
+  assert.deepEqual(calls[0][5], { imageModelId: 10, videoModelId: 21 });
 });
