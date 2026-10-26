@@ -57,4 +57,14 @@ class VideoContinuityTest {
         assertDoesNotThrow(()->read.validate(5000,""));
         assertTrue(VideoContinuity.blockers(List.of(shot(1,read))).isEmpty());
     }
+    @Test void aContinuedVideoHonoursTheActualFrameWithoutMutatingTheOriginalPlan() {
+        var e=execution("DIRECT","剑坪","剑坪","",null);
+        String frozen=e.json();
+        String prompt=VideoPromptCompiler.video(shot(2,e),true);
+        assertTrue(prompt.contains("输入图是已经交付的真实0秒状态"));
+        assertTrue(prompt.endsWith("不能改写本镜目标。"));
+        assertEquals(frozen,e.json());
+        assertEquals(prompt,VideoPromptCompiler.continuationPrompt(prompt),"多次续跑不重复叠加规则");
+        assertFalse(VideoPromptCompiler.video(shot(1,e),false).contains("【实际末帧优先】"),"新首帧不冒充末帧续接");
+    }
 }

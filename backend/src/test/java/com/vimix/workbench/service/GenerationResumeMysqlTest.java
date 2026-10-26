@@ -97,6 +97,29 @@ class GenerationResumeMysqlTest extends ProjectConversationMysqlFixture {
         verify(f.billing,never()).releaseUnused(anyLong());
     }
 
+    @Test void continuedQuotesAndNewSnapshotsUseTheRealFramePolicyWithoutRewritingSourceRequests() {
+        var f=source();var now=clock.instant();
+        tasks.updateStep(f.video,"SUCCEEDED",null,null,null,now);
+        tasks.insertCandidate(new GeneratedId(),new CandidateRow(0,f.owner,f.project,f.source,f.video,1,"VIDEO","前段真实视频",51L,null,"AVAILABLE",false,false,now,now.plus(Duration.ofHours(1))));
+        var shot=new GeneratedId();mapper(PlanMapper.class).insertShot(shot,new ShotRow(0,f.plan,2,3000,"继续攻防",null,null,null,"IMAGE_TO_VIDEO","继续攻防",null,false));
+        var tail=new GeneratedId();tasks.insertStep(tail,f.source,3,"VIDEO",shot.value(),"model:42");
+        tasks.updateStep(tail.value(),"FAILED",null,"VIDEO_QUALITY_BLOCKED","尚未提交",now);
+        generationInputs.insert(new InputRow(tail.value(),"VIDEOS",42,"计划起始姿势为低剑守势",3000,2,null,null,null,"[]",now,f.video,"PREVIOUS_VIDEO_LAST_FRAME","16:9"));
+        tasks.updateProgress(f.source,3,3,now);
+        var quote=f.service.quote(f.owner,f.source);
+        assertEquals(1,quote.units().size());
+        assertTrue(quote.units().getFirst().prompt().contains("输入图是已经交付的真实0秒状态"));
+        assertEquals("计划起始姿势为低剑守势",generationInputs.find(tail.value()).orElseThrow().prompt());
+        var next=f.service.resume(f.owner,f.source,new GenerationResumeService.Request("actual-frame",quote.totalMicro()));
+        var continued=tasks.steps(next.id());
+        var frozen=generationInputs.find(continued.getLast().id()).orElseThrow();
+        assertEquals(quote.units().getFirst().prompt(),frozen.prompt(),"新任务实际执行与用户审阅报价一致");
+        assertEquals(continued.get(1).id(),frozen.sourceStepId());
+        assertEquals("视频冻结提示",generationInputs.find(continued.get(1).id()).orElseThrow().prompt(),"复用片段的原请求不改写");
+        assertEquals("计划起始姿势为低剑守势",generationInputs.find(tail.value()).orElseThrow().prompt(),"源任务冻结请求不改写");
+        var charge=ArgumentCaptor.forClass(BillingService.AuthorizationRequest.class);verify(f.billing).authorize(charge.capture());
+        assertEquals(1,charge.getValue().mediaUnits(),"已交付的前段不重新计费");
+    }
     @Test void unknownOrCrossOwnerNeverStartsNewAuthorization() {
         var f=source(); jdbc.update("UPDATE task_step SET status='UNKNOWN' WHERE id=?",f.video);
         jdbc.update("UPDATE automatic_video_run SET state='WAITING' WHERE task_id=?",f.source);
