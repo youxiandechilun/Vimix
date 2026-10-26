@@ -27,6 +27,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
@@ -48,6 +49,7 @@ public class GenerationRunner {
     private static final Duration POLL_LIMIT = Duration.ofMinutes(5);
 
     private final TaskMapper tasks;
+    private final ProjectMapper projectMapper;
     private final PlanService plans;
     private final GenerationInputMapper inputMapper;
     private final GenerationInputService inputs;
@@ -88,6 +90,7 @@ public class GenerationRunner {
             BillingService billing, VimixProperties properties, @Qualifier("jobExecutor") Executor executor, Clock clock,
             MediaTaskCompletionService completion, VideoFramePreparation frames) {
         this.tasks = tasks;
+        this.projectMapper = projectMapper;
         this.plans = plans;
         this.inputMapper = inputMapper;
         this.catalog = catalog;
@@ -141,11 +144,11 @@ public class GenerationRunner {
 
     private void run(long taskId) {
         TaskRow task = tasks.find(taskId).orElseThrow();
-        boolean pipeline=inputMapper.hasDependencies(taskId);
+        List<StepRow> steps = tasks.steps(taskId);
+        boolean pipeline=inputMapper.hasDependencies(taskId) || steps.stream().anyMatch(s->"SPEECH".equals(s.stepType()));
         if ("QUEUED".equals(task.status())) {
             if (tasks.claimQueued(taskId, clock.instant())!=1) return;
         } else if (!pipeline || !Set.of("RUNNING","UNKNOWN").contains(task.status())) return;
-        List<StepRow> steps = tasks.steps(taskId);
         Path workDir = properties.dataPath().resolve("temporary").resolve("generation").resolve(String.valueOf(taskId));
         if (frames!=null) workDir=workDir.resolve(java.util.UUID.randomUUID().toString());
         boolean previousFailed=false;
@@ -157,6 +160,7 @@ public class GenerationRunner {
                 if (pipeline && Set.of("FAILED","CANCELLED").contains(step.status())) previousFailed=true;
                 if (quality!=null && "VIDEO".equals(step.stepType()) && "SUCCEEDED".equals(step.status()) && !quality.advance(task,step)) break;
                 InputRow unit = inputMapper.find(step.id()).orElse(null);
+                if ("SPEECH".equals(step.stepType()) && "SUCCEEDED".equals(step.status()) && !speechFits(task,step,unit)) break;
                 if ("QUEUED".equals(step.status())) {
                     if (pipeline && previousFailed) {
                         completion.finish(taskId,step.id(),"FAILED",null,"DEPENDENCY_FAILED","前置镜头未成功交付，自动流程已停止，本步骤未提交，未扣积分");
@@ -178,6 +182,7 @@ public class GenerationRunner {
                     finally { handle.close(); executingSteps.remove(step.id(),handle); }
                     if (pipeline && Set.of("UNKNOWN","CANCELLED").contains(outcome)) break;
                     if (pipeline && "FAILED".equals(outcome)) previousFailed=true;
+                    if ("SPEECH".equals(step.stepType()) && "SUCCEEDED".equals(outcome) && !speechFits(task,step,unit)) break;
                     if (quality!=null && "VIDEO".equals(step.stepType()) && "SUCCEEDED".equals(outcome) && !quality.advance(task,step)) break;
                 }
                 if (Thread.interrupted()) { completion.interrupted(taskId); break; }
@@ -191,6 +196,19 @@ public class GenerationRunner {
             deleteQuietly(workDir);
         }
         completion.complete(taskId);
+    }
+
+    private boolean speechFits(TaskRow task,StepRow step,InputRow input) {
+        var result=tasks.candidatesByTask(task.id()).stream().filter(c->Objects.equals(c.stepId(),step.id()) && "AUDIO".equals(c.kind())).findFirst().orElse(null);
+        var duration=result==null || result.objectId()==null ? null : storage.object(result.objectId()).durationMs();
+        if (input!=null && duration!=null && duration>0 && duration<=input.durationMs()+100L) return true;
+        String message="配音长度超出确认时段或时长尚未确认，已保留完整音频并暂停后续生成；请调整镜头时长或配音语速后保存新方案";
+        for (var queued:tasks.steps(task.id())) if ("QUEUED".equals(queued.status()))
+            completion.finish(task.id(),queued.id(),"FAILED",null,"AUDIO_TIMING_BLOCKED","配音时长未通过，本步骤未提交，未扣生成积分");
+        if (quality!=null) quality.cancelUnused(task.id());
+        tasks.updateStatus(task.id(),"PARTIAL","AUDIO_TIMING_BLOCKED",message,clock.instant());
+        projectMapper.insertNoticeOnce(task.projectId(),"audio-timing-paused:"+task.id(),message,clock.instant());
+        return false;
     }
 
     private String execute(TaskRow task, StepRow step, InputRow unit, Path workDir) {

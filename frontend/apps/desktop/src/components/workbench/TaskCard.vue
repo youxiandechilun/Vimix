@@ -14,7 +14,7 @@ const emit = defineEmits<{ cancel: []; save: [c: CandidateView]; discard: [c: Ca
   reference: [c: CandidateView]; addAudio: [c: CandidateView];
   discardRest: []; compose: []; adjust: []; continueVideo: []; resume: []; recover: []; openPlan: [planId: number]; viewTask: [taskId: number] }>();
 const expanded = ref(false);
-const notSubmitted = (step: TaskView["steps"][number]) => ["DEPENDENCY_FAILED", "MEDIA_NOT_SUBMITTED", "VIDEO_QUALITY_BLOCKED"].includes(step.errorCode ?? "");
+const notSubmitted = (step: TaskView["steps"][number]) => ["DEPENDENCY_FAILED", "MEDIA_NOT_SUBMITTED", "VIDEO_QUALITY_BLOCKED", "AUDIO_TIMING_BLOCKED"].includes(step.errorCode ?? "");
 
 const running = computed(() => ["QUEUED", "RUNNING", "CANCEL_REQUESTED"].includes(props.task.status));
 const recovering = computed(() => props.recoveryBusy || props.task.recoveryInProgress === true);
@@ -34,14 +34,18 @@ const summary = computed(() => {
   const failed = s.filter((x) => x.status === "FAILED" && !x.resultRecovered && !notSubmitted(x)).length;
   const skipped = s.filter(notSubmitted).length;
   const parts: string[] = [];
-  if (runningStep) parts.push(isImageDesign.value && runningStep.stepType === "IMAGE" ? "宣传图片生成中" : `镜头 ${runningStep.shotNo ?? "-"} ${runningStep.stepType === "IMAGE" ? "关键帧" : "视频"}处理中`);
+  if (runningStep) parts.push(isImageDesign.value && runningStep.stepType === "IMAGE" ? "宣传图片生成中" : `镜头 ${runningStep.shotNo ?? "-"} ${stepKind(runningStep.stepType)}处理中`);
   if (queued) parts.push(`${queued} 个单位等待中`);
   if (failed) parts.push(`${failed} 个步骤未交付`);
   if (skipped) parts.push(`${skipped} 个步骤未提交`);
   return parts.join("，");
 });
 const visible = computed(() => props.task.candidates.filter((c) => c.status !== "DISCARDED"));
-const deliverySummary = computed(() => `已交付 ${props.task.candidates.filter(candidate => candidate.kind === "IMAGE").length} 张图片、${props.task.candidates.filter(candidate => candidate.kind === "VIDEO").length} 段视频`);
+const deliverySummary = computed(() => {
+  const parts = [["IMAGE", "张图片"], ["VIDEO", "段视频"], ["AUDIO", "段音频"]]
+    .flatMap(([kind, label]) => { const count = props.task.candidates.filter(candidate => candidate.kind === kind).length; return count ? [`${count} ${label}`] : []; });
+  return parts.length ? `已交付 ${parts.join('、')}` : '尚无交付结果';
+});
 const resultSummary = computed(() => [
   ["IMAGE", "张图片"], ["VIDEO", "段视频"], ["AUDIO", "段音频"],
 ].flatMap(([kind, label]) => { const count = visible.value.filter(candidate => candidate.kind === kind).length; return count ? [`${count} ${label}`] : []; }).join("、"));
@@ -78,7 +82,7 @@ const stepStatus: Record<string, string> = { QUEUED: "等待", RUNNING: "处理�
       <li v-for="s in task.steps" :key="s.stepNo">
         <span class="no">{{ s.stepNo }}</span>
         <span class="grow">{{ isImageDesign && s.stepType === 'IMAGE' ? '图片' : `镜头 ${s.shotNo ?? '-'} · ${stepKind(s.stepType)}` }}</span>
-        <span class="tag" :class="s.resultRecovered ? '' : s.status === 'FAILED' ? 'danger' : s.status === 'SUCCEEDED' ? '' : 'gray'">{{ s.resultRecovered ? '已找回 · 未扣费' : notSubmitted(s) ? '未提交' : stepStatus[s.status] ?? s.status }}</span>
+        <span class="tag" :class="s.resultRecovered ? '' : notSubmitted(s) ? 'gray' : s.status === 'FAILED' ? 'danger' : s.status === 'SUCCEEDED' ? '' : 'gray'">{{ s.resultRecovered ? '已找回 · 未扣费' : notSubmitted(s) ? '未提交' : stepStatus[s.status] ?? s.status }}</span>
         <span v-if="s.errorMessage" class="muted small err">{{ s.resultRecovered ? '原截止原因：' : '' }}{{ s.errorMessage }}</span>
       </li>
     </ol>

@@ -10,7 +10,7 @@ const execution = computed(() => readVideoExecution(props.value));
     <p v-if="execution.firstFramePrompt"><span>首帧：</span>{{ execution.firstFramePrompt }}</p>
     <p v-if="execution.startState"><span>动作起点：</span>{{ execution.startState }}</p>
     <p v-if="execution.endState"><span>动作终点：</span>{{ execution.endState }}</p>
-    <p v-for="(cue, i) in execution.speech" :key="`s${i}`"><span>{{ speechTime(cue.startMs) }}—{{ speechTime(cue.endMs) }} · {{ cue.speaker }} · {{ cue.source === 'SYNTHESIZED' ? '独立配音' : '视频原声' }}：</span>{{ cue.text }}</p>
+    <p v-for="(cue, i) in execution.speech" :key="`s${i}`"><span>{{ speechTime(cue.startMs) }}—{{ speechTime(cue.endMs) }} · {{ cue.speaker }} · {{ cue.kind === 'DIALOGUE' ? '画内对白' : cue.kind === 'OFFSCREEN_DIALOGUE' ? '画外对白' : '旁白' }} · {{ cue.source === 'SYNTHESIZED' ? '独立配音' : '视频原声' }}：</span>{{ cue.text }}</p>
     <p v-for="(effect, i) in execution.effects" :key="`e${i}`"><span>后期黑白：</span>{{ speechTime(effect.startMs) }}—{{ speechTime(effect.endMs) }}（镜内时码）</p>
     <ul v-if="execution.acceptance.length"><li v-for="check in execution.acceptance" :key="check">验收：{{ check }}</li></ul>
   </div>

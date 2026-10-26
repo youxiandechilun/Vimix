@@ -9,14 +9,14 @@ export const videoExecutionSchema = {
     startState: { type: "string", minLength: 1, maxLength: 600, description: "开始姿态、运动方向与速度、空间关系；CONTINUE必须接上段endState。" },
     endState: { type: "string", minLength: 1, maxLength: 600, description: "本段结束时到达的姿态/动作阶段，关键事件在镜末前至少0.2秒完成，不把碰撞放在截断端点。" },
     motionRequired: { type: "boolean" },
-    speech: { type: "array", maxItems: 8, items: { type: "object", properties: {
+    speech: { type: "array", maxItems: 8, description: "只填写真正需要说出的话。用户只要画面、音效或字幕时用空数组，copy留空，不把字幕当作口播。", items: { type: "object", properties: {
       speaker: { type: "string", minLength: 1, maxLength: 80 },
       voice: { type: "string", maxLength: 80, description: "独立配音音色ID；未指定可先用alloy，用户在方案中可改；同一角色保持同一音色。" },
       speed: { type: "number", minimum: 0.25, maximum: 4, description: "独立配音语速，默认1。时段短时适当加快，不能截掉原句。" },
       text: { type: "string", minLength: 1, maxLength: 1000 },
       startMs: { type: "integer", minimum: 0 }, endMs: { type: "integer", minimum: 1 },
-      source: { type: "string", enum: ["SYNTHESIZED", "NATIVE"], description: "SYNTHESIZED调用所选口播模型并混入；NATIVE要求视频原声按原文发声并经转写验收。旁白优先独立配音，无音频驱动接口时不承诺精确口型。" },
-      kind: { type: "string", enum: ["NARRATION", "DIALOGUE"] },
+      source: { type: "string", enum: ["SYNTHESIZED", "NATIVE"], description: "旁白NARRATION、画外人物OFFSCREEN_DIALOGUE优先SYNTHESIZED；画内人物DIALOGUE必须NATIVE，让视频同时生成声音与口型。当前未接入音频驱动口型，禁止无声张嘴再叠独立配音冒充同步对白。独立配音时视频仅生成环境声和动作音效。" },
+      kind: { type: "string", enum: ["NARRATION", "DIALOGUE", "OFFSCREEN_DIALOGUE"], description: "NARRATION为解说旁白；DIALOGUE为画内人物说话；OFFSCREEN_DIALOGUE为不出镜的画外人物声音，无需画内口型。" },
     }, required: ["speaker", "text", "startMs", "endMs", "source", "kind"], additionalProperties: false } },
     effects: { type: "array", maxItems: 16, items: { type: "object", properties: {
       type: { type: "string", enum: ["MONOCHROME"] }, startMs: { type: "integer", minimum: 0 }, endMs: { type: "integer", minimum: 1 },

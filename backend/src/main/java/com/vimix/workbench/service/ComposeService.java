@@ -72,6 +72,8 @@ public class ComposeService {
     private com.vimix.workbench.mapper.GenerationInputMapper generationInputs;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.vimix.workbench.mapper.GenerationQualityMapper quality;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.vimix.analysis.service.TranscriptService transcripts;
     private record Prepared(TaskRow task,List<CandidateRow> ordered,List<ShotRow> shots,boolean isDev,Mix mix,String aspectRatio) { }
 
     public ComposeService(PlanService plans, CandidateService candidates, TaskMapper tasks, ProjectMapper projectMapper,
@@ -167,7 +169,7 @@ public class ComposeService {
         if (existing.isPresent()) {
             long taskId = existing.get().id();
             Mix mix = audio.configured(projectId) ? audio.snapshot(userId,projectId,taskId) : soundtrack(userId,projectId,taskId,shots);
-            mix=generatedVoice(userId,sourceTaskId,taskId,shots,mix);
+            mix=generatedVoice(userId,sourceTaskId,taskId,shots,ordered,mix);
             for (var candidate : ordered) audio.pin(taskId, candidate.objectId());
             return new Prepared(existing.get(),ordered,shots,ordered.stream().allMatch(CandidateRow::isDev),mix,plan.aspectRatio());
         }
@@ -180,7 +182,7 @@ public class ComposeService {
                 json.writeValueAsString(new TaskCard(taskId.value())), null, "DONE", now);
         tasks.link(taskId.value(), message.value(), null, null, null, now);
         Mix mix=audio.configured(projectId) ? audio.snapshot(userId,projectId,taskId.value()) : soundtrack(userId,projectId,taskId.value(),shots);
-        mix=generatedVoice(userId,sourceTaskId,taskId.value(),shots,mix);
+        mix=generatedVoice(userId,sourceTaskId,taskId.value(),shots,ordered,mix);
         for (var candidate:ordered) audio.pin(taskId.value(),candidate.objectId());
         return new Prepared(tasks.find(taskId.value()).orElseThrow(),ordered,shots,isDev,mix,plan.aspectRatio());
     }
@@ -195,13 +197,22 @@ public class ComposeService {
             List<com.vimix.audio.model.AudioModels.Cue> aligned=new ArrayList<>(mix.subtitles());
             long at=0;
             for (int i = 0; i < ordered.size(); i++) {
-                Path file = storage.path(storage.object(ordered.get(i).objectId()));
+                var object=storage.object(ordered.get(i).objectId());
+                Path file = storage.path(object);
                 ShotRow shot = shots.get(i);
                 String subtitle = ComposeCommand.subtitleText(shot.subtitle(), shot.copyText());
                 var execution=com.vimix.workbench.model.VideoExecution.read(shot.executionJson());
                 if (!mix.replacePlanSubtitles() && subtitle!=null && execution!=null && !execution.speech().isEmpty()
                         && com.vimix.workbench.model.VideoExecution.normalized(subtitle).equals(com.vimix.workbench.model.VideoExecution.normalized(shot.copyText()))) {
-                    for (var cue:execution.speech()) aligned.add(new com.vimix.audio.model.AudioModels.Cue(at+cue.startMs(),at+cue.endMs(),cue.text()));
+                    List<com.vimix.audio.model.AudioModels.Cue> measured=new ArrayList<>();
+                    var cached=transcripts==null || execution.speech().stream().noneMatch(c->"NATIVE".equals(c.source()))
+                            ? null : transcripts.cached(userId,object.id());
+                    if (cached!=null && cached.available()) for (var segment:cached.segments()) {
+                        if (segment.startSec()==null || segment.endSec()==null || !Double.isFinite(segment.startSec()) || !Double.isFinite(segment.endSec())) continue;
+                        long begin=Math.max(0,Math.round(segment.startSec()*1000)),end=Math.min(shot.durationMs(),Math.round(segment.endSec()*1000));
+                        if (end>begin) measured.add(new com.vimix.audio.model.AudioModels.Cue(begin,end,segment.text()));
+                    }
+                    aligned.addAll(ComposeCommand.speechCues(execution,at,mix,measured));
                     subtitle=null;
                 }
                 // 所有音轨按方案的项目时间定位；短片补末帧，长片裁切，防止各镜小误差累计导致口播错位。
@@ -247,24 +258,35 @@ public class ComposeService {
     }
 
     /** 只读取本次源任务实际交付的配音及冻结时码，不把旧轮次或项目当前候选混入。 */
-    private Mix generatedVoice(long userId,Long sourceTaskId,long composeTaskId,List<ShotRow> shots,Mix base) {
-        if (sourceTaskId==null || generationInputs==null) return base;
+    private Mix generatedVoice(long userId,Long sourceTaskId,long composeTaskId,List<ShotRow> shots,List<CandidateRow> ordered,Mix base) {
+        if (generationInputs==null) return base;
         List<MixTrack> tracks=new ArrayList<>(base.tracks());
-        var sourceSteps=tasks.steps(sourceTaskId);
-        var candidates=tasks.candidatesByTask(sourceTaskId);
         long projectId=shotsProject(shots);
         long at=0;
-        for (var shot:shots) {
+        for (int index=0;index<shots.size();index++) {
+            var shot=shots.get(index);
+            long selectedTask=sourceTaskId==null ? ordered.get(index).taskId() : sourceTaskId;
+            var sourceSteps=tasks.steps(selectedTask);
+            var candidates=tasks.candidatesByTask(selectedTask);
+            var execution=com.vimix.workbench.model.VideoExecution.read(shot.executionJson());
+            long expected=execution==null ? 0 : execution.speech().stream().filter(c->"SYNTHESIZED".equals(c.source())).count();
+            long delivered=sourceSteps.stream().filter(s->"SPEECH".equals(s.stepType()) && Long.valueOf(shot.id()).equals(s.shotId())).count();
+            if (delivered<expected) throw new BusinessException(ErrorCode.BAD_REQUEST,"镜头 "+shot.shotNo()+" 的独立配音尚未交付，请生成该镜配音后再合成");
             for (var step:sourceSteps) if ("SPEECH".equals(step.stepType()) && Long.valueOf(shot.id()).equals(step.shotId())) {
                 var input=generationInputs.find(step.id()).orElseThrow();
                 var cue=json.readValue(input.executionJson(),com.vimix.workbench.model.VideoExecution.Speech.class);
                 var candidate=candidates.stream().filter(c->c.userId()==userId && c.projectId()==projectId
                         && Long.valueOf(step.id()).equals(c.stepId()) && "AUDIO".equals(c.kind())).findFirst().orElseThrow();
                 var object=storage.object(candidate.objectId());
-                if (object.ownerUserId()!=userId || object.durationMs()==null || object.durationMs()>cue.endMs()-cue.startMs()+100)
+                if (object.ownerUserId()!=userId || object.durationMs()==null || object.durationMs()<=0 || object.durationMs()>cue.endMs()-cue.startMs()+100)
                     throw new BusinessException(ErrorCode.BAD_REQUEST,"配音超出确认时段，请调整方案或语速；不会裁掉台词后强行合成");
+                long start=at+cue.startMs(),end=at+cue.endMs();
+                if (base.tracks().stream().anyMatch(t->"VOICE".equals(t.kind()) && t.projectStartMs()<end && t.projectEndMs()>start))
+                    throw new BusinessException(ErrorCode.BAD_REQUEST,"手动口播音轨与镜头 "+shot.shotNo()+" 的独立配音重叠，请保留一套声音后再合成");
                 audio.pin(composeTaskId,object.id());
-                tracks.add(new MixTrack(storage.path(object),"DUB",0,object.durationMs(),at+cue.startMs(),at+cue.endMs(),1,false,0,0));
+                boolean onScreen="DIALOGUE".equals(cue.kind());
+                tracks.add(new MixTrack(storage.path(object),onScreen ? "DUB" : "NARRATION_DUB",0,object.durationMs(),start,
+                        onScreen ? end : Math.min(end,start+object.durationMs()),1,false,0,0));
             }
             at+=shot.durationMs();
         }

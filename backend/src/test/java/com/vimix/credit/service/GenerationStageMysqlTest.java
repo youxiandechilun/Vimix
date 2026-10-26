@@ -118,6 +118,32 @@ class GenerationStageMysqlTest extends SdkBillingMysqlFixture {
         edits = new CandidateImageEditService(tasks, plans, review, generationInputs, planner, generation);
     }
 
+    @Test void unavailableNarrationStopsBeforeSubmittingThePaidVideoAndReleasesBothAuthorizations() throws Exception {
+        sql("INSERT INTO model_config(id,code,display_name,kind,protocol,provider,model_id,enabled,input_types,created_at,updated_at) VALUES (399,'narration-fixture','配音测试','SPEECH','openai-speech','fixture','speech',1,'text',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
+        sql("INSERT INTO model_price_version(id,model_config_id,version_no,unit_price_micro,effective_at,created_at) VALUES (399,399,1,1000,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
+        var model=new ModelRow(399,"narration-fixture","配音测试","SPEECH","openai-speech","fixture",null,null,"speech",false,null,null,null,"text",null,false,null,true,false,false,null,null);
+        var price=new PriceRow(399,399,1,null,null,null,null,1000L,null,Instant.EPOCH,true,Instant.EPOCH);
+        when(catalog.resolve(anyLong(),eq(Kind.SPEECH),any())).thenReturn(new Resolved(model,price,"USER")); when(catalog.model(399)).thenReturn(model); when(catalog.price(399)).thenReturn(price);
+        var f=fixture(true); var base=detail(f); var old=base.shots().getFirst();
+        var execution=new com.vimix.workbench.model.VideoExecution("REBUILD","工作室","中景","展示商品","站立","展示",false,
+                List.of(new com.vimix.workbench.model.VideoExecution.Speech("旁白","alloy","你好。",0,1000,"SYNTHESIZED","NARRATION")),List.of(),List.of());
+        var shot=new ShotRow(old.id(),old.planVersionId(),old.shotNo(),old.durationMs(),old.visual(),"你好。",null,null,old.generationMethod(),old.prompt(),null,false,execution.json());
+        when(plans.detail(f.user(),f.plan())).thenReturn(new PlanDetail(base.plan(),List.of(shot),Map.of()));
+        review.select(f.user(),f.candidate(),true);
+        var quote=generation.quote(f.user(),f.plan(),null,null,"VIDEOS"); assertTrue(quote.blockers().isEmpty());
+        var task=generation.confirm(f.user(),f.plan(),new ConfirmRequest("narration-unavailable",null,null,quote.totalMicro(),"VIDEOS",List.of(new ImageSelection(f.shot(),f.candidate())),null,399L));
+        var steps=tasks.steps(task.id()); assertEquals(List.of("SPEECH","VIDEO"),steps.stream().map(s->s.stepType()).toList());
+        assertEquals("SPEECH",generationInputs.find(steps.getFirst().id()).orElseThrow().stage());
+        var adapter=mock(MediaAdapter.class); when(adapter.supports(any())).thenReturn(true);
+        when(adapter.submit(any())).thenAnswer(call->{assertEquals(MediaAdapter.Kind.SPEECH,call.<MediaAdapter.Input>getArgument(0).kind()); throw new MediaAdapter.RejectedException("PROVIDER_UNAVAILABLE","本机模拟配音未就绪");});
+        var actual=new GenerationRunner(tasks,projects,plans,generationInputs,catalog,List.of(adapter),inputs,storage,billing,properties,Runnable::run,clock,completion());
+        actual.start(task.id()); verify(adapter,times(1)).submit(any());
+        assertEquals("FAILED",tasks.find(task.id()).orElseThrow().status());
+        assertEquals("DEPENDENCY_FAILED",tasks.steps(task.id()).getLast().errorCode());
+        assertEquals(0,credits.account(f.user()).orElseThrow().reservedMicro());
+        assertEquals(1_000_000,credits.account(f.user()).orElseThrow().balanceMicro());
+    }
+
     @Test
     void omittedStageConfirmsOnlyImagesAndPersistsNoVideoAuthorization() throws Exception {
         var f = fixture(false); var quote = generation.quote(f.user(), f.plan(), null, null);

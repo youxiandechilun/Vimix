@@ -107,6 +107,15 @@ class GenerationResumeMysqlTest extends ProjectConversationMysqlFixture {
         verifyNoInteractions(f.billing,f.runner);
     }
 
+    @Test void audioTimingPauseRequiresAnEditedPlanAndCannotChargeAContinuationAgainstTheSameWindow() {
+        var f=source(); jdbc.update("UPDATE business_task SET error_code='AUDIO_TIMING_BLOCKED' WHERE id=?",f.source);
+        var quote=f.service.quote(f.owner,f.source);
+        assertTrue(quote.blockers().stream().anyMatch(text->text.contains("调整时长或语速")));
+        assertEquals(ErrorCode.CAPABILITY_UNSUPPORTED,assertThrows(BusinessException.class,
+                ()->f.service.resume(f.owner,f.source,new GenerationResumeService.Request("blocked-audio",quote.totalMicro()))).code());
+        verifyNoInteractions(f.billing,f.runner);
+    }
+
     @Test void expiredOrDiscardedSuccessCannotBeSilentlyReplacedAndRecharged() {
         var f=source(); jdbc.update("UPDATE candidate SET status='DISCARDED' WHERE task_id=?",f.source);
         assertThrows(BusinessException.class,()->f.service.quote(f.owner,f.source)); verifyNoInteractions(f.billing,f.runner);

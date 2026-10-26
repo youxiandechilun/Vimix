@@ -175,12 +175,19 @@ public class GenerationQualityService implements AgentUnitService.CompletionHand
             // 旧方案缺少精确配音时码时仍核对实际发送的原文，不能宣称已独立配音。
             nativeExpected=plansCopy(shot.shotId());
         }
-        String actual=String.join("",transcript.segments().stream().map(s->s.text()).toList());
+        String actual=String.join("",transcript.segments().stream().filter(segment->cues.stream().noneMatch(cue->
+                "SYNTHESIZED".equals(cue.source()) && "DIALOGUE".equals(cue.kind())
+                        && segment.startSec()!=null && segment.endSec()!=null
+                        && segment.startSec()*1000>=cue.startMs() && segment.endSec()*1000<=cue.endMs()))
+                .map(s->s.text()).toList());
         if (!nativeExpected.isBlank() && (!transcript.available() || !sameSpeech(nativeExpected,actual)))
             throw new EvidenceFailure(new VideoQualityReport(transcript.available() ? "REWORK" : "NEEDS_REVIEW",
                     transcript.available() ? "实际音轨与确认台词不匹配" : "台词转写尚未完成，不能确认配音原文",
                     List.of(new VideoQualityReport.Check("AUDIO",transcript.available() ? "FAIL" : "UNCERTAIN",
                             "确认原文："+nativeExpected+"；机器识别："+actual+"。转写可能有识别误差，可试听后决定是否接受。"))));
+        if (execution!=null && nativeExpected.isBlank() && !VideoExecution.normalized(actual).isBlank())
+            throw new EvidenceFailure(new VideoQualityReport("REWORK","原片出现未安排的人声，不能与独立配音叠成双重声音",
+                    List.of(new VideoQualityReport.Check("AUDIO","FAIL","本镜只应保留环境声与动作音效；机器识别到："+actual+"。请试听复核后决定是否接受。"))));
         for (var speech:tasks.steps(task.id())) if ("SPEECH".equals(speech.stepType()) && Objects.equals(speech.shotId(),step.shotId())) {
             var audio=tasks.candidatesByTask(task.id()).stream().filter(c->Objects.equals(c.stepId(),speech.id()) && "AUDIO".equals(c.kind())).findFirst().orElseThrow();
             var file=storage.object(audio.objectId());
@@ -191,7 +198,10 @@ public class GenerationQualityService implements AgentUnitService.CompletionHand
             String recognized=String.join("",spoken.segments().stream().map(s->s.text()).toList());
             if (!spoken.available() || !sameSpeech(frozen.prompt(),recognized))
                 throw new EvidenceFailure(VideoQualityReport.uncertain("独立配音原文未核对通过：确认『"+frozen.prompt()+"』，识别『"+recognized+"』；请试听复核"));
-            notes.add("独立配音已生成且原文核对通过："+frozen.executionJson()+"；实际时长"+file.durationMs()+"ms；原片对应窗口的声音将在合成时静音。");
+            var cue=json.readValue(frozen.executionJson(),VideoExecution.Speech.class);
+            notes.add("独立配音已生成且原文核对通过："+frozen.executionJson()+"；实际时长"+file.durationMs()+"ms；"
+                    +("DIALOGUE".equals(cue.kind()) ? "原片对应窗口静音，这是旧版独立对白，不能据此承诺精确口型。"
+                        : "合成时保留环境声和动作音效，在实际旁白期间压低原声；画内人物不需要跟随画外声音对口型。"));
         }
         if (!transcript.available()) notes.add("原声转写不可用，AUDIO不得判PASS；需要复核。");
         return String.join("\n",notes);
@@ -200,7 +210,7 @@ public class GenerationQualityService implements AgentUnitService.CompletionHand
         if (durationMs<=0 || cues.isEmpty()) return false;
         int end=0;
         for (var cue:cues) {
-            if (!"SYNTHESIZED".equals(cue.source()) || cue.startMs()>end) return false;
+            if (!"SYNTHESIZED".equals(cue.source()) || !"DIALOGUE".equals(cue.kind()) || cue.startMs()>end) return false;
             end=Math.max(end,cue.endMs());
         }
         return end>=durationMs;
@@ -227,7 +237,7 @@ public class GenerationQualityService implements AgentUnitService.CompletionHand
                 +"无法确认关键动作/身份也标UNCERTAIN，不凭文件成功、分辨率或运动量宣称内容合格。"
                 +"只返回JSON，不带代码围栏。结构为{\"verdict\":\"PASS|REWORK|NEEDS_REVIEW\",\"summary\":\"中文结论\",\"checks\":["
                 +"{\"name\":\"ACTION\",\"result\":\"PASS|FAIL|UNCERTAIN|NOT_REQUIRED\",\"detail\":\"具体证据\"}]}。"
-                +"checks必须恰好包含ACTION、CONTINUITY、IDENTITY、FRAMING、AUDIO、LIP_SYNC六项。没有台词无需口型时可NOT_REQUIRED；任何FAIL用REWORK，任何UNCERTAIN用NEEDS_REVIEW。";
+                +"checks必须恰好包含ACTION、CONTINUITY、IDENTITY、FRAMING、AUDIO、LIP_SYNC六项。只有DIALOGUE为画内人物对白；NARRATION为旁白、OFFSCREEN_DIALOGUE为画外人物声音，这两种无需画内口型，LIP_SYNC可NOT_REQUIRED，但画内人物不得随画外声音无故张嘴。任何FAIL用REWORK，任何UNCERTAIN用NEEDS_REVIEW。";
     }
     public boolean supports(String purpose) { return "VIDEO_REVIEW".equals(purpose); }
     public void complete(AgentUnitRow unit,TaskRow task,UnitResult result) {

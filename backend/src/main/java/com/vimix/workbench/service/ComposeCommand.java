@@ -89,6 +89,14 @@ final class ComposeCommand {
         }
         List<String> mix = new ArrayList<>();
         f.append("[acat]volume=").append(num(sound.originalVolume()));
+        String duck=null;
+        double duckGain=sound.originalVolume()>0 ? Math.min(1,.25/sound.originalVolume()) : 1;
+        for (var track:sound.tracks()) if (List.of("NARRATION_DUB","VOICE").contains(track.kind()) && duckGain<1) {
+            String start=num(track.projectStartMs()/1000.0),end=num(track.projectEndMs()/1000.0),gain=num(duckGain);
+            String window="if(between(t,"+start+","+end+"),"+gain+"+(1-"+gain+")*max(max(0,1-(t-"+start+")/0.04),max(0,1-("+end+"-t)/0.08)),1)";
+            duck=duck==null ? window : "min("+duck+","+window+")";
+        }
+        if (duck!=null) f.append(",volume='").append(duck).append("':eval=frame");
         for (var track:sound.tracks()) if ("DUB".equals(track.kind()))
             f.append(",volume=0:enable='gte(t,").append(num(track.projectStartMs()/1000.0)).append(")*lt(t,")
                     .append(num(track.projectEndMs()/1000.0)).append(")'");
@@ -119,6 +127,33 @@ final class ComposeCommand {
         cmd.addAll(List.of("-filter_complex", f.toString(), "-map", video, "-map", "[aout]", "-c:v", "libx264", "-pix_fmt",
                 "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out.toString()));
         return cmd;
+    }
+
+    static List<Cue> speechCues(com.vimix.workbench.model.VideoExecution execution,long at,Mix mix) {
+        return speechCues(execution,at,mix,List.of());
+    }
+    static List<Cue> speechCues(com.vimix.workbench.model.VideoExecution execution,long at,Mix mix,List<Cue> nativeTiming) {
+        List<Cue> cues=new ArrayList<>();
+        for (var cue:execution.speech()) {
+            long plannedStart=at+cue.startMs();
+            long start=plannedStart,end=at+cue.endMs();
+            if ("SYNTHESIZED".equals(cue.source())) {
+                var delivered=mix.tracks().stream().filter(t->List.of("NARRATION_DUB","DUB").contains(t.kind())
+                        && t.projectStartMs()==plannedStart).findFirst();
+                if (delivered.isPresent()) end=Math.min(end,start+delivered.get().sourceEndMs()-delivered.get().sourceStartMs());
+            } else {
+                String confirmed=com.vimix.workbench.model.VideoExecution.normalized(cue.text());
+                var matching=nativeTiming.stream().filter(t->com.vimix.workbench.model.VideoExecution.normalized(t.text()).equals(confirmed)).toList();
+                if (matching.size()==1) { start=at+matching.getFirst().startMs(); end=at+matching.getFirst().endMs(); }
+                else if (execution.speech().size()==1 && !nativeTiming.isEmpty()
+                        && com.vimix.workbench.model.VideoExecution.normalized(String.join("",nativeTiming.stream().map(Cue::text).toList()))
+                            .equals(confirmed)) {
+                    start=at+nativeTiming.getFirst().startMs(); end=at+nativeTiming.getLast().endMs();
+                }
+            }
+            if (end>start) cues.add(new Cue(start,end,cue.text()));
+        }
+        return List.copyOf(cues);
     }
 
     /** 字幕画布与方案画幅一致：微软雅黑、白字黑边；超过一行自动折行。 */

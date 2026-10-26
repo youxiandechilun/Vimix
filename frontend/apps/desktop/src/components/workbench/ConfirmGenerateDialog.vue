@@ -48,10 +48,10 @@ const stageNote = computed(() => props.resumeTaskId ? composeOnly.value ? "已�
   : stage.value === "CONTINUOUS" ? "同场景动作使用前段末帧续接；新增素材或场景、机位变化时重建首帧。每镜交付后核对实际内容，再继续后续生成与合成。"
   : stage.value === "AUTO" ? "为每个镜头生成首帧图片和视频，全部完成后按分镜顺序自动拼接成片。确认一次即可，无需逐张审核。"
   : stage.value === "IMAGES" ? "本次只生成细节图片。逐张查看、修改或优化并确认后，再生成视频。"
-  : "请核对本次镜头和已选图片。确认后只提交下方列出的视频任务。");
+  : "请核对本次镜头和已选图片。画内对白由视频生成；旁白和画外对白按下方报价生成独立配音，后续合成时一起使用。");
 const shortfall = computed(() => quote.value !== null && Number(quote.value.shortfallMicro) > 0);
 const canConfirm = computed(() => !!quote.value && quote.value.stage === stage.value && !!detail.value && !loading.value && !busy.value && !shortfall.value && quote.value.blockers.length === 0 && (quote.value.units.length > 0 || !!props.resumeTaskId));
-const inputId = (shotId: number): number | null => quote.value?.units.find(u => u.shotId === shotId)?.inputCandidateId ?? null;
+const inputId = (shotId: number): number | null => quote.value?.units.find(u => u.shotId === shotId && u.stepType === 'VIDEO')?.inputCandidateId ?? null;
 const inputImage = (shotId: number): CandidateView | undefined => images.value.find(c => c.id === inputId(shotId));
 
 function close(): void { if (!busy.value) emit("close"); }

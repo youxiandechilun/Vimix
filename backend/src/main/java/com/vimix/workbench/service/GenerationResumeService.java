@@ -193,6 +193,8 @@ public class GenerationResumeService {
         Map<Long,CandidateRow> reused=new HashMap<>();
         List<UnitPlan> missing=new ArrayList<>();
         List<String> blockers=new ArrayList<>();
+        if ("AUDIO_TIMING_BLOCKED".equals(source.errorCode()))
+            blockers.add("配音长度不适合原镜头，请调整时长或语速并保存新方案；已交付结果与冻结时码保留，不能按旧时码直接续跑视频");
         var qualityRows=quality==null ? List.<GenerationQualityMapper.Row>of() : quality.byTask(taskId);
         if (qualityRows.stream().anyMatch(r->Set.of("REWORK","NEEDS_REVIEW").contains(r.state())))
             blockers.add("有片段内容验收未通过，请查看验收意见；修改方案重新生成，或试听预览后明确接受该片段再继续");
