@@ -11,6 +11,7 @@ import TaskFiltersForm from "./components/TaskFilters.vue";
 import TaskTable from "./components/TaskTable.vue";
 import TaskActivityDialog from "./components/TaskActivityDialog.vue";
 import TaskDeleteDialog from "./components/TaskDeleteDialog.vue";
+import TaskActionFeedback from "./components/TaskActionFeedback.vue";
 import { canRetryTask } from "./task-display";
 import { parseTaskFilters, taskFilterRoute, taskFiltersActive, taskListQuery, type TaskFilters } from "./task-filter";
 import { useTaskList } from "./use-task-list";
@@ -42,12 +43,12 @@ const { busy: actionsBusy, results: actionResults, retryLockedModelId, retryMess
 const deletion = useTaskDelete(refresh, identity);
 const busy = computed(() => actionsBusy.value || deletion.busy.value);
 const lastAction = ref<"actions" | "delete">("actions");
+const operation = ref<"删除" | "取消" | "重试">("删除");
 const results = computed(() => lastAction.value === "delete" ? deletion.results.value : actionResults.value);
 const retryModelId = ref<number | null>(null);
 const activityId = ref<number | null>(null);
 const emptyText = computed(() => loading.value ? "正在加载任务…" : error.value ? "任务列表暂未加载" : taskFiltersActive(filters.value)
   ? "没有符合筛选条件的任务" : "暂无任务，提交视频分析或创作后可在这里查看进度");
-const successCount = computed(() => results.value.filter(result => result.success).length);
 
 function onVisibility(): void { visible.value = !document.hidden; }
 document.addEventListener("visibilitychange", onVisibility);
@@ -74,18 +75,21 @@ function toggleAll(): void {
 function requestDelete(tasks: typeof chosenTasks.value): void {
   if (busy.value) return;
   lastAction.value = "delete";
+  operation.value = "删除";
   deletion.prepare(tasks);
 }
 function retry(tasks: typeof chosenTasks.value): void {
   if (busy.value) return;
   deletion.dismiss();
   lastAction.value = "actions";
+  operation.value = "重试";
   void prepareRetry(tasks, retryModelId.value);
 }
 function requestCancel(tasks: typeof chosenTasks.value): void {
   if (busy.value) return;
   deletion.dismiss();
   lastAction.value = "actions";
+  operation.value = "取消";
   void cancel(tasks);
 }
 </script>
@@ -112,10 +116,6 @@ function requestCancel(tasks: typeof chosenTasks.value): void {
         </div>
       </div>
       <p v-if="retryMessage" class="retry-message" role="status">{{ retryMessage }}</p>
-      <details v-if="results.length" class="action-results" open>
-        <summary role="status">操作结果：{{ successCount }} 项成功，{{ results.length - successCount }} 项未完成</summary>
-        <ul><li v-for="result in results" :key="result.id" :class="{ failed: !result.success }"><strong>#{{ result.id }} {{ result.title }}</strong><span>{{ result.message }}</span></li></ul>
-      </details>
       <TaskTable :tasks="tasks" :selected="selected" :loading="loading" :busy="busy" :empty-text="emptyText"
         @toggle="toggle" @toggle-all="toggleAll" @retry="retry([$event])" @cancel="requestCancel([$event])" @remove="requestDelete([$event])" @activity="activityId = $event" />
       <CollectionPagination v-model="page" v-model:page-size="pageSize" :total="total" :loading="loading" label="任务列表分页" />
@@ -123,6 +123,7 @@ function requestCancel(tasks: typeof chosenTasks.value): void {
     <TaskActivityDialog :task-id="activityId" @close="activityId = null" />
     <TaskDeleteDialog :tasks="deletion.pending.value" :skipped-count="deletion.skippedCount.value" :busy="deletion.busy.value"
       @close="deletion.dismiss" @confirm="deletion.confirm" />
+    <TaskActionFeedback :results="results" :busy="busy" :operation="operation" />
   </div>
 </template>
 
@@ -147,12 +148,6 @@ function requestCancel(tasks: typeof chosenTasks.value): void {
 .auto-refresh input:checked + .switch-track::after { transform: translateX(14px); }
 .auto-refresh input:focus-visible + .switch-track { outline: 2px solid var(--info); outline-offset: 3px; }
 .load-error { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 12px 14px; color: var(--danger); background: var(--danger-soft); border-radius: 8px; }
-.action-results { margin-bottom: 12px; border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; font-size: 13px; color: var(--text-2); }
-.action-results summary { cursor: pointer; }
-.action-results ul { margin: 8px 0 0; padding-left: 18px; max-height: 130px; overflow: auto; }
-.action-results li { line-height: 1.6; }
-.action-results strong { display: inline-block; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; font-weight: 400; margin-right: 12px; }
-.action-results .failed { color: var(--danger); }
 @media (max-width: 1050px) { .tasks-page { padding-right: 20px; padding-left: 20px; } }
 @media (max-height: 640px) { .tasks-page { height: auto; min-height: 100%; } .records :deep(.table-wrap) { max-height: 400px; flex-basis: 260px; } }
 @media (prefers-reduced-motion: reduce) { .switch-track, .switch-track::after { transition: none; } }

@@ -85,7 +85,8 @@ abstract class ProjectConversationMysqlFixture {
             for (String script : List.of("schema/001_account_billing.sql", "schema/002_content_workbench.sql", "upgrade/023_unified_creative_state.sql",
                     "upgrade/010_element_canvas.sql", "upgrade/019_user_task_entries.sql",
                     "upgrade/020_generation_review.sql", "upgrade/021_chat_organization.sql",
-                    "upgrade/022_project_creation_canvas.sql", "upgrade/024_audio_timeline_speech.sql")) {
+                    "upgrade/022_project_creation_canvas.sql", "upgrade/024_audio_timeline_speech.sql",
+                    "upgrade/025_analysis_deletion.sql")) {
                 try (Reader reader = Files.newBufferedReader(root.resolve(script))) { runner.runScript(reader); }
             }
         }

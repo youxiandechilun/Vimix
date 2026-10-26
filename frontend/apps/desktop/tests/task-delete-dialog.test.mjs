@@ -11,6 +11,7 @@ const { default: TasksPage } = await server.ssrLoadModule("/src/pages/tasks/Task
 const { taskApi } = await server.ssrLoadModule("/src/pages/tasks/task-api.ts");
 const { creatorApi, modelApi } = await server.ssrLoadModule("/src/api/modules.ts");
 const { useSession } = await server.ssrLoadModule("/src/stores/session.ts");
+const { useToast } = await server.ssrLoadModule("/src/stores/toast.ts");
 const task = (id, status = "FAILED") => ({ id, title: `隔离测试视频 ${id}`, taskType: "ANALYSIS", status,
   progressText: "", progressDone: null, progressTotal: null, errorMessage: null, referenceVideoId: null,
   analysisId: null, projectId: null, creatorId: null, creatorName: null, inputTokens: null, outputTokens: null,
@@ -31,7 +32,8 @@ async function mount(context, rows, path = "/tasks") {
   const pinia = createPinia(); setActivePinia(pinia); useSession(pinia).profile = { id: 51 };
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/tasks", component: TasksPage }] });
   await router.push(path);
-  return mountComponent(context, TasksPage, {}, { plugins: [pinia, router] });
+  const view = await mountComponent(context, TasksPage, {}, { plugins: [pinia, router] });
+  return { ...view, toast: useToast(pinia) };
 }
 
 test("行内删除打开确认弹窗，准确显示任务名；取消、Escape、关闭与遮罩均不删除", async context => {
@@ -76,8 +78,12 @@ test("批量删除纳入待核实任务，弹窗准确显示跳过的活动任�
   await settleClose(view);
   assert.deepEqual(calls, [21, 22, 24]);
   assert.equal(dialogs(view).length, 0);
-  assert.match(textOf(view.host), /操作结果：2 项成功，1 项未完成/);
-  assert.match(textOf(view.host), /网络连接失败，请稍后重试/);
+  assert.match(textOf(view.body), /2 项已处理 · 1 项未完成/);
+  assert.doesNotMatch(textOf(view.host), /操作结果/);
+  await click(button(view, "查看详情"));
+  assert.match(textOf(dialogs(view)[0]), /隔离测试视频 22/);
+  assert.match(textOf(dialogs(view)[0]), /网络连接失败，请稍后重试/);
+  await click(button(view, "知道了")); await settleClose(view);
   assert.equal(removeButton(view, 23).props.disabled, true);
   assert.equal(removeButton(view, 24).props.disabled, false);
 });
@@ -106,7 +112,8 @@ test("待核实筛选中的单条任务可删除，取消保留记录，确认�
   assert.deepEqual(calls, [24]);
   assert.equal(Boolean(removeButton(view, 24)), false);
   assert.match(textOf(view.host), /没有符合筛选条件的任务/);
-  assert.match(textOf(view.host), /操作结果：1 项成功，0 项未完成/);
+  assert.ok(view.toast.items.some(item => item.text === "已删除 1 条任务记录"));
+  assert.doesNotMatch(textOf(view.host), /操作结果/);
 });
 
 test("弹窗删除期间显示忙态并禁止重复确认及关闭，完成后恢复任务列表", async context => {
@@ -128,5 +135,5 @@ test("弹窗删除期间显示忙态并禁止重复确认及关闭，完成后�
   assert.deepEqual(calls, [21]);
   finish(); await settleClose(view);
   assert.equal(dialogs(view).length, 0);
-  assert.match(textOf(view.host), /操作结果：1 项成功，0 项未完成/);
+  assert.ok(view.toast.items.some(item => item.text === "已删除 1 条任务记录"));
 });

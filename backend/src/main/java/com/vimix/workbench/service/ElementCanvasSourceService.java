@@ -57,7 +57,7 @@ public class ElementCanvasSourceService {
 
     private Source reference(long userId, ProjectRow project) {
         var ref = references.get(userId, project.referenceVideoId());
-        var latest = analyses.latest(userId, ref.id());
+        var latest = analyses.latestForProject(userId, ref.id(), project.id());
         VideoAnalysisReport report = latest == null ? null : latest.report();
         List<CanvasShot> shots = new ArrayList<>();
         if (report != null && report.shots() != null) {

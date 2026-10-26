@@ -104,7 +104,7 @@ public interface ProjectMapper {
 
     @Select("SELECT a.reference_video_id, r.creator_id FROM video_analysis a"
             + " JOIN reference_video r ON r.id = a.reference_video_id"
-            + " WHERE a.id = #{analysisId} AND a.user_id = #{userId} AND r.user_id = #{userId}")
+            + " WHERE a.id = #{analysisId} AND a.user_id = #{userId} AND r.user_id = #{userId} AND a.deleted_at IS NULL")
     Optional<AnalysisSelectionTarget> analysisSelectionTarget(@Param("userId") long userId, @Param("analysisId") long analysisId);
 
     @Select("SELECT " + MESSAGE_COLUMNS + " FROM project_message WHERE project_id = #{projectId} ORDER BY id DESC LIMIT #{limit}")

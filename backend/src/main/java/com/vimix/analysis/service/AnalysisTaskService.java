@@ -83,10 +83,12 @@ public class AnalysisTaskService implements CompletionHandler {
         if (analysisIds == null || analysisIds.isEmpty()) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "请至少选择一条已分析的作品");
         }
-        analysisIds.forEach(id -> analyses.get(userId, id));
-        Resolved resolved = catalog.resolve(userId, Kind.TEXT, modelId);
         long points = maxPoints == null ? DEFAULT_DISTILL_POINTS : Math.max(1, Math.min(maxPoints, 500));
         String series = seriesName == null || seriesName.isBlank() ? "默认系列" : seriesName.trim();
+        var replay = submissions.replayDistill(userId, creatorId, idempotencyKey, series, analysisIds, modelId, points);
+        if (replay.isPresent()) return replay.get();
+        analysisIds.forEach(id -> analyses.getVisible(userId, id));
+        Resolved resolved = catalog.resolve(userId, Kind.TEXT, modelId);
         var submission = submissions.acceptDistill(userId, creatorId, idempotencyKey, series, analysisIds, resolved, points);
         TaskRow task = submission.task();
         if (!submission.created()) return task;

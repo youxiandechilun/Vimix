@@ -35,6 +35,7 @@ class AnalysisTranscriptionCoverageTest {
         var mapper = mock(AnalysisMapper.class);
         var referenceMapper = mock(ReferenceMapper.class);
         var references = mock(ReferenceService.class);
+        when(mapper.lockReference(7, 2)).thenReturn(Optional.of(2L));
         doAnswer(invocation -> { ((GeneratedId) invocation.getArgument(0)).setId(1L); return 1; })
                 .when(mapper).insert(any(), any(), any());
         when(mapper.find(7, 1)).thenReturn(Optional.of(new AnalysisRow(1, 2, 7, 1, "COMPLETE", null, "摘要", "{}",

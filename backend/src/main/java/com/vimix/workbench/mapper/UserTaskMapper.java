@@ -53,7 +53,8 @@ public interface UserTaskMapper {
             + " CASE WHEN " + COMPLETE_USAGE + " THEN metering.output_tokens ELSE NULL END AS output_tokens,"
             + " (t.status != 'CANCELLED' AND ((u.unit_id IS NOT NULL AND u.status IN ('STARTING','RUNNING'))"
             + " OR (u.unit_id IS NULL AND t.task_type = 'CHAT' AND t.status = 'RUNNING' AND t.sdk_unit_id IS NULL))) AS can_cancel,"
-            + " COALESCE(saved.id, original.id) AS analysis_id";
+            + " CASE WHEN saved.id IS NOT NULL THEN CASE WHEN saved.deleted_at IS NULL THEN saved.id END"
+            + " WHEN original.deleted_at IS NULL THEN original.id END AS analysis_id";
     String STEP = " LEFT JOIN task_step s ON s.id = (SELECT x.id FROM task_step x WHERE x.task_id = t.id"
             + " ORDER BY CASE x.status WHEN 'RUNNING' THEN 0 WHEN 'UNKNOWN' THEN 1 WHEN 'FAILED' THEN 2"
             + " WHEN 'QUEUED' THEN 3 ELSE 4 END, x.step_no LIMIT 1)";

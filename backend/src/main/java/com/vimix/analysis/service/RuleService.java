@@ -127,6 +127,13 @@ public class RuleService {
 
     private RuleVersionRow persistVersion(CreatorRow creator, RuleRow rule, CreatorRuleBody body,
             List<Long> analysisIds, String author, boolean isDev) {
+        if (analysisIds != null) {
+            for (Long id : analysisIds.stream().distinct().toList()) {
+                if (id == null || !mapper.availableRuleSample(rule.userId(), rule.creatorId(), rule.id(), id, "AGENT".equals(author))) {
+                    throw new BusinessException(ErrorCode.NOT_FOUND, "所选分析报告已删除或不可用，请重新选择样本");
+                }
+            }
+        }
         int samples = analysisIds == null ? 0 : (int) analysisIds.stream().distinct().count();
         String status = "USER".equals(author) ? "ADOPTED" : "DRAFT";
         Integer latestVersion = mapper.latestRuleVersionForUpdate(rule.id());

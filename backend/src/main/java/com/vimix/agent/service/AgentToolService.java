@@ -180,7 +180,8 @@ public class AgentToolService {
             if (referenceId == null) {
                 return ToolReply.ok("没有可用的参考视频分析。");
             }
-            var view = analyses.latest(unit.userId(), referenceId);
+            var view = unit.projectId() == null ? analyses.latest(unit.userId(), referenceId)
+                    : analyses.latestForProject(unit.userId(), referenceId, unit.projectId());
             if (view == null) {
                 return ToolReply.ok("该参考视频尚无分析版本，请在当前工作台右侧点击‘分析视频’，完成后可在本会话继续复刻。不能仅凭标题或发布描述推测视频内容。");
             }

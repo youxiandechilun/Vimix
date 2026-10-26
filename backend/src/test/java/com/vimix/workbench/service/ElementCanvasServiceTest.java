@@ -81,7 +81,7 @@ class ElementCanvasServiceTest {
                 new VideoElement("S1", "SCENE", "卧室", "浅色室内", List.of(1, 2), null, null, null),
                 new VideoElement("B1", "PLOT", "开场", "情绪标题", List.of(1), 0.0, 3.0, null),
                 new VideoElement("M1", "MUSIC", "背景音乐", "未听辨", List.of(1, 2), null, null, null));
-        when(analyses.latest(USER, 20L)).thenReturn(new AnalysisView(new AnalysisRow(11, 20, USER, 2, "PARTIAL", null, "s",
+        when(analyses.latestForProject(USER, 20L, PROJECT)).thenReturn(new AnalysisView(new AnalysisRow(11, 20, USER, 2, "PARTIAL", null, "s",
                 "{}", null, null, false, false, Instant.EPOCH), new VideoAnalysisReport("c", List.of(), List.of(), null, null,
                 List.of(), List.of(), elements, null)));
         when(assets.get(eq(USER), eq(100L))).thenReturn(asset(100, "IMAGE"));

@@ -5,7 +5,7 @@ import type { AnalysisReport, AnalysisRow, ReferenceVideo, TaskRow } from "@/typ
 import { requestedAnalysisVersion, selectAnalysisVersion } from "./analysis-version";
 
 /** 一个查询代际统一发布视频、版本与正文，轮询和迟到请求不能替换新选择。 */
-export function useAnalysisReport(videoId: Ref<number>, versionQuery: Ref<unknown>) {
+export function useAnalysisReport(videoId: Ref<number>, versionQuery: Ref<unknown>, identity: Ref<number | null> = ref(null)) {
   const video = ref<ReferenceVideo | null>(null);
   const versions = ref<AnalysisRow[]>([]);
   const task = ref<TaskRow | null>(null);
@@ -23,10 +23,11 @@ export function useAnalysisReport(videoId: Ref<number>, versionQuery: Ref<unknow
     if (disposed) return;
     const current = ++generation;
     const currentVideo = videoId.value;
+    const currentIdentity = identity.value;
     stopTimer();
     loading.value = true;
     error.value = null;
-    const active = () => !disposed && current === generation && currentVideo === videoId.value;
+    const active = () => !disposed && current === generation && currentVideo === videoId.value && currentIdentity === identity.value;
     try {
       if (versionId !== undefined) {
         if (!Number.isSafeInteger(versionId) || versionId <= 0) throw new Error("分析版本参数无效");
@@ -57,11 +58,16 @@ export function useAnalysisReport(videoId: Ref<number>, versionQuery: Ref<unknow
     }
   }
 
-  watch([videoId, versionQuery], () => {
+  watch([videoId, versionQuery, identity], () => {
     selectedVersion = undefined;
     video.value = null; versions.value = []; task.value = null; row.value = null; report.value = null;
     void load();
   }, { immediate: true, flush: "sync" });
   onScopeDispose(() => { disposed = true; generation++; stopTimer(); });
-  return { video, versions, task, row, report, loading, error, load };
+  async function loadLatest(): Promise<void> {
+    selectedVersion = null;
+    row.value = null; report.value = null; versions.value = [];
+    await load();
+  }
+  return { video, versions, task, row, report, loading, error, load, loadLatest };
 }

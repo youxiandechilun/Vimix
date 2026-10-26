@@ -106,6 +106,12 @@ function refreshWorks(): void {
   if (worksViewport.value) worksViewport.value.scrollTop = 0;
   void load().catch((e) => toast.error(errorMessage(e)));
 }
+async function analysisDeleted(videoId: number): Promise<void> {
+  selected.value = new Set([...selected.value].filter(id => id !== videoId));
+  distillPick.value = new Set();
+  try { await Promise.all([load(), library.refresh()]); }
+  catch (cause) { toast.error(`报告已删除，刷新列表失败：${errorMessage(cause)}`); }
+}
 useSyncPolling(() => detail.value?.creator.syncStatus === "SYNCING", async () => { await load(); await library.refresh(); });
 useReturnRefresh(load);
 onMounted(() => void load().catch((e) => toast.error(errorMessage(e))));
@@ -267,7 +273,7 @@ async function analyze(): Promise<void> {
         </div>
         <div ref="worksViewport" class="works-viewport" role="region" aria-label="博主作品列表" :aria-busy="worksLoading" tabindex="0">
           <div v-if="!videos.length" class="empty"><template v-if="appliedWorksKeyword || series || status">没有符合筛选条件的作品，可调整标题或点击“重置”。</template><template v-else-if="detail.creator.syncStatus === 'SYNCING'">正在获取博主作品，稍后会自动显示…</template><template v-else>暂无可见作品。可点击上方“更新资料”重试。</template></div>
-          <VideoCollection v-else :videos="videos" :selected="selected" :layout="layout" :view-key="contentKey" @toggle="selected = toggle(selected, $event)" />
+          <VideoCollection v-else :videos="videos" :selected="selected" :layout="layout" :view-key="contentKey" @toggle="selected = toggle(selected, $event)" @analysis-deleted="analysisDeleted" />
         </div>
         <CollectionPagination v-model="worksPage" v-model:page-size="worksPageSize" :total="worksTotal" :loading="worksLoading" label="博主作品分页" />
       </section>

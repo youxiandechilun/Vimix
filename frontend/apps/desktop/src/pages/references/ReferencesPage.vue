@@ -158,6 +158,12 @@ function toggleAll(): void {
   selected.value = selected.value.size === list.value.length ? new Set() : new Set(list.value.map((v) => v.id));
 }
 
+async function analysisDeleted(videoId: number): Promise<void> {
+  selected.value = new Set([...selected.value].filter(id => id !== videoId));
+  try { await Promise.all([load(), library.refresh()]); }
+  catch (cause) { toast.error(`报告已删除，刷新列表失败：${errorMessage(cause)}`); }
+}
+
 async function analyze(): Promise<void> {
   const submittedFrom = route.fullPath;
   const result = await submitAnalysis();
@@ -219,7 +225,7 @@ async function analyze(): Promise<void> {
           <template v-else-if="creatorId === 0 && !library.creators.length"><p>添加一位博主，开始浏览他的作品；也可以在上方粘贴视频链接收录。</p><button type="button" class="btn primary" @click="router.push('/creators?add=1')">添加博主</button></template>
           <template v-else><p>{{ creatorId === 0 ? '粘贴上方视频链接，收录第一条参考视频' : '这位博主还没有收录的作品，可以前往博主资料更新作品目录。' }}</p><button v-if="creatorId" type="button" class="btn" @click="router.push(`/creators/${creatorId}?tab=videos`)">查看博主作品</button></template>
         </div>
-        <VideoCollection v-else :videos="list" :selected="selected" :layout="layout" @toggle="toggle" />
+        <VideoCollection v-else :videos="list" :selected="selected" :layout="layout" @toggle="toggle" @analysis-deleted="analysisDeleted" />
         </ContentTransition>
     </div>
     <CollectionPagination v-if="creatorId !== null" v-model="page" v-model:page-size="pageSize" class="video-pagination" :total="total" :loading="listLoading" label="参考视频分页" />

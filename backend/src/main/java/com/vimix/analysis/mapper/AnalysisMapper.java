@@ -26,14 +26,36 @@ public interface AnalysisMapper {
     @Select("SELECT " + COLUMNS + " FROM video_analysis WHERE id = #{id} AND user_id = #{userId}")
     Optional<AnalysisRow> find(@Param("userId") long userId, @Param("id") long id);
 
+    @Select("SELECT " + COLUMNS + " FROM video_analysis WHERE id = #{id} AND user_id = #{userId} AND deleted_at IS NULL")
+    Optional<AnalysisRow> findVisible(@Param("userId") long userId, @Param("id") long id);
+
+    @Select("SELECT id FROM reference_video WHERE id = #{id} AND user_id = #{userId} FOR UPDATE")
+    Optional<Long> lockReference(@Param("userId") long userId, @Param("id") long id);
+
+    @Update("UPDATE video_analysis SET deleted_at = #{now} WHERE user_id = #{userId} AND id = #{id} AND deleted_at IS NULL")
+    int deleteVersion(@Param("userId") long userId, @Param("id") long id, @Param("now") Instant now);
+
+    @Update("UPDATE video_analysis SET deleted_at = #{now} WHERE user_id = #{userId}"
+            + " AND reference_video_id = #{videoId} AND deleted_at IS NULL")
+    int deleteVersions(@Param("userId") long userId, @Param("videoId") long videoId, @Param("now") Instant now);
+
+    /** 已有画布只可读取该用户、该参考视频、该项目真实绑定的历史依据。 */
+    @Select("SELECT " + COLUMNS + " FROM video_analysis WHERE user_id = #{userId} AND reference_video_id = #{videoId}"
+            + " AND id IN (SELECT b.analysis_id FROM project_element_binding b JOIN project p ON p.id = b.project_id"
+            + " WHERE p.id = #{projectId} AND p.user_id = #{userId} AND p.reference_video_id = #{videoId})"
+            + " ORDER BY version_no DESC LIMIT 1")
+    Optional<AnalysisRow> latestProjectBinding(@Param("userId") long userId, @Param("videoId") long videoId,
+            @Param("projectId") long projectId);
+
     @Select("SELECT " + COLUMNS + " FROM video_analysis WHERE reference_video_id = #{videoId} AND user_id = #{userId}"
-            + " ORDER BY version_no DESC")
+            + " AND deleted_at IS NULL ORDER BY version_no DESC")
     List<AnalysisRow> versions(@Param("userId") long userId, @Param("videoId") long referenceVideoId);
 
     @Select("<script>SELECT a.id, a.reference_video_id, a.user_id, a.version_no, a.status, a.content_type, a.summary,"
             + " a.report_json, a.model_code, a.task_id, a.edited_by_user, a.is_dev, a.created_at FROM video_analysis a"
             + " JOIN reference_video r ON r.id = a.reference_video_id WHERE a.user_id = #{userId} AND r.creator_id = #{creatorId}"
-            + " AND a.version_no = (SELECT MAX(x.version_no) FROM video_analysis x WHERE x.reference_video_id = a.reference_video_id)"
+            + " AND a.deleted_at IS NULL AND a.version_no = (SELECT MAX(x.version_no) FROM video_analysis x"
+            + " WHERE x.reference_video_id = a.reference_video_id AND x.deleted_at IS NULL)"
             + " ORDER BY a.id DESC</script>")
     List<AnalysisRow> latestByCreator(@Param("userId") long userId, @Param("creatorId") long creatorId);
 
@@ -42,7 +64,8 @@ public interface AnalysisMapper {
             + " FROM video_analysis a JOIN reference_video r ON r.id = a.reference_video_id"
             + " WHERE a.user_id = #{userId} AND r.user_id = #{userId} AND r.creator_id = #{creatorId}"
             + " AND a.version_no = (SELECT MAX(x.version_no) FROM video_analysis x"
-            + " WHERE x.reference_video_id = a.reference_video_id AND x.user_id = #{userId})"
+            + " WHERE x.reference_video_id = a.reference_video_id AND x.user_id = #{userId} AND x.deleted_at IS NULL)"
+            + " AND a.deleted_at IS NULL"
             + " AND a.status IN ('COMPLETE', 'PARTIAL')"
             + " <if test='beforeId != null'>AND a.id &lt; #{beforeId}</if>"
             + " ORDER BY a.id DESC LIMIT #{limit}</script>")
@@ -130,4 +153,12 @@ public interface AnalysisMapper {
 
     @Select("SELECT analysis_id FROM rule_version_sample WHERE rule_version_id = #{versionId}")
     List<Long> samples(@Param("versionId") long versionId);
+
+    /** 用户只能新选可见样本；原规则样本和已接受 Agent 任务仍保留历史依据。 */
+    @Select("SELECT COUNT(*) > 0 FROM video_analysis a JOIN reference_video r ON r.id=a.reference_video_id"
+            + " WHERE a.id=#{analysisId} AND a.user_id=#{userId} AND r.user_id=#{userId} AND r.creator_id=#{creatorId}"
+            + " AND (#{historical} OR a.deleted_at IS NULL OR EXISTS (SELECT 1 FROM rule_version_sample s"
+            + " JOIN creator_rule_version v ON v.id=s.rule_version_id WHERE v.rule_id=#{ruleId} AND s.analysis_id=a.id))")
+    boolean availableRuleSample(@Param("userId") long userId, @Param("creatorId") long creatorId,
+            @Param("ruleId") long ruleId, @Param("analysisId") long analysisId, @Param("historical") boolean historical);
 }
