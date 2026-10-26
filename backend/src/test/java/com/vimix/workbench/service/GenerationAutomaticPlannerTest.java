@@ -264,6 +264,21 @@ class GenerationAutomaticPlannerTest {
         assertEquals("欢迎。",quote.units().get(4).prompt()); assertEquals(2400,quote.units().get(4).durationMs());
         assertEquals(1,line(quote,"SPEECH").units());
     }
+    @Test void stoppedLocalSpeechBlocksTheWholeAutomaticQuoteBeforeAnySupplierSubmission() {
+        var availability=mock(com.vimix.audio.service.LocalSpeechAvailability.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(planner,"speechAvailability",availability);
+        var model=new ModelRow(303,"speech","本机配音","SPEECH","openai-speech","local",null,null,"qwen",false,null,null,null,"text",null,false,null,true,false,false,null,null);
+        var price=new PriceRow(304,303,1,null,null,null,null,0L,null,Instant.EPOCH,true,Instant.EPOCH);
+        when(catalog.resolve(USER,Kind.SPEECH,null)).thenReturn(new Resolved(model,price,"USER"));
+        when(availability.problem(model)).thenReturn("本机口播服务未运行，请启动后重新确认");
+        var execution=new com.vimix.workbench.model.VideoExecution("REBUILD","工作室","中景","站在桌前","站立","点头",false,
+                List.of(new com.vimix.workbench.model.VideoExecution.Speech("人物甲","ash","你好。",0,2500,"SYNTHESIZED","NARRATION")),List.of(),List.of());
+        Quote quote=quote("SMART",List.of(withExecution(shot(1,3000),execution,"你好。")),Map.of());
+        assertTrue(quote.blockers().stream().anyMatch(text->text.contains("本机口播服务未运行")));
+        assertEquals(0,line(quote,"SPEECH").subtotalMicro());
+        when(availability.problem(model)).thenReturn(null);
+        assertTrue(quote("SMART",List.of(withExecution(shot(1,3000),execution,"你好。")),Map.of()).blockers().isEmpty());
+    }
     private ShotRow withExecution(ShotRow s,com.vimix.workbench.model.VideoExecution e,String copy) {
         return new ShotRow(s.id(),s.planVersionId(),s.shotNo(),s.durationMs(),s.visual(),copy,s.subtitle(),s.audioNote(),s.generationMethod(),s.prompt(),s.sourceRange(),s.needsUpdate(),e.json());
     }

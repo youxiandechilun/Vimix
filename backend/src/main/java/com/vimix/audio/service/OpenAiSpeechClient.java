@@ -59,7 +59,7 @@ public class OpenAiSpeechClient {
         if (URI.create(base).getPath().isEmpty()) base+="/v1";
         return URI.create(base+"/audio/speech");
     }
-    private static final class LimitedAudioSubscriber implements HttpResponse.BodySubscriber<byte[]> {
+    static final class LimitedAudioSubscriber implements HttpResponse.BodySubscriber<byte[]> {
         private final CompletableFuture<byte[]> result=new CompletableFuture<>();
         private final ByteArrayOutputStream output=new ByteArrayOutputStream();
         private final int limit;

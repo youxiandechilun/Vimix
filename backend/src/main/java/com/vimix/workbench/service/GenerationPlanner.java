@@ -81,6 +81,8 @@ public class GenerationPlanner {
     private final GenerationReviewService review;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private GenerationQualityPolicy qualityPolicy;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.vimix.audio.service.LocalSpeechAvailability speechAvailability;
 
     public GenerationPlanner(ModelCatalogService catalog, AssetService assets, CreditAccountService credits,
             ProfileService profiles, GenerationReviewService review) {
@@ -295,6 +297,10 @@ public class GenerationPlanner {
             return;
         }
         List<String> inputs = resolved.model().inputs();
+        if (kind==Kind.SPEECH && speechAvailability!=null) {
+            String unavailable=speechAvailability.problem(resolved.model());
+            if (unavailable!=null) blockers.add(unavailable);
+        }
         if (kind == Kind.IMAGE) {
             int limit = MediaReferencePolicy.imageInputs(resolved.model().protocol());
             units.stream().filter(unit -> "IMAGE".equals(unit.stepType()))

@@ -65,6 +65,8 @@ public class SpeechService {
     private final Clock clock;
     private final JsonMapper json;
     private final GenerationRunner recovery;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private LocalSpeechAvailability availability;
     public SpeechService(ProjectService projects,ProjectMapper projectMapper,ModelCatalogService catalog,ModelConnectionMapper connections,
             TaskMapper tasks,TaskCreationService taskCreation,AudioMapper audio,BillingService billing,MediaTaskCompletionService completion,
             SecretResolver secrets,OpenAiSpeechClient client,StorageService storage,VimixProperties properties,TransactionTemplate transactions,
@@ -86,6 +88,8 @@ public class SpeechService {
             throw new BusinessException(ErrorCode.CAPABILITY_UNSUPPORTED,"该模型未接入标准语音合成协议");
         }
         var model=resolved.model();
+        String unavailable=availability==null ? null : availability.problem(model);
+        if (unavailable!=null) throw new BusinessException(ErrorCode.MODEL_UNAVAILABLE,unavailable);
         var connection=model.connectionId()==null ? null : connections.find(model.connectionId()).orElseThrow(BusinessException::notFound).updatedAt();
         String fingerprint=hash(json.writeValueAsString(new Frozen(new Request(model.id(),request.text(),request.voice(),request.speed()),
                 json.writeValueAsString(model),connection,resolved.price().id())));
