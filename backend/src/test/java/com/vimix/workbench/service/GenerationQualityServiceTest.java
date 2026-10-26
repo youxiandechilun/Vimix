@@ -125,4 +125,13 @@ class GenerationQualityServiceTest {
         var failure=assertThrows(RuntimeException.class,()->service.audioEvidence(parent,video,execution,80,root.resolve("video.mp4"),3000L,3000));
         assertTrue(failure.getMessage().contains("未安排的人声")); verifyNoInteractions(units);
     }
+    @Test void invalidModelOutputIsRetainedWithinItsOwnedReviewAndNeverBecomesPass() {
+        when(quality.byReviewTask(100)).thenAnswer(call->Optional.of(row.get()));
+        String original="```JSON\n模型没有返回约定结构\n```";
+        service.complete(null,parent,new com.vimix.agent.model.AgentModels.UnitResult("review-unit","completed",original,null,null,true));
+        assertEquals("NEEDS_REVIEW",row.get().state());
+        assertEquals(original,json.readTree(row.get().reportJson()).path("rawModelResponse").asString());
+        verify(tasks).updateStatus(eq(100L),eq("PARTIAL"),isNull(),anyString(),any());
+        verifyNoInteractions(runner);
+    }
 }
