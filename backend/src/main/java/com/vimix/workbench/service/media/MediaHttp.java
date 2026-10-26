@@ -7,6 +7,8 @@ import com.vimix.workbench.service.media.MediaAdapter.UnknownResultException;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
 import java.net.Proxy;
 import java.net.ProxySelector;
 import java.net.SocketAddress;
@@ -55,8 +57,7 @@ final class MediaHttp {
         int statusCode() { return statusCode; }
     }
 
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15))
-            .proxy(new EnvironmentProxy(System.getenv())).followRedirects(HttpClient.Redirect.NEVER).build();
+    private final HttpClient http = networkClient(System.getenv());
     private final JsonMapper json;
     private final SecretResolver secrets;
     private final VimixProperties properties;
@@ -67,6 +68,24 @@ final class MediaHttp {
         this.secrets = secrets;
         this.properties = properties;
         this.downloads = new MediaDownload(http, secrets, Duration.ofMinutes(3));
+    }
+
+    /** 显式绑定本机出口地址时强制直连。不能仅靠清除代理变量宣称绕过系统TUN。 */
+    static HttpClient networkClient(Map<String,String> env) {
+        var builder=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15))
+                .followRedirects(HttpClient.Redirect.NEVER);
+        String bind=env.getOrDefault("VIMIX_MEDIA_DIRECT_BIND", "").strip();
+        if (bind.isEmpty()) return builder.proxy(new EnvironmentProxy(env)).build();
+        if (!bind.matches("(?:[0-9]{1,3}\\.){3}[0-9]{1,3}"))
+            throw new IllegalStateException("媒体直连出口必须是本机网卡的IPv4地址");
+        try {
+            var address=InetAddress.getByName(bind);
+            var nic=NetworkInterface.getByInetAddress(address);
+            if (nic==null || !nic.isUp()) throw new IOException("出口网卡未连接");
+            return new DirectCurlClient(bind,env);
+        } catch (IOException ex) {
+            throw new IllegalStateException("媒体直连出口不可用，不会回退到代理或其他网卡",ex);
+        }
     }
 
     /** 提交：4xx（参数、额度、审核拒绝）明确失败不扣费；网络中断或 5xx 结果未知，不重试以免重复扣费。 */
@@ -92,11 +111,13 @@ final class MediaHttp {
                         + e.getValue() + "\r\n").getBytes(StandardCharsets.UTF_8));
             }
             for (Map.Entry<String, Path> e : files) {
-                Path file = e.getValue();
-                out.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + e.getKey() + "\"; filename=\""
-                        + file.getFileName() + "\"\r\nContent-Type: " + mime(file) + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
-                out.write(Files.readAllBytes(file));
-                out.write("\r\n".getBytes(StandardCharsets.UTF_8));
+                Path original=e.getValue(),file=MediaUploadImage.compact(original);
+                try {
+                    out.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + e.getKey() + "\"; filename=\""
+                            + file.getFileName() + "\"\r\nContent-Type: " + mime(file) + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                    out.write(Files.readAllBytes(file));
+                    out.write("\r\n".getBytes(StandardCharsets.UTF_8));
+                } finally {if(!file.equals(original))Files.deleteIfExists(file);}
             }
             out.write(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
         } catch (IOException ex) {
@@ -188,10 +209,14 @@ final class MediaHttp {
     }
 
     static String dataUri(Path image) {
+        Path encoded=image;
         try {
-            return "data:" + mime(image) + ";base64," + Base64.getEncoder().encodeToString(Files.readAllBytes(image));
+            encoded=MediaUploadImage.compact(image,256*1024);
+            return "data:" + mime(encoded) + ";base64," + Base64.getEncoder().encodeToString(Files.readAllBytes(encoded));
         } catch (IOException ex) {
             throw new IllegalStateException("读取输入图片失败");
+        } finally {
+            if(!encoded.equals(image))try{Files.deleteIfExists(encoded);}catch(IOException ignored){}
         }
     }
 

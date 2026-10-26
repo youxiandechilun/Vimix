@@ -175,4 +175,43 @@ class GenerationResumeMysqlTest extends ProjectConversationMysqlFixture {
         assertTrue(tasks.steps(next.id()).stream().allMatch(s->"REUSED_RESULT".equals(s.errorCode())));
         verifyNoInteractions(f.billing,f.runner);
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"CANCELLED","NEEDS_REVIEW"})
+    void lateRecoveredVideoNeedsReviewButNeverAnotherVideoAuthorization(String reviewState) {
+        var f=source(); var now=clock.instant();
+        var recoveredId=new GeneratedId();
+        tasks.insertCandidate(recoveredId,new CandidateRow(0,f.owner,f.project,f.source,f.video,1,"VIDEO","找回的原视频",51L,null,"AVAILABLE",false,false,now,now.plus(Duration.ofHours(1))));
+        var recovery=mock(GenerationLateRecoveryMapper.class);
+        when(recovery.byTask(f.source)).thenReturn(List.of(new GenerationLateRecoveryMapper.RecoveryRow(f.video,f.source,f.owner,"RECOVERED",null,null,recoveredId.value(),now,now,"已找回")));
+        var quality=mock(GenerationQualityMapper.class);
+        when(quality.byTask(f.source)).thenReturn(List.of(new GenerationQualityMapper.Row(f.video,f.source,f.owner,99,98,"{}",null,reviewState,null,now,now)));
+        org.springframework.test.util.ReflectionTestUtils.setField(f.service,"lateRecoveries",recovery);
+        org.springframework.test.util.ReflectionTestUtils.setField(f.service,"quality",quality);
+        var planner=(GenerationPlanner)org.springframework.test.util.ReflectionTestUtils.getField(f.service,"planner");
+        var review=new ReviewQuote(98,"验收模型",97,2_000_000,1,2_000_000,"high","fixture",false);
+        when(planner.quoteRetry(eq(f.owner),eq(f.plan),anyList(),any(),any(),any(),eq("CONTINUOUS"),anyList(),eq(true),eq(1)))
+                .thenAnswer(call->new Quote(f.plan,List.of(),2_000_000,100_000_000,0,List.of(),call.getArgument(2),"CONTINUOUS",review));
+        var quote=f.service.quote(f.owner,f.source);
+        assertTrue(quote.units().isEmpty()); assertTrue(quote.lines().isEmpty()); assertEquals(1,quote.review().units());
+        var next=f.service.resume(f.owner,f.source,new GenerationResumeService.Request("recover-review",quote.totalMicro(),quote.review()));
+        assertEquals("QUEUED",next.status(),"即使所有文件都已找回，也要启动尚未完成的内容验收");
+        assertTrue(tasks.steps(next.id()).stream().allMatch(s->"SUCCEEDED".equals(s.status())));
+        var inserted=ArgumentCaptor.forClass(GenerationQualityMapper.Row.class); verify(quality).insert(inserted.capture());
+        assertEquals("PENDING",inserted.getValue().state()); assertEquals(next.id(),inserted.getValue().taskId());
+        var authorization=ArgumentCaptor.forClass(BillingService.AuthorizationRequest.class); verify(f.billing).authorize(authorization.capture());
+        assertEquals("VIDEO_REVIEW",authorization.getValue().purpose()); assertEquals(0,authorization.getValue().mediaUnits());
+        assertTrue(tasks.taskAuthorization(next.id(),"VIDEO").isEmpty()); verify(f.runner).start(next.id());
+    }
+
+    @Test void previouslyPassedVideoDoesNotNeedAnotherReview() {
+        var f=source(); var now=clock.instant(); tasks.updateStep(f.video,"SUCCEEDED",null,null,null,now);
+        tasks.insertCandidate(new GeneratedId(),new CandidateRow(0,f.owner,f.project,f.source,f.video,1,"VIDEO","已验收视频",51L,null,"AVAILABLE",false,false,now,now.plus(Duration.ofHours(1))));
+        var quality=mock(GenerationQualityMapper.class);
+        when(quality.byTask(f.source)).thenReturn(List.of(new GenerationQualityMapper.Row(f.video,f.source,f.owner,99,98,"{}",null,"PASS","{}",now,now)));
+        org.springframework.test.util.ReflectionTestUtils.setField(f.service,"quality",quality);
+        var quote=f.service.quote(f.owner,f.source); assertEquals(0,quote.totalMicro());
+        var next=f.service.resume(f.owner,f.source,new GenerationResumeService.Request("reviewed",0L));
+        assertEquals("SUCCEEDED",next.status()); verify(quality,never()).insert(any()); verifyNoInteractions(f.billing,f.runner);
+    }
 }

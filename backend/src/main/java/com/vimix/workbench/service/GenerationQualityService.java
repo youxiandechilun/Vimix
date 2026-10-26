@@ -74,10 +74,14 @@ public class GenerationQualityService implements AgentUnitService.CompletionHand
             List<UnitImage> images=new ArrayList<>(); List<Path> frames=new ArrayList<>();
             boolean portrait=!"16:9".equals(input.aspectRatio());
             String continuity=continuityEvidence(task,step,input,folder,portrait,images);
+            var motionSheet=media.motionSheet(video,folder,input.durationMs(),portrait);
+            if (motionSheet!=null) images.add(media.image(motionSheet,"真实视频16帧动作序列；从左到右、从上到下按时间排列，均匀覆盖本镜"));
             for (int i=0;i<8;i++) {
                 double at=Math.max(0,(input.durationMs()/1000.0-.04)*i/7.0);
                 var frame=media.frame(video,folder,"frame-"+i,at,portrait); frames.add(frame);
-                images.add(media.image(frame,String.format(Locale.ROOT,"镜头%d-本段%.3f秒",input.shotNo(),at)));
+                // 四张大帧核对身份与构图，16帧序列核对动作；避免重复PNG撑大上行请求。
+                if (i==0 || i==2 || i==5 || i==7)
+                    images.add(media.image(frame,String.format(Locale.ROOT,"镜头%d-本段%.3f秒",input.shotNo(),at)));
             }
             if (input.inputObjectId()!=null) {
                 var frame=media.frame(storage.path(storage.object(input.inputObjectId())),folder,"input-reference",-1,portrait);
@@ -233,7 +237,10 @@ public class GenerationQualityService implements AgentUnitService.CompletionHand
                 +"检查动作起因、接触、结果是否连贯，是否用定姿/跳姿态代替；核对站位、机位、人物与参考。按冻结输入所确定的实际衔接方式判断：REBUILD允许合理切镜，CONTINUE不允许动作回跳。"
                 +"先看上一镜结尾运动证据，再看本镜采样，比较动作轨迹与姿态。只给了上一段末帧不能证明速度连续；证据不足应标UNCERTAIN。"
                 +"黑白区间由后期执行，当前彩色原片不因此失败；若原片已擅自切成黑白、无法恢复计划所需彩色，应指出而不能假定后期能补回。声音根据实际转写与独立配音证据判断，不根据字幕猜台词。"
-                +"仅有采样帧不能证明精确音素口型同步；明确要求精确对口型而证据不足时LIP_SYNC标UNCERTAIN，不得给虚假PASS。"
+                +"必须区分自然讲话行为与精确音素级同步。普通NATIVE画内对白检查实际说话者的嘴部是否随讲话活动、听者是否闭口、实际转写是否匹配；可据这些证据评价基本对白行为，并在detail说明不代表音素级校验。"
+                +"只有确认要求明确指定逐字/音素级/精确对口型时，必须验证该精度；证据不足时LIP_SYNC标UNCERTAIN，不得给虚假PASS。普通的自然张嘴、匹配口型不能擅自升级为音素级要求。"
+                +"ASR给出的是分句边界，不是强制对齐到每个音素的时间。普通NATIVE对白窗口是生成目标，不能仅因分句边界相差几百毫秒就判不合格；用户明确要求严格时点或越出镜头时另行检查。无法听到音色就说明未核验音色，不能据此宣称声音错误。"
+                +"结合16帧动作序列与单帧参考判断退让、持剑等动作；衣裙遮住脚部不等于未退让，可使用躯干相对场景、对手的连续位移作证据，无法确认实际位移才标UNCERTAIN。"
                 +"无法确认关键动作/身份也标UNCERTAIN，不凭文件成功、分辨率或运动量宣称内容合格。"
                 +"只返回JSON，不带代码围栏。结构为{\"verdict\":\"PASS|REWORK|NEEDS_REVIEW\",\"summary\":\"中文结论\",\"checks\":["
                 +"{\"name\":\"ACTION\",\"result\":\"PASS|FAIL|UNCERTAIN|NOT_REQUIRED\",\"detail\":\"具体证据\"}]}。"

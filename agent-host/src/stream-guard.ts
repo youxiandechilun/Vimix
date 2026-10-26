@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { modelFetch } from "./direct-fetch.js";
 
 /** 只描述传输失败；成功响应的协议、终态与 usage 全部由 SDK 原生解析。 */
 export type UpstreamFailureCode = "UPSTREAM_RESPONSE_INTERRUPTED" | "UPSTREAM_UNAVAILABLE"
@@ -82,11 +83,12 @@ export class StreamGuard {
       const suffix = upstream.baseUrl.endsWith("/v1") && requestPath.startsWith("/v1/") ? requestPath.slice(3) : requestPath;
       let response: Response;
       try {
-        response = await fetch(upstream.baseUrl + suffix, {
+        response = await modelFetch(upstream.baseUrl + suffix, {
           method: "POST", headers, body: new Uint8Array(body), signal: abort.signal, redirect: "error",
         });
-      } catch {
+      } catch (error) {
         if (!abort.signal.aborted) {
+          if (error instanceof Error && /^直连传输未完成 curl=[\w-]+ requestBytes=\d+ receivedBytes=\d+$/.test(error.message)) this.log(error.message);
           recordFailure("UPSTREAM_UNAVAILABLE");
           reply(res, 502, "UPSTREAM_UNAVAILABLE");
         }

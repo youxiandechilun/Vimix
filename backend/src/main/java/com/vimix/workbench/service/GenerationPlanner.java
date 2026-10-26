@@ -114,6 +114,11 @@ public class GenerationPlanner {
     }
     public Quote quoteRetry(long userId,long planId,List<UnitPlan> units,Long imageModelId,Long videoModelId,
             Long speechModelId,String stage,List<String> inputBlockers,boolean reviewRequired) {
+        return quoteRetry(userId,planId,units,imageModelId,videoModelId,speechModelId,stage,inputBlockers,reviewRequired,0);
+    }
+    public Quote quoteRetry(long userId,long planId,List<UnitPlan> units,Long imageModelId,Long videoModelId,
+            Long speechModelId,String stage,List<String> inputBlockers,boolean reviewRequired,int reusedVideosToReview) {
+        if (reusedVideosToReview<0) throw new IllegalArgumentException("无效的复用片段验收数量");
         List<String> blockers = new ArrayList<>(inputBlockers);
         List<QuoteLine> lines = new ArrayList<>();
         int images = (int) units.stream().filter(u -> "IMAGE".equals(u.stepType())).count();
@@ -123,7 +128,7 @@ public class GenerationPlanner {
         if (videos > 0) line(userId, Kind.VIDEO, videoModelId, videos, lines, blockers, units, Map.of());
         if (speeches > 0) line(userId,Kind.SPEECH,speechModelId,speeches,lines,blockers,units,Map.of());
         long total = lines.stream().mapToLong(QuoteLine::subtotalMicro).sum();
-        ReviewQuote quality = reviewRequired && qualityPolicy!=null ? qualityPolicy.quote(userId,planId,videos,blockers) : null;
+        ReviewQuote quality = reviewRequired && qualityPolicy!=null ? qualityPolicy.quote(userId,planId,videos+reusedVideosToReview,blockers) : null;
         if (quality!=null) total+=quality.maxMicro();
         long available = credits.summary(userId).availableMicro();
         return new Quote(planId, lines, total, available, Math.max(0, total - available), blockers, units, stage,quality);

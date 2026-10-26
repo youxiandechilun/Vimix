@@ -3,6 +3,7 @@ package com.vimix.workbench.service;
 import com.vimix.agent.model.AgentModels.UnitImage;
 import com.vimix.common.config.VimixProperties;
 import java.io.IOException;
+import java.io.ByteArrayOutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -11,6 +12,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
+import javax.imageio.IIOImage;
+import javax.imageio.ImageWriteParam;
 import org.springframework.stereotype.Component;
 
 /** 有界的本机取帧；仅处理经过StorageService校验的本地文件，不执行模型返回的命令。 */
@@ -38,8 +41,44 @@ public class VideoQualityMedia {
         finally { if (process!=null && process.isAlive()) process.destroyForcibly(); }
     }
     public UnitImage image(Path file,String name) {
-        try { return new UnitImage(name,"image/png",Base64.getEncoder().encodeToString(Files.readAllBytes(file))); }
+        try {
+            byte[] original=Files.readAllBytes(file);
+            var image=ImageIO.read(file.toFile());
+            if (image==null) throw new IOException("验收图像无效");
+            try {
+                if (!image.getColorModel().hasAlpha()) {
+                    var writer=ImageIO.getImageWritersByFormatName("jpeg").next();
+                    var bytes=new ByteArrayOutputStream();
+                    try (var output=ImageIO.createImageOutputStream(bytes)) {
+                        var options=writer.getDefaultWriteParam();
+                        options.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);options.setCompressionQuality(.80f);
+                        writer.setOutput(output);writer.write(null,new IIOImage(image,null,null),options);
+                    } finally { writer.dispose(); }
+                    if (bytes.size()<original.length)
+                        return new UnitImage(name,"image/jpeg",Base64.getEncoder().encodeToString(bytes.toByteArray()));
+                }
+                return new UnitImage(name,"image/png",Base64.getEncoder().encodeToString(original));
+            } finally { image.flush(); }
+        }
         catch (IOException failed) { throw new IllegalStateException("验收图片读取失败",failed); }
+    }
+    public Path motionSheet(Path video,Path folder,int durationMs,boolean portrait) {
+        Path output=folder.resolve("motion-sheet.png");
+        String size=portrait ? "108:192" : "192:108";
+        String filter=String.format(Locale.ROOT,"fps=%.6f,scale=%s:force_original_aspect_ratio=decrease,pad=%s:(ow-iw)/2:(oh-ih)/2,tile=4x4",
+                16000.0/durationMs,size,size);
+        Process process=null;
+        try {
+            Files.createDirectories(folder);
+            process=new ProcessBuilder(properties.ffmpegTool("ffmpeg"),"-hide_banner","-loglevel","error","-y","-i",video.toString(),
+                    "-map","0:v:0","-vf",filter,"-frames:v","1","-update","1",output.toString())
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(folder.resolve("motion-sheet.log").toFile()).start();
+            if (!process.waitFor(45,TimeUnit.SECONDS) || process.exitValue()!=0 || !Files.isRegularFile(output) || Files.size(output)>2*1024*1024)
+                throw new IllegalStateException("连续动作证据取帧未完成");
+            return output;
+        } catch (IOException failed) { throw new IllegalStateException("连续动作证据读取失败",failed); }
+        catch (InterruptedException interrupted) {Thread.currentThread().interrupt();throw new IllegalStateException("连续动作证据被中断",interrupted);}
+        finally {if(process!=null && process.isAlive())process.destroyForcibly();}
     }
     public boolean hasAudio(Path file) {
         Process process=null;
