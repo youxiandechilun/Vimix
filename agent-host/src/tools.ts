@@ -4,6 +4,7 @@ import type { ToolSpec } from "./tool-spec.js";
 import { CREATIVE_TOOL_SPECS } from "./creative-tools.js";
 import { AUDIO_TOOL_SPECS } from "./audio-tools.js";
 import { canvasElementsSchema } from "./canvas-schema.js";
+import { videoExecutionSchema } from "./video-execution-schema.js";
 
 /**
  * Vimix 业务工具：经 SDK 公开 KernelIntegration 注册，由 SDK 负责调度、Schema 校验与执行记录；
@@ -20,6 +21,7 @@ const shotSchema = {
     method: { type: "string", enum: ["TEXT_TO_IMAGE", "IMAGE_EDIT", "IMAGE_TO_VIDEO", "VIDEO_TO_VIDEO", "TEXT_TO_VIDEO"] },
     prompt: { type: "string", maxLength: 4000 },
     sourceRange: { type: "string", maxLength: 40 },
+    execution: videoExecutionSchema,
     assetIds: {
       type: "array",
       items: { type: "integer" },
@@ -27,7 +29,7 @@ const shotSchema = {
       description: "本镜画面用到的素材 ID。画面出现用户商品或人物时必须包含其资料图（profiles[].assetIds），主视角放第一位。",
     },
   },
-  required: ["durationSec", "visual", "method", "prompt"],
+  required: ["durationSec", "visual", "method", "prompt", "execution"],
   additionalProperties: false,
 };
 

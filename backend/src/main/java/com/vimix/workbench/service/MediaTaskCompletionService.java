@@ -31,6 +31,8 @@ public class MediaTaskCompletionService {
     private final TransactionTemplate transactions;
     private final Clock clock;
     private final MediaRecoveryProperties policy;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.vimix.workbench.mapper.GenerationQualityMapper quality;
 
     public MediaTaskCompletionService(TaskMapper tasks, ProjectMapper projects, BillingService billing,
             GenerationInputService inputs, AdminAuthService audit, TransactionTemplate transactions, Clock clock,
@@ -213,6 +215,7 @@ public class MediaTaskCompletionService {
     }
 
     private void releaseInputs(long taskId) {
+        if (quality!=null && quality.byTask(taskId).stream().anyMatch(r->Set.of("PENDING","RUNNING").contains(r.state()))) return;
         var all=tasks.steps(taskId);
         if (all.stream().noneMatch(s -> ACTIVE.contains(s.status()))) inputs.releaseCompletedInputs(all);
     }
@@ -220,6 +223,18 @@ public class MediaTaskCompletionService {
     private void aggregate(long taskId,List<StepRow> steps) {
         if (steps.isEmpty() || steps.stream().anyMatch(s -> Set.of("QUEUED","RUNNING").contains(s.status()))) return;
         long ok=steps.stream().filter(s -> "SUCCEEDED".equals(s.status())).count();
+        if (quality!=null && quality.byTask(taskId).stream().anyMatch(r->Set.of("REWORK","NEEDS_REVIEW").contains(r.state()))) {
+            tasks.updateProgress(taskId,steps.size(),steps.size(),clock.instant());
+            tasks.updateStatus(taskId,"PARTIAL","VIDEO_QUALITY_BLOCKED","内容验收未通过或证据不足，已暂停；请查看验收意见与实际片段",clock.instant());
+            var task=tasks.find(taskId).orElseThrow();
+            if (task.projectId()!=null) projects.updateStatus(task.projectId(),"REVIEWING",clock.instant());
+            return;
+        }
+        if (ok==steps.size() && quality!=null && quality.byTask(taskId).stream().anyMatch(r->Set.of("PENDING","RUNNING").contains(r.state()))) {
+            tasks.updateProgress(taskId,steps.size(),steps.size(),clock.instant());
+            tasks.updateStatus(taskId,"RUNNING",null,"片段已交付，正在核对内容、声音与衔接",clock.instant());
+            return;
+        }
         boolean unknown=steps.stream().anyMatch(s -> "UNKNOWN".equals(s.status()));
         boolean expired=steps.stream().anyMatch(s -> "MEDIA_RECONCILIATION_EXPIRED".equals(s.errorCode()));
         boolean closed=steps.stream().anyMatch(s -> "RECONCILIATION_CLOSED".equals(s.errorCode()));

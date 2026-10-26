@@ -79,10 +79,10 @@ class GenerationLateRecoveryMysqlTest extends ProjectConversationMysqlFixture {
         var service=new GenerationLateRecoveryService(tasks,projects,generationInputs,mapper(GenerationContinuationMapper.class),mapper,
                 catalog,List.of(adapter),frames,storage,properties,transaction(),clock);
         var planner=mock(GenerationPlanner.class);
-        when(planner.quoteRetry(eq(owner),eq(plan),anyList(),any(),any(),eq("CONTINUOUS"),anyList())).thenAnswer(call->{
+        when(planner.quoteRetry(eq(owner),eq(plan),anyList(),any(),any(),any(),eq("CONTINUOUS"),anyList(),anyBoolean())).thenAnswer(call->{
             List<UnitPlan> units=call.getArgument(2);
             return new Quote(plan,List.of(new QuoteLine("VIDEO",42,"原模型",91,1400000,units.size(),1400000L*units.size(),false,"EXPLICIT")),
-                    1400000L*units.size(),100000000,0,call.getArgument(6),units,"CONTINUOUS");
+                    1400000L*units.size(),100000000,0,call.getArgument(7),units,"CONTINUOUS");
         });
         var billing=mock(BillingService.class); var runner=mock(GenerationRunner.class);
         var media=new CandidateMediaAccess(tasks,storage,mock(WorkService.class),clock);

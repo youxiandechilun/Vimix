@@ -9,6 +9,7 @@ import com.vimix.workbench.mapper.ProjectMapper;
 import com.vimix.workbench.model.WorkbenchRows.PlanRow;
 import com.vimix.workbench.model.WorkbenchRows.ShotAssetRow;
 import com.vimix.workbench.model.WorkbenchRows.ShotRow;
+import com.vimix.workbench.model.VideoExecution;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -29,7 +30,11 @@ public class PlanService {
             "TEXT_TO_VIDEO");
 
     public record ShotDraft(int durationMs, String visual, String copyText, String subtitle, String audioNote,
-            String generationMethod, String prompt, String sourceRange, List<Long> assetIds) {
+            String generationMethod, String prompt, String sourceRange, List<Long> assetIds, VideoExecution execution) {
+        public ShotDraft(int durationMs,String visual,String copyText,String subtitle,String audioNote,
+                String generationMethod,String prompt,String sourceRange,List<Long> assetIds) {
+            this(durationMs,visual,copyText,subtitle,audioNote,generationMethod,prompt,sourceRange,assetIds,null);
+        }
     }
 
     public record PlanDraft(String title, String topic, String scriptText, String voicePlan, String subtitlePlan,
@@ -110,6 +115,8 @@ public class PlanService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "视频画幅请选择竖屏9:16或横屏16:9");
         }
         List<ShotRow> previous = basedOnPlanId == null ? List.of() : mapper.shots(basedOnPlanId);
+        Map<Long,List<Long>> previousAssets=previous.isEmpty() ? Map.of() : mapper.shotAssets(previous.stream().map(ShotRow::id).toList()).stream()
+                .collect(Collectors.groupingBy(ShotAssetRow::shotId,Collectors.mapping(ShotAssetRow::assetId,Collectors.toList())));
         int version = mapper.maxVersion(projectId) + 1;
         GeneratedId key = new GeneratedId();
         Instant now = clock.instant();
@@ -126,11 +133,17 @@ public class PlanService {
             int duration = Math.max(1000, Math.min(s.durationMs(), 60_000));
             ShotRow prior = shotNo <= previous.size() ? previous.get(shotNo - 1) : null;
             boolean changed = prior != null && (!java.util.Objects.equals(prior.copyText(), s.copyText())
-                    || prior.durationMs() != duration || !java.util.Objects.equals(prior.visual(), s.visual()));
+                    || prior.durationMs() != duration || !java.util.Objects.equals(prior.visual(), s.visual())
+                    || !java.util.Objects.equals(prior.prompt(),s.prompt()) || !java.util.Objects.equals(prior.subtitle(),s.subtitle())
+                    || !java.util.Objects.equals(prior.audioNote(),s.audioNote())
+                    || !java.util.Objects.equals(VideoExecution.read(prior.executionJson()),s.execution())
+                    || !java.util.Objects.equals(previousAssets.getOrDefault(prior.id(),List.of()),
+                            s.assetIds()==null ? List.of() : s.assetIds()));
             GeneratedId shotKey = new GeneratedId();
             mapper.insertShot(shotKey, new ShotRow(0, key.value(), shotNo, duration, clip(s.visual(), 1000, "（未描述）"),
                     clip(s.copyText(), 1000, null), clip(s.subtitle(), 500, null), clip(s.audioNote(), 500, null), method,
-                    clip(s.prompt(), 4000, ""), clip(s.sourceRange(), 40, null), changed));
+                    clip(s.prompt(), 4000, ""), clip(s.sourceRange(), 40, null), changed,
+                    s.execution()==null ? null : s.execution().validate(duration,s.copyText()).json()));
             if (s.assetIds() != null) {
                 for (Long assetId : s.assetIds().stream().distinct().limit(10).toList()) {
                     assets.get(userId, assetId);

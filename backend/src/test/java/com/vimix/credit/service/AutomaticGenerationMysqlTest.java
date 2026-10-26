@@ -79,6 +79,57 @@ class AutomaticGenerationMysqlTest extends SdkBillingMysqlFixture {
     private GenerationRunner queuedRunner;
     private GenerationService generation;
 
+    @org.junit.jupiter.api.Test
+    void realDeliveredClipWaitsForContentReviewAndUncertaintyStopsTheNextSupplierRequest() throws Exception {
+        Fixture f=project("16:9");
+        var tx=new TransactionTemplate(manager);
+        var policy=mock(com.vimix.workbench.service.GenerationQualityPolicy.class);
+        var cap=new GenerationPlanner.ReviewQuote(99,"本机验收测试",99,1000,2,2000,"high","fixture-fingerprint",false);
+        when(policy.quote(eq(f.user()),eq(f.plan()),eq(2),anyList())).thenReturn(cap);
+        org.springframework.test.util.ReflectionTestUtils.setField(planner,"qualityPolicy",policy);
+        try {
+            var adapter=new LocalSamples();
+            var completion=new MediaTaskCompletionService(tasks,projects,billing,inputs,mock(AdminAuthService.class),tx,clock,new MediaRecoveryProperties(5,5));
+            org.springframework.test.util.ReflectionTestUtils.setField(completion,"quality",generationQuality);
+            var actualRunner=new GenerationRunner(tasks,projects,plans,generationInputs,catalog,List.of(adapter),inputs,storage,billing,properties,Runnable::run,clock,completion,new VideoFramePreparation(properties));
+            var asr=mock(com.vimix.analysis.service.TranscriptService.class);
+            when(asr.transcribe(anyLong(),anyLong(),any(),anyBoolean(),any(),isNull())).thenReturn(new com.vimix.analysis.service.TranscriptService.Transcript(
+                    true,"zh",List.of(new com.vimix.analysis.model.AnalysisModels.TranscriptSegment(0.0,.8,"第一镜字幕","本机模拟转写")),"测试"));
+            var sdk=mock(com.vimix.agent.service.AgentUnitService.class);
+            var gate=new com.vimix.workbench.service.GenerationQualityService(generationQuality,generationInputs,tasks,storage,asr,
+                    new com.vimix.workbench.service.VideoQualityMedia(properties),catalog,billing,taskCreation(),sdk,projects,completion,tx,properties,json,clock);
+            org.springframework.test.util.ReflectionTestUtils.setField(gate,"runner",actualRunner);
+            org.springframework.test.util.ReflectionTestUtils.setField(gate,"plans",plans);
+            org.springframework.test.util.ReflectionTestUtils.setField(actualRunner,"quality",gate);
+            var submission=generation(actualRunner);
+            org.springframework.test.util.ReflectionTestUtils.setField(submission,"quality",generationQuality);
+            var quote=submission.quote(f.user(),f.plan(),199L,299L,"CONTINUOUS");
+            assertEquals(9000,quote.totalMicro());
+            var task=submission.confirm(f.user(),f.plan(),new ConfirmRequest("content-gated-local-chain",199L,299L,quote.totalMicro(),"CONTINUOUS",null,cap,null));
+            assertEquals(1,adapter.videos,"第一段验收完成前不能提交下一段");
+            assertEquals("RUNNING",tasks.find(task.id()).orElseThrow().status());
+            var states=generationQuality.byTask(task.id()); assertEquals(2,states.size());
+            var first=states.getFirst(); assertEquals("RUNNING",first.state()); assertNotNull(first.reviewTaskId());
+            verify(sdk,times(1)).start(any());
+            assertEquals("QUEUED",tasks.steps(task.id()).getLast().status());
+            var report=new com.vimix.workbench.service.VideoQualityReport("NEEDS_REVIEW","采样证据不足",List.of(new com.vimix.workbench.service.VideoQualityReport.Check("ACTION","UNCERTAIN","需要查看动作过程")));
+            var unit=mock(com.vimix.workbench.model.WorkbenchRows.AgentUnitRow.class); when(unit.taskId()).thenReturn(first.reviewTaskId());
+            var child=tasks.find(first.reviewTaskId()).orElseThrow();
+            // SDK在测试边界被替换；没有文字调用，模拟正常完成前释放没有使用的授权。
+            billing.releaseUnused(first.authorizationId());
+            var result=new com.vimix.agent.model.AgentModels.UnitResult("fixture","completed",json.writeValueAsString(report),null,"fixture-run",true);
+            gate.complete(unit,child,result); gate.afterComplete(unit,result);
+            assertEquals("PARTIAL",tasks.find(task.id()).orElseThrow().status());
+            assertEquals("VIDEO_QUALITY_BLOCKED",tasks.find(task.id()).orElseThrow().errorCode());
+            assertEquals("FAILED",tasks.steps(task.id()).getLast().status());
+            assertEquals(1,adapter.videos); assertEquals(2,tasks.candidatesByTask(task.id()).size());
+            assertEquals("CANCELLED",generationQuality.byTask(task.id()).getLast().state());
+            assertEquals(0,credits.account(f.user()).orElseThrow().reservedMicro());
+            assertEquals(996000,credits.account(f.user()).orElseThrow().balanceMicro(),"仅已交付的一图一视频计费");
+            actualRunner.resume(task.id()); assertEquals(1,adapter.videos,"终态重复调度不得再次提交供应商");
+        } finally { org.springframework.test.util.ReflectionTestUtils.setField(planner,"qualityPolicy",null); }
+    }
+
     @BeforeAll
     void services() {
         properties = mock(VimixProperties.class);
@@ -143,7 +194,7 @@ class AutomaticGenerationMysqlTest extends SdkBillingMysqlFixture {
         for (int i = 0; i < steps.size(); i++) {
             var step = steps.get(i);
             var frozen = generationInputs.find(step.id()).orElseThrow();
-            assertEquals("第" + frozen.shotNo() + "镜", frozen.prompt());
+            assertTrue(frozen.prompt().contains("第" + frozen.shotNo() + "镜"),"冻结执行提示需保留本镜内容并补充实际台词/首帧边界");
             assertEquals(step.stepType().equals("IMAGE") ? 199 : 299, frozen.modelId());
             assertEquals(step.stepType().equals("IMAGE") ? "IMAGES" : "VIDEOS", frozen.stage());
             assertNull(frozen.inputObjectId(), "确认时只冻结依赖，不能偷用历史候选");

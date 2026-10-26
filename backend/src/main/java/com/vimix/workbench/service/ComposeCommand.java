@@ -17,7 +17,10 @@ import java.util.Locale;
 final class ComposeCommand {
 
     /** subtitle 为空表示该镜无字幕。 */
-    record Clip(Path file, double durationSec, boolean hasAudio, String subtitle) {
+    record Clip(Path file, double durationSec, boolean hasAudio, String subtitle,
+            List<com.vimix.workbench.model.VideoExecution.Effect> effects) {
+        Clip(Path file,double durationSec,boolean hasAudio,String subtitle) { this(file,durationSec,hasAudio,subtitle,List.of()); }
+        Clip { effects=effects==null ? List.of() : List.copyOf(effects); }
     }
 
     /** voice／music 为用户音频素材；clipVolume 为各镜原声音量（0—1）。 */
@@ -62,7 +65,11 @@ final class ComposeCommand {
             f.append('[').append(i).append(":v]").append(size.fit())
                     .append(",fps=30,format=yuv420p,tpad=stop_mode=clone:stop_duration=")
                     .append(d).append(",trim=duration=").append(d)
-                    .append(",setpts=PTS-STARTPTS[v").append(i).append("];");
+                    .append(",setpts=PTS-STARTPTS");
+            for (var effect:c.effects()) if ("MONOCHROME".equals(effect.type()))
+                f.append(",hue=s=0:enable='gte(t,").append(num(effect.startMs()/1000.0)).append(")*lt(t,")
+                        .append(num(effect.endMs()/1000.0)).append(")'");
+            f.append("[v").append(i).append("];");
             if (c.hasAudio()) {
                 f.append('[').append(i).append(":a]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=duration=")
                         .append(d).append(",asetpts=PTS-STARTPTS[a").append(i).append("];");
@@ -81,7 +88,11 @@ final class ComposeCommand {
             video = "[vsub]";
         }
         List<String> mix = new ArrayList<>();
-        f.append("[acat]volume=").append(num(sound.originalVolume())).append("[clip];");
+        f.append("[acat]volume=").append(num(sound.originalVolume()));
+        for (var track:sound.tracks()) if ("DUB".equals(track.kind()))
+            f.append(",volume=0:enable='gte(t,").append(num(track.projectStartMs()/1000.0)).append(")*lt(t,")
+                    .append(num(track.projectEndMs()/1000.0)).append(")'");
+        f.append("[clip];");
         mix.add("[clip]");
         int next = clips.size();
         for (var track:sound.tracks()) {
@@ -127,7 +138,17 @@ final class ComposeCommand {
     }
 
     static String ass(List<Clip> clips,Mix sound,String aspectRatio) {
-        if (!sound.replacePlanSubtitles()) return ass(clips,sound.subtitles(),aspectRatio);
+        if (!sound.replacePlanSubtitles()) {
+            if (sound.subtitles().isEmpty()) return ass(clips,List.of(),false,aspectRatio);
+            List<Cue> all=new ArrayList<>(sound.subtitles()); long at=0;
+            for (var clip:clips) {
+                long end=at+Math.round(clip.durationSec()*1000);
+                if (clip.subtitle()!=null && !clip.subtitle().isBlank()) all.add(new Cue(at,end,clip.subtitle()));
+                at=end;
+            }
+            all.sort(java.util.Comparator.comparingLong(Cue::startMs));
+            return ass(clips,all,true,aspectRatio);
+        }
         List<Cue> combined=new ArrayList<>(); long at=0;
         var windows=sound.tracks().stream().filter(t -> "VOICE".equals(t.kind()))
                 .sorted(java.util.Comparator.comparingLong(MixTrack::projectStartMs)).toList();
@@ -190,7 +211,7 @@ final class ComposeCommand {
     private static final java.util.regex.Pattern NO_SUBTITLE = java.util.regex.Pattern.compile(
             "^[（(]?(无|不(需要|添加|加|要|使用|出现)|没有|暂无|省略)[^，。]{0,8}字幕.{0,12}$");
 
-    /** 每镜字幕：优先方案字幕；字幕栏是说明或为空时用口播文案；都没有则不出字幕。 */
+    /** 空白就是不添加字幕；口播原文不能替代用户明确的字幕选择。 */
     static String subtitleText(String subtitle, String copy) {
         String s = subtitle == null ? "" : subtitle.strip();
         if (!s.isEmpty() && NO_SUBTITLE.matcher(s).matches()) {
@@ -199,7 +220,7 @@ final class ComposeCommand {
         if (!s.isEmpty()) {
             return s;
         }
-        return copy == null || copy.isBlank() || NO_SUBTITLE.matcher(copy.strip()).matches() ? null : copy.strip();
+        return null;
     }
 
     /** 去掉 ASS 控制字符（花括号覆盖标签、反斜杠、换行），防止字幕内容改变样式。 */

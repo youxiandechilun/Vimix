@@ -126,7 +126,8 @@ class GenerationStageMysqlTest extends SdkBillingMysqlFixture {
         assertEquals(List.of("IMAGE"), tasks.steps(task.id()).stream().map(s -> s.stepType()).toList());
         assertTrue(tasks.taskAuthorization(task.id(), "VIDEO").isEmpty());
         var input = generationInputs.find(tasks.steps(task.id()).get(0).id()).orElseThrow();
-        assertEquals("IMAGES", input.stage()); assertEquals(199, input.modelId()); assertEquals("原始画面", input.prompt());
+        assertEquals("IMAGES", input.stage()); assertEquals(199, input.modelId()); assertEquals(quote.units().getFirst().prompt(), input.prompt());
+        assertTrue(input.prompt().contains("原始画面"));
         assertEquals(1000, authorizations.find(tasks.taskAuthorization(task.id(), "IMAGE").orElseThrow()).orElseThrow().maxMicro());
         assertEquals(task.id(), generation.confirm(f.user(), f.plan(), new ConfirmRequest("images", null, null,
                 quote.totalMicro(), null, null)).id());
@@ -157,7 +158,8 @@ class GenerationStageMysqlTest extends SdkBillingMysqlFixture {
         assertEquals(f.object(), frozen.inputObjectId()); assertEquals("IMAGE", frozen.inputKind());
         sql("UPDATE plan_shot SET prompt='后来改过的文本' WHERE id=" + f.shot());
         var input = inputs.input(f.user(), frozen, catalog.model(299), com.vimix.workbench.service.media.MediaAdapter.Kind.VIDEO, root);
-        assertEquals("原始画面", input.prompt()); assertEquals(storage.path(storage.object(f.object())), input.inputImage());
+        assertEquals(quote.units().getFirst().prompt(), input.prompt()); assertTrue(input.prompt().startsWith("原始画面"));
+        assertFalse(input.prompt().contains("后来改过的文本")); assertEquals(storage.path(storage.object(f.object())), input.inputImage());
         assertEquals(3000, authorizations.find(tasks.taskAuthorization(task.id(), "VIDEO").orElseThrow()).orElseThrow().maxMicro());
         var redo = generation.redoShot(f.user(), f.shot(), new ConfirmRequest("redo-video", null, null, quote.totalMicro(),
                 "VIDEOS", List.of(new ImageSelection(f.shot(), f.candidate()))));
@@ -205,7 +207,7 @@ class GenerationStageMysqlTest extends SdkBillingMysqlFixture {
         when(adapter.supports(any())).thenReturn(true);
         when(adapter.submit(any())).thenAnswer(i -> {
             MediaAdapter.Input input = i.getArgument(0);
-            assertEquals("原始画面", input.prompt());
+            assertEquals(quote.units().getFirst().prompt(), input.prompt());
             assertEquals(storage.path(storage.object(f.object())), input.inputImage());
             throw new MediaAdapter.UnknownResultException("本机模拟结果未知", "original-provider-task");
         });

@@ -1,6 +1,7 @@
 import { computed, onActivated, onDeactivated, onScopeDispose, ref, watch, type Ref } from "vue";
 import { errorMessage, getToken } from "@/api/http";
 import { workbenchApi } from "@/api/modules";
+import { forgetProjectCache } from "@/utils/deleted-project-cache";
 import type { ArchivedChat } from "@/types/content";
 
 interface ArchivedChatOptions {
@@ -142,6 +143,7 @@ export function useArchivedChats(options: ArchivedChatOptions) {
         return;
       }
       clearDelete();
+      forgetProjectCache(context.ownerId, chat.id);
       await finishAction(chat, action.current, "聊天已删除");
     } catch (cause) {
       if (action.current()) deleteError.value = errorMessage(cause);

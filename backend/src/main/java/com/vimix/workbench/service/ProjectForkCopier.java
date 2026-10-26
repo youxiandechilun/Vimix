@@ -96,7 +96,7 @@ public class ProjectForkCopier {
             GeneratedId target = new GeneratedId();
             plans.insertShot(target, new ShotRow(0, targetPlanId, shot.shotNo(), shot.durationMs(), shot.visual(),
                     shot.copyText(), shot.subtitle(), shot.audioNote(), shot.generationMethod(), shot.prompt(),
-                    shot.sourceRange(), shot.needsUpdate()));
+                    shot.sourceRange(), shot.needsUpdate(),shot.executionJson()));
             for (var asset : assets.getOrDefault(shot.id(), List.of())) {
                 plans.insertShotAsset(target.value(), asset.assetId(), asset.role());
             }

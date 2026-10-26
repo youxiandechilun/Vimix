@@ -10,7 +10,7 @@ import java.util.List;
  */
 public interface MediaAdapter {
 
-    enum Kind { IMAGE, VIDEO }
+    enum Kind { IMAGE, VIDEO, SPEECH }
 
     /**
      * inputImage / inputVideo 为受控本地文件；prompt 为方案中用户可编辑的提示词。
@@ -18,10 +18,14 @@ public interface MediaAdapter {
      * 视频时作为参考图（不是首帧）；供应商不支持时由适配忽略。
      */
     record Input(ModelRow model, Kind kind, String prompt, int durationMs, Path inputImage, Path inputVideo,
-            List<Path> referenceImages, String aspectRatio, Path workDir) {
+            List<Path> referenceImages, String aspectRatio, Path workDir, String executionJson) {
 
         public Input {
             referenceImages = referenceImages == null ? List.of() : List.copyOf(referenceImages);
+        }
+        public Input(ModelRow model,Kind kind,String prompt,int durationMs,Path inputImage,Path inputVideo,
+                List<Path> referenceImages,String aspectRatio,Path workDir) {
+            this(model,kind,prompt,durationMs,inputImage,inputVideo,referenceImages,aspectRatio,workDir,null);
         }
 
         public Input(ModelRow model, Kind kind, String prompt, int durationMs, Path inputImage, Path inputVideo,

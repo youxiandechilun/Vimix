@@ -60,6 +60,8 @@ public class GenerationRunner {
     private final Clock clock;
     private final MediaTaskCompletionService completion;
     private final VideoFramePreparation frames;
+    @Autowired(required=false) @org.springframework.context.annotation.Lazy
+    private GenerationQualityService quality;
     private final Set<Long> runningTasks = ConcurrentHashMap.newKeySet();
     private final Set<Long> recovering = ConcurrentHashMap.newKeySet();
     private final Set<Long> interruptedRuns = ConcurrentHashMap.newKeySet();
@@ -153,6 +155,7 @@ public class GenerationRunner {
                 if (Thread.interrupted()) { completion.interrupted(taskId); break; }
                 if (pipeline && Set.of("RUNNING","UNKNOWN").contains(step.status())) break;
                 if (pipeline && Set.of("FAILED","CANCELLED").contains(step.status())) previousFailed=true;
+                if (quality!=null && "VIDEO".equals(step.stepType()) && "SUCCEEDED".equals(step.status()) && !quality.advance(task,step)) break;
                 InputRow unit = inputMapper.find(step.id()).orElse(null);
                 if ("QUEUED".equals(step.status())) {
                     if (pipeline && previousFailed) {
@@ -175,6 +178,7 @@ public class GenerationRunner {
                     finally { handle.close(); executingSteps.remove(step.id(),handle); }
                     if (pipeline && Set.of("UNKNOWN","CANCELLED").contains(outcome)) break;
                     if (pipeline && "FAILED".equals(outcome)) previousFailed=true;
+                    if (quality!=null && "VIDEO".equals(step.stepType()) && "SUCCEEDED".equals(outcome) && !quality.advance(task,step)) break;
                 }
                 if (Thread.interrupted()) { completion.interrupted(taskId); break; }
                 int done=(int)tasks.steps(taskId).stream().filter(s -> !Set.of("QUEUED","RUNNING","UNKNOWN").contains(s.status())).count();
@@ -249,15 +253,16 @@ public class GenerationRunner {
     private boolean deliver(TaskRow task, StepRow step, int shotNo, ModelRow model, Path result) {
         log.info("媒体结果文件已取得 task={} step={}，开始统一规格和保存",task.id(),step.stepNo());
         String aspectRatio=inputMapper.find(step.id()).map(InputRow::aspectRatio).orElse("9:16");
-        if (frames!=null) result="VIDEO".equals(step.stepType())
+        if (frames!=null && !"SPEECH".equals(step.stepType())) result="VIDEO".equals(step.stepType())
                 ? frames.video(result,result.getParent(),"delivery-"+step.id(),aspectRatio)
                 : frames.image(result,result.getParent(),"delivery-"+step.id(),
                         inputMapper.designAspectRatio(step.id()).isEmpty() && Set.of("9:16","16:9").contains(aspectRatio),aspectRatio);
         ObjectRow object = persistCandidate(task.userId(), result, Kind.valueOf(step.stepType()));
         Instant generated = clock.instant();
         boolean accepted=completion.deliver(new CandidateRow(0, task.userId(), task.projectId(), task.id(),
-                step.id(), shotNo, step.stepType(), "镜头" + shotNo + ("IMAGE".equals(step.stepType()) ? ".png" : ".mp4"),
-                object.id(), null, "AVAILABLE", false, model.isDev(), generated,
+                step.id(), shotNo, "SPEECH".equals(step.stepType()) ? "AUDIO" : step.stepType(),
+                "镜头" + shotNo + ("IMAGE".equals(step.stepType()) ? ".png" : "SPEECH".equals(step.stepType()) ? "配音.mp3" : ".mp4"),
+                object.id(), "SPEECH".equals(step.stepType()) ? inputMapper.find(step.id()).map(InputRow::prompt).orElse(null) : null, "AVAILABLE", false, model.isDev(), generated,
                 generated.plus(Duration.ofHours(properties.candidateTtlHours()))));
         if (!accepted) storage.deleteIfUnreferenced(object.id());
         log.info("媒体交付登记 task={} step={} accepted={}",task.id(),step.stepNo(),accepted);
@@ -383,7 +388,7 @@ public class GenerationRunner {
     private ObjectRow persistCandidate(long userId, Path file, Kind kind) {
         try (InputStream in = Files.newInputStream(file)) {
             StorageService.Staged staged = storage.stage(in, 2L * 1024 * 1024 * 1024);
-            MediaKind expected = kind == Kind.IMAGE ? MediaKind.IMAGE : MediaKind.VIDEO;
+            MediaKind expected = kind == Kind.IMAGE ? MediaKind.IMAGE : kind==Kind.SPEECH ? MediaKind.AUDIO : MediaKind.VIDEO;
             if (staged.probe().kind() != expected) {
                 storage.discard(staged.path());
                 throw new IllegalStateException("供应商返回的文件类型与预期不符");

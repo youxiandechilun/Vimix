@@ -2,9 +2,10 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import ModalDialog from "@/components/common/ModalDialog.vue";
 import VIcon from "@/components/common/VIcon.vue";
+import ShotExecutionSummary from "./ShotExecutionSummary.vue";
 import { modelApi, workbenchApi } from "@/api/modules";
 import { ApiError, errorMessage, getToken, newKey } from "@/api/http";
-import type { CandidateView, GenerationStage, ImageSelection, PlanDetail, Quote } from "@/types/content";
+import type { CandidateView, GenerationStage, ImageSelection, PlanDetail, Quote, VideoReviewQuote } from "@/types/content";
 import { duration, points } from "@/utils/format";
 import { generationMethodLabel, planTime, planTimeline, videoAspectLabel } from "@/utils/plan-timeline";
 import type { ModelOption } from "@/types/api";
@@ -17,6 +18,8 @@ const detail = ref<PlanDetail | null>(null);
 const stage = ref<GenerationStage>(props.stage);
 const imageModels = ref<ModelOption[]>([]);
 const videoModels = ref<ModelOption[]>([]);
+const speechModels = ref<ModelOption[]>([]);
+const selectedSpeechModelId = ref<number | null>(null);
 const selectedImageModelId = ref<number | null>(null);
 const selectedVideoModelId = ref<number | null>(null);
 const images = ref<CandidateView[]>([]);
@@ -30,18 +33,19 @@ let controller: AbortController | null = null;
 let revision = 0;
 let loadedToken: string | null = null;
 let pending: { scope: string; key: string; quote: Quote; selections: ImageSelection[];
-  models: { imageModelId?: number; videoModelId?: number } } | null = null;
+  models: { imageModelId?: number; videoModelId?: number; speechModelId?: number; expectedReview?: VideoReviewQuote | null } } | null = null;
 const scope = computed(() => `${props.resumeTaskId ?? "new"}:${props.planId}:${props.shotId ?? "all"}:${stage.value}`);
 const visibleShots = computed(() => detail.value?.shots.filter(s => props.resumeTaskId ? quote.value?.units.some(unit => unit.shotId === s.id) : !props.shotId || s.id === props.shotId) ?? []);
 const composeOnly = computed(() => !!props.resumeTaskId && quote.value?.units.length === 0);
 const timeline = computed(() => planTimeline(detail.value?.shots ?? []));
 const ranges = computed(() => new Map(timeline.value.map(row => [row.shot.id, `${planTime(row.startMs)} – ${planTime(row.endMs)}`])));
 const isDesign = computed(() => detail.value?.plan.outputKind === "POSTER" || detail.value?.plan.outputKind === "PRODUCT_IMAGE");
-const automatic = computed(() => stage.value === "AUTO" || stage.value === "CONTINUOUS");
-const canChooseFlow = computed(() => !props.resumeTaskId && !isDesign.value && !props.shotId && (props.stage === "AUTO" || props.stage === "CONTINUOUS"));
+const automatic = computed(() => ["AUTO", "CONTINUOUS", "SMART"].includes(stage.value));
+const canChooseFlow = computed(() => !props.resumeTaskId && !isDesign.value && !props.shotId && ["AUTO", "CONTINUOUS", "SMART"].includes(props.stage));
 const title = computed(() => props.resumeTaskId ? composeOnly.value ? "确认重新合成" : "确认继续生成" : isDesign.value ? "确认设计并生成图片" : automatic.value ? "确认并生成完整视频" : stage.value === "VIDEOS" ? props.shotId ? "确认图片并生成本镜视频" : "确认图片并生成视频" : props.shotId ? "重做本镜头图片" : "确认方案并生成细节图片");
 const stageNote = computed(() => props.resumeTaskId ? composeOnly.value ? "已交付的图片与视频全部保留，本次只重新合成，不调用生成模型，不重复扣生成积分。" : "沿用原任务确认的方案、模型与输入，保留已交付结果，只生成下方缺失步骤。确认本次报价后会创建后续任务，完成后自动合成。" : isDesign.value ? "本次仅生成已确认设计的宣传图片，生成结果会同时出现在对话与画布中。"
-  : stage.value === "CONTINUOUS" ? "先生成首张画面，再依次生成视频；每段以上一段的末帧继续，全部完成后自动拼接成片。确认一次即可，无需逐张审核。"
+  : stage.value === "SMART" ? "按每镜设置选择首帧重建或末帧续接；新增人物、素材或更换场景、机位时重建首帧。执行配音、内容验收和本地后期后自动合成，验收未通过会暂停。"
+  : stage.value === "CONTINUOUS" ? "同场景动作使用前段末帧续接；新增素材或场景、机位变化时重建首帧。每镜交付后核对实际内容，再继续后续生成与合成。"
   : stage.value === "AUTO" ? "为每个镜头生成首帧图片和视频，全部完成后按分镜顺序自动拼接成片。确认一次即可，无需逐张审核。"
   : stage.value === "IMAGES" ? "本次只生成细节图片。逐张查看、修改或优化并确认后，再生成视频。"
   : "请核对本次镜头和已选图片。确认后只提交下方列出的视频任务。");
@@ -75,8 +79,11 @@ async function load(): Promise<void> {
     detail.value = plan;
     const imagePreference = preferences.find(item => item.kind === "IMAGE");
     const videoPreference = preferences.find(item => item.kind === "VIDEO");
+    const speechPreference = preferences.find(item => item.kind === "SPEECH");
     imageModels.value = imagePreference?.options ?? [];
     videoModels.value = videoPreference?.options ?? [];
+    speechModels.value = speechPreference?.options ?? [];
+    selectedSpeechModelId.value = quote.value.lines.find(line => line.kind === "SPEECH")?.modelId ?? speechPreference?.selectedModelId ?? null;
     selectedImageModelId.value = quote.value.lines.find(line => line.kind === "IMAGE")?.modelId ?? imagePreference?.selectedModelId ?? null;
     selectedVideoModelId.value = quote.value.lines.find(line => line.kind === "VIDEO")?.modelId ?? videoPreference?.selectedModelId ?? null;
     if (stage.value === "VIDEOS" && quote.value.units.some(u => u.inputCandidateId !== null)) {
@@ -93,7 +100,7 @@ async function load(): Promise<void> {
     if (version === revision) loading.value = false;
   }
 }
-async function changeModel(kind: "IMAGE" | "VIDEO", event: Event): Promise<void> {
+async function changeModel(kind: "IMAGE" | "VIDEO" | "SPEECH", event: Event): Promise<void> {
   const id = Number((event.target as HTMLSelectElement).value); if (busy.value || uncertain.value || !Number.isSafeInteger(id) || id <= 0) return;
   if (loadedToken !== getToken()) { error.value = "登录身份已变化，请重新打开确认窗口"; return; }
   const expected = revision; busy.value = true; error.value = null;
@@ -119,11 +126,13 @@ async function confirm(): Promise<void> {
   pending ??= { scope: currentScope, key: newKey(), quote: quote.value,
     selections: stage.value === "VIDEOS" ? quote.value.units.flatMap(u => u.inputCandidateId === null ? [] : [{ shotId: u.shotId, candidateId: u.inputCandidateId }]) : [],
     models: { imageModelId: quote.value.lines.find(line => line.kind === "IMAGE")?.modelId,
-      videoModelId: quote.value.lines.find(line => line.kind === "VIDEO")?.modelId } };
+      videoModelId: quote.value.lines.find(line => line.kind === "VIDEO")?.modelId,
+      ...(quote.value.lines.some(line => line.kind === 'SPEECH') ? { speechModelId: quote.value.lines.find(line => line.kind === "SPEECH")!.modelId } : {}),
+      ...(quote.value.review ? { expectedReview: quote.value.review } : {}) } };
   const submission = pending;
   busy.value = true; error.value = null;
   try {
-    if (props.resumeTaskId) await workbenchApi.generationResume(props.resumeTaskId, submission.key, submission.quote.totalMicro);
+    if (props.resumeTaskId) await workbenchApi.generationResume(props.resumeTaskId, submission.key, submission.quote.totalMicro, submission.quote.review);
     else if (props.shotId) await workbenchApi.redo(props.shotId, submission.key, submission.quote.totalMicro, submission.quote.stage, submission.selections, submission.models);
     else await workbenchApi.confirm(props.planId, submission.key, submission.quote.totalMicro, submission.quote.stage, submission.selections, submission.models);
     pending = null; uncertain.value = false;
@@ -148,6 +157,7 @@ async function confirm(): Promise<void> {
     <template v-if="quote && detail && !loading">
       <fieldset v-if="canChooseFlow" class="flow-choice" :disabled="busy || uncertain">
         <legend>生成方式</legend>
+        <button type="button" :aria-pressed="stage === 'SMART'" :class="{ chosen: stage === 'SMART' }" @click="changeStage('SMART')"><strong>按分镜衔接 · 推荐</strong><span>按场景与动作选择首帧或续接</span></button>
         <button type="button" :aria-pressed="stage === 'CONTINUOUS'" :class="{ chosen: stage === 'CONTINUOUS' }" @click="changeStage('CONTINUOUS')"><strong>连续续接</strong><span>上一段末帧继续下一段</span></button>
         <button type="button" :aria-pressed="stage === 'AUTO'" :class="{ chosen: stage === 'AUTO' }" @click="changeStage('AUTO')"><strong>独立分镜</strong><span>各镜头分别生成首帧</span></button>
         <button type="button" :aria-pressed="stage === 'IMAGES'" :class="{ chosen: stage === 'IMAGES' }" @click="changeStage('IMAGES')"><strong>逐步审核</strong><span>先看图片，再确认视频</span></button>
@@ -156,6 +166,7 @@ async function confirm(): Promise<void> {
       <div v-if="!resumeTaskId" class="model-grid" :class="{ dual: automatic }">
         <label v-if="stage !== 'VIDEOS'" class="model-select">图片模型<select :value="selectedImageModelId ?? ''" :disabled="busy || uncertain" @change="changeModel('IMAGE', $event)"><option value="" disabled>请选择可用模型</option><option v-for="model in imageModels" :key="model.id" :value="model.id" :disabled="!model.priceReady">{{ model.displayName }}{{ model.priceReady ? '' : '（不可用）' }}</option></select></label>
         <label v-if="stage !== 'IMAGES'" class="model-select">视频模型<select :value="selectedVideoModelId ?? ''" :disabled="busy || uncertain" @change="changeModel('VIDEO', $event)"><option value="" disabled>请选择可用模型</option><option v-for="model in videoModels" :key="model.id" :value="model.id" :disabled="!model.priceReady">{{ model.displayName }}{{ model.priceReady ? '' : '（不可用）' }}</option></select></label>
+        <label v-if="quote.units.some(u => u.stepType === 'SPEECH')" class="model-select">口播配音模型<select :value="selectedSpeechModelId ?? ''" :disabled="busy || uncertain" @change="changeModel('SPEECH', $event)"><option value="" disabled>请选择可用模型</option><option v-for="model in speechModels" :key="model.id" :value="model.id" :disabled="!model.priceReady">{{ model.displayName }}</option></select></label>
       </div>
       <section class="plan-review">
         <h3>{{ detail.plan.title }} <span class="muted">v{{ detail.plan.versionNo }}</span></h3>
@@ -172,13 +183,14 @@ async function confirm(): Promise<void> {
       <ol class="shots">
         <li v-for="shot in visibleShots" :key="shot.id" class="shot-review">
           <div class="shot-heading"><strong>{{ isDesign ? '宣传画面' : `镜头 ${shot.shotNo}` }}</strong><span v-if="!isDesign" class="muted">{{ ranges.get(shot.id) }} · {{ duration(shot.durationMs) }}</span></div>
-          <p v-if="resumeTaskId">本次补齐：{{ quote.units.filter(unit => unit.shotId === shot.id).map(unit => unit.stepType === 'IMAGE' ? '首帧图片' : '视频片段').join('、') }}</p>
+          <p v-if="resumeTaskId">本次补齐：{{ quote.units.filter(unit => unit.shotId === shot.id).map(unit => unit.stepType === 'IMAGE' ? '首帧图片' : unit.stepType === 'SPEECH' ? '独立配音' : '视频片段').join('、') }}</p>
           <p v-if="!isDesign" class="muted">计划生成方式：{{ generationMethodLabel(shot.generationMethod) }}</p>
           <p class="preserve">{{ shot.visual }}</p>
           <p v-if="shot.copyText"><strong>文案：</strong>{{ shot.copyText }}</p>
           <p v-if="shot.subtitle"><strong>字幕：</strong>{{ shot.subtitle }}</p>
           <p v-if="shot.audioNote"><strong>声音：</strong>{{ shot.audioNote }}</p>
           <details><summary>查看生成提示词</summary><p class="preserve">{{ shot.prompt }}</p></details>
+          <ShotExecutionSummary :value="shot.executionJson" />
           <div v-if="stage === 'VIDEOS'" class="selected-image">
             <template v-if="inputId(shot.id)">
               <button v-if="inputImage(shot.id)?.url" type="button" class="thumbnail" :aria-label="`查看镜头 ${shot.shotNo} 已选图片`"
@@ -197,11 +209,16 @@ async function confirm(): Promise<void> {
         <table class="lines">
           <thead><tr><th>类型</th><th>实际模型</th><th>积分／成功单位</th><th>数量</th><th>小计</th></tr></thead>
           <tbody><tr v-for="line in quote.lines" :key="`${line.kind}:${line.modelId}`">
-            <td>{{ line.kind === "IMAGE" ? "图片" : "视频" }}</td><td>{{ line.modelName }}</td>
-            <td>{{ points(line.unitPriceMicro) }}</td><td>{{ line.units }} {{ line.kind === "IMAGE" ? "张" : "条" }}</td><td>{{ points(line.subtotalMicro) }}</td>
+            <td>{{ line.kind === "IMAGE" ? "图片" : line.kind === "SPEECH" ? "配音" : "视频" }}</td><td>{{ line.modelName }}</td>
+            <td>{{ points(line.unitPriceMicro) }}</td><td>{{ line.units }} {{ line.kind === "IMAGE" ? "张" : line.kind === "SPEECH" ? "段" : "条" }}</td><td>{{ points(line.subtotalMicro) }}</td>
           </tr></tbody>
         </table>
       </div>
+      <section v-if="quote.review" class="review-budget">
+        <strong>逐镜内容验收 · {{ quote.review.modelName }}</strong>
+        <p>{{ quote.review.units }} 段，每段文字模型授权最多 {{ points(quote.review.unitBudgetMicro) }} 积分，合计上限 {{ points(quote.review.maxMicro) }} 积分，已计入本次预占。按实际用量结算，未使用预算释放。</p>
+        <p>核对动作、人物、衔接和实际台词；音轨使用本机 Whisper 核对。未通过或无法确认时暂停，保留片段供查看。采样验收无法保证精确口型，同步要求不明确时会提示人工复核。</p>
+      </section>
       <div class="total"><span>本次预占</span><strong>{{ points(quote.totalMicro) }} 积分</strong><span class="muted">可用 {{ points(quote.availableMicro) }} 积分</span></div>
       <div v-if="shortfall" class="note warn" role="alert">积分不足，还差 {{ points(quote.shortfallMicro) }} 积分。请在设置中补充积分后刷新报价。
         <button type="button" class="btn" :disabled="busy" @click="load">刷新报价</button>
@@ -226,7 +243,8 @@ async function confirm(): Promise<void> {
 </template>
 
 <style scoped>
-.flow-choice { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; border: 0; padding: 0; margin: 8px 0 14px; }
+.flow-choice { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; border: 0; padding: 0; margin: 8px 0 14px; }
+.review-budget { margin: 14px 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; font-size: 13px; line-height: 1.7; }.review-budget p { margin: 6px 0 0; color: var(--text-2); }
 .flow-choice legend { font-size: 13px; color: var(--text-2); margin-bottom: 10px; }
 .flow-choice button { display: flex; flex-direction: column; gap: 6px; padding: 12px; text-align: left; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--text); }
 .flow-choice button.chosen { border-color: var(--text); background: var(--surface-muted); }

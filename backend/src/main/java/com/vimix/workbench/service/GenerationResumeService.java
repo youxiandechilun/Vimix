@@ -20,7 +20,9 @@ import tools.jackson.databind.json.JsonMapper;
 /** 明确确认后继续原自动链：成功结果共享原文件，只有未交付单位取得新的授权。 */
 @Service
 public class GenerationResumeService {
-    public record Request(String idempotencyKey, Long expectedTotalMicro) {}
+    public record Request(String idempotencyKey, Long expectedTotalMicro, ReviewQuote expectedReview) {
+        public Request(String idempotencyKey,Long expectedTotalMicro) { this(idempotencyKey,expectedTotalMicro,null); }
+    }
     private record Prepared(TaskRow source, String mode, List<StepRow> steps, Map<Long, InputRow> inputs,
             Map<Long, CandidateRow> reused, Quote quote) {}
     private final TaskMapper tasks;
@@ -41,6 +43,8 @@ public class GenerationResumeService {
     private final Clock clock;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private GenerationLateRecoveryMapper lateRecoveries;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private GenerationQualityMapper quality;
 
     public GenerationResumeService(TaskMapper tasks, ProjectMapper projects, GenerationReviewMapper review,
             GenerationInputMapper inputs, GenerationContinuationMapper continuations, AutomaticVideoMapper automatic,
@@ -64,13 +68,16 @@ public class GenerationResumeService {
         if (!quote.blockers().isEmpty()) throw new BusinessException(ErrorCode.CAPABILITY_UNSUPPORTED,String.join("；",quote.blockers()),quote);
         if (request.expectedTotalMicro()==null || request.expectedTotalMicro()!=quote.totalMicro())
             throw new BusinessException(ErrorCode.AUTHORIZATION_CHANGED,"未交付数量或价格已变化，请重新确认",quote);
+        if (!Objects.equals(request.expectedReview(),quote.review()))
+            throw new BusinessException(ErrorCode.AUTHORIZATION_CHANGED,"内容验收授权已变化，请重新确认",quote);
         String key="generation-resume:"+taskId+":"+digest(request.idempotencyKey());
         List<AuthorizationRow> authorizations=new ArrayList<>();
+        Map<Integer,AuthorizationRow> reviewAuths=new LinkedHashMap<>();
         TaskRow result;
         try {
             for (QuoteLine line:quote.lines()) {
                 var authorization=billing.authorize(new AuthorizationRequest(userId,
-                    key+":"+line.kind(),"GENERATION",prepared.source().projectId(),null,prepared.source().planVersionId(),
+                    key+":"+line.kind(),"SPEECH".equals(line.kind()) ? "SPEECH" : "GENERATION",prepared.source().projectId(),null,prepared.source().planVersionId(),
                     line.modelId(),line.priceVersionId(),line.subtotalMicro(),line.units(),line.unitPriceMicro(),line.isDev()));
                 authorizations.add(authorization);
                 if ("SETTLED".equals(authorization.status()) || "RELEASED".equals(authorization.status())) {
@@ -82,6 +89,14 @@ public class GenerationResumeService {
                     }
                     throw new BusinessException(ErrorCode.AUTHORIZATION_CHANGED,"上次继续确认已结束，请重新确认报价");
                 }
+            }
+            if (quote.review()!=null) {
+                if (quality==null) throw new IllegalStateException("内容验收配置不可用");
+                var q=quote.review();
+                for (var unit:quote.units()) if ("VIDEO".equals(unit.stepType()))
+                    reviewAuths.put(unit.stepNo(),billing.authorize(new AuthorizationRequest(userId,key+":review:"+unit.stepNo(),
+                            "VIDEO_REVIEW",prepared.source().projectId(),null,prepared.source().planVersionId(),q.modelId(),q.priceVersionId(),
+                            q.unitBudgetMicro(),0,0,q.isDev())));
             }
             result=transactions.execute(tx -> {
                 TaskRow source=prepared.source();
@@ -114,9 +129,15 @@ public class GenerationResumeService {
                     Long dependency=frozen.sourceStepId()==null ? null : mapped.get(frozen.sourceStepId());
                     if (frozen.sourceStepId()!=null && dependency==null) throw new BusinessException(ErrorCode.VERSION_CONFLICT,"原任务的分段依赖不完整");
                     inputs.insert(new InputRow(id.value(),frozen.stage(),frozen.modelId(),frozen.prompt(),frozen.durationMs(),frozen.shotNo(),
-                            reuse || dependency!=null ? null : frozen.inputObjectId(),reuse || dependency!=null ? null : frozen.inputKind(),
-                            reuse || dependency!=null ? null : frozen.sourceCandidateId(),reuse ? "[]" : frozen.referenceObjectIds(),
-                            now,dependency,frozen.inputMode(),frozen.aspectRatio()));
+                            reuse && quote.review()!=null ? frozen.inputObjectId() : reuse || dependency!=null ? null : frozen.inputObjectId(),
+                            reuse && quote.review()!=null ? frozen.inputKind() : reuse || dependency!=null ? null : frozen.inputKind(),
+                            reuse || dependency!=null ? null : frozen.sourceCandidateId(),reuse && quote.review()==null ? "[]" : frozen.referenceObjectIds(),
+                            now,dependency,frozen.inputMode(),frozen.aspectRatio(),frozen.executionJson()));
+                    if (!reuse && "VIDEO".equals(step.stepType()) && quote.review()!=null) {
+                        var auth=reviewAuths.get(step.stepNo());
+                        quality.insert(new GenerationQualityMapper.Row(id.value(),target.value(),userId,auth.id(),quote.review().modelId(),
+                                json.writeValueAsString(quote.review()),null,"PENDING",null,now,now));
+                    }
                     mapped.put(step.id(),id.value());
                     if (reuse) {
                         CandidateRow candidate=prepared.reused().get(step.id());
@@ -143,12 +164,16 @@ public class GenerationResumeService {
             });
         } catch (RuntimeException failure) {
             authorizations.forEach(a->billing.releaseUnused(a.id()));
+            reviewAuths.values().forEach(a->billing.releaseUnused(a.id()));
             if (failure instanceof BusinessException business && business.code()==ErrorCode.CREDIT_INSUFFICIENT)
                 throw new BusinessException(ErrorCode.CREDIT_INSUFFICIENT,"积分不足",
                         new BillingService.Shortfall(quote.availableMicro(),quote.totalMicro(),quote.shortfallMicro()));
             throw failure;
         }
-        if (!key.equals(result.idempotencyKey())) authorizations.forEach(a->billing.releaseUnused(a.id()));
+        if (!key.equals(result.idempotencyKey())) {
+            authorizations.forEach(a->billing.releaseUnused(a.id()));
+            reviewAuths.values().forEach(a->billing.releaseUnused(a.id()));
+        }
         if ("QUEUED".equals(result.status())) runner.start(result.id());
         return result;
     }
@@ -168,6 +193,9 @@ public class GenerationResumeService {
         Map<Long,CandidateRow> reused=new HashMap<>();
         List<UnitPlan> missing=new ArrayList<>();
         List<String> blockers=new ArrayList<>();
+        var qualityRows=quality==null ? List.<GenerationQualityMapper.Row>of() : quality.byTask(taskId);
+        if (qualityRows.stream().anyMatch(r->Set.of("REWORK","NEEDS_REVIEW").contains(r.state())))
+            blockers.add("有片段内容验收未通过，请查看验收意见；修改方案重新生成，或试听预览后明确接受该片段再继续");
         Map<String,Long> models=new HashMap<>();
         var candidates=tasks.candidatesByTask(taskId);
         Map<Long,Long> recovered=new HashMap<>();
@@ -191,13 +219,15 @@ public class GenerationResumeService {
             for (long id:refs) requireObject(userId,id);
             var model=catalog.model(row.modelId());
             int limit="IMAGE".equals(step.stepType()) ? MediaReferencePolicy.imageInputs(model.protocol()) : MediaReferencePolicy.videoReferences(model.protocol());
-            int count=refs.length+("IMAGE".equals(step.stepType()) && row.inputObjectId()!=null ? 1 : 0);
+            int count=refs.length+("IMAGE".equals(step.stepType()) && (row.inputObjectId()!=null || row.sourceStepId()!=null) ? 1 : 0);
             if (count>limit) blockers.add("镜头 "+row.shotNo()+" 的冻结参考图超过当前协议上限，请创建新方案");
-            String method="IMAGE".equals(step.stepType()) ? row.inputObjectId()==null ? "TEXT_TO_IMAGE" : "IMAGE_EDIT" : "IMAGE_TO_VIDEO";
+            String method="SPEECH".equals(step.stepType()) ? "TEXT_TO_SPEECH" : "IMAGE".equals(step.stepType())
+                    ? row.inputObjectId()==null && row.sourceStepId()==null ? "TEXT_TO_IMAGE" : "IMAGE_EDIT" : "IMAGE_TO_VIDEO";
             missing.add(new UnitPlan(step.stepNo(),step.stepType(),step.shotId(),row.shotNo(),method,null,false,row.prompt(),
-                    row.durationMs(),List.of(),row.sourceCandidateId(),null,row.inputMode()));
+                    row.durationMs(),List.of(),row.sourceCandidateId(),null,row.inputMode(),row.executionJson()));
         }
-        Quote quote=planner.quoteRetry(userId,source.planVersionId(),missing,models.get("IMAGE"),models.get("VIDEO"),run.mode(),blockers);
+        Quote quote=planner.quoteRetry(userId,source.planVersionId(),missing,models.get("IMAGE"),models.get("VIDEO"),models.get("SPEECH"),
+                run.mode(),blockers,!qualityRows.isEmpty());
         return new Prepared(source,run.mode(),steps,frozen,reused,quote);
     }
 
@@ -214,7 +244,7 @@ public class GenerationResumeService {
             throw new BusinessException(ErrorCode.VERSION_CONFLICT,"原任务仍在执行或核实，请先查看原请求结果，不要重复提交");
     }
     private com.vimix.asset.model.StorageRows.ObjectRow requireCandidate(CandidateRow candidate,StepRow step) {
-        if (!candidate.kind().equals(step.stepType()) || candidate.objectId()==null
+        if (!candidate.kind().equals("SPEECH".equals(step.stepType()) ? "AUDIO" : step.stepType()) || candidate.objectId()==null
                 || !("SAVED".equals(candidate.status()) || "AVAILABLE".equals(candidate.status()) && candidate.expiresAt().isAfter(clock.instant())))
             throw new BusinessException(ErrorCode.BAD_REQUEST,"已生成结果已过期或移除，请先恢复结果或创建新方案");
         var object=media.resolve(candidate.userId(),candidate.id());
@@ -236,6 +266,7 @@ public class GenerationResumeService {
         before.reused().forEach((id,c)->a.put(id,c.id())); after.reused().forEach((id,c)->b.put(id,c.id()));
         return a.equals(b) && before.quote().totalMicro()==after.quote().totalMicro()
                 && before.quote().units().equals(after.quote().units()) && before.quote().lines().equals(after.quote().lines())
+                && Objects.equals(before.quote().review(),after.quote().review())
                 && after.quote().blockers().isEmpty();
     }
 }

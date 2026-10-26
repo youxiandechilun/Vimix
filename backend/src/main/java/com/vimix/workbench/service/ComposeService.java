@@ -68,6 +68,10 @@ public class ComposeService {
     private final AudioTimelineService audio;
     private final TransactionTemplate transactions;
     private final java.util.Set<Long> running = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.vimix.workbench.mapper.GenerationInputMapper generationInputs;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.vimix.workbench.mapper.GenerationQualityMapper quality;
     private record Prepared(TaskRow task,List<CandidateRow> ordered,List<ShotRow> shots,boolean isDev,Mix mix,String aspectRatio) { }
 
     public ComposeService(PlanService plans, CandidateService candidates, TaskMapper tasks, ProjectMapper projectMapper,
@@ -157,10 +161,13 @@ public class ComposeService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "以下镜头尚未选定视频：" + missing, new MissingShots(missing));
         }
         List<CandidateRow> ordered = shots.stream().map(s -> chosen.get(s.shotNo())).toList();
+        if (sourceTaskId!=null && quality!=null && quality.byTask(sourceTaskId).stream().anyMatch(r->!java.util.Set.of("PASS","ACCEPTED").contains(r.state())))
+            throw new BusinessException(ErrorCode.BAD_REQUEST,"镜头内容验收尚未通过，不能自动合成");
         Instant now = clock.instant();
         if (existing.isPresent()) {
             long taskId = existing.get().id();
             Mix mix = audio.configured(projectId) ? audio.snapshot(userId,projectId,taskId) : soundtrack(userId,projectId,taskId,shots);
+            mix=generatedVoice(userId,sourceTaskId,taskId,shots,mix);
             for (var candidate : ordered) audio.pin(taskId, candidate.objectId());
             return new Prepared(existing.get(),ordered,shots,ordered.stream().allMatch(CandidateRow::isDev),mix,plan.aspectRatio());
         }
@@ -173,6 +180,7 @@ public class ComposeService {
                 json.writeValueAsString(new TaskCard(taskId.value())), null, "DONE", now);
         tasks.link(taskId.value(), message.value(), null, null, null, now);
         Mix mix=audio.configured(projectId) ? audio.snapshot(userId,projectId,taskId.value()) : soundtrack(userId,projectId,taskId.value(),shots);
+        mix=generatedVoice(userId,sourceTaskId,taskId.value(),shots,mix);
         for (var candidate:ordered) audio.pin(taskId.value(),candidate.objectId());
         return new Prepared(tasks.find(taskId.value()).orElseThrow(),ordered,shots,isDev,mix,plan.aspectRatio());
     }
@@ -184,14 +192,24 @@ public class ComposeService {
         try {
             Files.createDirectories(dir);
             List<ComposeCommand.Clip> clips = new ArrayList<>();
+            List<com.vimix.audio.model.AudioModels.Cue> aligned=new ArrayList<>(mix.subtitles());
+            long at=0;
             for (int i = 0; i < ordered.size(); i++) {
                 Path file = storage.path(storage.object(ordered.get(i).objectId()));
                 ShotRow shot = shots.get(i);
                 String subtitle = ComposeCommand.subtitleText(shot.subtitle(), shot.copyText());
+                var execution=com.vimix.workbench.model.VideoExecution.read(shot.executionJson());
+                if (!mix.replacePlanSubtitles() && subtitle!=null && execution!=null && !execution.speech().isEmpty()
+                        && com.vimix.workbench.model.VideoExecution.normalized(subtitle).equals(com.vimix.workbench.model.VideoExecution.normalized(shot.copyText()))) {
+                    for (var cue:execution.speech()) aligned.add(new com.vimix.audio.model.AudioModels.Cue(at+cue.startMs(),at+cue.endMs(),cue.text()));
+                    subtitle=null;
+                }
                 // 所有音轨按方案的项目时间定位；短片补末帧，长片裁切，防止各镜小误差累计导致口播错位。
                 double seconds=shot.durationMs()>0 ? shot.durationMs()/1000.0 : duration(file,1);
-                clips.add(new ComposeCommand.Clip(file,seconds,hasAudio(file),subtitle));
+                clips.add(new ComposeCommand.Clip(file,seconds,hasAudio(file),subtitle,execution==null ? List.of() : execution.effects()));
+                at+=Math.round(seconds*1000);
             }
+            mix=new Mix(mix.originalVolume(),mix.tracks(),List.copyOf(aligned),mix.replacePlanSubtitles());
             if (ComposeCommand.hasSubtitles(clips) || !mix.subtitles().isEmpty()) {
                 Files.writeString(dir.resolve(ComposeCommand.SUBTITLE_FILE), ComposeCommand.ass(clips,mix,aspectRatio), StandardCharsets.UTF_8);
             }
@@ -227,6 +245,32 @@ public class ComposeService {
             }
         }
     }
+
+    /** 只读取本次源任务实际交付的配音及冻结时码，不把旧轮次或项目当前候选混入。 */
+    private Mix generatedVoice(long userId,Long sourceTaskId,long composeTaskId,List<ShotRow> shots,Mix base) {
+        if (sourceTaskId==null || generationInputs==null) return base;
+        List<MixTrack> tracks=new ArrayList<>(base.tracks());
+        var sourceSteps=tasks.steps(sourceTaskId);
+        var candidates=tasks.candidatesByTask(sourceTaskId);
+        long projectId=shotsProject(shots);
+        long at=0;
+        for (var shot:shots) {
+            for (var step:sourceSteps) if ("SPEECH".equals(step.stepType()) && Long.valueOf(shot.id()).equals(step.shotId())) {
+                var input=generationInputs.find(step.id()).orElseThrow();
+                var cue=json.readValue(input.executionJson(),com.vimix.workbench.model.VideoExecution.Speech.class);
+                var candidate=candidates.stream().filter(c->c.userId()==userId && c.projectId()==projectId
+                        && Long.valueOf(step.id()).equals(c.stepId()) && "AUDIO".equals(c.kind())).findFirst().orElseThrow();
+                var object=storage.object(candidate.objectId());
+                if (object.ownerUserId()!=userId || object.durationMs()==null || object.durationMs()>cue.endMs()-cue.startMs()+100)
+                    throw new BusinessException(ErrorCode.BAD_REQUEST,"配音超出确认时段，请调整方案或语速；不会裁掉台词后强行合成");
+                audio.pin(composeTaskId,object.id());
+                tracks.add(new MixTrack(storage.path(object),"DUB",0,object.durationMs(),at+cue.startMs(),at+cue.endMs(),1,false,0,0));
+            }
+            at+=shot.durationMs();
+        }
+        return new Mix(base.originalVolume(),List.copyOf(tracks),base.subtitles(),base.replacePlanSubtitles());
+    }
+    private long shotsProject(List<ShotRow> shots) { return plans.planRow(shots.getFirst().planVersionId()).projectId(); }
 
     /**
      * 画布里的声音替换：口播／背景音乐用音频素材替换时混入成片；替换或去掉原音乐、换口播时，各镜原声压低为环境声。

@@ -50,10 +50,10 @@ class GenerationResumeMysqlTest extends ProjectConversationMysqlFixture {
         var automatic=mapper(AutomaticVideoMapper.class); automatic.insert(source.value(),owner,project.id(),plan,"CONTINUOUS",now);
         automatic.finish(source.value(),"FAILED","生成暂停",now);
         var planner=mock(GenerationPlanner.class);
-        when(planner.quoteRetry(eq(owner),eq(plan),anyList(),any(),any(),eq("CONTINUOUS"),anyList())).thenAnswer(call->{
+        when(planner.quoteRetry(eq(owner),eq(plan),anyList(),any(),any(),any(),eq("CONTINUOUS"),anyList(),anyBoolean())).thenAnswer(call->{
             List<UnitPlan> units=call.getArgument(2);
             List<QuoteLine> lines=units.isEmpty()?List.of():List.of(new QuoteLine("VIDEO",42,"原视频模型",91,1_400_000,units.size(),1_400_000L*units.size(),false,"EXPLICIT"));
-            return new Quote(plan,lines,1_400_000L*units.size(),100_000_000,0,call.getArgument(6),units,"CONTINUOUS");
+            return new Quote(plan,lines,1_400_000L*units.size(),100_000_000,0,call.getArgument(7),units,"CONTINUOUS");
         });
         var billing=mock(BillingService.class); Map<String,AuthorizationRow> auths=new ConcurrentHashMap<>();
         var ids=new java.util.concurrent.atomic.AtomicLong(70);

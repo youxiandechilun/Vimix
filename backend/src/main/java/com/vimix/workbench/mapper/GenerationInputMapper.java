@@ -16,9 +16,15 @@ import org.apache.ibatis.annotations.AutomapConstructor;
 public interface GenerationInputMapper {
     record InputRow(long stepId, String stage, long modelId, String prompt, int durationMs, int shotNo,
             Long inputObjectId, String inputKind, Long sourceCandidateId, String referenceObjectIds, Instant createdAt,
-            Long sourceStepId, String inputMode, String aspectRatio) {
+            Long sourceStepId, String inputMode, String aspectRatio, String executionJson) {
         @AutomapConstructor
         public InputRow { }
+        public InputRow(long stepId,String stage,long modelId,String prompt,int durationMs,int shotNo,
+                Long inputObjectId,String inputKind,Long sourceCandidateId,String referenceObjectIds,Instant createdAt,
+                Long sourceStepId,String inputMode,String aspectRatio) {
+            this(stepId,stage,modelId,prompt,durationMs,shotNo,inputObjectId,inputKind,sourceCandidateId,referenceObjectIds,
+                    createdAt,sourceStepId,inputMode,aspectRatio,null);
+        }
         public InputRow(long stepId, String stage, long modelId, String prompt, int durationMs, int shotNo,
                 Long inputObjectId, String inputKind, Long sourceCandidateId, String referenceObjectIds, Instant createdAt,
                 Long sourceStepId, String inputMode) {
@@ -33,13 +39,13 @@ public interface GenerationInputMapper {
     }
 
     @Insert("INSERT INTO task_media_input (step_id, stage, model_id, prompt, duration_ms, shot_no, input_object_id,"
-            + " input_kind, source_candidate_id, reference_object_ids, created_at, source_step_id, input_mode, aspect_ratio) VALUES (#{r.stepId}, #{r.stage},"
+            + " input_kind, source_candidate_id, reference_object_ids, created_at, source_step_id, input_mode, aspect_ratio, execution_json) VALUES (#{r.stepId}, #{r.stage},"
             + " #{r.modelId}, #{r.prompt}, #{r.durationMs}, #{r.shotNo}, #{r.inputObjectId}, #{r.inputKind},"
-            + " #{r.sourceCandidateId}, #{r.referenceObjectIds}, #{r.createdAt}, #{r.sourceStepId}, #{r.inputMode}, #{r.aspectRatio})")
+            + " #{r.sourceCandidateId}, #{r.referenceObjectIds}, #{r.createdAt}, #{r.sourceStepId}, #{r.inputMode}, #{r.aspectRatio}, #{r.executionJson})")
     int insert(@Param("r") InputRow row);
 
     @Select("SELECT step_id, stage, model_id, prompt, duration_ms, shot_no, input_object_id, input_kind,"
-            + " source_candidate_id, reference_object_ids, created_at, source_step_id, input_mode, aspect_ratio FROM task_media_input WHERE step_id = #{stepId}")
+            + " source_candidate_id, reference_object_ids, created_at, source_step_id, input_mode, aspect_ratio, execution_json FROM task_media_input WHERE step_id = #{stepId}")
     Optional<InputRow> find(@Param("stepId") long stepId);
 
     record DependencyRow(long sourceStepId, String status, Long candidateId, Long objectId, String kind) {}

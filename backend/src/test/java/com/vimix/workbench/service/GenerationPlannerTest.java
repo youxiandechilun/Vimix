@@ -78,7 +78,7 @@ class GenerationPlannerTest {
         assertEquals("IMAGE", edit.stepType());
         assertEquals(11L, edit.inputAssetId());
         assertEquals(List.of(12L, 13L), edit.referenceAssetIds(), "编辑输入除主图外附带资料其他角度");
-        assertTrue(edit.prompt().startsWith(GenerationPlanner.EDIT_PROMPT_PREFIX));
+        assertTrue(edit.prompt().contains("使用全部输入参考素材"));
         assertFalse(edit.fromPreviousImage());
         assertEquals(1, line(quote, "IMAGE").units(), "编辑图单独按图片计费");
         assertEquals(1, quote.lines().size());

@@ -78,14 +78,14 @@ class GenerationAutomaticPlannerTest {
             assertEquals(image.shotId(), video.shotId(), "每段使用本镜生成图片，不能串到前一镜");
             assertEquals("GENERATED_IMAGE", video.inputMode());
             assertEquals("IMAGE_TO_VIDEO", video.method());
-            assertEquals("镜头" + video.shotNo(), video.prompt());
+            assertTrue(video.prompt().startsWith("镜头" + video.shotNo()));
             assertNull(video.inputCandidateId(), "自动链在执行时绑定依赖结果，不依赖旧审核候选");
         }
         UnitPlan first = quote.units().getFirst();
         assertEquals("IMAGE_EDIT", first.method());
         assertEquals(11L, first.inputAssetId());
         assertEquals(List.of(12L, 13L), first.referenceAssetIds());
-        assertTrue(first.prompt().startsWith(GenerationPlanner.EDIT_PROMPT_PREFIX));
+        assertTrue(first.prompt().contains("使用全部输入参考素材"));
         assertEquals("TEXT_TO_IMAGE", quote.units().get(2).method());
         verifyNoInteractions(review);
     }
@@ -93,7 +93,7 @@ class GenerationAutomaticPlannerTest {
     @Test
     void continuousQuotesOneFirstImageThenChainsEachVideoToThePreviousVideo() {
         Quote quote = quote("CONTINUOUS", List.of(shot(3, 6000), shot(1, 3000), shot(2, 4500)),
-                Map.of(1L, List.of(11L), 2L, List.of(20L)));
+                Map.of(1L, List.of(11L), 2L, List.of(11L)));
         assertTrue(quote.blockers().isEmpty(), quote.blockers().toString());
         assertEquals("CONTINUOUS", quote.stage());
         assertEquals(List.of("IMAGE", "VIDEO", "VIDEO", "VIDEO"), quote.units().stream().map(UnitPlan::stepType).toList());
@@ -232,6 +232,40 @@ class GenerationAutomaticPlannerTest {
 
     private Quote quote(String stage, List<ShotRow> shots, Map<Long, List<Long>> bindings) {
         return planner.quote(USER, detail(shots, bindings, "VIDEO"), shots, IMAGE_MODEL, VIDEO_MODEL, stage, Map.of());
+    }
+
+    @Test void newCharacterReferenceCannotBeLostInPreviousLastFrameChain() {
+        Quote quote=quote("CONTINUOUS",List.of(shot(1,3000),shot(2,3000),shot(3,3000)),
+                Map.of(1L,List.of(21L),2L,List.of(21L,20L),3L,List.of(21L,20L)));
+        assertTrue(quote.blockers().isEmpty(),quote.blockers().toString());
+        assertEquals(List.of("IMAGE","VIDEO","IMAGE","VIDEO","VIDEO"),quote.units().stream().map(UnitPlan::stepType).toList());
+        UnitPlan rebuilt=quote.units().get(2);
+        assertEquals("PREVIOUS_VIDEO_LAST_FRAME",rebuilt.inputMode()); assertEquals(2,rebuilt.dependencyStepNo());
+        assertEquals(List.of(21L,20L),rebuilt.referenceAssetIds(),"新人物图和旧人物参考必须实际进入新首帧");
+        assertEquals("GENERATED_IMAGE",quote.units().get(3).inputMode());
+        assertEquals("PREVIOUS_VIDEO_LAST_FRAME",quote.units().get(4).inputMode());
+    }
+
+    @Test void smartModeUsesSceneCameraAndExplicitTransitionAndIncludesSpeechUnits() {
+        var first=new com.vimix.workbench.model.VideoExecution("REBUILD","工作室","中景","人物甲站在桌前","双手自然垂下","拿起杯子",true,List.of(),List.of(),List.of("杯子被完整拿起"));
+        var same=new com.vimix.workbench.model.VideoExecution("CONTINUE","工作室","中景","手持杯子","拿起杯子","杯子放回桌面",true,List.of(),List.of(),List.of("不回跳"));
+        var changed=new com.vimix.workbench.model.VideoExecution("CONTINUE","展厅","近景","两人对话","转身","点头",false,
+                List.of(new com.vimix.workbench.model.VideoExecution.Speech("人物乙","alloy","欢迎。",100,2500,"SYNTHESIZED","DIALOGUE")),List.of(),List.of("两个人物均匹配参考"));
+        List<ShotRow> shots=List.of(withExecution(shot(1,3000),first,null),withExecution(shot(2,3000),same,null),withExecution(shot(3,3000),changed,"欢迎。"));
+        var model=new ModelRow(303,"speech","本机配音","SPEECH","openai-speech","local",null,null,"qwen",false,null,null,null,"text",null,false,null,true,false,false,null,null);
+        var price=new PriceRow(304,303,1,null,null,null,null,1000L,null,Instant.EPOCH,true,Instant.EPOCH);
+        when(catalog.resolve(USER,Kind.SPEECH,null)).thenReturn(new Resolved(model,price,"USER"));
+        Quote quote=quote("SMART",shots,Map.of());
+        assertTrue(quote.blockers().isEmpty(),quote.blockers().toString());
+        assertEquals(List.of("IMAGE","VIDEO","VIDEO","IMAGE","SPEECH","VIDEO"),quote.units().stream().map(UnitPlan::stepType).toList());
+        assertEquals("PREVIOUS_VIDEO_LAST_FRAME",quote.units().get(2).inputMode());
+        assertEquals("PREVIOUS_VIDEO_LAST_FRAME",quote.units().get(3).inputMode(),"换场景先用前帧维持身份再重新建立首帧");
+        assertEquals("GENERATED_IMAGE",quote.units().getLast().inputMode());
+        assertEquals("欢迎。",quote.units().get(4).prompt()); assertEquals(2400,quote.units().get(4).durationMs());
+        assertEquals(1,line(quote,"SPEECH").units());
+    }
+    private ShotRow withExecution(ShotRow s,com.vimix.workbench.model.VideoExecution e,String copy) {
+        return new ShotRow(s.id(),s.planVersionId(),s.shotNo(),s.durationMs(),s.visual(),copy,s.subtitle(),s.audioNote(),s.generationMethod(),s.prompt(),s.sourceRange(),s.needsUpdate(),e.json());
     }
 
     private static PlanDetail detail(List<ShotRow> shots, Map<Long, List<Long>> bindings, String outputKind) {

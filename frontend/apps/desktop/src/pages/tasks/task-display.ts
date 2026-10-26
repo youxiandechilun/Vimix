@@ -1,7 +1,7 @@
 import type { UserTaskView } from "./task-api";
 
 export const TASK_TYPES: Record<string, string> = {
-  ANALYSIS: "视频分析", DISTILL: "规则提炼", CHAT: "创作对话", GENERATE: "生成镜头", REDO_SHOT: "重做镜头", COMPOSE: "合成成片", SPEECH: "口播配音",
+  ANALYSIS: "视频分析", DISTILL: "规则提炼", CHAT: "创作对话", GENERATE: "生成镜头", REDO_SHOT: "重做镜头", COMPOSE: "合成成片", SPEECH: "口播配音", VIDEO_REVIEW: "视频内容验收",
 };
 export const TASK_STATUSES: Record<string, string> = {
   QUEUED: "排队中", RUNNING: "进行中", SUCCEEDED: "已完成", FAILED: "失败", PARTIAL: "部分完成",

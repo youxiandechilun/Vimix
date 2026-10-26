@@ -22,7 +22,7 @@ import org.springframework.stereotype.Service;
 public class UserTaskService {
     private static final Set<String> STATUSES = Set.of("QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "UNKNOWN",
             "CANCEL_REQUESTED", "CANCELLED", "PARTIAL");
-    private static final Set<String> TYPES = Set.of("ANALYSIS", "DISTILL", "CHAT", "GENERATE", "REDO_SHOT", "COMPOSE", "SPEECH");
+    private static final Set<String> TYPES = Set.of("ANALYSIS", "DISTILL", "CHAT", "GENERATE", "REDO_SHOT", "COMPOSE", "SPEECH", "VIDEO_REVIEW");
     private static final Pattern RECOVERING = Pattern.compile("模型连接暂时中断，正在自动重连（第 ([1-9]|1[0-9]|20)/([1-9]|1[0-9]|20) 次）");
     private static final Pattern RECOVERED = Pattern.compile("模型连接已恢复，继续执行（已自动重连 ([1-9]|1[0-9]|20) 次）");
     private final UserTaskMapper mapper;
@@ -151,6 +151,7 @@ public class UserTaskService {
             case "VIDEO" -> "正在生成视频";
             case "COMPOSE" -> "正在合成视频";
             case "SPEECH" -> "正在生成口播配音";
+            case "VIDEO_REVIEW" -> "正在验收视频内容";
             default -> "正在执行";
         };
     }
@@ -161,6 +162,7 @@ public class UserTaskService {
         String execution = AnalysisExecutionError.taskMessage(taskType, code, internalDetail);
         if (execution != null) return execution;
         return switch (code) {
+            case "VIDEO_QUALITY_BLOCKED" -> "内容验收未通过或证据不足，后续生成已暂停；已交付文件保留，请在原会话查看验收意见";
             case "CONTENT_REJECTED" -> "上游内容审核未通过，本次未交付，未扣积分；请调整素材或描述后重试";
             case "PROVIDER_REJECTED" -> "上游拒绝了本次生成，未交付单位未扣积分";
             case "PROVIDER_UNAVAILABLE" -> "上游暂时不可用，有限重试后仍未受理，未扣积分";
@@ -176,7 +178,7 @@ public class UserTaskService {
         if (code == null) return null;
         if (Set.of("PREPARATION_INTERRUPTED", "PREPARATION_CANCELLED", "UNIT_STALE", "RUNNER_ERROR", "GENERATION_FAILED",
                 "COMPOSE_FAILED", "PLAN_CHANGED", "ADAPTER_MISSING", "RESULT_UNKNOWN", "CONTENT_REJECTED",
-                "PROVIDER_REJECTED", "PROVIDER_UNAVAILABLE", "MEDIA_RECONCILIATION_EXPIRED", "MEDIA_NOT_SUBMITTED").contains(code)) return code;
+                "PROVIDER_REJECTED", "PROVIDER_UNAVAILABLE", "MEDIA_RECONCILIATION_EXPIRED", "MEDIA_NOT_SUBMITTED", "VIDEO_QUALITY_BLOCKED").contains(code)) return code;
         if (AnalysisPreparationError.messageForCode(code) != null) return code;
         try { return AnalysisExecutionError.valueOf(code).name(); }
         catch (IllegalArgumentException ignored) { /* 检查业务错误白名单。 */ }
@@ -200,6 +202,7 @@ public class UserTaskService {
             case "REDO_SHOT" -> "重新生成镜头";
             case "COMPOSE" -> "视频合成";
             case "SPEECH" -> "口播配音";
+            case "VIDEO_REVIEW" -> "视频内容验收";
             default -> "任务";
         };
     }

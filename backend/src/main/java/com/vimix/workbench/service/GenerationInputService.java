@@ -72,7 +72,7 @@ public class GenerationInputService {
         mapper.insert(new InputRow(stepId, stage, modelId, unit.prompt(), unit.durationMs(), unit.shotNo(),
                 input == null ? null : input.id(), input == null ? null : input.kind().name(),
                 unit.inputCandidateId(), json.writeValueAsString(refs), clock.instant(), sourceStepId,mode,
-                aspectRatio==null || aspectRatio.isBlank() ? "9:16" : aspectRatio));
+                aspectRatio==null || aspectRatio.isBlank() ? "9:16" : aspectRatio,unit.executionJson()));
     }
 
     public boolean hasDependencies(long taskId) { return mapper.hasDependencies(taskId); }
@@ -89,7 +89,7 @@ public class GenerationInputService {
     }
 
     public Input input(long userId, InputRow row, ModelRow model, Kind kind, Path workDir) {
-        if (row.modelId() != model.id() || !(kind == Kind.IMAGE ? "IMAGES" : "VIDEOS").equals(row.stage())) {
+        if (row.modelId() != model.id() || !(kind == Kind.IMAGE ? "IMAGES" : kind==Kind.SPEECH ? "SPEECH" : "VIDEOS").equals(row.stage())) {
             throw new BusinessException(ErrorCode.VERSION_CONFLICT, "生成输入与已授权模型不一致");
         }
         if (row.sourceStepId()!=null && row.inputObjectId()==null) row=prepareDependency(userId,row,workDir);
@@ -110,7 +110,7 @@ public class GenerationInputService {
             references.add(storage.path(ownedObject(userId, id)));
         }
         return new Input(model, kind, row.prompt(), row.durationMs(), image, video, references,
-                kind==Kind.IMAGE ? mapper.designAspectRatio(row.stepId()).orElse(row.aspectRatio()) : row.aspectRatio(),workDir);
+                kind==Kind.IMAGE ? mapper.designAspectRatio(row.stepId()).orElse(row.aspectRatio()) : row.aspectRatio(),workDir,row.executionJson());
     }
 
     private InputRow prepareDependency(long userId, InputRow row, Path workDir) {

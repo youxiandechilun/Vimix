@@ -34,6 +34,12 @@ function write(key: string, value: string): void {
   try { localStorage.setItem(key, value); } catch { /* 内存保留当前草稿，切页仍可恢复。 */ }
 }
 
+export function forgetProjectDraft(userId: number, projectId: number): void {
+  const key = keyOf(userId, projectId);
+  memory.delete(key); saves.delete(key);
+  try { localStorage.removeItem(key); } catch { /* 已删除项目不再从内存恢复。 */ }
+}
+
 /** 输入即时保留到当前账号/项目；远程同步失败不会清空本地内容。 */
 export function useWorkbenchDraft(options: DraftOptions) {
   const text = ref("");

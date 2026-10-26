@@ -134,7 +134,7 @@ function recoveryLink(): void {
 
 <template>
   <div class="page library-page" @click="menuFor = null">
-    <ContentTransition :view-key="group ?? 'all'" preserve><PageHeader :title="title" description="保存选定的创作成果，随时预览、导出或再次使用。" /></ContentTransition>
+    <ContentTransition class="works-heading" :view-key="group ?? 'all'" preserve><PageHeader :title="title" description="保存选定的创作成果，随时预览、导出或再次使用。" /></ContentTransition>
     <div ref="pageViewport" class="library-content" role="region" aria-label="作品内容" tabindex="0">
     <PendingWorkResults :group="group" :keyword="keyword" @saved="saved" />
     <h2 class="saved-heading">已保存作品</h2>
@@ -200,6 +200,7 @@ function recoveryLink(): void {
 </template>
 
 <style scoped>
+.works-heading { flex: none; }
 .work-pagination { margin-top: 16px; }
 .saved-heading { margin: 0 0 16px; font-size: 18px; }
 .delete-error { color: var(--danger); }
@@ -213,12 +214,12 @@ function recoveryLink(): void {
 .tabs { display: flex; gap: 34px; margin-bottom: 14px; }
 .tabs button { border: 0; background: none; font-size: 18px; padding: 4px 8px 8px; color: var(--text-2); border-bottom: 3px solid transparent; }
 .tabs button.on { color: var(--primary-text); font-weight: 700; border-color: var(--primary); }
-.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .list { display: flex; flex-direction: column; gap: 10px; }
 .list .work { display: flex; }
 .list .thumb { width: 240px; height: 150px; flex: none; }
 .list .info { flex: 1; }
-.work { padding: 14px; box-shadow: none; }
+.work { min-width: 0; padding: 14px; box-shadow: none; }
 .thumb { position: relative; height: 172px; border-radius: 10px; overflow: hidden; background: var(--surface-muted); cursor: pointer; }
 .thumb video, .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .audio-preview { display: flex; flex-direction: column; gap: 16px; align-items: center; justify-content: center; width: 100%; height: 100%; padding: 16px; color: var(--text-2); }
@@ -226,7 +227,7 @@ function recoveryLink(): void {
 .txt { margin: 0; padding: 14px; font-size: 13px; line-height: 1.6; color: var(--text-2); white-space: pre-wrap; }
 .dur { position: absolute; right: 8px; bottom: 8px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 12.5px; padding: 1px 7px; border-radius: 5px; }
 .dev { position: absolute; left: 8px; top: 8px; background: var(--surface-overlay); font-size: 12px; padding: 1px 7px; border-radius: 5px; color: var(--warning); }
-.info { padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.info { min-width: 0; padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
 .tr { display: flex; align-items: center; gap: 8px; font-size: 17px; }
 .tr strong { flex: 1; }
 .mw { position: relative; }

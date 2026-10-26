@@ -1,0 +1,28 @@
+/** 生成段只包含一个连续机位；切镜/换景在段之间发生，确定时点效果交给本地后期。 */
+export const videoExecutionSchema = {
+  type: "object",
+  properties: {
+    transition: { type: "string", enum: ["REBUILD", "CONTINUE"], description: "REBUILD重建本镜首帧；仅同场景、同机位、同人物且动作直接延续时使用CONTINUE。新人/新素材/换机位必须REBUILD。" },
+    scene: { type: "string", minLength: 1, maxLength: 160 },
+    camera: { type: "string", minLength: 1, maxLength: 160 },
+    firstFramePrompt: { type: "string", minLength: 1, maxLength: 2000, description: "只描述本镜0秒起始静态画面、各人物站位及参考分工，不把末尾动作或多机位过程写成首帧。" },
+    startState: { type: "string", minLength: 1, maxLength: 600, description: "开始姿态、运动方向与速度、空间关系；CONTINUE必须接上段endState。" },
+    endState: { type: "string", minLength: 1, maxLength: 600, description: "本段结束时到达的姿态/动作阶段，关键事件在镜末前至少0.2秒完成，不把碰撞放在截断端点。" },
+    motionRequired: { type: "boolean" },
+    speech: { type: "array", maxItems: 8, items: { type: "object", properties: {
+      speaker: { type: "string", minLength: 1, maxLength: 80 },
+      voice: { type: "string", maxLength: 80, description: "独立配音音色ID；未指定可先用alloy，用户在方案中可改；同一角色保持同一音色。" },
+      speed: { type: "number", minimum: 0.25, maximum: 4, description: "独立配音语速，默认1。时段短时适当加快，不能截掉原句。" },
+      text: { type: "string", minLength: 1, maxLength: 1000 },
+      startMs: { type: "integer", minimum: 0 }, endMs: { type: "integer", minimum: 1 },
+      source: { type: "string", enum: ["SYNTHESIZED", "NATIVE"], description: "SYNTHESIZED调用所选口播模型并混入；NATIVE要求视频原声按原文发声并经转写验收。旁白优先独立配音，无音频驱动接口时不承诺精确口型。" },
+      kind: { type: "string", enum: ["NARRATION", "DIALOGUE"] },
+    }, required: ["speaker", "text", "startMs", "endMs", "source", "kind"], additionalProperties: false } },
+    effects: { type: "array", maxItems: 16, items: { type: "object", properties: {
+      type: { type: "string", enum: ["MONOCHROME"] }, startMs: { type: "integer", minimum: 0 }, endMs: { type: "integer", minimum: 1 },
+    }, required: ["type", "startMs", "endMs"], additionalProperties: false } },
+    acceptance: { type: "array", minItems: 1, maxItems: 12, items: { type: "string", minLength: 1, maxLength: 300 }, description: "可通过实际帧验证的具体动作/身份/边界要求，不写空泛质量描述。" },
+  },
+  required: ["transition", "scene", "camera", "firstFramePrompt", "startState", "endState", "motionRequired", "speech", "effects", "acceptance"],
+  additionalProperties: false,
+} as const;

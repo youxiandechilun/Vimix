@@ -14,6 +14,7 @@ import { useLibrary } from "@/stores/library";
 import { useToast } from "@/stores/toast";
 import type { Work } from "@/types/content";
 import { dateOnly, dateTime, duration } from "@/utils/format";
+import "@/styles/library.css";
 
 /** UI-28：恢复区。浏览和下载不续期；恢复或移入素材库前检查当前权益与容量；最终清理后不可恢复。 */
 type WorkType = Work["workType"];
@@ -94,8 +95,9 @@ async function act(w: Work, kind: "recover" | "move"): Promise<void> {
 </script>
 
 <template>
-  <div ref="pageViewport" class="page">
+  <div class="page library-page">
     <PageHeader title="作品恢复区" description="查看到期作品，在保留期内下载、恢复或移入素材库。"><button type="button" class="btn" @click="router.push({ path: '/works', query: group ? { group } : {} })"><VIcon name="arrow-left" :size="16" />返回作品库</button></PageHeader>
+    <div ref="pageViewport" class="library-content" role="region" aria-label="恢复区内容" tabindex="0">
     <div class="head">
       <div class="tools"><label class="search"><VIcon name="search" /><input v-model="keyword" placeholder="搜索作品名称" aria-label="搜索作品" /></label>
         <select v-model="group" class="sel" aria-label="来源分组"><option value="">全部博主</option>
@@ -126,13 +128,14 @@ async function act(w: Work, kind: "recover" | "move"): Promise<void> {
     </div>
     <CollectionPagination v-model="page" v-model:page-size="pageSize" class="recovery-pagination" :total="total" :loading="loading" label="恢复区分页" />
     <div class="foot"><span><VIcon name="volume" />浏览和下载<b>不</b>续期；恢复或移库前检查权益与容量。</span><span><VIcon name="alert" class="warn" />最终清理后无法恢复，请在清理日期前处理。</span></div>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .recovery-pagination { margin-top: 16px; }
 .head { display: flex; justify-content: space-between; align-items: center; margin: 0 0 14px; }
-.tools { display: flex; gap: 14px; }
+.tools { display: flex; flex-wrap: wrap; gap: 14px; min-width: 0; }
 .search { display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 14px; width: 306px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--muted); }
 .search input { flex: 1; border: 0; outline: none; font-size: 15px; }
 .sel { height: 50px; width: 262px; border: 1px solid var(--border); border-radius: 10px; padding: 0 14px; background: var(--surface); font-size: 15px; }
@@ -144,25 +147,39 @@ async function act(w: Work, kind: "recover" | "move"): Promise<void> {
 .table { box-shadow: none; overflow: hidden; }
 .table :deep(.route-motion-enter-active), .table :deep(.route-motion-leave-active) { transition-property: opacity; will-change: opacity; }
 .table :deep(.route-motion-enter-from), .table :deep(.route-motion-leave-to) { transform: none; }
-.th, .tr { display: grid; grid-template-columns: 470px 202px 206px 1fr; align-items: center; padding: 0 22px; }
+.th, .tr { display: grid; grid-template-columns: minmax(220px, 1.5fr) minmax(140px, .7fr) minmax(140px, .7fr) minmax(260px, 1fr); gap: 16px; align-items: center; padding: 0 22px; }
 .th { height: 58px; background: var(--surface-soft); border-bottom: 1px solid var(--border); color: var(--text-2); }
 .th button { border: 0; background: none; text-align: left; color: var(--text-2); display: inline-flex; align-items: center; gap: 4px; font-size: 15px; }
 .th button.on { color: var(--primary-text); font-weight: 600; }
 .tr { min-height: 142px; border-bottom: 1px solid var(--border); align-items: start; padding-top: 20px; padding-bottom: 18px; }
 .tr:last-child { border-bottom: 0; }
-.wk { display: flex; gap: 22px; }
-.wk strong { display: block; font-size: 17px; margin-bottom: 6px; }
+.wk { display: flex; gap: 16px; min-width: 0; }
+.wk > div { min-width: 0; }
+.wk strong { display: block; font-size: 17px; margin-bottom: 6px; overflow-wrap: anywhere; }
 .wk .muted { line-height: 1.7; }
-.thumb { position: relative; width: 196px; height: 102px; border-radius: 8px; overflow: hidden; background: var(--surface-muted); flex: none; }
+.thumb { position: relative; width: 112px; height: 76px; border-radius: 8px; overflow: hidden; background: var(--surface-muted); flex: none; }
 .thumb video, .thumb img { width: 100%; height: 100%; object-fit: cover; }
 .audio-mark { display: flex; width: 100%; height: 100%; align-items: center; justify-content: center; gap: 10px; color: var(--text-2); }
 .tx { display: block; padding: 8px; font-size: 12px; color: var(--text-2); }
 .dur { position: absolute; right: 6px; bottom: 6px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 12.5px; padding: 1px 7px; border-radius: 5px; }
 .left { display: inline-flex; gap: 6px; align-items: center; margin-top: 12px; padding: 4px 12px; border-radius: 6px; background: var(--primary-soft); color: var(--primary-text); font-size: 14px; }
-.acts { display: flex; gap: 12px; justify-content: flex-end; margin-top: 30px; }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .empty { padding: 50px; text-align: center; }
-.foot { display: flex; justify-content: space-between; align-items: center; margin-top: 30px; padding: 16px 24px; border-radius: 12px; background: var(--bg-mint); color: var(--text-2); }
+.foot { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center; margin-top: 30px; padding: 16px 24px; border-radius: 12px; background: var(--bg-mint); color: var(--text-2); }
 .foot span { display: inline-flex; gap: 10px; align-items: center; }
 .foot b { color: var(--primary-text); }
 .warn { color: var(--warning); }
+@media (max-width: 1250px) {
+  .th { display: none; }
+  .tr { grid-template-columns: minmax(0, 1fr) minmax(140px, .6fr); gap: 16px; }
+  .wk { grid-column: 1 / -1; }
+  .tr > div:nth-child(2)::before { content: "原到期时间"; display: block; color: var(--muted); margin-bottom: 6px; }
+  .tr > div:nth-child(3)::before { content: "最终清理时间"; display: block; color: var(--muted); margin-bottom: 6px; }
+  .acts { grid-column: 1 / -1; justify-content: flex-start; }
+}
+@media (max-width: 700px) {
+  .search, .sel { width: 100%; min-width: 0; }.search input { min-width: 0; }
+  .tools { width: 100%; }.tabs { gap: 18px; }.tr { grid-template-columns: minmax(0, 1fr); }
+  .foot { padding: 14px; }.foot span { align-items: flex-start; }
+}
 </style>

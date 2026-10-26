@@ -1,0 +1,51 @@
+package com.vimix.workbench.service;
+
+import static org.junit.jupiter.api.Assertions.*;
+import com.vimix.common.web.BusinessException;
+import com.vimix.workbench.model.VideoExecution;
+import com.vimix.workbench.model.VideoExecution.*;
+import com.vimix.workbench.model.WorkbenchRows.ShotRow;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
+
+class VideoExecutionTest {
+    private VideoExecution execution(List<Speech> speech,List<Effect> effects) {
+        return new VideoExecution("CONTINUE","工作室","平视中景","人物甲站在桌前，双手自然垂下","右手靠近桌上的杯子","展示杯子后放回桌面",true,speech,effects,List.of("拿起、展示、放回三个阶段按顺序发生"));
+    }
+    @Test void validatesExactSpokenTextAndLocalTimelineWithoutSilentlyClipping() {
+        var speech=new Speech("人物甲","ash","欢迎。",500,1700,"SYNTHESIZED","DIALOGUE",1.1);
+        var e=execution(List.of(speech),List.of(new Effect("MONOCHROME",500,3000)));
+        assertEquals(e,VideoExecution.read(e.validate(3000,"欢迎。").json()));
+        assertThrows(BusinessException.class,()->e.validate(3000,"谢谢"));
+        assertThrows(BusinessException.class,()->e.validate(1500,"欢迎"));
+        assertThrows(BusinessException.class,()->execution(List.of(speech,new Speech("人物乙","alloy","好",1000,2000,"NATIVE","DIALOGUE")),List.of()).validate(3000,"欢迎好"));
+        assertThrows(BusinessException.class,()->execution(List.of(),List.of(new Effect("MONOCHROME",500,3001))).validate(3000,""));
+    }
+    @Test void staticStartAndActionPromptsAreSeparateAndExactDialogueIsActuallySent() {
+        var e=execution(List.of(new Speech("人物甲","ash","欢迎。",500,1700,"SYNTHESIZED","DIALOGUE")),List.of(new Effect("MONOCHROME",500,3000)));
+        var shot=new ShotRow(1,1,1,3000,"拿起杯子再放回","欢迎。",null,"杯子落在桌面声","IMAGE_TO_VIDEO","向前伸手拿起杯子",null,false,e.json());
+        String image=VideoPromptCompiler.image(shot,true,true),video=VideoPromptCompiler.video(shot,true);
+        assertTrue(image.contains("人物甲站在桌前，双手自然垂下")); assertFalse(image.contains("向前伸手拿起杯子"));
+        assertTrue(image.contains("全部输入参考")); assertTrue(video.contains("『欢迎。』")); assertTrue(video.contains("杯子落在桌面声"));
+        assertTrue(video.contains("0.5—1.7秒")); assertTrue(video.contains("禁止在生成模型内切黑白"));
+        assertTrue(video.contains("不倒回上一阶段")); assertTrue(video.contains("展示杯子后放回桌面"));
+    }
+    @Test void contentReviewNeverTurnsMissingEvidenceOrFailedChecksIntoPass() {
+        var json=JsonMapper.builder().build();
+        var checks=VideoQualityReport.REQUIRED.stream().sorted().map(name->new VideoQualityReport.Check(name,"PASS","已观察")).toList();
+        var pass=new VideoQualityReport("PASS","动作完成",checks);
+        assertEquals("PASS",VideoQualityReport.parse(json.writeValueAsString(pass),json).verdict());
+        for (String result:List.of("FAIL","UNCERTAIN")) {
+            var changed=checks.stream().map(c->c.name().equals("CONTINUITY") ? new VideoQualityReport.Check(c.name(),result,"衔接处姿态回跳") : c).toList();
+            assertEquals(result.equals("FAIL") ? "REWORK" : "NEEDS_REVIEW",VideoQualityReport.parse(json.writeValueAsString(new VideoQualityReport("PASS","发现切点问题",changed)),json).verdict());
+        }
+        assertEquals("NEEDS_REVIEW",VideoQualityReport.parse("{\"verdict\":\"PASS\"}",json).verdict());
+        assertEquals("NEEDS_REVIEW",VideoQualityReport.parse("文件生成成功，所以合格",json).verdict());
+    }
+    @Test void transcriptComparisonRejectsDifferentDialogue() {
+        assertTrue(GenerationQualityService.sameSpeech("欢迎。","欢迎"));
+        assertFalse(GenerationQualityService.sameSpeech("欢迎。","谢谢"));
+        assertFalse(GenerationQualityService.sameSpeech("欢迎来到这里。","请看这件商品"));
+    }
+}

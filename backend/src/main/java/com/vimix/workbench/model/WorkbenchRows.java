@@ -40,7 +40,13 @@ public final class WorkbenchRows {
 
     public record ShotRow(long id, long planVersionId, int shotNo, int durationMs, String visual, String copyText,
             String subtitle, String audioNote, String generationMethod, String prompt, String sourceRange,
-            boolean needsUpdate) {
+            boolean needsUpdate, String executionJson) {
+        @org.apache.ibatis.annotations.AutomapConstructor
+        public ShotRow { }
+        public ShotRow(long id, long planVersionId, int shotNo, int durationMs, String visual, String copyText,
+                String subtitle, String audioNote, String generationMethod, String prompt, String sourceRange, boolean needsUpdate) {
+            this(id,planVersionId,shotNo,durationMs,visual,copyText,subtitle,audioNote,generationMethod,prompt,sourceRange,needsUpdate,null);
+        }
     }
 
     public record ShotAssetRow(long shotId, long assetId, String role) {
