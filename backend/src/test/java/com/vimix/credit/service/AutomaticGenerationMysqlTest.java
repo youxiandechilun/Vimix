@@ -79,6 +79,71 @@ class AutomaticGenerationMysqlTest extends SdkBillingMysqlFixture {
     private GenerationRunner queuedRunner;
     private GenerationService generation;
 
+    @org.junit.jupiter.api.Test
+    void manuallyGeneratedVideosKeepTheirOwnNarrationInTheFinalComposition() throws Exception {
+        Fixture f=project("16:9");
+        configureSpeechFixture();
+        var execution=new com.vimix.workbench.model.VideoExecution("REBUILD","工作室","中景","展示杯子","站立","拿起杯子",false,
+                List.of(new com.vimix.workbench.model.VideoExecution.Speech("旁白","alloy","你好。",0,1000,"SYNTHESIZED","NARRATION")),List.of(),List.of());
+        var shots=detail(f).shots().stream().map(s->new ShotRow(s.id(),s.planVersionId(),s.shotNo(),s.durationMs(),s.visual(),"你好。",null,null,s.generationMethod(),s.prompt(),null,false,execution.json())).toList();
+        when(plans.detail(f.user(),f.plan())).thenAnswer(call->new PlanDetail(detail(f).plan(),shots,Map.of()));
+        var adapter=new LocalSamples();
+        var completion=new MediaTaskCompletionService(tasks,projects,billing,inputs,mock(AdminAuthService.class),new TransactionTemplate(manager),clock,new MediaRecoveryProperties(5,5));
+        var actual=new GenerationRunner(tasks,projects,plans,generationInputs,catalog,List.of(adapter),inputs,storage,billing,properties,Runnable::run,clock,completion,new VideoFramePreparation(properties));
+        var submission=generation(actual);
+        var imageQuote=submission.quote(f.user(),f.plan(),199L,299L,"IMAGES");
+        var imageTask=submission.confirm(f.user(),f.plan(),new ConfirmRequest("manual-images-audio",199L,299L,imageQuote.totalMicro(),"IMAGES",null));
+        var selections=tasks.candidatesByTask(imageTask.id()).stream().map(c->new GenerationReviewService.ImageSelection(shots.get(c.shotNo()-1).id(),c.id())).toList();
+        for (var selection:selections) review.select(f.user(),selection.candidateId(),true);
+        var videoQuote=submission.quote(f.user(),f.plan(),199L,299L,"VIDEOS");
+        assertEquals(List.of("SPEECH","VIDEO","SPEECH","VIDEO"),videoQuote.units().stream().map(GenerationPlanner.UnitPlan::stepType).toList());
+        var videoTask=submission.confirm(f.user(),f.plan(),new ConfirmRequest("manual-videos-audio",199L,299L,videoQuote.totalMicro(),"VIDEOS",selections,null,399L));
+        assertEquals("SUCCEEDED",tasks.find(videoTask.id()).orElseThrow().status()); assertEquals(2,adapter.speeches);
+        sql("UPDATE candidate SET selected_for_compose=1 WHERE task_id="+videoTask.id()+" AND kind='VIDEO'");
+        when(plans.versions(f.user(),f.plan())).thenReturn(List.of(detail(f).plan()));
+        when(plans.planRow(f.plan())).thenAnswer(call->detail(f).plan());
+        var candidateService=new CandidateService(tasks,projects,null,plans,null,null,null,storage,properties,clock,media,generationReviews,mock(com.vimix.workbench.mapper.CandidateUsageMapper.class));
+        var canvas=mock(ElementCanvasService.class); when(canvas.effectiveBindings(f.user(),f.plan())).thenReturn(List.of());
+        var audio=mock(AudioTimelineService.class);
+        var compose=new ComposeService(plans,candidateService,tasks,projects,storage,properties,Runnable::run,json,clock,canvas,assets,taskCreation(),audio,new TransactionTemplate(manager));
+        org.springframework.test.util.ReflectionTestUtils.setField(compose,"generationInputs",generationInputs);
+        var result=compose.compose(f.user(),f.plan(),"manual-with-delivered-voice"); assertEquals("SUCCEEDED",tasks.find(result.id()).orElseThrow().status());
+        var candidate=tasks.candidatesByTask(result.id()).getFirst(); Path output=storage.path(storage.object(candidate.objectId()));
+        Path pcm=Files.createTempFile(root,"manual-voice-",".pcm");
+        try {
+            command(List.of("ffmpeg","-v","error","-y","-i",output.toString(),"-vn","-ac","1","-ar","8000","-f","s16le",pcm.toString()));
+            byte[] bytes=Files.readAllBytes(pcm);
+            for (double start:List.of(.1,1.1)) {
+                double sum=0; int begin=(int)(start*8000),count=1600;
+                for (int i=begin;i<begin+count;i++) { short sample=(short)((bytes[2*i]&255)|(bytes[2*i+1]<<8)); double value=sample/32768.0; sum+=value*value; }
+                assertTrue(Math.sqrt(sum/count)>.02,"每镜已交付配音必须真实混入成片");
+            }
+        } finally { Files.deleteIfExists(pcm); }
+        assertEquals(1_000_000-imageQuote.totalMicro()-videoQuote.totalMicro(),credits.account(f.user()).orElseThrow().balanceMicro());
+        assertEquals(0,credits.account(f.user()).orElseThrow().reservedMicro());
+    }
+
+    @org.junit.jupiter.api.Test
+    void overlongSpeechIsKeptButStopsBeforeAnyImageOrVideoSubmission() {
+        Fixture f=project("16:9"); configureSpeechFixture();
+        var execution=new com.vimix.workbench.model.VideoExecution("REBUILD","工作室","中景","站立","站立","点头",false,
+                List.of(new com.vimix.workbench.model.VideoExecution.Speech("旁白","alloy","你好。",0,1000,"SYNTHESIZED","NARRATION")),List.of(),List.of());
+        var shots=detail(f).shots().stream().map(s->new ShotRow(s.id(),s.planVersionId(),s.shotNo(),s.durationMs(),s.visual(),"你好。",null,null,s.generationMethod(),s.prompt(),null,false,execution.json())).toList();
+        when(plans.detail(f.user(),f.plan())).thenAnswer(call->new PlanDetail(detail(f).plan(),shots,Map.of()));
+        var adapter=new LocalSamples(); adapter.speechSeconds=1.6;
+        var completion=new MediaTaskCompletionService(tasks,projects,billing,inputs,mock(AdminAuthService.class),new TransactionTemplate(manager),clock,new MediaRecoveryProperties(5,5));
+        var actual=new GenerationRunner(tasks,projects,plans,generationInputs,catalog,List.of(adapter),inputs,storage,billing,properties,Runnable::run,clock,completion,new VideoFramePreparation(properties));
+        var submission=generation(actual); var quote=submission.quote(f.user(),f.plan(),199L,299L,"SMART");
+        assertEquals("SPEECH",quote.units().getFirst().stepType());
+        var task=submission.confirm(f.user(),f.plan(),new ConfirmRequest("speech-before-paid-media",199L,299L,quote.totalMicro(),"SMART",null,null,399L));
+        assertEquals(1,adapter.speeches); assertEquals(0,adapter.images); assertEquals(0,adapter.videos);
+        assertEquals("PARTIAL",tasks.find(task.id()).orElseThrow().status()); assertEquals("AUDIO_TIMING_BLOCKED",tasks.find(task.id()).orElseThrow().errorCode());
+        var candidates=tasks.candidatesByTask(task.id()); assertEquals(1,candidates.size()); assertEquals("AUDIO",candidates.getFirst().kind());
+        assertTrue(storage.object(candidates.getFirst().objectId()).durationMs()>1000);
+        assertEquals(999000,credits.account(f.user()).orElseThrow().balanceMicro(),"只结算实际交付的配音，所有图片视频均未提交");
+        assertEquals(0,credits.account(f.user()).orElseThrow().reservedMicro());
+    }
+
     @ParameterizedTest @ValueSource(strings={"CONTINUOUS","AUTO"})
     void nextReviewIncludesThePreviousClipsActualEndingMotionAndTheEffectiveTransition(String mode) throws Exception {
         Fixture f=project("16:9"); var tx=new TransactionTemplate(manager);
@@ -428,6 +493,16 @@ class AutomaticGenerationMysqlTest extends SdkBillingMysqlFixture {
                 json, clock, taskCreation(), review, generationReviews, generationInputs, inputs, automaticVideos);
     }
 
+    private void configureSpeechFixture() {
+        if (scalar("SELECT COUNT(*) FROM model_config WHERE id=399")==0) {
+            sql("INSERT INTO model_config(id,code,display_name,kind,protocol,provider,model_id,enabled,input_types,created_at,updated_at) VALUES (399,'speech-fixture','本机配音替身','SPEECH','openai-speech','fixture','speech',1,'text',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
+            sql("INSERT INTO model_price_version(id,model_config_id,version_no,unit_price_micro,effective_at,created_at) VALUES (399,399,1,1000,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
+        }
+        var model=new ModelRow(399,"speech-fixture","配音替身","SPEECH","openai-speech","fixture",null,null,"speech",false,null,null,null,"text",null,false,null,true,false,false,null,null);
+        var price=new PriceRow(399,399,1,null,null,null,null,1000L,null,Instant.EPOCH,true,Instant.EPOCH);
+        when(catalog.resolve(anyLong(),eq(Kind.SPEECH),any())).thenReturn(new Resolved(model,price,"USER")); when(catalog.model(399)).thenReturn(model); when(catalog.price(399)).thenReturn(price);
+    }
+
     private record Fixture(long user,long plan,String aspectRatio) { }
 
     private Fixture project() {
@@ -478,15 +553,22 @@ class AutomaticGenerationMysqlTest extends SdkBillingMysqlFixture {
     private static final class LocalSamples implements MediaAdapter {
         int images;
         int videos;
+        int speeches;
+        double speechSeconds=.6;
         final List<FrameEvidence> videoInputs = new ArrayList<>();
         final List<String> requestRatios = new ArrayList<>();
         Runnable afterFirstImage=() -> { };
 
-        @Override public boolean supports(ModelRow model) { return model.id() == 199 || model.id() == 299; }
+        @Override public boolean supports(ModelRow model) { return model.id() == 199 || model.id() == 299 || model.id()==399; }
 
         @Override public Submission submit(Input input) {
             requestRatios.add(input.aspectRatio());
             try {
+                if (input.kind()==MediaAdapter.Kind.SPEECH) {
+                    speeches++; Path output=input.workDir().resolve("local-speech-"+speeches+".mp3");
+                    command(List.of("ffmpeg","-v","error","-y","-f","lavfi","-i","sine=frequency=880:duration="+speechSeconds,"-c:a","libmp3lame",output.toString()));
+                    return new Submission("local-speech-"+speeches,output);
+                }
                 if (input.kind() == MediaAdapter.Kind.IMAGE) {
                     images++;
                     if (images==1) afterFirstImage.run();

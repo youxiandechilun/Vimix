@@ -190,6 +190,36 @@ class ComposeCommandTest {
         assertTrue(rms(samples,1.2,1.6)>.02,"配音窗口结束后恢复原声");
     }
 
+    @Test void narrationDucksAmbienceWithoutDeletingItAndRestoresItAfterSpeech() throws Exception {
+        Path source=ffmpeg("ambience.mp4","-f","lavfi","-i","color=c=blue:s=320x180:r=30:d=2",
+                "-f","lavfi","-i","sine=frequency=440:duration=2","-shortest","-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac");
+        Path speech=ffmpeg("quiet-narration.wav","-f","lavfi","-i","anullsrc=r=48000:cl=stereo","-t","1","-c:a","pcm_s16le");
+        var track=new MixTrack(speech,"NARRATION_DUB",0,1000,500,1500,1,false,0,0);
+        var mix=new Mix(1,List.of(track),List.of());
+        Path out=dir.resolve("ambience-narration.mp4");
+        run(ComposeCommand.build("ffmpeg",List.of(new Clip(source,2,true,null)),mix,out,"16:9"));
+        Path pcm=dir.resolve("ambience-output.pcm");
+        run(List.of("ffmpeg","-v","error","-y","-i",out.toString(),"-vn","-ac","1","-ar","8000","-f","s16le",pcm.toString()));
+        byte[] samples=Files.readAllBytes(pcm);
+        double before=rms(samples,.15,.35),during=rms(samples,.75,1.2),after=rms(samples,1.65,1.85);
+        assertTrue(before>.02); assertEquals(.25,during/before,.06,"旁白期间保留约四分之一的原音效，而非静音");
+        assertEquals(1,after/before,.07,"旁白后恢复环境音，不持续压低后续人物原声");
+    }
+    @Test void generatedSpeechSubtitlesFollowTheActualDeliveredAudioLengthAndOriginalWords() {
+        var voice=new com.vimix.workbench.model.VideoExecution.Speech("旁白","alloy","确认原文。",500,2500,"SYNTHESIZED","NARRATION");
+        var nativeCue=new com.vimix.workbench.model.VideoExecution.Speech("人物","","你好。",2500,3500,"NATIVE","DIALOGUE");
+        var execution=new com.vimix.workbench.model.VideoExecution("REBUILD","场景A","中景","站立","站立","点头",false,List.of(voice,nativeCue),List.of(),List.of());
+        var mix=new Mix(1,List.of(new MixTrack(dir.resolve("voice.mp3"),"NARRATION_DUB",0,800,1500,2300,1,false,0,0)),List.of());
+        var cues=ComposeCommand.speechCues(execution,1000,mix);
+        assertEquals(List.of(new Cue(1500,2300,"确认原文。"),new Cue(3500,4500,"你好。")),cues);
+    }
+    @Test void nativeDialogueSubtitlesUseMatchingActualSpeechTimingWithoutCopyingAsrMistakes() {
+        var speech=new com.vimix.workbench.model.VideoExecution.Speech("人物","","你好，欢迎。",0,3000,"NATIVE","DIALOGUE");
+        var execution=new com.vimix.workbench.model.VideoExecution("REBUILD","场景A","近景","站立","站立","点头",false,List.of(speech),List.of(),List.of());
+        var mix=new Mix(1,List.of(),List.of());
+        assertEquals(List.of(new Cue(1400,2800,"你好，欢迎。")),ComposeCommand.speechCues(execution,1000,mix,List.of(new Cue(400,1800,"你好欢迎"))));
+        assertEquals(List.of(new Cue(1000,4000,"你好，欢迎。")),ComposeCommand.speechCues(execution,1000,mix,List.of(new Cue(400,1800,"再见"))),"识别不匹配时不把字幕改成另一句");
+    }
     private Path ffmpeg(String name, String... args) throws Exception {
         List<String> cmd = new ArrayList<>(List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-y"));
         cmd.addAll(List.of(args));

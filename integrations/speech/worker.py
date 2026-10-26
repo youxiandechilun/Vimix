@@ -58,7 +58,7 @@ def main():
                 if not text.strip():
                     continue
                 waves, rate = model.generate_custom_voice(text=text, language="Chinese",
-                    speaker=request["speaker"], instruct="用自然流畅、清晰准确的普通话口播，语气亲切，停顿合理。",
+                    speaker=request["speaker"], instruct="根据文案语义使用自然、清晰、流畅的普通话，停顿合理；保持同一音色，不增删或改写任何文字。",
                     max_new_tokens=1600)
                 # A short sentence reaching the codec token budget is incomplete;
                 # reject it rather than publishing truncated audio as a success.

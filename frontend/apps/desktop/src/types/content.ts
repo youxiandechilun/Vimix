@@ -595,7 +595,7 @@ export interface VideoExecution {
   transition: "REBUILD" | "CONTINUE"; scene: string; camera: string; firstFramePrompt: string;
   startState: string; endState: string; motionRequired: boolean;
   speech: { speaker: string; voice: string; text: string; startMs: number; endMs: number; speed?: number;
-    source: "NATIVE" | "SYNTHESIZED"; kind: "NARRATION" | "DIALOGUE" }[];
+    source: "NATIVE" | "SYNTHESIZED"; kind: "NARRATION" | "DIALOGUE" | "OFFSCREEN_DIALOGUE" }[];
   effects: { type: "MONOCHROME"; startMs: number; endMs: number }[];
   acceptance: string[];
 }

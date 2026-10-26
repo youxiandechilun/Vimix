@@ -175,6 +175,8 @@ public class GenerationPlanner {
                     try { review.validate(userId, plan.plan().id(), shot.id(), selected); }
                     catch (BusinessException ex) { blockers.add("镜头 " + shot.shotNo() + "：" + ex.getMessage()); }
                 }
+                appendSpeechUnits(shot,units,blockers);
+                step=units.size()+1;
                 // 视频统一从审核图片开始，不能隐式补图或使用最新结果替代用户选择。
                 units.add(new UnitPlan(step++, "VIDEO", shot.id(), shot.shotNo(), "IMAGE_TO_VIDEO", null, false,
                         VideoPromptCompiler.video(shot,false), shot.durationMs(), references, selected,null,"DIRECT",shot.executionJson()));
@@ -182,13 +184,15 @@ public class GenerationPlanner {
         }
         List<QuoteLine> lines = new ArrayList<>();
         int imageUnits = (int) units.stream().filter(u -> "IMAGE".equals(u.stepType())).count();
-        int videoUnits = units.size() - imageUnits;
+        int videoUnits = (int) units.stream().filter(u->"VIDEO".equals(u.stepType())).count();
+        int speechUnits = (int) units.stream().filter(u->"SPEECH".equals(u.stepType())).count();
         if (imageUnits > 0) {
             line(userId, Kind.IMAGE, imageModelId, imageUnits, lines, blockers, units, assetMap);
         }
         if (videoUnits > 0) {
             line(userId, Kind.VIDEO, videoModelId, videoUnits, lines, blockers, units, assetMap);
         }
+        if (speechUnits>0) line(userId,Kind.SPEECH,null,speechUnits,lines,blockers,units,assetMap);
         long total = lines.stream().mapToLong(QuoteLine::subtotalMicro).sum();
         long available = credits.summary(userId).availableMicro();
         return new Quote(plan.plan().id(), lines, total, available, Math.max(0, total - available), blockers, units, stage);
@@ -212,6 +216,7 @@ public class GenerationPlanner {
         List<Long> previousReferences = List.of();
         VideoExecution previousExecution = null;
         for (ShotRow shot : shots.stream().sorted(java.util.Comparator.comparingInt(ShotRow::shotNo)).toList()) {
+            appendSpeechUnits(shot,units,blockers);
             List<Long> images = plan.shotAssets().getOrDefault(shot.id(), List.of()).stream()
                     .filter(id -> assetMap.containsKey(id) && "IMAGE".equals(assetMap.get(id).assetType())).toList();
             List<Long> refs = references(images, groups, assetMap);
@@ -237,11 +242,6 @@ public class GenerationPlanner {
                 source = previousVideo;
                 mode = "PREVIOUS_VIDEO_LAST_FRAME";
             }
-            if (execution!=null) for (var speech:execution.speech()) if ("SYNTHESIZED".equals(speech.source())) {
-                units.add(new UnitPlan(units.size()+1,"SPEECH",shot.id(),shot.shotNo(),"SPEECH",null,false,
-                        speech.text(),speech.endMs()-speech.startMs(),List.of(),null,null,"DIRECT",
-                        tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(speech)));
-            }
             int number = units.size() + 1;
             units.add(new UnitPlan(number, "VIDEO", shot.id(), shot.shotNo(), "IMAGE_TO_VIDEO", null, false,
                     VideoPromptCompiler.video(shot,!rebuild), shot.durationMs(), "AUTO".equals(stage) ? refs : List.of(), null, source, mode,shot.executionJson()));
@@ -261,6 +261,17 @@ public class GenerationPlanner {
         if (quality!=null) total+=quality.maxMicro();
         long available = credits.summary(userId).availableMicro();
         return new Quote(plan.plan().id(), lines, total, available, Math.max(0, total - available), blockers, units, stage,quality);
+    }
+
+    private static void appendSpeechUnits(ShotRow shot,List<UnitPlan> units,List<String> blockers) {
+        var execution=VideoExecution.read(shot.executionJson());
+        if (execution==null) return;
+        for (var speech:execution.speech()) if ("SYNTHESIZED".equals(speech.source())) {
+            if ("DIALOGUE".equals(speech.kind())) blockers.add("镜头 "+shot.shotNo()+" 的画内人物对白不能只做无声口型再叠配音：当前流程未接入音频驱动口型。请选择视频原声对白，或改为旁白／画外人物对白");
+            units.add(new UnitPlan(units.size()+1,"SPEECH",shot.id(),shot.shotNo(),"SPEECH",null,false,
+                    speech.text(),speech.endMs()-speech.startMs(),List.of(),null,null,"DIRECT",
+                    tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(speech)));
+        }
     }
 
     public Quote imageEditQuote(long userId, PlanDetail plan, ShotRow shot, long candidateId, String prompt, Long modelId) {

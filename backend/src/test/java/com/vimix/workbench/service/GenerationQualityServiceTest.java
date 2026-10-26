@@ -91,7 +91,7 @@ class GenerationQualityServiceTest {
         assertEquals("CANCELLED",row.get().state()); verify(billing,times(1)).releaseUnused(44);
     }
     @Test void fullyReplacedOriginalAudioCannotOverrideVerifiedSynthesizedSpeech() {
-        var cue=new VideoExecution.Speech("人物甲","ash","你好。",0,3000,"SYNTHESIZED","NARRATION");
+        var cue=new VideoExecution.Speech("人物甲","ash","你好。",0,3000,"SYNTHESIZED","DIALOGUE");
         var execution=new VideoExecution("REBUILD","场景A","正面","站立","站立","点头",false,List.of(cue),List.of(),List.of("点头完成"));
         var speech=new StepRow(109,100,1,"SPEECH",11L,"SUCCEEDED","model:30",null,null,null,now,now);
         when(tasks.steps(100)).thenReturn(List.of(speech,video,next));
@@ -104,11 +104,25 @@ class GenerationQualityServiceTest {
         assertTrue(evidence.contains("原声全程由独立配音替换")); assertTrue(evidence.contains("原文核对通过"));
         verify(transcripts,never()).transcribe(eq(7L),eq(80L),any(),anyBoolean(),any(),isNull());
         verifyNoInteractions(media);
-        var partial=new VideoExecution.Speech("人物甲","ash","你好。",500,3000,"SYNTHESIZED","NARRATION");
+        var narration=new VideoExecution.Speech("解说","ash","你好。",0,3000,"SYNTHESIZED","NARRATION");
+        var narrationExecution=new VideoExecution("REBUILD","场景A","正面","站立","站立","点头",false,List.of(narration),List.of(),List.of());
+        when(inputs.find(109)).thenReturn(Optional.of(new InputRow(109,"SPEECH",30,"你好。",3000,1,null,null,null,"[]",now,null,"DIRECT","16:9",json.writeValueAsString(narration))));
+        when(media.hasAudio(any())).thenReturn(true);
+        when(transcripts.transcribe(eq(7L),eq(80L),any(),eq(true),eq(3033L),isNull())).thenReturn(new TranscriptService.Transcript(true,null,List.of(),"只有音效"));
+        assertTrue(service.audioEvidence(parent,video,narrationExecution,80,root.resolve("original.mp4"),3033L,3000).contains("保留环境声和动作音效"));
+        var partial=new VideoExecution.Speech("人物甲","ash","你好。",500,3000,"SYNTHESIZED","DIALOGUE");
         var partialExecution=new VideoExecution("REBUILD","场景A","正面","站立","站立","点头",false,List.of(partial),List.of(),List.of());
         when(inputs.find(109)).thenReturn(Optional.of(new InputRow(109,"SPEECH",30,"你好。",2500,1,null,null,null,"[]",now,null,"DIRECT","16:9",json.writeValueAsString(partial))));
         when(media.hasAudio(any())).thenReturn(true);
         when(transcripts.transcribe(eq(7L),eq(80L),any(),eq(true),eq(3033L),isNull())).thenReturn(new TranscriptService.Transcript(false,null,List.of(),"原声转写失败"));
         assertTrue(service.audioEvidence(parent,video,partialExecution,80,root.resolve("original.mp4"),3033L,3000).contains("AUDIO不得判PASS"),"仍有保留原声的窗口时不能忽略取证失败");
+    }
+    @Test void voiceoverDoesNotPermitAnUnplannedSecondHumanVoiceInTheOriginalVideo() {
+        var cue=new VideoExecution.Speech("旁白","alloy","确认的解说。",0,3000,"SYNTHESIZED","NARRATION");
+        var execution=new VideoExecution("REBUILD","场景A","中景","站立","站立","点头",false,List.of(cue),List.of(),List.of());
+        when(media.hasAudio(any())).thenReturn(true);
+        when(transcripts.transcribe(eq(7L),eq(80L),any(),eq(true),eq(3000L),isNull())).thenReturn(new TranscriptService.Transcript(true,"zh",List.of(new TranscriptSegment(0.0,1.5,"视频擅自说话。","本机模拟")),"测试"));
+        var failure=assertThrows(RuntimeException.class,()->service.audioEvidence(parent,video,execution,80,root.resolve("video.mp4"),3000L,3000));
+        assertTrue(failure.getMessage().contains("未安排的人声")); verifyNoInteractions(units);
     }
 }

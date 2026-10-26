@@ -31,11 +31,20 @@ final class VideoPromptCompiler {
             append(text,"场景",execution.scene()); append(text,"机位",execution.camera());
             append(text,"0秒起始状态",execution.startState()); append(text,"镜末必须到达的状态",execution.endState());
             for (var cue:execution.speech()) {
+                boolean separate="SYNTHESIZED".equals(cue.source());
                 text.append(cue.startMs()/1000.0).append("—").append(cue.endMs()/1000.0).append("秒，")
-                    .append(cue.speaker()).append("，").append(cue.kind().equals("NARRATION") ? "独立旁白，画内人物不跟口型" : "角色对白，说话者自然连续唇颌联动，听者不跟口型")
-                    .append("，原句必须是：『").append(cue.text()).append("』。不得改词或添加别的对白。\n");
-                if ("SYNTHESIZED".equals(cue.source())) text.append("本句使用独立配音轨，不另编原声台词。\n");
+                    .append(cue.speaker()).append("，");
+                if (separate) {
+                    text.append(cue.kind().equals("OFFSCREEN_DIALOGUE") ? "画外人物声音" : "画外旁白")
+                        .append("由后期独立配音添加，本次只生成匹配动作的环境声和音效；画内人物不说话、不随画外声音张嘴，不生成额外人声或背景人声。\n");
+                } else {
+                    text.append(cue.kind().equals("DIALOGUE") ? "画内人物对白，由视频同时生成可听见的声音和匹配口型；只有本句说话者开口，听者不跟口型"
+                            : "画外声音，画内人物不跟口型")
+                        .append("，用原句对应的语言清楚说出：『").append(cue.text()).append("』，中文使用自然普通话。不得改词、漏字或添加别的对白。\n");
+                }
             }
+            if (!execution.speech().isEmpty() && execution.speech().stream().noneMatch(c->"NATIVE".equals(c.source())))
+                text.append("本次视频原声仅包含环境声与动作音效，没有旁白、对白、演唱或可辨识的人声。\n");
             if (!execution.effects().isEmpty()) text.append("本次只生成正常彩色原片，禁止在生成模型内切黑白或渐变回彩；黑白区间由本地后期准确执行，这一要求覆盖前文的颜色时点描述。\n");
             for (String check:execution.acceptance()) append(text,"内容验收点",check);
         }

@@ -23,13 +23,30 @@ class VideoExecutionTest {
         assertThrows(BusinessException.class,()->execution(List.of(),List.of(new Effect("MONOCHROME",500,3001))).validate(3000,""));
     }
     @Test void staticStartAndActionPromptsAreSeparateAndExactDialogueIsActuallySent() {
-        var e=execution(List.of(new Speech("人物甲","ash","欢迎。",500,1700,"SYNTHESIZED","DIALOGUE")),List.of(new Effect("MONOCHROME",500,3000)));
+        var e=execution(List.of(new Speech("人物甲","","欢迎。",500,1700,"NATIVE","DIALOGUE")),List.of(new Effect("MONOCHROME",500,3000)));
         var shot=new ShotRow(1,1,1,3000,"拿起杯子再放回","欢迎。",null,"杯子落在桌面声","IMAGE_TO_VIDEO","向前伸手拿起杯子",null,false,e.json());
         String image=VideoPromptCompiler.image(shot,true,true),video=VideoPromptCompiler.video(shot,true);
         assertTrue(image.contains("人物甲站在桌前，双手自然垂下")); assertFalse(image.contains("向前伸手拿起杯子"));
         assertTrue(image.contains("全部输入参考")); assertTrue(video.contains("『欢迎。』")); assertTrue(video.contains("杯子落在桌面声"));
         assertTrue(video.contains("0.5—1.7秒")); assertTrue(video.contains("禁止在生成模型内切黑白"));
         assertTrue(video.contains("不倒回上一阶段")); assertTrue(video.contains("展示杯子后放回桌面"));
+    }
+    @Test void narrationIsSentToSpeechAndVideoIsOnlyAskedForAmbienceWithoutLipMovement() {
+        for (String kind:List.of("NARRATION","OFFSCREEN_DIALOGUE")) {
+            var e=execution(List.of(new Speech("解说","alloy","独立解说原句。",0,2000,"SYNTHESIZED",kind)),List.of());
+            e.validate(3000,"独立解说原句。");
+            var shot=new ShotRow(1,1,1,3000,"展示杯子","独立解说原句。",null,"桌面动作音效","IMAGE_TO_VIDEO","自然地拿起杯子",null,false,e.json());
+            String prompt=VideoPromptCompiler.video(shot,false);
+            assertFalse(prompt.contains("独立解说原句"),"不把待配旁白再次要求视频朗读");
+            assertTrue(prompt.contains("画内人物不说话")); assertTrue(prompt.contains("环境声与动作音效"));
+        }
+    }
+    @Test void captionsWithoutSpeechDoNotBecomeSpokenVideoInstructions() {
+        var e=execution(List.of(),List.of());
+        var shot=new ShotRow(1,1,1,3000,"展示杯子","","仅供阅读的字幕","桌面动作音效","IMAGE_TO_VIDEO","自然地拿起杯子",null,false,e.json());
+        String prompt=VideoPromptCompiler.video(shot,false);
+        assertFalse(prompt.contains("仅供阅读的字幕")); assertTrue(prompt.contains("不新增对白"));
+        assertEquals("仅供阅读的字幕",ComposeCommand.subtitleText(shot.subtitle(),shot.copyText()));
     }
     @Test void contentReviewNeverTurnsMissingEvidenceOrFailedChecksIntoPass() {
         var json=JsonMapper.builder().build();

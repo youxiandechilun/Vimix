@@ -250,18 +250,18 @@ class GenerationAutomaticPlannerTest {
         var first=new com.vimix.workbench.model.VideoExecution("REBUILD","工作室","中景","人物甲站在桌前","双手自然垂下","拿起杯子",true,List.of(),List.of(),List.of("杯子被完整拿起"));
         var same=new com.vimix.workbench.model.VideoExecution("CONTINUE","工作室","中景","手持杯子","拿起杯子","杯子放回桌面",true,List.of(),List.of(),List.of("不回跳"));
         var changed=new com.vimix.workbench.model.VideoExecution("CONTINUE","展厅","近景","两人对话","转身","点头",false,
-                List.of(new com.vimix.workbench.model.VideoExecution.Speech("人物乙","alloy","欢迎。",100,2500,"SYNTHESIZED","DIALOGUE")),List.of(),List.of("两个人物均匹配参考"));
+                List.of(new com.vimix.workbench.model.VideoExecution.Speech("人物乙","alloy","欢迎。",100,2500,"SYNTHESIZED","OFFSCREEN_DIALOGUE")),List.of(),List.of("两个人物均匹配参考"));
         List<ShotRow> shots=List.of(withExecution(shot(1,3000),first,null),withExecution(shot(2,3000),same,null),withExecution(shot(3,3000),changed,"欢迎。"));
         var model=new ModelRow(303,"speech","本机配音","SPEECH","openai-speech","local",null,null,"qwen",false,null,null,null,"text",null,false,null,true,false,false,null,null);
         var price=new PriceRow(304,303,1,null,null,null,null,1000L,null,Instant.EPOCH,true,Instant.EPOCH);
         when(catalog.resolve(USER,Kind.SPEECH,null)).thenReturn(new Resolved(model,price,"USER"));
         Quote quote=quote("SMART",shots,Map.of());
         assertTrue(quote.blockers().isEmpty(),quote.blockers().toString());
-        assertEquals(List.of("IMAGE","VIDEO","VIDEO","IMAGE","SPEECH","VIDEO"),quote.units().stream().map(UnitPlan::stepType).toList());
+        assertEquals(List.of("IMAGE","VIDEO","VIDEO","SPEECH","IMAGE","VIDEO"),quote.units().stream().map(UnitPlan::stepType).toList());
         assertEquals("PREVIOUS_VIDEO_LAST_FRAME",quote.units().get(2).inputMode());
-        assertEquals("PREVIOUS_VIDEO_LAST_FRAME",quote.units().get(3).inputMode(),"换场景先用前帧维持身份再重新建立首帧");
+        assertEquals("PREVIOUS_VIDEO_LAST_FRAME",quote.units().get(4).inputMode(),"换场景先用前帧维持身份再重新建立首帧");
         assertEquals("GENERATED_IMAGE",quote.units().getLast().inputMode());
-        assertEquals("欢迎。",quote.units().get(4).prompt()); assertEquals(2400,quote.units().get(4).durationMs());
+        assertEquals("欢迎。",quote.units().get(3).prompt()); assertEquals(2400,quote.units().get(3).durationMs());
         assertEquals(1,line(quote,"SPEECH").units());
     }
     @Test void stoppedLocalSpeechBlocksTheWholeAutomaticQuoteBeforeAnySupplierSubmission() {
@@ -278,6 +278,31 @@ class GenerationAutomaticPlannerTest {
         assertEquals(0,line(quote,"SPEECH").subtotalMicro());
         when(availability.problem(model)).thenReturn(null);
         assertTrue(quote("SMART",List.of(withExecution(shot(1,3000),execution,"你好。")),Map.of()).blockers().isEmpty());
+    }
+    @Test void nativeOnScreenDialogueDoesNotCreateOrQuoteASecondSpeechVoice() {
+        var execution=new com.vimix.workbench.model.VideoExecution("REBUILD","工作室","近景","正面站立","站立","点头",false,
+                List.of(new com.vimix.workbench.model.VideoExecution.Speech("人物甲","","你好。",0,2000,"NATIVE","DIALOGUE")),List.of(),List.of());
+        Quote quote=quote("SMART",List.of(withExecution(shot(1,3000),execution,"你好。")),Map.of());
+        assertTrue(quote.blockers().isEmpty()); assertEquals(List.of("IMAGE","VIDEO"),quote.units().stream().map(UnitPlan::stepType).toList());
+        assertFalse(quote.lines().stream().anyMatch(l->l.kind().equals("SPEECH")));
+        verify(catalog,never()).resolve(eq(USER),eq(Kind.SPEECH),any());
+    }
+    @Test void manualVideoStageAlsoExecutesAndQuotesNarrationAndRejectsUnconditionedLipSync() {
+        var model=new ModelRow(303,"speech","本机配音","SPEECH","openai-speech","local",null,null,"qwen",false,null,null,null,"text",null,false,null,true,false,false,null,null);
+        var price=new PriceRow(304,303,1,null,null,null,null,1000L,null,Instant.EPOCH,true,Instant.EPOCH);
+        when(catalog.resolve(USER,Kind.SPEECH,null)).thenReturn(new Resolved(model,price,"USER"));
+        for (String kind:List.of("NARRATION","OFFSCREEN_DIALOGUE","DIALOGUE")) {
+            var execution=new com.vimix.workbench.model.VideoExecution("REBUILD","工作室","近景","站立","站立","点头",false,
+                    List.of(new com.vimix.workbench.model.VideoExecution.Speech("人物甲","ash","你好。",0,2000,"SYNTHESIZED",kind)),List.of(),List.of());
+            var shots=List.of(withExecution(shot(1,3000),execution,"你好。"));
+            Quote quote=planner.quote(USER,detail(shots,Map.of(),"VIDEO"),shots,IMAGE_MODEL,VIDEO_MODEL,"VIDEOS",Map.of(1L,500L));
+            assertEquals(List.of("SPEECH","VIDEO"),quote.units().stream().map(UnitPlan::stepType).toList());
+            assertEquals(List.of(1,2),quote.units().stream().map(UnitPlan::stepNo).toList());
+            assertEquals(1,line(quote,"VIDEO").units()); assertEquals(1,line(quote,"SPEECH").units());
+            assertEquals(500L,quote.units().getLast().inputCandidateId());
+            if (kind.equals("DIALOGUE")) assertTrue(quote.blockers().stream().anyMatch(b->b.contains("音频驱动口型")));
+            else assertTrue(quote.blockers().isEmpty(),quote.blockers().toString());
+        }
     }
     private ShotRow withExecution(ShotRow s,com.vimix.workbench.model.VideoExecution e,String copy) {
         return new ShotRow(s.id(),s.planVersionId(),s.shotNo(),s.durationMs(),s.visual(),copy,s.subtitle(),s.audioNote(),s.generationMethod(),s.prompt(),s.sourceRange(),s.needsUpdate(),e.json());

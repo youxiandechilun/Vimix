@@ -41,7 +41,7 @@ public record VideoExecution(String transition, String scene, String camera, Str
                     || cue.speaker() == null || cue.speaker().isBlank() || cue.speaker().length() > 80
                     || cue.startMs() < end || cue.endMs() <= cue.startMs() || cue.endMs() > durationMs
                     || !Set.of("NATIVE", "SYNTHESIZED").contains(cue.source() == null ? "" : cue.source())
-                    || !Set.of("NARRATION", "DIALOGUE").contains(cue.kind() == null ? "" : cue.kind())
+                    || !Set.of("NARRATION", "DIALOGUE", "OFFSCREEN_DIALOGUE").contains(cue.kind() == null ? "" : cue.kind())
                     || !Double.isFinite(cue.speed()) || cue.speed()<.25 || cue.speed()>4
                     || "SYNTHESIZED".equals(cue.source()) && (cue.voice() == null || !cue.voice().matches("[A-Za-z0-9_.-]{1,80}")))
                 throw bad("配音需填写说话人、原文、声音来源及不重叠的镜内起止时间，合成配音还需音色");

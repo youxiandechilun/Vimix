@@ -7,11 +7,26 @@ const server = await componentServer(resolve(import.meta.dirname, '..')); after(
 const { default: Editor } = await server.ssrLoadModule('/src/components/workbench/ShotExecutionEditor.vue');
 const { default: Reviews } = await server.ssrLoadModule('/src/components/workbench/VideoQualityReviews.vue');
 const { default: Confirm } = await server.ssrLoadModule('/src/components/workbench/ConfirmGenerateDialog.vue');
+const { default: TaskCard } = await server.ssrLoadModule('/src/components/workbench/TaskCard.vue');
 const { workbenchApi, modelApi } = await server.ssrLoadModule('/src/api/modules.ts');
 const execution = () => ({ transition: 'REBUILD', scene: '客厅', camera: '平视中景', firstFramePrompt: '人物甲站在桌前',
   startState: '面向镜头', endState: '完成转身', motionRequired: true,
-  speech: [{ speaker: '人物甲', voice: 'ash', text: '你好。', startMs: 100, endMs: 2000, source: 'SYNTHESIZED', kind: 'DIALOGUE', speed: 1 }], effects: [], acceptance: ['转身动作完整'] });
+  speech: [{ speaker: '人物甲', voice: 'ash', text: '你好。', startMs: 100, endMs: 2000, source: 'SYNTHESIZED', kind: 'NARRATION', speed: 1 }], effects: [], acceptance: ['转身动作完整'] });
 const button = (view, text) => view.nodes().find(n => n.tag === 'button' && textOf(n).trim() === text);
+
+test('配音时长暂停后将后续步骤显示为未提交，配音运行中不冒充视频生成中', async context => {
+  const task={id:60,taskType:'GENERATE',generationStage:'SMART',status:'PARTIAL',progressDone:3,progressTotal:3,candidates:[],qualityReviews:[],steps:[
+    {stepNo:1,stepType:'SPEECH',shotNo:1,status:'SUCCEEDED'},
+    {stepNo:2,stepType:'IMAGE',shotNo:1,status:'FAILED',errorCode:'AUDIO_TIMING_BLOCKED'},
+    {stepNo:3,stepType:'VIDEO',shotNo:1,status:'FAILED',errorCode:'AUDIO_TIMING_BLOCKED'}]};
+  const view=await mountComponent(context,TaskCard,{task});
+  assert.match(textOf(view.host),/2 个步骤未提交/); assert.doesNotMatch(textOf(view.host),/2 个步骤未交付/);
+  await click(button(view,'展开步骤'));
+  const skipped=view.nodes().filter(n=>n.tag==='span' && textOf(n)==='未提交');
+  assert.equal(skipped.length,2); assert.equal(skipped.every(n=>JSON.stringify(n.props.class).includes('gray')),true);
+  view.props.value={...view.props.value,task:{...task,status:'RUNNING',steps:[{...task.steps[0],status:'RUNNING'},...task.steps.slice(1).map(step=>({...step,status:'QUEUED',errorCode:null}))]}};
+  await settle(); assert.match(textOf(view.host),/配音处理中/);
+});
 
 test('镜头执行编辑保留原对象，声音原文与口播一起修改，镜内秒数转换为毫秒', async context => {
   const original = execution(), changes = [], copies = [];
@@ -26,8 +41,20 @@ test('镜头执行编辑保留原对象，声音原文与口播一起修改，�
   await start.props.onInput({ target: { value: '0.4' } }); await settle();
   assert.equal(changes.at(-1).speech[0].startMs, 400);
   view.props.value = { ...view.props.value, readonly: true }; await settle();
-  assert.equal(button(view, '添加配音条目'), undefined);
+  assert.equal(button(view, '添加旁白'), undefined); assert.equal(button(view, '添加人物对白'), undefined);
   await input.props.onInput({ target: { value: '不该写入' } }); assert.equal(changes.length, 2);
+});
+
+test('旁白默认独立配音，画内人物默认视频原声，改为画外对白后改用独立配音', async context => {
+  const updates=[];
+  const model=execution(); model.speech=[];
+  const view=await mountComponent(context, Editor, {modelValue:model,durationMs:3000,copy:'你好。','onUpdate:modelValue':value=>updates.push(value)});
+  await click(button(view,'添加旁白')); assert.equal(updates.at(-1).speech[0].source,'SYNTHESIZED'); assert.equal(updates.at(-1).speech[0].kind,'NARRATION');
+  await click(button(view,'添加人物对白')); const dialogue=updates.at(-1); assert.equal(dialogue.speech[0].source,'NATIVE'); assert.equal(dialogue.speech[0].kind,'DIALOGUE');
+  view.props.value={...view.props.value,modelValue:dialogue}; await settle();
+  const label=view.nodes().find(n=>n.tag==='label' && textOf(n).startsWith('声音类型'));
+  await label.children.find(n=>n.tag==='select').props.onChange({target:{value:'OFFSCREEN_DIALOGUE'}}); await settle();
+  assert.equal(updates.at(-1).speech[0].source,'SYNTHESIZED'); assert.equal(updates.at(-1).speech[0].kind,'OFFSCREEN_DIALOGUE');
 });
 
 test('验收决定通过居中弹窗预览并确认，接受只保存决定，取消或失败不启动生成', async context => {

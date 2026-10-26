@@ -120,7 +120,7 @@ test('暂停NOTICE显示原任务真实交付数量、大图入口与继续按�
   context.mock.method(workbenchApi, 'confirm', async () => assert.fail('不能按最新v2重新全价生成'));
   const state = await mount(context, { messages });
   assert.match(textOf(state.view.host), /已处理 10 \/ 10/); assert.doesNotMatch(textOf(state.view.host), /已完成 10 \/ 10/);
-  assert.match(textOf(state.view.host), /已交付 1 张图片、0 段视频/);
+  assert.match(textOf(state.view.host), /已交付 1 张图片/);
   assert.match(textOf(state.view.host), /1 个步骤未交付，8 个步骤未提交/);
   assert.equal(state.view.nodes().find(node => node.tag === 'details' && String(node.props.class).includes('process-results')).props.open, true);
   assert.ok(labeled(state.view, '查看大图：已交付首帧')); assert.ok(button(state.view, '查看原方案'));
@@ -149,7 +149,7 @@ test('原任务免费核实入口贯通页面并刷新找回视频，核实期�
   assert.equal(state.view.nodes().filter(node => node.props.role === 'dialog').length, 0);
   updated = true; pending.resolve({ taskId: 7, items: [{ stepNo: 2, status: 'RECOVERED', candidateId: 88, message: '已取回', retrievedAt: null, expiresAt: null }] });
   await settle(); await settle(); await settle();
-  assert.match(textOf(state.view.host), /已找回原视频，未扣费/); assert.match(textOf(state.view.host), /已交付 0 张图片、1 段视频/);
+  assert.match(textOf(state.view.host), /已找回原视频，未扣费/); assert.match(textOf(state.view.host), /已交付 1 段视频/);
   assert.ok(state.view.nodes().some(node => node.tag === 'video' && node.props.src === '/isolated-late-video.mp4#t=0.5'));
   assert.match(textOf(state.view.host), /原截止记录：原核实截止未交付/); assert.deepEqual(state.calls.send, []);
 });

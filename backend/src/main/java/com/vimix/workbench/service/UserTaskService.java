@@ -163,6 +163,7 @@ public class UserTaskService {
         if (execution != null) return execution;
         return switch (code) {
             case "VIDEO_QUALITY_BLOCKED" -> "内容验收未通过或证据不足，后续生成已暂停；已交付文件保留，请在原会话查看验收意见";
+            case "AUDIO_TIMING_BLOCKED" -> "配音时长不适合当前镜头，已保留完整音频并暂停后续生成；请调整镜头时长或配音语速后保存新方案";
             case "CONTENT_REJECTED" -> "上游内容审核未通过，本次未交付，未扣积分；请调整素材或描述后重试";
             case "PROVIDER_REJECTED" -> "上游拒绝了本次生成，未交付单位未扣积分";
             case "PROVIDER_UNAVAILABLE" -> "上游暂时不可用，有限重试后仍未受理，未扣积分";
@@ -178,7 +179,7 @@ public class UserTaskService {
         if (code == null) return null;
         if (Set.of("PREPARATION_INTERRUPTED", "PREPARATION_CANCELLED", "UNIT_STALE", "RUNNER_ERROR", "GENERATION_FAILED",
                 "COMPOSE_FAILED", "PLAN_CHANGED", "ADAPTER_MISSING", "RESULT_UNKNOWN", "CONTENT_REJECTED",
-                "PROVIDER_REJECTED", "PROVIDER_UNAVAILABLE", "MEDIA_RECONCILIATION_EXPIRED", "MEDIA_NOT_SUBMITTED", "VIDEO_QUALITY_BLOCKED").contains(code)) return code;
+                "PROVIDER_REJECTED", "PROVIDER_UNAVAILABLE", "MEDIA_RECONCILIATION_EXPIRED", "MEDIA_NOT_SUBMITTED", "VIDEO_QUALITY_BLOCKED", "AUDIO_TIMING_BLOCKED").contains(code)) return code;
         if (AnalysisPreparationError.messageForCode(code) != null) return code;
         try { return AnalysisExecutionError.valueOf(code).name(); }
         catch (IllegalArgumentException ignored) { /* 检查业务错误白名单。 */ }

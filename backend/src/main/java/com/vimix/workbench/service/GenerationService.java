@@ -249,7 +249,7 @@ public class GenerationService {
                     if (unit.inputCandidateId() != null) review.validate(userId, plan.id(), unit.shotId(), unit.inputCandidateId());
                     Long sourceStepId = unit.dependencyStepNo() == null ? null : stepIds.get(unit.dependencyStepNo());
                     if (unit.dependencyStepNo() != null && sourceStepId == null) throw new IllegalStateException("自动生成的输入依赖顺序无效");
-                    String inputStage = auto ? ("IMAGE".equals(unit.stepType()) ? "IMAGES" : "SPEECH".equals(unit.stepType()) ? "SPEECH" : "VIDEOS") : quote.stage();
+                    String inputStage = "SPEECH".equals(unit.stepType()) ? "SPEECH" : auto ? ("IMAGE".equals(unit.stepType()) ? "IMAGES" : "VIDEOS") : quote.stage();
                     if ("VIDEO".equals(plan.outputKind())) {
                         inputs.freeze(userId, stepId.value(), inputStage, modelId, unit, sourceStepId, plan.aspectRatio());
                     } else inputs.freeze(userId, stepId.value(), inputStage, modelId, unit, sourceStepId);

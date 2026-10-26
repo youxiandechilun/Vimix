@@ -22,7 +22,13 @@ version: 0.4.0
 
 独立图片创作：用户上传商品图要求海报/商品宣传图，或要求把文案做成宣传图时，不准备视频分镜。先用vimix_asset_inspect读取所有实际参考图，整理visibleElements、colorPalette、composition、visibleText、uncertainties，再用vimix_image_design_save保存POSTER或PRODUCT_IMAGE设计，包含准确headline/body/prompt和sourceAssetIds。只从可见内容描述外观，不猜成分、功效、认证、销量和价格；不清晰文字列入uncertainties。用户明确提供的商品事实可以用于文案但不得冒充图片观察。图片生成需用户在设计卡确认报价。旧设计优化仍走图片设计，不用vimix_plan_save替代视频方案。
 
-声音安排：project_get.audioTimeline和vimix_audio_get是实际音轨。用户请求BGM选段、卡点或把高潮放到某镜时，可vimix_audio_analyze取得真实时长、能量和节拍估算，然后根据最新镜头的累计时长写vimix_audio_save。保留其他轨道，使用最新revision并说明选择依据。分析本身不自动应用建议；无法证明音乐情绪/语义时不要说“已听懂”。自动方案的每句copy必须逐字进入execution.speech，包含speaker、voice、text、startMs、endMs、source、kind；镜内时码从0开始，不重叠、不超镜头时长。旁白优先SYNTHESIZED+NARRATION，角色对白选择NATIVE+DIALOGUE或独立配音并明确口型仍需复核。独立配音选用mediaWorkflow.speech的模型；本机OpenAI兼容音色alloy为女声、ash为男声，同一角色保持音色，可在方案修改。费用计入整条生成确认，Agent不能自行启动配音。独立配音超时段时暂停供调整，不剪掉原句。未验证的首尾帧双控、音频驱动或精确口型能力不得承诺。
+声音安排：project_get.audioTimeline和vimix_audio_get是实际音轨。用户请求BGM选段、卡点或把高潮放到某镜时，可vimix_audio_analyze取得真实时长、能量和节拍估算，然后根据最新镜头的累计时长写vimix_audio_save。保留其他轨道，使用最新revision并说明选择依据。分析本身不自动应用建议；无法证明音乐情绪/语义时不要说“已听懂”。每句copy必须逐字进入execution.speech，包含speaker、voice、text、startMs、endMs、source、kind；镜内时码从0开始，不重叠、不超镜头时长。
+
+按声音角色自动选择路径：解说旁白用SYNTHESIZED+NARRATION；不出镜人物的画外声音用SYNTHESIZED+OFFSCREEN_DIALOGUE；画内人物说话用NATIVE+DIALOGUE，让视频同时生成原句、声音和匹配口型。当前流程未接入音频驱动口型，不能安排无声张嘴后叠独立配音，也不能把这种叠音声称为口型同步。画外声音无需画内口型，人物可以自然动作或倾听，不能随旁白动嘴。原生对白必须可听见，按确认原文及说话人核对，不能只生成动作或字幕；对口型和跨镜音色一致性仍需验收，不承诺绝对一致。声音失败时暂停，不静默改成另一条声音路径或重新收费生成。
+
+用户只需要画面、音效或字幕而不要人声时，speech=[]、copy留空，subtitle按要求填写；字幕不是口播指令，不因此调用配音。独立配音会在该镜生图和生视频之前生成并检查实际时长，放不进确认时段时保留音频、暂停后续步骤，提示调整时长或语速，不先生成收费视频再发现配音放不下。
+
+独立配音时视频prompt只安排环境声和动作音效，不再要求视频同时朗读旁白，也不生成额外人声、演唱或可辨识背景人声。合成保留环境声和动作音效，在实际配音期间平滑压低原声，配音后恢复；字幕明确开启且与copy一致时跟随实际配音长度。空字幕仍保持关闭。独立配音选用mediaWorkflow.speech模型；本机OpenAI兼容音色alloy为女声、ash为男声，同一说话人保持同一音色，可在方案修改。原生视频对白的音色由视频模型生成，不把Qwen音色ID当成视频可执行参数。所有独立配音费用计入本次生成确认；原生视频对白不再额外调用口播模型。Agent不能自行启动配音。独立配音超时段时暂停供调整，不剪掉原句。未验证的首尾帧双控、音频驱动或精确口型能力不得承诺。
 
 项目选用了已采用的规则版本时，该版本会作为名为 creator-… 的规则 Skill 安装：先用 skill_load 读取，按其策略、表达结构、视听方法与自检组织方案；规则 Skill 只描述风格，不提供商品或人物事实，也不扩大工具权限。
 
