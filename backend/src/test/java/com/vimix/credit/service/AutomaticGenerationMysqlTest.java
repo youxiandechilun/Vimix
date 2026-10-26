@@ -1,0 +1,429 @@
+package com.vimix.credit.service;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import com.vimix.admin.service.AdminAuthService;
+import com.vimix.asset.service.AssetService;
+import com.vimix.asset.service.MediaProbe;
+import com.vimix.asset.service.ProfileService;
+import com.vimix.asset.service.StorageService;
+import com.vimix.audio.service.AudioTimelineService;
+import com.vimix.common.config.MediaRecoveryProperties;
+import com.vimix.common.config.VimixProperties;
+import com.vimix.common.web.BusinessException;
+import com.vimix.common.web.ErrorCode;
+import com.vimix.modelcfg.model.ModelRows.Kind;
+import com.vimix.modelcfg.model.ModelRows.ModelRow;
+import com.vimix.modelcfg.model.ModelRows.PriceRow;
+import com.vimix.modelcfg.service.ModelCatalogService.Resolved;
+import com.vimix.work.service.WorkService;
+import com.vimix.workbench.model.WorkbenchRows.PlanRow;
+import com.vimix.workbench.model.WorkbenchRows.ShotRow;
+import com.vimix.workbench.model.UserTaskModels.TaskListQuery;
+import com.vimix.workbench.service.AutomaticVideoService;
+import com.vimix.workbench.service.CandidateMediaAccess;
+import com.vimix.workbench.service.CandidateService;
+import com.vimix.workbench.service.ComposeService;
+import com.vimix.workbench.service.ElementCanvasService;
+import com.vimix.workbench.service.GenerationInputService;
+import com.vimix.workbench.service.GenerationPlanner;
+import com.vimix.workbench.service.GenerationReviewService;
+import com.vimix.workbench.service.GenerationRunner;
+import com.vimix.workbench.service.GenerationService;
+import com.vimix.workbench.service.GenerationService.ConfirmRequest;
+import com.vimix.workbench.service.MediaTaskCompletionService;
+import com.vimix.workbench.service.PlanService;
+import com.vimix.workbench.service.PlanService.PlanDetail;
+import com.vimix.workbench.service.media.MediaAdapter;
+import com.vimix.workbench.service.media.VideoFramePreparation;
+import java.awt.Color;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import javax.imageio.ImageIO;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
+
+/** 随机私有 MySQL + 真 FFmpeg/存储/合成；供应商边界仅返回本机彩色样片，零外部调用。 */
+@EnabledIfEnvironmentVariable(named = "VIMIX_SDK_BILLING_TEST_JDBC_URL", matches = ".+")
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class AutomaticGenerationMysqlTest extends SdkBillingMysqlFixture {
+    @TempDir static Path root;
+    private final Clock clock = Clock.systemUTC();
+    private final JsonMapper json = JsonMapper.builder().build();
+    private VimixProperties properties;
+    private StorageService storage;
+    private CandidateMediaAccess media;
+    private AssetService assets;
+    private GenerationInputService inputs;
+    private GenerationReviewService review;
+    private GenerationPlanner planner;
+    private PlanService plans;
+    private GenerationRunner queuedRunner;
+    private GenerationService generation;
+
+    @BeforeAll
+    void services() {
+        properties = mock(VimixProperties.class);
+        when(properties.dataPath()).thenReturn(root);
+        when(properties.ffmpegTool(anyString())).thenAnswer(call -> call.getArgument(0));
+        when(properties.candidateTtlHours()).thenReturn(24);
+        storage = new StorageService(storageObjects, new MediaProbe(properties), properties, clock);
+        media = new CandidateMediaAccess(tasks, storage,
+                new WorkService(workRows, null, null, storage, new TransactionTemplate(manager), clock), clock);
+        assets = mock(AssetService.class);
+        var profiles = mock(ProfileService.class);
+        when(assets.byIds(anyLong(), anyList())).thenReturn(List.of());
+        when(profiles.imageGroups(anyLong())).thenReturn(Map.of());
+        for (Kind kind : List.of(Kind.IMAGE, Kind.VIDEO)) {
+            long id = kind == Kind.IMAGE ? 199 : 299;
+            long price = kind == Kind.IMAGE ? 1000 : 3000;
+            String protocol = kind == Kind.IMAGE ? "openai-image" : "yuanai-video";
+            sql("INSERT INTO model_config(id,code,display_name,kind,protocol,provider,model_id,enabled,input_types,created_at,updated_at)"
+                    + " VALUES (" + id + ",'automatic-" + id + "','本机自动成片测试','" + kind.name() + "','" + protocol
+                    + "','fixture','local-model',1,'text,image',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
+            sql("INSERT INTO model_price_version(id,model_config_id,version_no,unit_price_micro,effective_at,created_at)"
+                    + " VALUES (" + id + "," + id + ",1," + price + ",UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
+            ModelRow model = new ModelRow(id, "automatic-" + id, "本机自动成片测试", kind.name(), protocol,
+                    "fixture", null, null, "local-model", true, null, null, null, "text,image", 6,
+                    false, null, true, false, false, null, null);
+            PriceRow rate = new PriceRow(id, id, 1, null, null, null, null, price, null, Instant.EPOCH, true, Instant.EPOCH);
+            when(catalog.resolve(anyLong(), eq(kind), any())).thenReturn(new Resolved(model, rate, "USER"));
+            when(catalog.model(id)).thenReturn(model);
+            when(catalog.price(id)).thenReturn(rate);
+        }
+        plans = mock(PlanService.class);
+        review = new GenerationReviewService(generationReviews, tasks, plans, media, clock);
+        inputs = new GenerationInputService(generationInputs, assets, storage, media, json, clock, new VideoFramePreparation(properties));
+        planner = new GenerationPlanner(catalog, assets, new CreditAccountService(credits, clock), profiles, review);
+        queuedRunner = mock(GenerationRunner.class);
+        generation = generation(queuedRunner);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"AUTO", "CONTINUOUS"})
+    void oneConfirmationFreezesBothBudgetsAndExactDependenciesAndRetryReusesTheTask(String mode) {
+        Fixture f = project();
+        var quote = generation.quote(f.user(), f.plan(), 199L, 299L, mode);
+        int imageCount = mode.equals("AUTO") ? 2 : 1;
+        assertEquals(imageCount * 1000 + 6000, quote.totalMicro());
+        var request = new ConfirmRequest("one-confirmation", 199L, 299L, quote.totalMicro(), mode, null);
+        var task = generation.confirm(f.user(), f.plan(), request);
+        var steps = tasks.steps(task.id());
+        assertEquals(imageCount + 2, steps.size());
+        var imageAuth = billing.authorization(tasks.taskAuthorization(task.id(), "IMAGE").orElseThrow());
+        var videoAuth = billing.authorization(tasks.taskAuthorization(task.id(), "VIDEO").orElseThrow());
+        assertEquals(imageCount, imageAuth.mediaUnits());
+        assertEquals(imageCount * 1000, imageAuth.maxMicro());
+        assertEquals(2, videoAuth.mediaUnits());
+        assertEquals(6000, videoAuth.maxMicro());
+        assertEquals(quote.totalMicro(), credits.account(f.user()).orElseThrow().reservedMicro());
+        var run = automaticVideos.find(task.id()).orElseThrow();
+        assertEquals(mode, run.mode());
+        assertEquals(f.plan(), run.planVersionId());
+        assertEquals("WAITING", run.state());
+        assertNull(run.composeTaskId());
+        for (int i = 0; i < steps.size(); i++) {
+            var step = steps.get(i);
+            var frozen = generationInputs.find(step.id()).orElseThrow();
+            assertEquals("第" + frozen.shotNo() + "镜", frozen.prompt());
+            assertEquals(step.stepType().equals("IMAGE") ? 199 : 299, frozen.modelId());
+            assertEquals(step.stepType().equals("IMAGE") ? "IMAGES" : "VIDEOS", frozen.stage());
+            assertNull(frozen.inputObjectId(), "确认时只冻结依赖，不能偷用历史候选");
+            if (step.stepType().equals("IMAGE")) {
+                assertNull(frozen.sourceStepId());
+                assertEquals("DIRECT", frozen.inputMode());
+            } else {
+                assertEquals(steps.get(i - 1).id(), frozen.sourceStepId());
+                assertEquals(mode.equals("AUTO") || i == 1 ? "GENERATED_IMAGE" : "PREVIOUS_VIDEO_LAST_FRAME", frozen.inputMode());
+            }
+        }
+        assertEquals(task.id(), generation.confirm(f.user(), f.plan(), request).id());
+        verify(queuedRunner).start(task.id());
+        assertEquals(1, scalar("SELECT COUNT(*) FROM business_task WHERE project_id=" + f.plan() + " AND task_type='GENERATE'"));
+        assertEquals(2, scalar("SELECT COUNT(*) FROM task_authorization WHERE task_id=" + task.id()));
+        assertEquals(quote.totalMicro(), credits.account(f.user()).orElseThrow().reservedMicro());
+        BusinessException duplicate = assertThrows(BusinessException.class, () -> generation.confirm(f.user(), f.plan(),
+                new ConfirmRequest("another-key", 199L, 299L, quote.totalMicro(), mode, null)));
+        assertEquals(ErrorCode.TASK_ALREADY_SUBMITTED, duplicate.code());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"AUTO", "CONTINUOUS"})
+    void insufficientSecondBudgetReleasesTheFirstAndCreatesNoPartialChain(String mode) {
+        Fixture f = project();
+        sql("UPDATE credit_account SET balance_micro=2500 WHERE user_id=" + f.user());
+        sql("UPDATE credit_batch SET total_micro=2500 WHERE user_id=" + f.user());
+        var quote = generation.quote(f.user(), f.plan(), 199L, 299L, mode);
+        BusinessException error = assertThrows(BusinessException.class, () -> generation.confirm(f.user(), f.plan(),
+                new ConfirmRequest("cannot-fund-whole-chain", 199L, 299L, quote.totalMicro(), mode, null)));
+        assertEquals(ErrorCode.CREDIT_INSUFFICIENT, error.code());
+        assertEquals(0, credits.account(f.user()).orElseThrow().reservedMicro());
+        assertEquals(2500, credits.account(f.user()).orElseThrow().balanceMicro());
+        assertEquals(0, scalar("SELECT COUNT(*) FROM business_task WHERE project_id=" + f.plan() + " AND task_type='GENERATE'"));
+        assertTrue(automaticVideos.forPlan(f.plan()).isEmpty());
+        assertEquals("DRAFT", detail(f).plan().status());
+        assertEquals(0, scalar("SELECT COUNT(*) FROM billing_authorization WHERE user_id=" + f.user()
+                + " AND purpose='GENERATION' AND status='RESERVED'"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"AUTO,9:16","CONTINUOUS,9:16","AUTO,16:9","CONTINUOUS,16:9"})
+    void realLocalChainAutomaticallyComposesConfirmedAspectRatioAndChargesEachDeliveredUnitOnce(String mode,String aspectRatio) throws Exception {
+        Fixture f = project(aspectRatio);
+        int width="16:9".equals(aspectRatio) ? 1280 : 720,height="16:9".equals(aspectRatio) ? 720 : 1280;
+        LocalSamples adapter = new LocalSamples();
+        String laterAspect="16:9".equals(aspectRatio) ? "9:16" : "16:9";
+        adapter.afterFirstImage=() -> createLaterDraft(f,laterAspect);
+        var completion = new MediaTaskCompletionService(tasks, projects, billing, inputs, mock(AdminAuthService.class),
+                new TransactionTemplate(manager), clock, new MediaRecoveryProperties(5, 5));
+        var runner = new GenerationRunner(tasks, projects, plans, generationInputs, catalog, List.of(adapter), inputs,
+                storage, billing, properties, Runnable::run, clock, completion, new VideoFramePreparation(properties));
+        var actualGeneration = generation(runner);
+        var quote = actualGeneration.quote(f.user(), f.plan(), 199L, 299L, mode);
+        var request = new ConfirmRequest("complete-local-chain", 199L, 299L, quote.totalMicro(), mode, null);
+        var task = actualGeneration.confirm(f.user(), f.plan(), request);
+        assertTrue(tasks.steps(task.id()).stream().allMatch(step -> aspectRatio.equals(generationInputs.find(step.id()).orElseThrow().aspectRatio())));
+        assertEquals(1,scalar("SELECT COUNT(*) FROM plan_version WHERE project_id="+f.plan()+" AND version_no=2 AND aspect_ratio='"+laterAspect+"'"));
+        assertEquals("SUCCEEDED", tasks.find(task.id()).orElseThrow().status(), tasks.steps(task.id()).toString());
+        assertEquals("WAITING", automaticVideos.find(task.id()).orElseThrow().state());
+        assertTrue(projects.hasUnfinishedWork(f.user(), f.plan()), "自动成片衔接期间仍阻止删除原聊天");
+        assertTaskProjection(f, task.id(), "RUNNING");
+        assertEquals(0, userTasks.count(f.user(), "SUCCEEDED", "GENERATE"));
+        assertEquals(0, userTasks.deleteRemovableEntry(f.user(), task.id()), "生成交付但尚未合成时不能删除自动任务");
+        assertEquals(mode.equals("AUTO") ? 2 : 1, adapter.images);
+        assertEquals(2, adapter.videos);
+        assertEquals(2, adapter.videoInputs.size());
+        assertTrue(adapter.videoInputs.stream().allMatch(input -> input.width()==width && input.height()==height));
+        assertTrue(adapter.requestRatios.stream().allMatch(aspectRatio::equals),"首帧与视频供应商请求均须使用确认画幅");
+        for (var candidate : tasks.candidatesByTask(task.id())) {
+            var object = storage.object(candidate.objectId());
+            assertEquals(width,object.width());
+            assertEquals(height,object.height());
+        }
+        Color first = adapter.videoInputs.getFirst().center();
+        assertTrue(first.getBlue() > 220 && first.getRed() < 30, "首段使用蓝色生成图");
+        Color second = adapter.videoInputs.getLast().center();
+        if (mode.equals("CONTINUOUS")) {
+            assertTrue(second.getRed() > 220 && second.getBlue() < 30 && second.getGreen() < 30,
+                    "续段输入必须来自第一段红色视频末帧，不能复用最初蓝色图片：" + second);
+        } else {
+            assertTrue(second.getRed() > 220 && second.getGreen() > 220 && second.getBlue() < 30,
+                    "普通自动成片第二镜应使用本镜黄色生成图：" + second);
+        }
+        var candidates = new CandidateService(tasks, projects, null, plans, null, null, null, storage,
+                properties, clock, media, generationReviews);
+        var canvas = mock(ElementCanvasService.class);
+        when(canvas.effectiveBindings(f.user(), f.plan())).thenReturn(List.of());
+        var audio = mock(AudioTimelineService.class);
+        List<Runnable> composeJobs = new ArrayList<>();
+        var compose = new ComposeService(plans, candidates, tasks, projects, storage, properties, composeJobs::add,
+                json, clock, canvas, assets, taskCreation(), audio, new TransactionTemplate(manager));
+        var automatic = new AutomaticVideoService(automaticVideos, tasks, compose, projects, clock);
+        automatic.tick();
+        assertEquals("COMPOSING", automaticVideos.find(task.id()).orElseThrow().state());
+        assertTaskProjection(f, task.id(), "RUNNING");
+        assertEquals(0, userTasks.count(f.user(), "SUCCEEDED", "GENERATE"));
+        assertEquals(0, userTasks.deleteRemovableEntry(f.user(), task.id()), "合成进行中仍不能删除自动任务");
+        assertEquals(1, composeJobs.size());
+        composeJobs.getFirst().run();
+        automatic.tick();
+        var run = automaticVideos.find(task.id()).orElseThrow();
+        assertEquals("SUCCEEDED", run.state(), String.valueOf(run.errorMessage()));
+        assertTaskProjection(f, task.id(), "SUCCEEDED");
+        assertEquals(0, userTasks.count(f.user(), "RUNNING", "GENERATE"));
+        assertNotNull(run.composeTaskId());
+        assertEquals("SUCCEEDED", tasks.find(run.composeTaskId()).orElseThrow().status());
+        var composedCandidates = tasks.candidatesByTask(run.composeTaskId());
+        assertEquals(1, composedCandidates.size());
+        Path output = storage.path(storage.object(composedCandidates.getFirst().objectId()));
+        assertTrue(Files.isRegularFile(output));
+        var metadata = json.readTree(command(List.of("ffprobe", "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "stream=width,height,r_frame_rate:format=duration", "-of", "json", output.toString())));
+        assertEquals(width,metadata.path("streams").get(0).path("width").asInt());
+        assertEquals(height,metadata.path("streams").get(0).path("height").asInt());
+        assertEquals("30/1", metadata.path("streams").get(0).path("r_frame_rate").asString());
+        assertEquals(2.5, Double.parseDouble(metadata.path("format").path("duration").asString()), 0.10);
+        long balance = credits.account(f.user()).orElseThrow().balanceMicro();
+        assertEquals(1_000_000 - quote.totalMicro(), balance);
+        assertEquals(0, credits.account(f.user()).orElseThrow().reservedMicro());
+        for (String kind : List.of("IMAGE", "VIDEO")) {
+            var auth = billing.authorization(tasks.taskAuthorization(task.id(), kind).orElseThrow());
+            assertEquals("SETTLED", auth.status());
+            assertEquals(auth.maxMicro(), auth.settledMediaMicro());
+        }
+        assertEquals(task.id(), actualGeneration.confirm(f.user(), f.plan(), request).id());
+        runner.start(task.id());
+        automatic.tick();
+        assertEquals(run.composeTaskId(), compose.composeAutomatic(f.user(), f.plan(), f.plan(), task.id()).id());
+        assertEquals(mode.equals("AUTO") ? 2 : 1, adapter.images);
+        assertEquals(2, adapter.videos);
+        assertEquals(balance, credits.account(f.user()).orElseThrow().balanceMicro());
+        assertEquals(1, scalar("SELECT COUNT(*) FROM business_task WHERE project_id=" + f.plan() + " AND task_type='COMPOSE'"));
+        assertEquals(1, tasks.candidatesByTask(run.composeTaskId()).size());
+        assertTrue(tasks.candidatesByTask(task.id()).stream().noneMatch(candidate -> candidate.selectedForCompose()),
+                "自动成片无需用户逐段选入合成，也不改写手工选用状态");
+        assertEquals(1, userTasks.deleteRemovableEntry(f.user(), task.id()), "成片完成后允许移除用户任务条目");
+        assertTrue(userTasks.findOwned(f.user(), task.id()).isEmpty());
+        assertEquals(0, userTasks.count(f.user(), "SUCCEEDED", "GENERATE"));
+        assertEquals("SUCCEEDED", tasks.find(task.id()).orElseThrow().status(), "移除列表条目保留执行和计费记录");
+        assertEquals(balance, credits.account(f.user()).orElseThrow().balanceMicro());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"AUTO", "CONTINUOUS"})
+    void completedGenerationWithFailedCompositionIsListedAsPartialAndCanBeRemoved(String mode) {
+        Fixture f = project();
+        var quote = generation.quote(f.user(), f.plan(), 199L, 299L, mode);
+        var task = generation.confirm(f.user(), f.plan(),
+                new ConfirmRequest("failed-composition-projection", 199L, 299L, quote.totalMicro(), mode, null));
+        tasks.updateStatus(task.id(), "SUCCEEDED", null, null, clock.instant());
+        automaticVideos.finish(task.id(), "FAILED", "片段已交付，合成失败", clock.instant());
+        assertTaskProjection(f, task.id(), "PARTIAL");
+        assertEquals(0, userTasks.count(f.user(), "SUCCEEDED", "GENERATE"));
+        assertEquals(0, userTasks.count(f.user(), "RUNNING", "GENERATE"));
+        assertEquals(1, userTasks.deleteRemovableEntry(f.user(), task.id()));
+        assertTrue(userTasks.findOwned(f.user(), task.id()).isEmpty());
+        assertEquals("SUCCEEDED", tasks.find(task.id()).orElseThrow().status());
+    }
+
+    private void assertTaskProjection(Fixture f, long taskId, String status) {
+        assertEquals(status, userTasks.findOwned(f.user(), taskId).orElseThrow().status());
+        var all = userTasks.list(f.user(), null, "GENERATE", 20, 0);
+        assertEquals(List.of(taskId), all.stream().map(row -> row.id()).toList());
+        assertEquals(status, all.getFirst().status());
+        var query = new TaskListQuery(status, "GENERATE", "自动成片验收", null, null, null);
+        assertEquals(1, userTasks.countFiltered(f.user(), query));
+        var filtered = userTasks.listFiltered(f.user(), query, 20, 0);
+        assertEquals(List.of(taskId), filtered.stream().map(row -> row.id()).toList());
+        assertEquals(status, filtered.getFirst().status());
+    }
+
+    private GenerationService generation(GenerationRunner runner) {
+        return new GenerationService(plans, planner, billing, tasks, projects, runner, new TransactionTemplate(manager),
+                json, clock, taskCreation(), review, generationReviews, generationInputs, inputs, automaticVideos);
+    }
+
+    private record Fixture(long user,long plan,String aspectRatio) { }
+
+    private Fixture project() {
+        return project("9:16");
+    }
+
+    private Fixture project(String aspectRatio) {
+        long user = unit(0).userId(), plan = user * 1000;
+        sql("INSERT INTO project(id,user_id,mode,title,status,created_at,updated_at) VALUES (" + plan + "," + user
+                + ",'SAME_STYLE','自动成片验收','DRAFT',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
+        sql("INSERT INTO plan_version(id,project_id,version_no,status,title,script_text,author,created_at,aspect_ratio) VALUES ("
+                + plan + "," + plan + ",1,'DRAFT','方案','文案','USER',UTC_TIMESTAMP(3),'"+aspectRatio+"')");
+        for (int i = 1; i <= 2; i++) {
+            sql("INSERT INTO plan_shot(id,plan_version_id,shot_no,duration_ms,visual,generation_method,prompt) VALUES ("
+                    + (plan + i) + "," + plan + "," + i + "," + (i == 1 ? 1000 : 1500)
+                    + ",'画面','TEXT_TO_VIDEO','第" + i + "镜')");
+        }
+        Fixture fixture = new Fixture(user,plan,aspectRatio);
+        when(plans.detail(user, plan)).thenAnswer(call -> detail(fixture));
+        when(plans.confirm(user, plan)).thenAnswer(call -> {
+            sql("UPDATE plan_version SET status='CONFIRMED',confirmed_at=UTC_TIMESTAMP(3) WHERE id=" + plan);
+            return detail(fixture).plan();
+        });
+        return fixture;
+    }
+
+    private PlanDetail detail(Fixture f) {
+        boolean confirmed = scalar("SELECT COUNT(*) FROM plan_version WHERE id=" + f.plan() + " AND status='CONFIRMED'") == 1;
+        var plan = new PlanRow(f.plan(), f.plan(), 1, confirmed ? "CONFIRMED" : "DRAFT", "方案", null, "文案",
+                null,null,null,null,"USER",false,Instant.EPOCH,confirmed ? Instant.EPOCH : null,"VIDEO",f.aspectRatio());
+        var first = new ShotRow(f.plan() + 1, f.plan(), 1, 1000, "画面", "第一镜字幕", null, null, "TEXT_TO_VIDEO", "第1镜", null, false);
+        var second = new ShotRow(f.plan() + 2, f.plan(), 2, 1500, "画面", "第二镜字幕", null, null, "TEXT_TO_VIDEO", "第2镜", null, false);
+        return new PlanDetail(plan, List.of(first, second), Map.of());
+    }
+
+    private void createLaterDraft(Fixture f,String aspectRatio) {
+        long id=f.plan()+500;
+        sql("INSERT INTO plan_version(id,project_id,version_no,status,title,script_text,author,created_at,aspect_ratio) VALUES ("
+                +id+","+f.plan()+",2,'DRAFT','后来修改的方案','新文案','USER',UTC_TIMESTAMP(3),'"+aspectRatio+"')");
+        var draft=new PlanRow(id,f.plan(),2,"DRAFT","后来修改的方案",null,"新文案",null,null,null,null,"USER",false,
+                clock.instant(),null,"VIDEO",aspectRatio);
+        when(plans.versions(f.user(),f.plan())).thenReturn(List.of(draft,detail(f).plan()));
+        when(plans.detail(f.user(),id)).thenReturn(new PlanDetail(draft,List.of(),Map.of()));
+    }
+
+    private record FrameEvidence(int width, int height, Color center) { }
+
+    private static final class LocalSamples implements MediaAdapter {
+        int images;
+        int videos;
+        final List<FrameEvidence> videoInputs = new ArrayList<>();
+        final List<String> requestRatios = new ArrayList<>();
+        Runnable afterFirstImage=() -> { };
+
+        @Override public boolean supports(ModelRow model) { return model.id() == 199 || model.id() == 299; }
+
+        @Override public Submission submit(Input input) {
+            requestRatios.add(input.aspectRatio());
+            try {
+                if (input.kind() == MediaAdapter.Kind.IMAGE) {
+                    images++;
+                    if (images==1) afterFirstImage.run();
+                    BufferedImage image = new BufferedImage(160, 90, BufferedImage.TYPE_INT_RGB);
+                    var graphics = image.createGraphics();
+                    try { graphics.setColor(images == 1 ? Color.BLUE : Color.YELLOW); graphics.fillRect(0, 0, 160, 90); }
+                    finally { graphics.dispose(); }
+                    Path output = input.workDir().resolve("local-image-" + images + ".png");
+                    ImageIO.write(image, "png", output.toFile());
+                    return new Submission("local-image-" + images, output);
+                }
+                videos++;
+                assertNotNull(input.inputImage(), "视频必须拿到依赖生成的真实首帧文件");
+                assertNull(input.inputVideo());
+                BufferedImage frame = ImageIO.read(input.inputImage().toFile());
+                assertNotNull(frame);
+                videoInputs.add(new FrameEvidence(frame.getWidth(), frame.getHeight(),
+                        new Color(frame.getRGB(frame.getWidth() / 2, frame.getHeight() / 2))));
+                Path output = input.workDir().resolve("local-video-" + videos + ".mp4");
+                command(List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                        "color=c=" + (videos == 1 ? "red" : "lime") + ":s=160x90:r=24", "-t",
+                        String.format(Locale.ROOT, "%.3f", input.durationMs() / 1000.0), "-c:v", "libx264", "-preset", "ultrafast",
+                        "-pix_fmt", "yuv420p", output.toString()));
+                return new Submission("local-video-" + videos, output);
+            } catch (IOException ex) { throw new IllegalStateException(ex); }
+        }
+
+        @Override public Poll poll(Input input, String taskId) { throw new AssertionError("本机同步样片无需轮询"); }
+    }
+
+    private static String command(List<String> args) throws IOException {
+        Path log = Files.createTempFile(root, "automatic-media-", ".log");
+        Process process = new ProcessBuilder(args).redirectErrorStream(true).redirectOutput(log.toFile()).start();
+        try {
+            assertTrue(process.waitFor(60, TimeUnit.SECONDS), "本机媒体命令超时：" + args.getFirst());
+            String output = Files.readString(log);
+            assertEquals(0, process.exitValue(), output);
+            return output;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IOException(ex);
+        } finally {
+            if (process.isAlive()) process.destroyForcibly();
+            Files.deleteIfExists(log);
+        }
+    }
+}

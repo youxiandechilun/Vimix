@@ -18,7 +18,7 @@ import org.apache.ibatis.annotations.Update;
 public interface PlanMapper {
 
     String COLUMNS = "id, project_id, version_no, status, title, topic, script_text, voice_plan, subtitle_plan, keep_notes,"
-            + " change_notes, author, is_dev, created_at, confirmed_at, output_kind";
+            + " change_notes, author, is_dev, created_at, confirmed_at, output_kind, aspect_ratio";
     String SHOT_COLUMNS = "id, plan_version_id, shot_no, duration_ms, visual, copy_text, subtitle, audio_note,"
             + " generation_method, prompt, source_range, needs_update";
 
@@ -45,9 +45,9 @@ public interface PlanMapper {
     int maxVersion(@Param("projectId") long projectId);
 
     @Insert("INSERT INTO plan_version (project_id, version_no, status, title, topic, script_text, voice_plan, subtitle_plan,"
-            + " keep_notes, change_notes, author, is_dev, created_at, output_kind) VALUES (#{p.projectId}, #{p.versionNo}, 'DRAFT',"
+            + " keep_notes, change_notes, author, is_dev, created_at, output_kind, aspect_ratio) VALUES (#{p.projectId}, #{p.versionNo}, 'DRAFT',"
             + " #{p.title}, #{p.topic}, #{p.scriptText}, #{p.voicePlan}, #{p.subtitlePlan}, #{p.keepNotes}, #{p.changeNotes},"
-            + " #{p.author}, #{p.isDev}, #{now}, #{p.outputKind})")
+            + " #{p.author}, #{p.isDev}, #{now}, #{p.outputKind}, #{p.aspectRatio})")
     @Options(useGeneratedKeys = true, keyProperty = "key.id")
     int insert(@Param("key") GeneratedId key, @Param("p") PlanRow plan, @Param("now") Instant now);
 

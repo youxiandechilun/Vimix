@@ -38,14 +38,17 @@ class CandidateFeedbackToolTest {
     private final PlanService plans = mock(PlanService.class);
     private final JsonMapper json = JsonMapper.builder().build();
     private final AgentAudioToolService audio = mock(AgentAudioToolService.class);
+    private final ModelCatalogService catalog = mock(ModelCatalogService.class);
     private final com.vimix.workbench.service.ProjectAgentContextService contexts = mock(com.vimix.workbench.service.ProjectAgentContextService.class);
     private final AgentToolService service = new AgentToolService(tasks, briefs, plans, mock(AnalysisService.class),
             mock(RuleService.class), mock(ReferenceService.class), mock(MediaEvidenceService.class),
-            mock(CommentService.class), mock(StorageService.class), mock(ModelCatalogService.class), json,
+            mock(CommentService.class), mock(StorageService.class), catalog, json,
             mock(TranscriptService.class), mock(ElementCanvasService.class), mock(AgentTranscriptMapper.class), mock(AgentCreativeToolService.class), audio, contexts);
 
     @BeforeEach
     void prepare() {
+        when(catalog.resolve(anyLong(), any(), any())).thenThrow(new com.vimix.common.web.BusinessException(
+                com.vimix.common.web.ErrorCode.MODEL_UNAVAILABLE, "测试账号尚未配置媒体模型"));
         when(audio.handle(any(), eq("vimix_audio_get"), any())).thenReturn(com.vimix.agent.model.AgentModels.ToolReply.ok("{}"));
         when(plans.planRow(30)).thenReturn(plan(30));
         when(tasks.find(300)).thenReturn(Optional.of(new TaskRow(300, 7, 3L, 102L, "CHAT", "RUNNING", "chat:3:current-request", 30L,
@@ -67,6 +70,8 @@ class CandidateFeedbackToolTest {
         assertEquals("完整脚本文字", data.path("latestPlanDetail").path("plan").path("scriptText").asText());
         assertEquals("必须保留的第二镜头", data.path("latestPlanDetail").path("shots").get(1).path("prompt").asText());
         assertEquals(200, data.path("latestPlanDetail").path("shotAssets").path("302").get(0).asLong());
+        assertFalse(data.path("mediaWorkflow").path("video").path("available").asBoolean());
+        assertEquals(720, data.path("mediaWorkflow").path("output").path("width").asInt());
         verify(contexts).context(7, 3, "current-request");
     }
 
@@ -91,7 +96,53 @@ class CandidateFeedbackToolTest {
         when(plans.save(eq(7L), eq(3L), any(), eq("AGENT"), eq(31L), eq(false), eq(31L))).thenReturn(detail(plan(32)));
         var second = service.handle(unit(31L), "vimix_plan_save", planArgs());
         assertFalse(second.isError());
-        assertTrue(second.content().getFirst().text().contains("生成需用户确认，尚未开始"));
+        assertTrue(second.content().getFirst().text().contains("用户一次确认模型和整条费用"));
+        assertTrue(second.content().getFirst().text().contains("尚未开始生成"));
+    }
+
+    @Test
+    void explicitDurationMustMatchTimelineBeforeAnyDraftIsSaved() {
+        when(plans.latest(3)).thenReturn(plan(30));
+        var args = (tools.jackson.databind.node.ObjectNode) planArgs();
+        args.put("targetDurationSec", 10);
+        var reply = service.handle(unit(null), "vimix_plan_save", args);
+        assertTrue(reply.isError());
+        assertTrue(reply.content().getFirst().text().contains("时长"));
+        verify(plans, never()).save(anyLong(), anyLong(), any(), anyString(), any(), anyBoolean(), any());
+        verify(tasks, never()).unitSaved(anyString(), any(), any(), any());
+    }
+
+    @Test
+    void explicitLandscapeAndMatchingDurationAreSavedForReview() {
+        when(plans.latest(3)).thenReturn(plan(30));
+        when(plans.save(eq(7L), eq(3L), any(), eq("AGENT"), eq(30L), eq(false), eq(30L)))
+                .thenReturn(detail(plan(31)));
+        var args = (tools.jackson.databind.node.ObjectNode) planArgs();
+        args.put("targetDurationSec", 3);
+        args.put("aspectRatio", "16:9");
+        var reply = service.handle(unit(null), "vimix_plan_save", args);
+        assertFalse(reply.isError());
+        var draft = org.mockito.ArgumentCaptor.forClass(PlanService.PlanDraft.class);
+        verify(plans).save(eq(7L), eq(3L), draft.capture(), eq("AGENT"), eq(30L), eq(false), eq(30L));
+        assertEquals("16:9", draft.getValue().aspectRatio());
+        assertEquals(3000, draft.getValue().shots().getFirst().durationMs());
+        assertTrue(reply.content().getFirst().text().contains("尚未开始生成"));
+    }
+
+    @Test
+    void workflowExposesCurrentLandscapeAndBothAvailableOutputModes() {
+        var context = json.createObjectNode();
+        var detail = json.createObjectNode();
+        detail.putObject("plan").put("aspectRatio", "16:9");
+        context.set("latestPlanDetail", detail);
+        when(contexts.context(7, 3, "current-request")).thenReturn(context);
+        var reply = service.handle(unit(null), "vimix_project_get", json.createObjectNode());
+        assertFalse(reply.isError());
+        var workflow = json.readTree(reply.content().getFirst().text()).path("mediaWorkflow");
+        assertEquals("16:9", workflow.path("output").path("aspectRatio").asText());
+        assertEquals(1280, workflow.path("output").path("width").asInt());
+        assertEquals(720, workflow.path("output").path("height").asInt());
+        assertEquals(2, workflow.path("outputModes").size());
     }
 
     private tools.jackson.databind.JsonNode planArgs() {

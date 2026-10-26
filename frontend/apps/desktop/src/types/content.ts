@@ -413,8 +413,11 @@ export interface Selection {
   itemId: number;
 }
 
+export type VideoAspectRatio = "9:16" | "16:9";
+
 export interface PlanSummary {
   outputKind?: CreationOutputKind;
+  aspectRatio?: VideoAspectRatio;
   id: number;
   versionNo: number;
   title: string;
@@ -503,7 +506,7 @@ export interface Shot {
 }
 
 export interface PlanDetail {
-  plan: { id: number; projectId: number; outputKind?: CreationOutputKind; versionNo: number; status: "DRAFT" | "CONFIRMED" | "SUPERSEDED"; title: string;
+  plan: { id: number; projectId: number; outputKind?: CreationOutputKind; aspectRatio?: VideoAspectRatio; versionNo: number; status: "DRAFT" | "CONFIRMED" | "SUPERSEDED"; title: string;
     topic: string | null; scriptText: string; voicePlan: string | null; subtitlePlan: string | null; keepNotes: string | null;
     changeNotes: string | null; author: string; isDev: boolean; createdAt: IsoTime; confirmedAt: IsoTime | null };
   shots: Shot[];
@@ -522,7 +525,7 @@ export interface QuoteLine {
   source: string;
 }
 
-export type GenerationStage = "IMAGES" | "VIDEOS";
+export type GenerationStage = "IMAGES" | "VIDEOS" | "AUTO" | "CONTINUOUS";
 export interface ImageSelection { shotId: number; candidateId: number }
 
 export interface Quote {

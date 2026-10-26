@@ -6,7 +6,7 @@ import type { CandidateView } from "@/types/content";
 import { remaining } from "@/utils/format";
 
 /** 聊天内有限尺寸的候选：图片缩略图、视频封面＋播放控件；选定、保存、丢弃都是明确操作。 */
-const props = withDefaults(defineProps<{ candidate: CandidateView; busy?: boolean; allowVideoSelect?: boolean }>(), { busy: false, allowVideoSelect: true });
+const props = withDefaults(defineProps<{ candidate: CandidateView; busy?: boolean; allowVideoSelect?: boolean; managed?: boolean }>(), { busy: false, allowVideoSelect: true, managed: false });
 const emit = defineEmits<{ save: []; discard: []; select: [selected: boolean]; modify: []; optimize: []; chooseImage: []; reference: []; addAudio: [] }>();
 const menu = ref(false);
 const preview = ref(false);
@@ -59,18 +59,18 @@ function play(): void {
       <div v-if="menu" class="menu">
         <button type="button" :disabled="busy" @click="menu = false; emit('save')"><VIcon name="download" />保存到作品库</button>
         <button type="button" :disabled="busy" @click="menu = false; emit('reference')"><VIcon name="message" />引用到对话</button>
-        <button v-if="candidate.kind === 'VIDEO' && candidate.shotNo !== null" type="button" :disabled="busy" @click="menu = false; emit('select', !candidate.selectedForCompose)">
+        <button v-if="!managed && candidate.kind === 'VIDEO' && candidate.shotNo !== null" type="button" :disabled="busy" @click="menu = false; emit('select', !candidate.selectedForCompose)">
           <VIcon name="film" />{{ candidate.selectedForCompose ? "取消选入合成" : "选入合成" }}
         </button>
-        <button type="button" class="danger" :disabled="busy" @click="menu = false; emit('discard')"><VIcon name="trash" />{{ candidate.kind === 'IMAGE' ? '丢弃这张图片' : '丢弃这个结果' }}</button>
+        <button v-if="!managed" type="button" class="danger" :disabled="busy" @click="menu = false; emit('discard')"><VIcon name="trash" />{{ candidate.kind === 'IMAGE' ? '丢弃这张图片' : '丢弃这个结果' }}</button>
       </div>
     </figcaption>
-    <div v-if="usableImage" class="image-actions">
+    <div v-if="usableImage && !managed" class="image-actions">
       <button type="button" :disabled="busy" @click="emit('modify')"><VIcon name="edit" :size="15" />修改</button>
       <button type="button" :disabled="busy" @click="emit('optimize')"><VIcon name="sparkle" :size="15" />优化</button>
     </div>
     <button v-if="candidate.kind === 'AUDIO' && live()" type="button" class="choose-image" :disabled="busy" @click="emit('addAudio')"><VIcon name="audio" :size="15" />加入声音编排</button>
-    <button v-if="allowVideoSelect && usableImage && candidate.shotId !== null" type="button" class="choose-image" :class="{ chosen: candidate.selectedForVideo }" :disabled="busy"
+    <button v-if="!managed && allowVideoSelect && usableImage && candidate.shotId !== null" type="button" class="choose-image" :class="{ chosen: candidate.selectedForVideo }" :disabled="busy"
             :aria-pressed="candidate.selectedForVideo" @click="emit('chooseImage')">
       <VIcon :name="candidate.selectedForVideo ? 'check-circle' : 'image'" :size="15" />{{ candidate.selectedForVideo ? '已选作视频首帧' : '选作视频首帧' }}
     </button>

@@ -4,7 +4,7 @@ import VIcon from "@/components/common/VIcon.vue";
 import UserAvatar from "@/components/common/UserAvatar.vue";
 import type { Creator, Project } from "@/types/content";
 
-/** 复用当前资料仍逐阶段征求用户确认，不再提供自动出片开关。 */
+/** 展示当前资料与一次确认自动成片流程，不建立跨方案的持续收费授权。 */
 defineProps<{ open: boolean; project: Project | null; creator: Creator | null; ruleName: string | null; assetNames: string[] }>();
 const emit = defineEmits<{ close: [] }>();
 </script>
@@ -19,9 +19,9 @@ const emit = defineEmits<{ close: [] }>();
       <dt>生成模型</dt><dd>使用你在设置中选择的图片／视频默认模型</dd>
     </dl>
     <ol class="flow">
-      <li><VIcon name="file" :size="18" /><div><strong>确认方案</strong><p>先沟通文案、分镜、画面和声音安排，再确认本次细节图片与积分。</p></div></li>
-      <li><VIcon name="image" :size="18" /><div><strong>查看并确认图片</strong><p>逐张查看大图，按需要修改、优化或丢弃，并明确选择各镜头的视频首帧。</p></div></li>
-      <li><VIcon name="video" :size="18" /><div><strong>确认后生成视频</strong><p>核对已选图片、视频模型和本次积分，再提交视频任务。</p></div></li>
+      <li><VIcon name="file" :size="18" /><div><strong>说出创作想法</strong><p>一句话也能开始，或详细描述每秒画面与口播。系统先整理可编辑方案，按顺序展示各段时间、画面、提示词和字幕。</p></div></li>
+      <li><VIcon name="image" :size="18" /><div><strong>先审阅，再确认模型与费用</strong><p>在对话、方案编辑页或画布核对同一方案，可改横屏 16:9／竖屏 9:16。满意后点击“生成完整视频”，一次确认模型与总积分。</p></div></li>
+      <li><VIcon name="video" :size="18" /><div><strong>自动生成并拼接</strong><p>生成首帧后依次生成视频；连续模式以上一段末帧续接下一段。全部片段完成后自动拼接，在本对话查看并保存成片。</p></div></li>
     </ol>
     <template #footer><button type="button" class="btn primary" @click="emit('close')">知道了</button></template>
   </ModalDialog>

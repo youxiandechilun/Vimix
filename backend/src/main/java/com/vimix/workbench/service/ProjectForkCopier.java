@@ -63,7 +63,7 @@ public class ProjectForkCopier {
             GeneratedId target = new GeneratedId();
             plans.insert(target, new PlanRow(0, targetId, source.versionNo(), "DRAFT", source.title(), source.topic(),
                     source.scriptText(), source.voicePlan(), source.subtitlePlan(), source.keepNotes(), source.changeNotes(),
-                    source.author(), source.isDev(), now, null, source.outputKind()), now);
+                    source.author(), source.isDev(), now, null, source.outputKind(), source.aspectRatio()), now);
             ids.put(source.id(), target.value());
             copyShots(source.id(), target.value());
             if (!"VIDEO".equals(source.outputKind())) designs.copyForPlan(source.id(), target.value(), targetId, now);

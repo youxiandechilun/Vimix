@@ -55,7 +55,7 @@ public class RepeatConfigService {
     public RepeatConfigRow save(long userId, long projectId, RepeatRequest r) {
         projects.get(userId, projectId);
         if (r.enabled()) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "请先确认方案生成图片，检查图片后再确认生成视频，已停用自动出片");
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请在每个方案中一次确认模型和完整费用后自动成片，尚未启用跨方案长期付费授权");
         }
         Long planId = r.planVersionId();
         if (planId == null) {
@@ -84,6 +84,6 @@ public class RepeatConfigService {
         if (config == null || !config.enabled()) {
             return;
         }
-        mapper.insertNoticeOnce(projectId, noticeKey, "方案已准备好，请先确认细节并生成图片，检查图片后再确认生成视频。", clock.instant());
+        mapper.insertNoticeOnce(projectId, noticeKey, "方案已准备好，确认模型和完整费用后将自动生成首帧、视频并拼接成片。", clock.instant());
     }
 }

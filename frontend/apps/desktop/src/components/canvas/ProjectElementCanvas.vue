@@ -14,6 +14,8 @@ import CreativeResourceNode from "@/components/canvas/CreativeResourceNode.vue";
 import CandidateImagePreview from "@/components/workbench/CandidateImagePreview.vue";
 import ImageDesignDialog from "@/components/creation/ImageDesignDialog.vue";
 import CreativeHistoryDialog from "@/components/creation/CreativeHistoryDialog.vue";
+import ModalDialog from "@/components/common/ModalDialog.vue";
+import PlanTimeline from "@/components/workbench/PlanTimeline.vue";
 import { useCandidateActions } from "@/composables/use-candidate-actions";
 import { useToast } from "@/stores/toast";
 import { DRAG_MIME, TYPE_META, type DragSource } from "@/components/canvas/elementTypes";
@@ -22,6 +24,7 @@ import { useElementCanvasGraph } from "@/composables/use-element-canvas-graph";
 import { useSession } from "@/stores/session";
 import type { CandidateView, CanvasElementView } from "@/types/content";
 import type { ComposerReference, ImageDesign, ImageDesignReanalysis } from "@/types/creative";
+import { planTime, planTimeline, videoAspectLabel } from "@/utils/plan-timeline";
 
 const props = withDefaults(defineProps<{ projectId: number; embedded?: boolean; refreshKey?: string | number }>(), { embedded: false });
 const emit = defineEmits<{ generated: []; back: []; reference: [reference: ComposerReference]; candidate: [candidate: CandidateView]; modify: [candidate: CandidateView]; copy: [value: { content: string }]; audio: []; addAudio: [candidate: CandidateView]; generateDesign: [planId: number]; reanalyze: [request: ImageDesignReanalysis]; referenceDesign: [design: ImageDesign] }>();
@@ -40,6 +43,12 @@ const graphId = `project-element-canvas-${useId()}`;
 const preview = ref<CandidateView | null>(null);
 const editDesign = ref<ImageDesign | null>(null);
 const historyOpen = ref(false);
+const planOpen = ref(false);
+const currentPlan = computed(() => {
+  const plan = canvas.value?.creativeState?.latestPlan;
+  return plan && plan.plan.outputKind !== "POSTER" && plan.plan.outputKind !== "PRODUCT_IMAGE" ? plan : null;
+});
+const planDuration = computed(() => planTimeline(currentPlan.value?.shots ?? []).at(-1)?.endMs ?? 0);
 const historyDialog = ref<InstanceType<typeof CreativeHistoryDialog> | null>(null);
 const toast = useToast();
 const candidateActions = useCandidateActions(computed(() => `${session.profile?.id}:${session.token}:${props.projectId}`), async () => { await load(); historyDialog.value?.reload(); emit("generated"); },
@@ -58,20 +67,22 @@ const voiceLines = computed(() => {
   return (canvas.value?.report?.transcript ?? []).filter(line => element.startSec == null || line.startSec == null
     || (line.startSec >= element.startSec - 0.5 && line.startSec <= (element.endSec ?? Infinity)));
 });
-watch(graphKey, () => { selectedId.value = null; draftText.value = ""; tab.value = "library"; }, { flush: "sync" });
+watch(graphKey, () => { selectedId.value = null; draftText.value = ""; tab.value = "library"; planOpen.value = false; }, { flush: "sync" });
 watch(selected, value => { if (!value && tab.value === "detail") tab.value = "library"; });
 
 function onNodeClick(event: { node: Node }): void {
   if (event.node.type === "shot") {
     const current = canvas.value;
-    const sourceShot = current?.shots[Number(event.node.id.slice(5)) - 1];
-    if (!current || !sourceShot) return;
+    if (!current) return;
+    const index = Number(event.node.id.slice(5)) - 1;
     if (current.source === "REFERENCE") {
+      const sourceShot = current.shots[index];
+      if (!sourceShot) return;
       emit("copy", { content: `针对参考视频「${current.referenceTitle || '未命名参考视频'}」${current.analysis ? `分析 v${current.analysis.versionNo}` : ''}的原片镜头 ${sourceShot.no}（${sourceShot.startSec}—${sourceShot.endSec} 秒）：\n${sourceShot.caption || '该镜头未提供文字观察，请先核对参考画面。'}\n这是参考原片的观察，请据此调整创作要求，不要把它直接当作当前创作方案中的同号镜头。` });
       return;
     }
-    const shot = current.creativeState?.latestPlan?.shots.find(item => item.shotNo === sourceShot.no);
-    if (shot) emit("reference", { type: "SHOT", id: shot.id, label: `镜头 ${sourceShot.no}`, previewUrl: null });
+    const shot = current.creativeState?.latestPlan?.shots[index];
+    if (shot) emit("reference", { type: "SHOT", id: shot.id, label: `镜头 ${shot.shotNo}`, previewUrl: null });
     return;
   }
   if (event.node.type !== "element") return;
@@ -113,6 +124,7 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
       </div>
       <span v-if="!embedded" class="muted small">共 {{ views.length }} 个{{ isCreation ? "创作要素" : "元素" }}，已{{ isCreation ? "设置" : "处理" }} {{ replacedCount }} 个</span>
       <div class="toolbar-actions">
+        <button v-if="currentPlan" type="button" class="btn ghost sm" @click="planOpen = true">方案时间轴 · {{ videoAspectLabel(currentPlan.plan.aspectRatio) }}</button>
         <button v-if="resourceCount" type="button" class="btn ghost sm" @click="focusResources()">创作结果 {{ resourceCount }}</button>
         <button type="button" class="btn ghost sm" @click="historyOpen = true">全部记录</button>
         <button type="button" class="btn ghost sm" @click="emit('audio')"><VIcon name="audio" :size="15" />声音</button>
@@ -236,6 +248,15 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
         </section>
       </aside>
     </div>
+    <ModalDialog v-if="currentPlan && planOpen" :open="true" title="当前创作方案时间轴" :width="880" @close="planOpen = false">
+      <h3>{{ currentPlan.plan.title }} · v{{ currentPlan.plan.versionNo }}</h3>
+      <p class="muted small">{{ videoAspectLabel(currentPlan.plan.aspectRatio) }} · {{ currentPlan.shots.length }} 段 · 总时长 {{ planTime(planDuration) }}</p>
+      <PlanTimeline :shots="currentPlan.shots" :initial-limit="120" />
+      <template #footer>
+        <button type="button" class="btn" @click="planOpen = false">关闭</button>
+        <RouterLink class="btn primary" :to="`/workbench/${projectId}/plan?plan=${currentPlan.plan.id}`">查看并编辑同一方案</RouterLink>
+      </template>
+    </ModalDialog>
     <CandidateImagePreview v-if="preview" :open="true" :candidate="preview" @close="preview = null" />
     <ImageDesignDialog :design="editDesign" @close="editDesign = null" @saved="load(); emit('generated')" @reanalyze="emit('reanalyze', $event)" />
     <CreativeHistoryDialog ref="historyDialog" :open="historyOpen" :project-id="projectId" :busy-ids="candidateActions.busyIds.value" @close="historyOpen = false" @candidate="emit('candidate', $event); historyOpen = false" @copy="emit('copy', $event); historyOpen = false" @modify="emit('modify', $event); historyOpen = false" @design="editDesign = $event; historyOpen = false" @generate="emit('generateDesign', $event); historyOpen = false" @save="candidateActions.run('save', [$event])" @discard="candidateActions.run('discard', [$event])" @add-audio="emit('addAudio', $event); historyOpen = false" @reference-design="emit('referenceDesign', $event); historyOpen = false" />

@@ -33,7 +33,11 @@ public class PlanService {
     }
 
     public record PlanDraft(String title, String topic, String scriptText, String voicePlan, String subtitlePlan,
-            String keepNotes, String changeNotes, List<ShotDraft> shots) {
+            String keepNotes, String changeNotes, List<ShotDraft> shots, String aspectRatio) {
+        public PlanDraft(String title, String topic, String scriptText, String voicePlan, String subtitlePlan,
+                String keepNotes, String changeNotes, List<ShotDraft> shots) {
+            this(title, topic, scriptText, voicePlan, subtitlePlan, keepNotes, changeNotes, shots, null);
+        }
     }
 
     public record PlanDetail(PlanRow plan, List<ShotRow> shots, Map<Long, List<Long>> shotAssets) {
@@ -95,8 +99,15 @@ public class PlanService {
         if (expectedLatestPlanId != null && (latest == null || latest.id() != expectedLatestPlanId)) {
             throw new BusinessException(ErrorCode.VERSION_CONFLICT, "方案已更新，请基于最新方案重新发起图片优化；本轮未保存旧方案");
         }
-        if (draft.shots() == null || draft.shots().isEmpty() || draft.shots().size() > 20) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "方案需包含 1—20 个镜头");
+        if (draft.shots() == null || draft.shots().isEmpty() || draft.shots().size() > 120) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "方案需包含 1—120 个镜头");
+        }
+        PlanRow basis = basedOnPlanId == null ? latest : mapper.find(basedOnPlanId)
+                .filter(p -> p.projectId() == projectId).orElse(latest);
+        String aspectRatio = draft.aspectRatio() == null || draft.aspectRatio().isBlank()
+                ? basis == null ? "9:16" : basis.aspectRatio() : draft.aspectRatio();
+        if (!Set.of("9:16", "16:9").contains(aspectRatio)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "视频画幅请选择竖屏9:16或横屏16:9");
         }
         List<ShotRow> previous = basedOnPlanId == null ? List.of() : mapper.shots(basedOnPlanId);
         int version = mapper.maxVersion(projectId) + 1;
@@ -105,7 +116,7 @@ public class PlanService {
         mapper.insert(key, new PlanRow(0, projectId, version, "DRAFT", clip(draft.title(), 100, "未命名方案"),
                 clip(draft.topic(), 300, null), clip(draft.scriptText(), 8000, ""), clip(draft.voicePlan(), 1000, null),
                 clip(draft.subtitlePlan(), 1000, null), clip(draft.keepNotes(), 1000, null),
-                clip(draft.changeNotes(), 1000, null), author, isDev, now, null), now);
+                clip(draft.changeNotes(), 1000, null), author, isDev, now, null, "VIDEO", aspectRatio), now);
         int shotNo = 1;
         for (ShotDraft s : draft.shots()) {
             String method = s.generationMethod() == null ? "TEXT_TO_VIDEO" : s.generationMethod();

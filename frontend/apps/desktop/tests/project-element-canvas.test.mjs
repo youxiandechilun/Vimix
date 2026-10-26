@@ -199,3 +199,29 @@ test('图视口只在来源改变时初始化，刷新、布局尺寸变化和�
   await flow.emits.nodesInitialized([]); assert.equal(viewportCalls.length, 2);
   assert.notDeepEqual(graph.nodes.value.find(node => node.id === 'el-person').position, { x: 788, y: 944 });
 });
+
+test('创作画布按当前方案累加分段时间并带原口播、方式和编辑位置，刷新版本不维护另一个方案副本', async context => {
+  context.mock.method(referenceApi, 'frames', async () => []);
+  const plan = { plan: { id: 70, aspectRatio: '16:9' }, shots: [
+    { id: 701, shotNo: 1, durationMs: 2000, visual: '用户指定开场', copyText: '第一段原文', subtitle: '字幕一', generationMethod: 'IMAGE_TO_VIDEO', prompt: '开场提示词' },
+    { id: 702, shotNo: 2, durationMs: 3000, visual: '用户指定收尾', copyText: '第二段原文', subtitle: '字幕二', generationMethod: 'TEXT_TO_VIDEO', prompt: '收尾提示词' },
+  ] };
+  const canvas = ref(snapshot(8, { planId: 70, creativeState: { latestPlan: plan }, shots: [] }));
+  let graph;
+  await mountComponent(context, { setup() {
+    graph = useElementCanvasGraph({ id: 'canvas-plan-timeline-test', canvas, graphKey: ref('creation'), selectedId: ref(null), dropOn: async () => {} });
+    return () => h('div');
+  } }, {});
+  const nodes = () => graph.nodes.value.filter(node => node.type === 'shot');
+  assert.deepEqual(nodes().map(node => [node.data.start, node.data.end]), [[0, 2], [2, 5]]);
+  assert.equal(nodes()[1].data.planShot.copyText, '第二段原文');
+  assert.equal(nodes()[1].data.planShot.generationMethod, 'TEXT_TO_VIDEO');
+  assert.equal(nodes()[1].data.aspectRatio, '16:9');
+  assert.equal(nodes()[1].data.editTo, '/workbench/8/plan?plan=70&shot=702');
+  canvas.value = snapshot(8, { planId: 71, creativeState: { latestPlan: { plan: { id: 71, aspectRatio: '9:16' }, shots: [
+    { ...plan.shots[0], id: 711, durationMs: 1000 }, { ...plan.shots[1], id: 712 },
+  ] } } }); await flush();
+  assert.deepEqual(nodes().map(node => [node.data.start, node.data.end]), [[0, 1], [1, 4]]);
+  assert.equal(nodes()[1].data.editTo, '/workbench/8/plan?plan=71&shot=712');
+  assert.equal(nodes()[1].data.aspectRatio, '9:16');
+});

@@ -63,7 +63,8 @@ public class MediaTaskCompletionService {
         var context=context(taskId,stepId);
         return Boolean.TRUE.equals(transactions.execute(tx -> {
             var state=lock(context);
-            if (state==null || CLOSED.contains(state.authorization.status()) || !"QUEUED".equals(state.step.status())) return false;
+            if (state==null || !ACTIVE.contains(state.task.status()) || CLOSED.contains(state.authorization.status())
+                    || !"QUEUED".equals(state.step.status())) return false;
             return tasks.updateStep(stepId,"RUNNING",null,null,null,clock.instant())==1;
         }));
     }
@@ -161,10 +162,11 @@ public class MediaTaskCompletionService {
         releaseInputs(taskId);
     }
 
-    /** 进程退出后不能重发可能已提交的步骤；尚未发送的步骤明确失败。 */
+    /** 进程退出后只核实可能已提交的步骤；自动链尚未提交的步骤持久等待依赖恢复。 */
     public void interrupted(long taskId) {
         var task=tasks.find(taskId).orElse(null);
         if (task==null || !ACTIVE.contains(task.status())) return;
+        boolean pipeline=inputs.hasDependencies(taskId);
         for (var source:tasks.steps(taskId)) {
             if (!Set.of("IMAGE","VIDEO","SPEECH").contains(source.stepType()) || !ACTIVE.contains(source.status())) continue;
             var context=context(taskId,source.id());
@@ -172,6 +174,7 @@ public class MediaTaskCompletionService {
                 var state=lock(context);
                 if (!open(state) || "UNKNOWN".equals(state.step.status())) return;
                 boolean unstarted="QUEUED".equals(state.step.status());
+                if (pipeline && unstarted) return;
                 String status=unstarted ? "FAILED" : "UNKNOWN";
                 tasks.updateStep(source.id(),status,null,unstarted ? "MEDIA_NOT_SUBMITTED" : "RESULT_UNKNOWN",
                         unstarted ? "执行已中断，本单位尚未提交，未扣积分" : "执行已中断，将核实原请求并在期限内结束",clock.instant());

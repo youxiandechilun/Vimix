@@ -430,8 +430,10 @@ async function chooseReference(id: number): Promise<void> {
   if (await changeSetup({ referenceVideoId: id })) referencePickerOpen.value = false;
 }
 
-function openConfirmation(planId: number, stage: GenerationStage = "IMAGES", shotId: number | null = null): void {
-  confirmStage.value = stage;
+function openConfirmation(planId: number, stage?: GenerationStage, shotId: number | null = null): void {
+  const plan = wb.messages.value.find(message => message.plan?.id === planId)?.plan;
+  const isImage = plan?.outputKind === "POSTER" || plan?.outputKind === "PRODUCT_IMAGE" || wb.designs.value.some(design => design.planVersionId === planId);
+  confirmStage.value = stage ?? (isImage ? "IMAGES" : "CONTINUOUS");
   confirmShotId.value = shotId;
   confirmPlanId.value = planId;
 }
@@ -590,7 +592,7 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
       </div>
     </section>
     <section v-if="canvasMounted && projectId !== null" v-show="canvasVisible" class="canvas-pane" aria-label="元素画布区域">
-      <ProjectElementCanvas :project-id="projectId" embedded :refresh-key="canvasRefreshKey" @generated="canvasGenerated" @reference="referenceObject" @candidate="referenceCandidate" @copy="referenceText" @modify="c => openCandidate(c, 'modify')" @audio="openAudio()" @add-audio="openAudio" @generate-design="id => openConfirmation(id)" @reanalyze="reanalyzeDesign" @reference-design="referenceDesign" />
+      <ProjectElementCanvas :project-id="projectId" embedded :refresh-key="canvasRefreshKey" @generated="canvasGenerated" @reference="referenceObject" @candidate="referenceCandidate" @copy="referenceText" @modify="c => openCandidate(c, 'modify')" @audio="openAudio()" @add-audio="openAudio" @generate-design="id => openConfirmation(id, 'IMAGES')" @reanalyze="reanalyzeDesign" @reference-design="referenceDesign" />
     </section>
     <SidePanel v-if="ui.sidePanelOpen" v-show="!canvasVisible" class="materials-pane" :key="ownerId ?? 'anonymous'" :creator="creator" :mode="mode" :selections="selections" :reference-video-id="referenceVideoId"
                :rule-version-id="ruleVersionId" :selection-busy="selectionBusy || sending || deletingProject || canvasBusy" :picking-reference="referencePickerOpen" :creator-profile-open="creatorProfileOpen"

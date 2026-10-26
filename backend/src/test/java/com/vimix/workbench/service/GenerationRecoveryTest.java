@@ -20,6 +20,9 @@ import com.vimix.workbench.model.WorkbenchRows.TaskRow;
 import com.vimix.workbench.service.media.MediaAdapter;
 import com.vimix.workbench.service.media.MediaAdapter.Input;
 import com.vimix.workbench.service.media.MediaAdapter.Kind;
+import com.vimix.workbench.service.media.VideoFramePreparation;
+import com.vimix.asset.model.StorageRows.*;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
@@ -32,6 +35,49 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class GenerationRecoveryTest {
+    @Test
+    void deletedSquareDesignStillDeliversOriginalRequestUsingFrozenAspectRatio(@TempDir Path dataDir) throws Exception {
+        var tasks=mock(TaskMapper.class); var mapper=mock(GenerationInputMapper.class);
+        var inputs=mock(GenerationInputService.class); var billing=mock(BillingService.class);
+        var plans=mock(PlanService.class); var catalog=mock(ModelCatalogService.class);
+        var adapter=mock(MediaAdapter.class); var frames=mock(VideoFramePreparation.class);
+        var storage=mock(StorageService.class); var completion=mock(MediaTaskCompletionService.class);
+        var properties=mock(VimixProperties.class); var task=mock(TaskRow.class);
+        var authorization=mock(AuthorizationRow.class); var model=mock(ModelRow.class);
+        var step=new StepRow(3,2,1,"IMAGE",4L,"UNKNOWN","model:99","original-square",null,null,null,null);
+        var frozen=new InputRow(3,"IMAGES",99,"方形设计",3000,1,null,null,null,"[]",Instant.now(),null,"DIRECT","1:1");
+        Path file=Files.write(dataDir.resolve("square.png"),new byte[]{1});
+        when(tasks.find(2)).thenReturn(Optional.of(task)); when(tasks.steps(2)).thenReturn(List.of(step));
+        when(tasks.unknownMediaSteps(any(),anyInt())).thenReturn(List.of(step));
+        when(task.id()).thenReturn(2L); when(task.userId()).thenReturn(7L); when(task.projectId()).thenReturn(11L);
+        when(tasks.taskAuthorization(2,"IMAGE")).thenReturn(Optional.of(9L));
+        when(billing.authorization(9)).thenReturn(authorization); when(authorization.status()).thenReturn("RECONCILING");
+        when(authorization.modelConfigId()).thenReturn(99L); when(catalog.model(99)).thenReturn(model);
+        when(adapter.supports(model)).thenReturn(true); when(mapper.find(3)).thenReturn(Optional.of(frozen));
+        // 原方案和image_design已删除，只有任务中的冻结快照仍存在。
+        when(mapper.designAspectRatio(3)).thenReturn(Optional.empty());
+        when(properties.dataPath()).thenReturn(dataDir); when(properties.candidateTtlHours()).thenReturn(24);
+        when(inputs.input(eq(7L),same(frozen),same(model),eq(Kind.IMAGE),any())).thenAnswer(call ->
+                new Input(model,Kind.IMAGE,frozen.prompt(),3000,null,null,frozen.aspectRatio(),call.getArgument(4)));
+        when(adapter.poll(any(),eq("original-square"))).thenReturn(new MediaAdapter.Poll("SUCCEEDED",file,null));
+        when(frames.image(file,dataDir,"delivery-3",false,"1:1")).thenReturn(file);
+        var staged=new StorageService.Staged(file,"square",1,new ProbeResult("image/png","png",MediaKind.IMAGE,1024,1024,null));
+        when(storage.stage(any(),anyLong())).thenReturn(staged);
+        when(storage.commit(7,Scope.TEMPORARY,staged)).thenReturn(new ObjectRow(901,7,"TEMPORARY","square",1,
+                "image/png","temp/square.png",1024,1024,null,Instant.now()));
+        when(completion.deliver(any())).thenReturn(true);
+        var runner=new GenerationRunner(tasks,mock(ProjectMapper.class),plans,mapper,catalog,List.of(adapter),inputs,
+                storage,billing,properties,Runnable::run,Clock.systemUTC(),completion,frames);
+
+        runner.recoverUnknown();
+
+        verify(adapter).poll(argThat(input -> "1:1".equals(input.aspectRatio())),eq("original-square"));
+        verify(adapter,never()).submit(any());
+        verify(frames).image(file,dataDir,"delivery-3",false,"1:1");
+        verify(completion).deliver(argThat(candidate -> candidate.objectId()==901L && candidate.stepId()==3L));
+        verify(completion).complete(2L); verifyNoInteractions(plans);
+    }
+
     @Test
     void rejectedExecutorImmediatelyCompletesInterruptionWithoutRunningProviderWork() {
         var tasks = mock(TaskMapper.class); var completion = mock(MediaTaskCompletionService.class);

@@ -11,7 +11,7 @@ import { AUDIO_TOOL_SPECS } from "./audio-tools.js";
 const shotSchema = {
   type: "object",
   properties: {
-    durationSec: { type: "number", minimum: 1, maximum: 60 },
+    durationSec: { type: "number", minimum: 1, maximum: 60, description: "本段目标秒数，不得超过 project_get.mediaWorkflow.video.maxDurationSeconds；长视频拆为多段，连续模式下一段衔接前一段末帧。" },
     visual: { type: "string", maxLength: 1000 },
     copy: { type: "string", maxLength: 1000 },
     subtitle: { type: "string", maxLength: 500, description: "烧录进画面的字幕原文；不要字幕时留空，不要写“无字幕”之类的说明" },
@@ -35,24 +35,26 @@ export const TOOL_SPECS: readonly ToolSpec[] = [
   ...AUDIO_TOOL_SPECS,
   {
     name: "vimix_project_get",
-    description: "读取当前创作项目：模式、所选博主、参考视频、规则版本、已选素材与人物商品资料、最新方案。",
+    description: "读取当前创作项目：模式、所选博主、参考视频、规则版本、已选素材与人物商品资料、最新方案，以及 mediaWorkflow 中当前图片／视频模型能力、单段时长上限与自动成片方式。",
     parameters: { type: "object", properties: {}, additionalProperties: false },
     risk: "read",
   },
   {
     name: "vimix_plan_save",
-    description: "保存一版可编辑的创作方案（文案与逐镜分镜）。只保存方案，不会开始生成，生成需用户确认。",
+    description: "先保存一版完整可编辑的视频方案，含横竖画幅、文案与按时间顺序排列的分镜；详细逐秒要求和指定口播必须保留，长段按当前模型时长上限细分。保存后让用户审阅和修改，满意后主动确认模型与完整费用才自动生成和拼接；此工具不会开始媒体生成。",
     parameters: {
       type: "object",
       properties: {
         title: { type: "string", maxLength: 100 },
+        aspectRatio: { type: "string", enum: ["9:16", "16:9"], description: "视频画幅。按用户要求保留竖屏9:16或横屏16:9；调整旧方案时保留当前画幅，新方案未指定时默认9:16。" },
+        targetDurationSec: { type: "number", minimum: 1, maximum: 7200, description: "用户指定总时长时必填，必须等于镜头时长之和；按顺序保留用户指定时间区间，不缩短、遗漏或用重复画面凑时长。" },
         topic: { type: "string", maxLength: 300 },
         script: { type: "string", maxLength: 8000 },
         voicePlan: { type: "string", maxLength: 1000 },
         subtitlePlan: { type: "string", maxLength: 1000 },
         keepNotes: { type: "string", maxLength: 1000 },
         changeNotes: { type: "string", maxLength: 1000 },
-        shots: { type: "array", items: shotSchema, minItems: 1, maxItems: 20 },
+        shots: { type: "array", items: shotSchema, minItems: 1, maxItems: 120 },
       },
       required: ["title", "script", "shots"],
       additionalProperties: false,

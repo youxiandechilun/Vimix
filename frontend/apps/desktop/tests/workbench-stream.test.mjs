@@ -13,6 +13,7 @@ const { consumeWorkbenchStream, parseWorkbenchEvent } = await vite.ssrLoadModule
 const { useWorkbenchStream } = await vite.ssrLoadModule("/src/composables/use-workbench-stream.ts");
 const { useWorkbench } = await vite.ssrLoadModule("/src/composables/useWorkbench.ts");
 const { workbenchApi, modelApi } = await vite.ssrLoadModule("/src/api/modules.ts");
+const { creativeApi } = await vite.ssrLoadModule("/src/api/creative.ts");
 const { openEventStream, initApiBase, onUnauthorized, request } = await vite.ssrLoadModule("/src/api/http.ts");
 const settle = async () => { await nextTick(); await new Promise(resolve => setImmediate(resolve)); await nextTick(); };
 const draft = (overrides = {}) => ({ projectId: 1, taskId: 7, messageId: 20, revision: 1, content: "正在生成的回复", progressText: "正在生成回复…", ...overrides });
@@ -27,6 +28,50 @@ function liveResponse() {
     close() { controller.close(); }, get cancelled() { return cancelled; } };
 }
 function scopeFor(context, callback) { const scope = effectScope(); context.after(() => scope.stop()); return { scope, state: scope.run(callback) }; }
+
+for (const terminal of ["SUCCEEDED", "PARTIAL"]) test(`自动成片片段完成后持续轮询，读取新增合成卡，整条链${terminal}后停止`, async context => {
+  const timers = new Map(); let timerId = 0;
+  const realSet = globalThis.setTimeout, realClear = globalThis.clearTimeout;
+  context.mock.method(globalThis, "setTimeout", (callback, delay, ...args) => {
+    if (delay === 2000) { const id = ++timerId; timers.set(id, callback); return id; }
+    return realSet(callback, delay, ...args);
+  });
+  context.mock.method(globalThis, "clearTimeout", id => { if (!timers.delete(id)) realClear(id); });
+  const source = status => message({ id: 31, kind: "TASK", status: "DONE", chatTask: null,
+    task: { id: 81, taskType: "GENERATE", generationStage: "CONTINUOUS", status, progressDone: 3, progressTotal: 3,
+      progressText: status === "RUNNING" ? "片段已生成，正在自动拼接" : null, candidates: [], steps: [] } });
+  const composed = status => message({ id: 32, kind: "TASK", status: "DONE", chatTask: null,
+    task: { id: 82, taskType: "COMPOSE", generationStage: null, status, progressDone: status === "SUCCEEDED" ? 1 : 0,
+      progressTotal: 1, candidates: status === "SUCCEEDED" ? [{ id: 99, kind: "VIDEO", title: "完整成片" }] : [], steps: [] } });
+  const snapshots = [
+    [source("RUNNING")],
+    [source("RUNNING"), composed("QUEUED")],
+    [source("RUNNING"), composed("RUNNING")],
+    [source(terminal), composed(terminal === "SUCCEEDED" ? "SUCCEEDED" : "FAILED")],
+  ];
+  let reads = 0;
+  context.mock.method(workbenchApi, "messages", async () => snapshots[Math.min(reads++, snapshots.length - 1)]);
+  context.mock.method(workbenchApi, "get", async () => ({ project: { id: 1 }, selections: [] }));
+  context.mock.method(workbenchApi, "context", async () => null);
+  context.mock.method(modelApi, "preferences", async () => []);
+  context.mock.method(creativeApi, "designs", async () => []);
+  context.mock.method(workbenchApi, "stream", async () => { throw new Error("媒体任务不应启动文本流"); });
+  context.mock.method(workbenchApi, "confirm", async () => { throw new Error("轮询不得发起收费任务"); });
+  const { state } = scopeFor(context, () => useWorkbench(ref(1), ref(10)));
+  await settle();
+  assert.equal(state.running.value, true); assert.equal(timers.size, 1);
+  assert.equal(state.messages.value[0].task.progressText, "片段已生成，正在自动拼接");
+  for (let step = 1; step <= 3; step++) {
+    const [id, callback] = [...timers][0]; timers.delete(id); callback(); await settle();
+    assert.equal(reads, step + 1);
+    assert.deepEqual(state.messages.value.map(item => item.task.id), [81, 82]);
+    assert.equal(state.running.value, step < 3);
+    assert.equal(timers.size, step < 3 ? 1 : 0);
+  }
+  if (terminal === "SUCCEEDED") assert.equal(state.messages.value[1].task.candidates[0].title, "完整成片");
+  assert.equal(workbenchApi.stream.mock.calls.length, 0);
+  assert.equal(workbenchApi.confirm.mock.calls.length, 0);
+});
 
 test("真实HTTP SSE使用Bearer GET，正确解析跨UTF-8/CRLF分块、注释和多行data，残缺末帧不发布", async context => {
   let authorization; let method;

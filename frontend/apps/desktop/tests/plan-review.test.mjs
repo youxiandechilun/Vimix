@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import { after, test } from "node:test";
+import { resolve } from "node:path";
+import { createPinia, setActivePinia } from "pinia";
+import { createMemoryHistory, createRouter } from "vue-router";
+import { componentServer, mountComponent, click, textOf, settle } from "./helpers/component-host.mjs";
+
+const server = await componentServer(resolve(import.meta.dirname, ".."));
+after(() => server.close());
+const PlanCard = (await server.ssrLoadModule("/src/components/workbench/PlanCard.vue")).default;
+const PlanEditor = (await server.ssrLoadModule("/src/pages/workbench/PlanEditorPage.vue")).default;
+const { workbenchApi, assetApi, modelApi } = await server.ssrLoadModule("/src/api/modules.ts");
+const button = (view, label) => view.nodes().find(node => node.tag === "button" && textOf(node).trim() === label);
+const labeled = (view, label) => view.nodes().find(node => node.props["aria-label"] === label);
+const shot = (no, durationMs = 1000) => ({ id: 50 + no, planVersionId: 6, shotNo: no, durationMs, visual: `用户指定第${no}秒画面`,
+  copyText: `第${no}秒原定口播`, subtitle: `第${no}段字幕`, audioNote: "环境声", generationMethod: "IMAGE_TO_VIDEO", prompt: `第${no}段镜头提示词`, sourceRange: null, needsUpdate: false });
+const detail = () => ({ plan: { id: 6, projectId: 8, versionNo: 1, status: "DRAFT", outputKind: "VIDEO", aspectRatio: "9:16",
+  title: "逐秒创作方案", scriptText: "保留逐秒口播原文", voicePlan: "原定口播", subtitlePlan: "底部字幕", changeNotes: "", keepNotes: "保留原顺序" },
+  shots: [1, 2, 3, 4].map(no => shot(no)), shotAssets: { "51": [901] } });
+const summary = (overrides = {}) => ({ ...detail().plan, shotCount: 4, totalDurationMs: 4000, isDev: false, ...overrides });
+
+test("最新方案卡读取同一版本，展示逐段时间、画幅、画面和口播，查看或展开不提交生成", async context => {
+  context.mock.method(workbenchApi, "plan", async id => { assert.equal(id, 6); return { ...detail(), plan: { ...detail().plan, aspectRatio: "16:9" } }; });
+  context.mock.method(workbenchApi, "confirm", async () => { throw new Error("浏览不得提交生成"); });
+  const events = [];
+  const view = await mountComponent(context, PlanCard, { plan: summary({ aspectRatio: "16:9" }), latest: true,
+    onOpen: () => events.push("open"), onConfirm: () => events.push("confirm") });
+  assert.match(textOf(view.host), /横屏 16:9.*总时长 00:04/);
+  assert.match(textOf(view.host), /00:00 – 00:01/); assert.match(textOf(view.host), /00:02 – 00:03/);
+  assert.match(textOf(view.host), /第1秒原定口播/); assert.match(textOf(view.host), /第1段字幕/);
+  assert.match(textOf(view.host), /图生视频/); assert.match(textOf(view.host), /第1段镜头提示词/);
+  assert.doesNotMatch(textOf(view.host), /用户指定第4秒画面/);
+  await click(button(view, "展开全部 4 段"));
+  assert.match(textOf(view.host), /00:03 – 00:04/); assert.match(textOf(view.host), /用户指定第4秒画面/);
+  await click(button(view, "查看并编辑方案"));
+  assert.deepEqual(events, ["open"]); assert.equal(workbenchApi.confirm.mock.calls.length, 0);
+});
+
+test("切换方案版本时取消旧时间轴读取，迟到内容不能混进新方案", async context => {
+  let release; let oldSignal;
+  context.mock.method(workbenchApi, "plan", async (id, signal) => id === 6 ? new Promise(resolve => { oldSignal = signal; release = resolve; })
+    : { ...detail(), plan: { ...detail().plan, id }, shots: [{ ...shot(1, 2000), visual: "新方案内容" }] });
+  const view = await mountComponent(context, PlanCard, { plan: summary(), latest: true });
+  view.props.value = { ...view.props.value, plan: summary({ id: 7, totalDurationMs: 2000 }) }; await settle();
+  assert.equal(oldSignal.aborted, true);
+  release(detail()); await settle();
+  assert.match(textOf(view.host), /新方案内容/); assert.doesNotMatch(textOf(view.host), /用户指定第1秒画面/);
+});
+
+test("旧方案卡不批量读取历史分镜，旧画幅缺省按竖屏展示", async context => {
+  context.mock.method(workbenchApi, "plan", async () => { throw new Error("旧版本不应自动展开读取"); });
+  const view = await mountComponent(context, PlanCard, { plan: summary({ aspectRatio: undefined }), latest: false });
+  assert.match(textOf(view.host), /竖屏 9:16/); assert.match(textOf(view.host), /已有新版本/);
+  assert.equal(workbenchApi.plan.mock.calls.length, 0);
+});
+
+test("编辑横竖、逐段时长和字幕保存同一方案的新版本，浏览与保存不报价或生成", async context => {
+  const original = detail(); let saved; const writes = [];
+  context.mock.method(workbenchApi, "plan", async id => id === 7 ? saved : original);
+  context.mock.method(assetApi, "list", async () => ({ list: [] }));
+  context.mock.method(workbenchApi, "editPlan", async (id, body) => {
+    writes.push([id, JSON.parse(JSON.stringify(body))]);
+    saved = { plan: { ...original.plan, ...body, id: 7, versionNo: 2 },
+      shots: body.shots.map((value, index) => ({ ...value, id: 71 + index, shotNo: index + 1, planVersionId: 7 })), shotAssets: {} };
+    return saved;
+  });
+  context.mock.method(workbenchApi, "quote", async (_id, stage) => ({ stage, lines: [], units: [], blockers: [], totalMicro: "0", shortfallMicro: "0", availableMicro: "0" }));
+  context.mock.method(workbenchApi, "confirm", async () => { throw new Error("保存不得收费生成"); });
+  context.mock.method(modelApi, "preferences", async () => []);
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/workbench/:projectId/plan", component: { render: () => null } }] });
+  await router.push("/workbench/8/plan?plan=6&shot=51");
+  const pinia = createPinia(); setActivePinia(pinia);
+  const view = await mountComponent(context, PlanEditor, {}, { plugins: [pinia, router] });
+  const aspect = view.nodes().find(node => node.props.id === "plan-aspect-ratio");
+  assert.deepEqual(aspect.children.filter(node => node.tag === "option").map(node => node.props.value), ["9:16", "16:9"]);
+  aspect.props["onUpdate:modelValue"]("16:9"); aspect.props.onChange();
+  labeled(view, "本段字幕").props["onUpdate:modelValue"]("调整后的字幕"); labeled(view, "本段字幕").props.onInput();
+  labeled(view, "本段时长（秒）").props.onInput({ target: { value: "2" } }); await settle();
+  assert.match(textOf(view.host), /00:02 – 00:03/);
+  assert.equal(workbenchApi.quote.mock.calls.length, 0); assert.equal(workbenchApi.confirm.mock.calls.length, 0);
+  await click(button(view, "保存修改")); await settle();
+  assert.equal(writes[0][0], 6); assert.equal(writes[0][1].aspectRatio, "16:9");
+  assert.equal(writes[0][1].shots[0].durationMs, 2000); assert.equal(writes[0][1].shots[0].subtitle, "调整后的字幕");
+  assert.equal(writes[0][1].shots[0].copyText, "第1秒原定口播"); assert.deepEqual(writes[0][1].shots[0].assetIds, [901]);
+  assert.equal(router.currentRoute.value.query.plan, "7");
+  assert.equal(workbenchApi.quote.mock.calls.length, 0); assert.equal(workbenchApi.confirm.mock.calls.length, 0);
+  await click(button(view, "生成完整视频"));
+  assert.equal(workbenchApi.quote.mock.calls[0].arguments[0], 7);
+  assert.equal(workbenchApi.confirm.mock.calls.length, 0);
+});

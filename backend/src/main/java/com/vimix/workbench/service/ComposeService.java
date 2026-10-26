@@ -67,7 +67,8 @@ public class ComposeService {
     private final AssetService assets;
     private final AudioTimelineService audio;
     private final TransactionTemplate transactions;
-    private record Prepared(TaskRow task,List<CandidateRow> ordered,List<ShotRow> shots,boolean isDev,Mix mix) { }
+    private final java.util.Set<Long> running = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private record Prepared(TaskRow task,List<CandidateRow> ordered,List<ShotRow> shots,boolean isDev,Mix mix,String aspectRatio) { }
 
     public ComposeService(PlanService plans, CandidateService candidates, TaskMapper tasks, ProjectMapper projectMapper,
             StorageService storage, VimixProperties properties, @Qualifier("jobExecutor") Executor executor,
@@ -90,27 +91,66 @@ public class ComposeService {
 
     public TaskRow compose(long userId, long projectId, String idempotencyKey) {
         Prepared prepared=transactions.execute(tx -> prepare(userId,projectId,idempotencyKey));
+        queue(userId, projectId, prepared);
+        return tasks.find(prepared.task().id()).orElseThrow();
+    }
+
+    /** 自动链仅拼接该次确认的方案与该任务精确交付的视频，不读取其他版本的手工选用。 */
+    public TaskRow composeAutomatic(long userId, long projectId, long planId, long sourceTaskId) {
+        Prepared prepared = transactions.execute(tx -> prepare(userId, projectId, "automatic-" + sourceTaskId, planId, sourceTaskId));
+        queue(userId, projectId, prepared);
+        return tasks.find(prepared.task().id()).orElseThrow();
+    }
+
+    private void queue(long userId, long projectId, Prepared prepared) {
+        if (prepared.ordered() == null || !running.add(prepared.task().id())) return;
         if (prepared.ordered()!=null) {
-            try { executor.execute(() -> run(userId,projectId,prepared.task().id(),prepared.ordered(),prepared.shots(),prepared.isDev(),prepared.mix())); }
+            try { executor.execute(() -> {
+                try { run(userId,projectId,prepared.task().id(),prepared.ordered(),prepared.shots(),prepared.isDev(),prepared.mix(),prepared.aspectRatio()); }
+                finally { running.remove(prepared.task().id()); }
+            }); }
             catch (RuntimeException ex) {
+                running.remove(prepared.task().id());
                 tasks.updateStatus(prepared.task().id(),"FAILED","COMPOSE_FAILED","合成未能进入队列，请重新提交",clock.instant());
                 audio.release(prepared.task().id());
             }
         }
-        return tasks.find(prepared.task().id()).orElseThrow();
     }
 
     private Prepared prepare(long userId,long projectId,String idempotencyKey) {
+        return prepare(userId, projectId, idempotencyKey, null, null);
+    }
+
+    private Prepared prepare(long userId,long projectId,String idempotencyKey,Long automaticPlanId,Long sourceTaskId) {
         projectMapper.lock(projectId).filter(p -> p.userId()==userId).orElseThrow(BusinessException::notFound);
         String key = "compose:" + projectId + ":" + idempotencyKey;
         var existing = tasks.findByKey(userId, key);
-        if (existing.isPresent()) {
-            return new Prepared(existing.get(),null,null,false,null);
+        if (existing.isPresent() && (sourceTaskId == null || !"RUNNING".equals(existing.get().status())
+                || running.contains(existing.get().id()))) {
+            return new Prepared(existing.get(),null,null,false,null,null);
         }
-        PlanRow plan = plans.versions(userId, projectId).stream().filter(p -> "CONFIRMED".equals(p.status())).findFirst()
-                .orElseThrow(() -> new BusinessException(ErrorCode.BAD_REQUEST, "还没有已确认的方案"));
+        PlanRow plan = automaticPlanId == null ? plans.versions(userId, projectId).stream().filter(p -> "CONFIRMED".equals(p.status())).findFirst()
+                .orElseThrow(() -> new BusinessException(ErrorCode.BAD_REQUEST, "还没有已确认的方案"))
+                : plans.detail(userId, automaticPlanId).plan();
+        if (plan.projectId() != projectId || !"CONFIRMED".equals(plan.status())) throw BusinessException.notFound();
         List<ShotRow> shots = plans.detail(userId, plan.id()).shots();
-        Map<Integer, CandidateRow> chosen = candidates.selectedForCompose(projectId).stream()
+        List<CandidateRow> available;
+        if (sourceTaskId == null) available = candidates.selectedForCompose(projectId);
+        else {
+            var source = tasks.find(sourceTaskId).orElseThrow(BusinessException::notFound);
+            if (source.userId() != userId || !Long.valueOf(projectId).equals(source.projectId())
+                    || !Long.valueOf(plan.id()).equals(source.planVersionId()) || !"SUCCEEDED".equals(source.status())) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "自动合成的生成任务尚未完整交付");
+            }
+            var stepShots = tasks.steps(sourceTaskId).stream().filter(s -> "VIDEO".equals(s.stepType()) && "SUCCEEDED".equals(s.status()))
+                    .collect(Collectors.toMap(s -> s.id(), s -> s.shotId()));
+            available = tasks.candidatesByTask(sourceTaskId).stream().filter(c -> "VIDEO".equals(c.kind())
+                    && c.userId() == userId && c.projectId() == projectId && c.stepId() != null && stepShots.containsKey(c.stepId())
+                    && c.objectId() != null && (existing.isPresent() || "AVAILABLE".equals(c.status()) && c.expiresAt().isAfter(clock.instant()))
+                    && shots.stream().anyMatch(s -> Long.valueOf(s.id()).equals(stepShots.get(c.stepId())) && Integer.valueOf(s.shotNo()).equals(c.shotNo())))
+                    .toList();
+        }
+        Map<Integer, CandidateRow> chosen = available.stream()
                 .collect(Collectors.toMap(CandidateRow::shotNo, Function.identity(), (a, b) -> b));
         List<Integer> missing = shots.stream().map(ShotRow::shotNo).filter(n -> !chosen.containsKey(n)).toList();
         if (!missing.isEmpty()) {
@@ -118,6 +158,12 @@ public class ComposeService {
         }
         List<CandidateRow> ordered = shots.stream().map(s -> chosen.get(s.shotNo())).toList();
         Instant now = clock.instant();
+        if (existing.isPresent()) {
+            long taskId = existing.get().id();
+            Mix mix = audio.configured(projectId) ? audio.snapshot(userId,projectId,taskId) : soundtrack(userId,projectId,taskId,shots);
+            for (var candidate : ordered) audio.pin(taskId, candidate.objectId());
+            return new Prepared(existing.get(),ordered,shots,ordered.stream().allMatch(CandidateRow::isDev),mix,plan.aspectRatio());
+        }
         GeneratedId taskId = new GeneratedId();
         boolean isDev = ordered.stream().allMatch(CandidateRow::isDev);
         taskCreation.create(taskId, new TaskRow(0, userId, projectId, null, "COMPOSE", "RUNNING", key, plan.id(), null, null, null,
@@ -128,11 +174,11 @@ public class ComposeService {
         tasks.link(taskId.value(), message.value(), null, null, null, now);
         Mix mix=audio.configured(projectId) ? audio.snapshot(userId,projectId,taskId.value()) : soundtrack(userId,projectId,taskId.value(),shots);
         for (var candidate:ordered) audio.pin(taskId.value(),candidate.objectId());
-        return new Prepared(tasks.find(taskId.value()).orElseThrow(),ordered,shots,isDev,mix);
+        return new Prepared(tasks.find(taskId.value()).orElseThrow(),ordered,shots,isDev,mix,plan.aspectRatio());
     }
 
     private void run(long userId, long projectId, long taskId, List<CandidateRow> ordered, List<ShotRow> shots,
-            boolean isDev, Mix mix) {
+            boolean isDev, Mix mix,String aspectRatio) {
         Path dir = properties.dataPath().resolve("temporary").resolve("compose").resolve(String.valueOf(taskId));
         Process process=null;
         try {
@@ -147,10 +193,10 @@ public class ComposeService {
                 clips.add(new ComposeCommand.Clip(file,seconds,hasAudio(file),subtitle));
             }
             if (ComposeCommand.hasSubtitles(clips) || !mix.subtitles().isEmpty()) {
-                Files.writeString(dir.resolve(ComposeCommand.SUBTITLE_FILE), ComposeCommand.ass(clips,mix), StandardCharsets.UTF_8);
+                Files.writeString(dir.resolve(ComposeCommand.SUBTITLE_FILE), ComposeCommand.ass(clips,mix,aspectRatio), StandardCharsets.UTF_8);
             }
             Path out = dir.resolve("composed.mp4");
-            List<String> cmd = ComposeCommand.build(properties.ffmpegTool("ffmpeg"), clips, mix, out);
+            List<String> cmd = ComposeCommand.build(properties.ffmpegTool("ffmpeg"), clips, mix, out,aspectRatio);
             Path error=dir.resolve("ffmpeg.log");
             process = new ProcessBuilder(cmd).directory(dir.toFile()).redirectOutput(ProcessBuilder.Redirect.DISCARD)
                     .redirectError(error.toFile()).start();

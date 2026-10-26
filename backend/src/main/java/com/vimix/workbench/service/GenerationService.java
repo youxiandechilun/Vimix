@@ -9,6 +9,7 @@ import com.vimix.credit.service.BillingService.AuthorizationRequest;
 import com.vimix.workbench.mapper.ProjectMapper;
 import com.vimix.workbench.mapper.TaskMapper;
 import com.vimix.workbench.mapper.GenerationInputMapper;
+import com.vimix.workbench.mapper.AutomaticVideoMapper;
 import com.vimix.workbench.mapper.GenerationReviewMapper;
 import com.vimix.workbench.model.WorkbenchRows.PlanRow;
 import com.vimix.workbench.model.WorkbenchRows.ShotRow;
@@ -54,11 +55,22 @@ public class GenerationService {
     private final GenerationReviewMapper reviewMapper;
     private final GenerationInputMapper inputMapper;
     private final GenerationInputService inputs;
+    private final AutomaticVideoMapper automatic;
 
     public GenerationService(PlanService plans, GenerationPlanner planner, BillingService billing, TaskMapper tasks,
             ProjectMapper projectMapper, GenerationRunner runner, TransactionTemplate transactions, JsonMapper json,
             Clock clock, TaskCreationService taskCreation, GenerationReviewService review,
             GenerationReviewMapper reviewMapper, GenerationInputMapper inputMapper, GenerationInputService inputs) {
+        this(plans, planner, billing, tasks, projectMapper, runner, transactions, json, clock, taskCreation, review,
+                reviewMapper, inputMapper, inputs, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public GenerationService(PlanService plans, GenerationPlanner planner, BillingService billing, TaskMapper tasks,
+            ProjectMapper projectMapper, GenerationRunner runner, TransactionTemplate transactions, JsonMapper json,
+            Clock clock, TaskCreationService taskCreation, GenerationReviewService review,
+            GenerationReviewMapper reviewMapper, GenerationInputMapper inputMapper, GenerationInputService inputs,
+            AutomaticVideoMapper automatic) {
         this.plans = plans;
         this.planner = planner;
         this.billing = billing;
@@ -70,6 +82,7 @@ public class GenerationService {
         this.json = json;
         this.clock = clock;
         this.review = review; this.reviewMapper = reviewMapper; this.inputMapper = inputMapper; this.inputs = inputs;
+        this.automatic = automatic;
     }
 
     public Quote quote(long userId, long planId, Long imageModelId, Long videoModelId) {
@@ -100,12 +113,12 @@ public class GenerationService {
         TaskRow existing = submission(userId, planId, req.idempotencyKey(), stage);
         if (existing != null) return existing;
         PlanDetail detail = plans.detail(userId, planId);
-        if ("IMAGES".equals(stage) && "CONFIRMED".equals(detail.plan().status())) {
+        if (("IMAGES".equals(stage) || GenerationPlanner.automatic(stage)) && "CONFIRMED".equals(detail.plan().status())) {
             throw new BusinessException(ErrorCode.TASK_ALREADY_SUBMITTED);
         }
         Quote quote = planner.quote(userId, detail, detail.shots(), req.imageModelId(), req.videoModelId(), stage,
                 "VIDEOS".equals(stage) ? review.explicitSelections(detail.shots(), req.imageSelections()) : java.util.Map.of());
-        return submit(userId, detail.plan(), quote, req, "GENERATE", "IMAGES".equals(stage));
+        return submit(userId, detail.plan(), quote, req, "GENERATE", "IMAGES".equals(stage) || GenerationPlanner.automatic(stage));
     }
 
     /** 结果回传重试时复用已提交的同一自动出片任务，查询先于方案终态校验。 */
@@ -113,12 +126,15 @@ public class GenerationService {
         return submission(userId, planId, idempotencyKey, "IMAGES");
     }
 
-    private TaskRow submission(long userId, long planId, String idempotencyKey, String stage) {
+    public TaskRow submission(long userId, long planId, String idempotencyKey, String stage) {
         if (idempotencyKey == null || idempotencyKey.isBlank()) return null;
         return tasks.findByKey(userId, taskKey("GENERATE", planId, stage, idempotencyKey)).orElse(null);
     }
 
     public TaskRow redoShot(long userId, long shotId, ConfirmRequest req) {
+        if (GenerationPlanner.automatic(GenerationPlanner.stage(req.stage()))) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "单镜重做请选择图片或视频阶段，自动成片从完整新方案开始");
+        }
         ShotRow shot = plans.shot(shotId);
         PlanDetail detail = plans.detail(userId, shot.planVersionId());
         String stage = GenerationPlanner.stage(req.stage());
@@ -173,6 +189,9 @@ public class GenerationService {
                         new BillingService.Shortfall(quote.availableMicro(), quote.totalMicro(), quote.shortfallMicro()));
             }
             throw ex;
+        } catch (RuntimeException ex) {
+            auths.forEach(a -> billing.releaseUnused(a.id()));
+            throw ex;
         }
         boolean isDev = quote.lines().stream().allMatch(QuoteLine::isDev);
         Instant now = clock.instant();
@@ -183,7 +202,10 @@ public class GenerationService {
                 reviewMapper.lockPlan(plan.id()).orElseThrow(BusinessException::notFound);
                 TaskRow duplicate = tasks.findByKey(userId, taskKey).orElse(null);
                 if (duplicate != null) return duplicate;
-                if ("GENERATE".equals(taskType) && inputMapper.stageSubmitted(plan.id(), quote.stage())) {
+                boolean auto = GenerationPlanner.automatic(quote.stage());
+                if ("GENERATE".equals(taskType) && (inputMapper.stageSubmitted(plan.id(), quote.stage())
+                        || automatic != null && automatic.forPlan(plan.id()).isPresent()
+                        || auto && (inputMapper.stageSubmitted(plan.id(), "IMAGES") || inputMapper.stageSubmitted(plan.id(), "VIDEOS")))) {
                     throw new BusinessException(ErrorCode.TASK_ALREADY_SUBMITTED, "该阶段已提交，请对需要修改的镜头单独重做");
                 }
                 if (confirmPlan) {
@@ -195,6 +217,7 @@ public class GenerationService {
                 for (int i = 0; i < quote.lines().size(); i++) {
                     tasks.insertTaskAuthorization(taskId.value(), quote.lines().get(i).kind(), auths.get(i).id());
                 }
+                java.util.Map<Integer, Long> stepIds = new java.util.HashMap<>();
                 for (UnitPlan unit : quote.units()) {
                     GeneratedId stepId = new GeneratedId();
                     tasks.insertStep(stepId, taskId.value(), unit.stepNo(), unit.stepType(), unit.shotId(),
@@ -202,11 +225,23 @@ public class GenerationService {
                     long modelId = quote.lines().stream().filter(l -> l.kind().equals(unit.stepType()))
                             .findFirst().orElseThrow().modelId();
                     if (unit.inputCandidateId() != null) review.validate(userId, plan.id(), unit.shotId(), unit.inputCandidateId());
-                    inputs.freeze(userId, stepId.value(), quote.stage(), modelId, unit);
+                    Long sourceStepId = unit.dependencyStepNo() == null ? null : stepIds.get(unit.dependencyStepNo());
+                    if (unit.dependencyStepNo() != null && sourceStepId == null) throw new IllegalStateException("自动生成的输入依赖顺序无效");
+                    String inputStage = auto ? ("IMAGE".equals(unit.stepType()) ? "IMAGES" : "VIDEOS") : quote.stage();
+                    if ("VIDEO".equals(plan.outputKind())) {
+                        inputs.freeze(userId, stepId.value(), inputStage, modelId, unit, sourceStepId, plan.aspectRatio());
+                    } else inputs.freeze(userId, stepId.value(), inputStage, modelId, unit, sourceStepId);
+                    stepIds.put(unit.stepNo(), stepId.value());
+                }
+                if (auto) {
+                    if (automatic == null) throw new IllegalStateException("自动成片配置不可用");
+                    automatic.insert(taskId.value(), userId, plan.projectId(), plan.id(), quote.stage(), now);
                 }
                 GeneratedId message = new GeneratedId();
                 projectMapper.insertMessage(message, plan.projectId(), "AGENT", "TASK",
-                        "VIDEOS".equals(quote.stage()) ? "已按确认的图片开始生成视频。"
+                        auto ? ("CONTINUOUS".equals(quote.stage()) ? "已开始自动成片：生成首帧后，逐段使用上一段末帧续接，完成后自动拼接。"
+                                : "已开始自动成片：分镜图片将自动作为视频首帧，完成后自动拼接。")
+                                : "VIDEOS".equals(quote.stage()) ? "已按确认的图片开始生成视频。"
                                 : !"VIDEO".equals(plan.outputKind()) ? "图片设计已提交生成，完成后可查看、修改或保存宣传图。"
                                 : "图片生成已开始，完成后请检查并反馈，确认图片后再生成视频。",
                         json.writeValueAsString(new TaskCard(taskId.value())), null, "DONE", now);
@@ -228,6 +263,11 @@ public class GenerationService {
     }
 
     private static String taskKey(String type, long planId, String stage, String key) {
-        return type.toLowerCase() + ":" + planId + ":" + ("VIDEOS".equals(stage) ? "videos:" : "") + key;
+        return type.toLowerCase() + ":" + planId + ":" + switch (stage) {
+            case "VIDEOS" -> "videos:";
+            case "AUTO" -> "auto:";
+            case "CONTINUOUS" -> "continuous:";
+            default -> "";
+        } + key;
     }
 }

@@ -102,6 +102,60 @@ class ComposeCommandTest {
         assertFalse(ComposeCommand.ass(clips,silentCaptions).contains("Dialogue:"),"关闭新口播字幕不能重新套用旧文案");
     }
 
+    @Test
+    void landscapeAssUsesWideCanvasAndDoesNotWrapAtPortraitWidth() {
+        String caption = "横".repeat(20);
+        var clips = List.of(new Clip(dir, 2, false, caption));
+        var mix = new Mix(1, List.of(), List.of());
+        String landscape = ComposeCommand.ass(clips, mix, "16:9");
+        String portrait = ComposeCommand.ass(clips, mix);
+        assertTrue(landscape.contains("PlayResX: 1280"), landscape);
+        assertTrue(landscape.contains("PlayResY: 720"), landscape);
+        assertTrue(landscape.contains("Style: Default,Microsoft YaHei,40,"), landscape);
+        assertTrue(landscape.contains(",2,60,60,54"), "横屏底部留白不能沿用竖屏190像素边距");
+        assertTrue(landscape.contains("Dialogue: 0,0:00:00.00,0:00:02.00,Default," + caption), landscape);
+        assertFalse(landscape.contains("\\N"), "20字横屏字幕应一行显示，不能沿用竖屏换行宽度");
+        assertTrue(portrait.contains("PlayResX: 720"));
+        assertTrue(portrait.contains("PlayResY: 1280"));
+        String portraitText = portrait.lines().filter(line -> line.startsWith("Dialogue:"))
+                .map(line -> line.split(",Default,", 2)[1]).findFirst().orElseThrow();
+        assertTrue(portraitText.contains("\\N"), "旧签名保持较窄的竖屏字幕布局");
+        assertEquals(caption, portraitText.replace("\\N", ""), "换行不能删减字幕内容");
+    }
+
+    @Test
+    void landscapeReplacementVoiceCaptionsUseLandscapeWrappingAndOriginalTiming() {
+        String caption = "声".repeat(24) + "，" + "声".repeat(6);
+        var clips = List.of(new Clip(dir, 5, false, "不应回退的旧字幕"));
+        var voice = new MixTrack(dir, "VOICE", 0, 5000, 0, 5000, 1, false, 0, 0);
+        var mix = new Mix(1, List.of(voice), List.of(new Cue(1200, 2400, caption)), true);
+        String ass = ComposeCommand.ass(clips, mix, "16:9");
+        assertTrue(ass.contains("PlayResX: 1280"));
+        assertTrue(ass.contains("PlayResY: 720"));
+        assertTrue(ass.contains("Dialogue: 0,0:00:01.20,0:00:02.40,Default," + "声".repeat(24) + "，\\N" + "声".repeat(6)),
+                "横屏应在24字后的标点换行，并保留字幕文字、标点与时间轴：\n" + ass);
+        assertFalse(ass.contains("不应回退的旧字幕"));
+    }
+
+    @Test
+    void actuallyComposesLandscape720pThirtyFpsWithLandscapeSubtitles() throws Exception {
+        Path portrait = ffmpeg("portrait-source.mp4", "-f", "lavfi", "-i", "color=c=green:s=180x320:r=12:d=1",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p");
+        Path landscape = ffmpeg("landscape-source.mp4", "-f", "lavfi", "-i", "color=c=blue:s=640x360:r=24:d=0.5",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p");
+        var clips = List.of(new Clip(portrait, 1, false, "横屏成片按宽画幅显示字幕"), new Clip(landscape, .5, false, null));
+        var mix = new Mix(1, List.of(), List.of());
+        Files.writeString(dir.resolve(ComposeCommand.SUBTITLE_FILE), ComposeCommand.ass(clips, mix, "16:9"), StandardCharsets.UTF_8);
+        Path output = dir.resolve("landscape-output.mp4");
+        run(ComposeCommand.build("ffmpeg", clips, mix, output, "16:9"));
+        String video = probe(output, "-select_streams", "v:0", "-show_entries", "stream=codec_name,width,height,avg_frame_rate");
+        assertTrue(video.contains("h264"), video);
+        assertTrue(video.contains("1280,720"), video);
+        assertTrue(video.contains("30/1"), video);
+        assertTrue(probe(output, "-show_entries", "stream=codec_type").contains("audio"), "无声镜头合成仍应补静音轨");
+        assertEquals(1.5, Double.parseDouble(probe(output, "-show_entries", "format=duration").trim()), .15);
+    }
+
     private double rms(byte[] bytes,double start,double end) {
         int from=(int)(start*8000),to=Math.min(bytes.length/2,(int)(end*8000)); double sum=0;
         for (int i=from;i<to;i++) { short value=(short)((bytes[i*2]&255)|(bytes[i*2+1]<<8)); double n=value/32768.0; sum+=n*n; }

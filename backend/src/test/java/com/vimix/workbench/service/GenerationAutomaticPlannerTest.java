@@ -1,0 +1,250 @@
+package com.vimix.workbench.service;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import com.vimix.asset.model.AssetRows.AssetListRow;
+import com.vimix.asset.service.AssetService;
+import com.vimix.asset.service.ProfileService;
+import com.vimix.common.web.BusinessException;
+import com.vimix.common.web.ErrorCode;
+import com.vimix.credit.service.CreditAccountService;
+import com.vimix.credit.service.CreditAccountService.CreditSummary;
+import com.vimix.modelcfg.model.ModelRows.Kind;
+import com.vimix.modelcfg.model.ModelRows.ModelRow;
+import com.vimix.modelcfg.model.ModelRows.PriceRow;
+import com.vimix.modelcfg.service.ModelCatalogService;
+import com.vimix.modelcfg.service.ModelCatalogService.Resolved;
+import com.vimix.workbench.model.WorkbenchRows.PlanRow;
+import com.vimix.workbench.model.WorkbenchRows.ShotRow;
+import com.vimix.workbench.service.GenerationPlanner.Quote;
+import com.vimix.workbench.service.GenerationPlanner.QuoteLine;
+import com.vimix.workbench.service.GenerationPlanner.UnitPlan;
+import com.vimix.workbench.service.PlanService.PlanDetail;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+/** 自动成片的完整报价和依赖契约；不调用模型、不创建授权、不读写数据库。 */
+class GenerationAutomaticPlannerTest {
+    private static final long USER = 7;
+    private static final long IMAGE_MODEL = 101;
+    private static final long VIDEO_MODEL = 202;
+    private static final long IMAGE_PRICE = 4_000_000;
+    private static final long VIDEO_PRICE = 30_000_000;
+    private GenerationPlanner planner;
+    private ModelCatalogService catalog;
+    private CreditAccountService credits;
+    private GenerationReviewService review;
+
+    @BeforeEach
+    void services() {
+        catalog = mock(ModelCatalogService.class);
+        credits = mock(CreditAccountService.class);
+        review = mock(GenerationReviewService.class);
+        var assets = mock(AssetService.class);
+        var profiles = mock(ProfileService.class);
+        when(profiles.imageGroups(USER)).thenReturn(Map.of(11L, List.of(11L, 12L, 13L)));
+        when(assets.byIds(eq(USER), anyList())).thenAnswer(call -> call.<List<Long>>getArgument(1).stream()
+                .map(id -> new AssetListRow(id, "IMAGE", "商品图" + id, null, id, null, "UPLOAD", 1L,
+                        "image/png", 8, 8, null, Instant.EPOCH)).toList());
+        when(credits.summary(USER)).thenReturn(new CreditSummary(50_000_000, 0, 0, 50_000_000, 0, 0, List.of()));
+        model(Kind.IMAGE, "openai-image", "text,image", null);
+        model(Kind.VIDEO, "yuanai-video", "text,image", 6);
+        planner = new GenerationPlanner(catalog, assets, credits, profiles, review);
+    }
+
+    @Test
+    void autoQuotesOneGeneratedImageForEachVideoInShotOrder() {
+        var shots = List.of(shot(3, 6000), shot(1, 3000), shot(2, 4500));
+        Quote quote = quote("AUTO", shots, Map.of(1L, List.of(11L)));
+        assertTrue(quote.blockers().isEmpty(), quote.blockers().toString());
+        assertEquals("AUTO", quote.stage());
+        assertEquals(List.of("IMAGE", "VIDEO", "IMAGE", "VIDEO", "IMAGE", "VIDEO"),
+                quote.units().stream().map(UnitPlan::stepType).toList());
+        assertEquals(List.of(1L, 1L, 2L, 2L, 3L, 3L), quote.units().stream().map(UnitPlan::shotId).toList());
+        for (int i = 0; i < 3; i++) {
+            UnitPlan image = quote.units().get(i * 2);
+            UnitPlan video = quote.units().get(i * 2 + 1);
+            assertNull(image.dependencyStepNo());
+            assertEquals("DIRECT", image.inputMode());
+            assertEquals(image.stepNo(), video.dependencyStepNo());
+            assertEquals(image.shotId(), video.shotId(), "每段使用本镜生成图片，不能串到前一镜");
+            assertEquals("GENERATED_IMAGE", video.inputMode());
+            assertEquals("IMAGE_TO_VIDEO", video.method());
+            assertEquals("镜头" + video.shotNo(), video.prompt());
+            assertNull(video.inputCandidateId(), "自动链在执行时绑定依赖结果，不依赖旧审核候选");
+        }
+        UnitPlan first = quote.units().getFirst();
+        assertEquals("IMAGE_EDIT", first.method());
+        assertEquals(11L, first.inputAssetId());
+        assertEquals(List.of(12L, 13L), first.referenceAssetIds());
+        assertTrue(first.prompt().startsWith(GenerationPlanner.EDIT_PROMPT_PREFIX));
+        assertEquals("TEXT_TO_IMAGE", quote.units().get(2).method());
+        verifyNoInteractions(review);
+    }
+
+    @Test
+    void continuousQuotesOneFirstImageThenChainsEachVideoToThePreviousVideo() {
+        Quote quote = quote("CONTINUOUS", List.of(shot(3, 6000), shot(1, 3000), shot(2, 4500)),
+                Map.of(1L, List.of(11L), 2L, List.of(20L)));
+        assertTrue(quote.blockers().isEmpty(), quote.blockers().toString());
+        assertEquals("CONTINUOUS", quote.stage());
+        assertEquals(List.of("IMAGE", "VIDEO", "VIDEO", "VIDEO"), quote.units().stream().map(UnitPlan::stepType).toList());
+        assertEquals(List.of(1L, 1L, 2L, 3L), quote.units().stream().map(UnitPlan::shotId).toList());
+        List<UnitPlan> videos = quote.units().subList(1, 4);
+        assertEquals(List.of(1, 2, 3), videos.stream().map(UnitPlan::dependencyStepNo).toList());
+        assertEquals(List.of("GENERATED_IMAGE", "PREVIOUS_VIDEO_LAST_FRAME", "PREVIOUS_VIDEO_LAST_FRAME"),
+                videos.stream().map(UnitPlan::inputMode).toList());
+        assertEquals(List.of(3000, 4500, 6000), videos.stream().map(UnitPlan::durationMs).toList());
+        assertTrue(videos.stream().allMatch(unit -> "IMAGE_TO_VIDEO".equals(unit.method())));
+        assertTrue(videos.stream().allMatch(unit -> unit.inputAssetId() == null && unit.inputCandidateId() == null));
+        assertTrue(videos.stream().allMatch(unit -> unit.referenceAssetIds().isEmpty()),
+                "续接只用依赖结果的首帧或末帧，后续镜头素材不能替代连续输入");
+        verifyNoInteractions(review);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"AUTO,3,102000000,52000000", "CONTINUOUS,1,94000000,44000000"})
+    void oneQuoteIncludesTheEntireImageAndVideoCost(String stage, int images, long total, long shortfall) {
+        Quote quote = quote(stage, List.of(shot(1, 2000), shot(2, 4000), shot(3, 6000)), Map.of());
+        assertEquals(2, quote.lines().size(), "一次展示完整图片与视频费用，不能只报价第一阶段");
+        QuoteLine image = line(quote, "IMAGE"), video = line(quote, "VIDEO");
+        assertEquals(IMAGE_MODEL, image.modelId());
+        assertEquals(301, image.priceVersionId());
+        assertEquals(images, image.units());
+        assertEquals(IMAGE_PRICE * images, image.subtotalMicro());
+        assertEquals(VIDEO_MODEL, video.modelId());
+        assertEquals(302, video.priceVersionId());
+        assertEquals(3, video.units());
+        assertEquals(VIDEO_PRICE * 3, video.subtotalMicro(), "视频按成功条计价，不能按秒重复乘费率");
+        assertEquals(total, quote.totalMicro());
+        assertEquals(50_000_000, quote.availableMicro());
+        assertEquals(shortfall, quote.shortfallMicro());
+        verify(catalog).resolve(USER, Kind.IMAGE, IMAGE_MODEL);
+        verify(catalog).resolve(USER, Kind.VIDEO, VIDEO_MODEL);
+        verifyNoMoreInteractions(catalog);
+        verify(credits).summary(USER);
+        verifyNoMoreInteractions(credits);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"AUTO", "CONTINUOUS"})
+    void dependencyGeneratedInputsStillRequireImageToVideoCapability(String stage) {
+        model(Kind.VIDEO, "yuanai-video", "text,video", 6);
+        Quote quote = quote(stage, List.of(shot(1, 3000), shot(2, 3000)), Map.of());
+        assertTrue(quote.blockers().stream().anyMatch(message -> message.contains("不支持图生视频")),
+                "动态依赖尚无candidateId，也必须在授权前检查图片输入能力：" + quote.blockers());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"AUTO", "CONTINUOUS"})
+    void boundProductFirstFrameRequiresImageEditingCapability(String stage) {
+        model(Kind.IMAGE, "openai-image", "text", null);
+        Quote quote = quote(stage, List.of(shot(1, 3000)), Map.of(1L, List.of(11L)));
+        assertTrue(quote.blockers().stream().anyMatch(message -> message.contains("不支持图片编辑")), quote.blockers().toString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"AUTO", "CONTINUOUS"})
+    void yuanAiSixSecondLimitAppliesToEverySegmentEvenWhenModelClaimsFifteenSeconds(String stage) {
+        model(Kind.VIDEO, "yuanai-video", "text,image", 15);
+        Quote valid = quote(stage, List.of(shot(1, 6000), shot(2, 6000)), Map.of());
+        assertTrue(valid.blockers().isEmpty(), valid.blockers().toString());
+        Quote invalid = quote(stage, List.of(shot(1, 6000), shot(2, 6001)), Map.of());
+        assertTrue(invalid.blockers().stream().anyMatch(message -> message.contains("镜头 2") && message.contains("6 秒上限")),
+                invalid.blockers().toString());
+        assertEquals(6001, invalid.units().getLast().durationMs(), "不能静默截短已报价的方案");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"AUTO", "CONTINUOUS"})
+    void configuredShorterVideoLimitIsNotExpandedByAutomaticMode(String stage) {
+        model(Kind.VIDEO, "openai-video", "text,image", 4);
+        Quote quote = quote(stage, List.of(shot(1, 4000), shot(2, 4001)), Map.of());
+        assertTrue(quote.blockers().stream().anyMatch(message -> message.contains("镜头 2") && message.contains("4 秒上限")),
+                quote.blockers().toString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"AUTO", "CONTINUOUS"})
+    void yuanAiReferenceNormalizationPreservesDependencyAndInputMode(String stage) {
+        Quote quote = quote(stage, List.of(shot(1, 3000), shot(2, 3000)), Map.of(1L, List.of(11L)));
+        List<UnitPlan> videos = quote.units().stream().filter(unit -> "VIDEO".equals(unit.stepType())).toList();
+        assertTrue(videos.stream().allMatch(unit -> unit.referenceAssetIds().isEmpty()));
+        assertEquals(1, videos.getFirst().dependencyStepNo());
+        assertEquals("GENERATED_IMAGE", videos.getFirst().inputMode());
+        assertEquals("AUTO".equals(stage) ? 3 : 2, videos.getLast().dependencyStepNo());
+        assertEquals("AUTO".equals(stage) ? "GENERATED_IMAGE" : "PREVIOUS_VIDEO_LAST_FRAME", videos.getLast().inputMode());
+        assertEquals(List.of(12L, 13L), quote.units().getFirst().referenceAssetIds(),
+                "商品多角度图在图片阶段合入，清理视频参考图不能清理图片输入");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"AUTO", "CONTINUOUS"})
+    void unavailableImageModelBlocksTheWholeChainWithoutChoosingAnotherModel(String stage) {
+        when(catalog.resolve(USER, Kind.IMAGE, IMAGE_MODEL)).thenThrow(new BusinessException(ErrorCode.BAD_REQUEST, "图片模型已停用"));
+        Quote quote = quote(stage, List.of(shot(1, 3000)), Map.of());
+        assertTrue(quote.blockers().stream().anyMatch(message -> message.contains("图片模型已停用")));
+        assertEquals(List.of("VIDEO"), quote.lines().stream().map(QuoteLine::kind).toList());
+        verify(catalog).resolve(USER, Kind.IMAGE, IMAGE_MODEL);
+        verify(catalog).resolve(USER, Kind.VIDEO, VIDEO_MODEL);
+        verifyNoMoreInteractions(catalog);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"AUTO", "CONTINUOUS"})
+    void emptyPlanCannotBecomeAFreeAutomaticRun(String stage) {
+        Quote quote = quote(stage, List.of(), Map.of());
+        assertFalse(quote.blockers().isEmpty());
+        assertTrue(quote.units().isEmpty());
+        assertTrue(quote.lines().isEmpty());
+        assertEquals(0, quote.totalMicro());
+        verifyNoInteractions(catalog, review);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"AUTO", "CONTINUOUS"})
+    void staticImagePlansCannotEnterAutomaticVideoMode(String stage) {
+        var shots = List.of(shot(1, 3000));
+        PlanDetail plan = detail(shots, Map.of(), "IMAGE");
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> planner.quote(USER, plan, shots, IMAGE_MODEL, VIDEO_MODEL, stage, Map.of()));
+        assertEquals(ErrorCode.BAD_REQUEST, error.code());
+        verifyNoInteractions(catalog, review, credits);
+    }
+
+    private void model(Kind kind, String protocol, String inputs, Integer duration) {
+        long id = kind == Kind.IMAGE ? IMAGE_MODEL : VIDEO_MODEL;
+        ModelRow model = new ModelRow(id, "model-" + id, "模型" + id, kind.name(), protocol,
+                "fixture", "https://fixture.invalid/v1", "FIXTURE_KEY", "model-" + id, false,
+                null, null, null, inputs, duration, false, null, true, false, false, null, null);
+        PriceRow price = new PriceRow(kind == Kind.IMAGE ? 301 : 302, id, 1, null, null, null, null,
+                kind == Kind.IMAGE ? IMAGE_PRICE : VIDEO_PRICE, null, Instant.EPOCH, true, Instant.EPOCH);
+        when(catalog.resolve(USER, kind, id)).thenReturn(new Resolved(model, price, "USER"));
+    }
+
+    private Quote quote(String stage, List<ShotRow> shots, Map<Long, List<Long>> bindings) {
+        return planner.quote(USER, detail(shots, bindings, "VIDEO"), shots, IMAGE_MODEL, VIDEO_MODEL, stage, Map.of());
+    }
+
+    private static PlanDetail detail(List<ShotRow> shots, Map<Long, List<Long>> bindings, String outputKind) {
+        PlanRow plan = new PlanRow(100, 1, 1, "CONFIRMED", "方案", null, "", null, null, null, null,
+                "AGENT", false, Instant.EPOCH, Instant.EPOCH, outputKind);
+        return new PlanDetail(plan, shots, bindings);
+    }
+
+    private static ShotRow shot(int no, int duration) {
+        return new ShotRow(no, 100, no, duration, "画面" + no, null, null, null, "TEXT_TO_VIDEO", "镜头" + no, null, false);
+    }
+
+    private static QuoteLine line(Quote quote, String kind) {
+        return quote.lines().stream().filter(line -> kind.equals(line.kind())).findFirst().orElseThrow();
+    }
+}

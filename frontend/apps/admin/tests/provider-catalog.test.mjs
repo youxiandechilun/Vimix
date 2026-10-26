@@ -15,6 +15,7 @@ const saved = { model: { ...blankModel('TEXT'), id: 1, modelId: 'stored', displa
 const envelope = data => Response.json({ code: 'OK', message: '成功', traceId: 'catalog-list-test', data });
 
 test('目录接口只有独立的 OpenAI 和 Anthropic 两类，模型调用协议归一后读取目录', () => {
+  assert.equal(providerProtocols.find(row => row.value === 'yuanai-video').label, 'Grok 视频（YuanAI）');
   assert.deepEqual(catalogProtocols.map(row => row.value), ['openai-models', 'anthropic-models']);
   assert.ok(catalogProtocols.every(row => !providerProtocols.some(protocol => protocol.value === row.value)));
   for (const protocol of providerProtocols) {

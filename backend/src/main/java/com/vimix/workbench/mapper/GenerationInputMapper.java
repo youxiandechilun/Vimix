@@ -9,22 +9,74 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
+import org.apache.ibatis.annotations.AutomapConstructor;
 
 /** 提交时冻结的媒体输入；供应商执行与复查均使用该快照。 */
 @Mapper
 public interface GenerationInputMapper {
     record InputRow(long stepId, String stage, long modelId, String prompt, int durationMs, int shotNo,
-            Long inputObjectId, String inputKind, Long sourceCandidateId, String referenceObjectIds, Instant createdAt) {}
+            Long inputObjectId, String inputKind, Long sourceCandidateId, String referenceObjectIds, Instant createdAt,
+            Long sourceStepId, String inputMode, String aspectRatio) {
+        @AutomapConstructor
+        public InputRow { }
+        public InputRow(long stepId, String stage, long modelId, String prompt, int durationMs, int shotNo,
+                Long inputObjectId, String inputKind, Long sourceCandidateId, String referenceObjectIds, Instant createdAt,
+                Long sourceStepId, String inputMode) {
+            this(stepId,stage,modelId,prompt,durationMs,shotNo,inputObjectId,inputKind,sourceCandidateId,
+                    referenceObjectIds,createdAt,sourceStepId,inputMode,"9:16");
+        }
+        public InputRow(long stepId, String stage, long modelId, String prompt, int durationMs, int shotNo,
+                Long inputObjectId, String inputKind, Long sourceCandidateId, String referenceObjectIds, Instant createdAt) {
+            this(stepId,stage,modelId,prompt,durationMs,shotNo,inputObjectId,inputKind,sourceCandidateId,
+                    referenceObjectIds,createdAt,null,"DIRECT","9:16");
+        }
+    }
 
     @Insert("INSERT INTO task_media_input (step_id, stage, model_id, prompt, duration_ms, shot_no, input_object_id,"
-            + " input_kind, source_candidate_id, reference_object_ids, created_at) VALUES (#{r.stepId}, #{r.stage},"
+            + " input_kind, source_candidate_id, reference_object_ids, created_at, source_step_id, input_mode, aspect_ratio) VALUES (#{r.stepId}, #{r.stage},"
             + " #{r.modelId}, #{r.prompt}, #{r.durationMs}, #{r.shotNo}, #{r.inputObjectId}, #{r.inputKind},"
-            + " #{r.sourceCandidateId}, #{r.referenceObjectIds}, #{r.createdAt})")
+            + " #{r.sourceCandidateId}, #{r.referenceObjectIds}, #{r.createdAt}, #{r.sourceStepId}, #{r.inputMode}, #{r.aspectRatio})")
     int insert(@Param("r") InputRow row);
 
     @Select("SELECT step_id, stage, model_id, prompt, duration_ms, shot_no, input_object_id, input_kind,"
-            + " source_candidate_id, reference_object_ids, created_at FROM task_media_input WHERE step_id = #{stepId}")
+            + " source_candidate_id, reference_object_ids, created_at, source_step_id, input_mode, aspect_ratio FROM task_media_input WHERE step_id = #{stepId}")
     Optional<InputRow> find(@Param("stepId") long stepId);
+
+    record DependencyRow(long sourceStepId, String status, Long candidateId, Long objectId, String kind) {}
+
+    /** 只允许同一任务、同一用户的较早步骤；绑定原步骤交付，绝不回退到别轮镜头候选。 */
+    @Select("SELECT source.id AS source_step_id, source.status, c.id AS candidate_id, c.object_id, source.step_type AS kind"
+            + " FROM task_media_input i JOIN task_step target ON target.id=i.step_id"
+            + " JOIN business_task t ON t.id=target.task_id"
+            + " JOIN task_step source ON source.id=i.source_step_id AND source.task_id=target.task_id AND source.step_no<target.step_no"
+            + " LEFT JOIN candidate c ON c.step_id=source.id AND c.task_id=t.id AND c.user_id=t.user_id"
+            + " AND c.kind=source.step_type WHERE i.step_id=#{stepId} AND t.user_id=#{userId} ORDER BY c.id LIMIT 1")
+    Optional<DependencyRow> dependency(@Param("userId") long userId,@Param("stepId") long stepId);
+
+    @Update("UPDATE task_media_input SET input_object_id=#{objectId}, input_kind='IMAGE', source_candidate_id=#{candidateId}"
+            + " WHERE step_id=#{stepId} AND source_step_id=#{sourceStepId} AND input_object_id IS NULL")
+    int bindDependency(@Param("stepId") long stepId,@Param("sourceStepId") long sourceStepId,
+            @Param("candidateId") long candidateId,@Param("objectId") long objectId);
+
+    @Select("SELECT c.object_id FROM task_media_input i JOIN task_step s ON s.id=i.step_id"
+            + " JOIN business_task t ON t.id=s.task_id JOIN candidate c ON c.step_id=i.source_step_id"
+            + " AND c.task_id=t.id AND c.user_id=t.user_id WHERE i.step_id=#{stepId} AND c.object_id IS NOT NULL")
+    List<Long> dependencyObjectIds(@Param("stepId") long stepId);
+
+    @Select("SELECT EXISTS(SELECT 1 FROM task_media_input i JOIN task_step s ON s.id=i.step_id"
+            + " WHERE s.task_id=#{taskId} AND i.source_step_id IS NOT NULL)")
+    boolean hasDependencies(@Param("taskId") long taskId);
+
+    /** 重启或原任务复查完成后仅恢复未提交且依赖已结束的步骤。 */
+    @Select("SELECT DISTINCT t.id FROM business_task t JOIN task_step s ON s.task_id=t.id"
+            + " JOIN task_media_input i ON i.step_id=s.id LEFT JOIN task_step source ON source.id=i.source_step_id"
+            + " WHERE t.task_type='GENERATE' AND t.status IN ('QUEUED','RUNNING','UNKNOWN') AND s.status='QUEUED'"
+            + " AND (i.source_step_id IS NULL OR source.status IN ('SUCCEEDED','FAILED','CANCELLED'))"
+            + " AND NOT EXISTS(SELECT 1 FROM task_step earlier WHERE earlier.task_id=t.id AND earlier.step_no<s.step_no"
+            + " AND earlier.status IN ('QUEUED','RUNNING','UNKNOWN'))"
+            + " AND EXISTS(SELECT 1 FROM task_step ds JOIN task_media_input di ON di.step_id=ds.id"
+            + " WHERE ds.task_id=t.id AND di.source_step_id IS NOT NULL) ORDER BY t.id LIMIT #{limit}")
+    List<Long> resumableTasks(@Param("limit") int limit);
 
     /** 设计稿本身不可变；每次编辑生成新plan，按步骤关联读取既定画幅。 */
     @Select("SELECT JSON_UNQUOTE(JSON_EXTRACT(d.design_json,'$.aspectRatio')) FROM task_step s"
@@ -60,7 +112,7 @@ public interface GenerationInputMapper {
             + " JOIN task_authorization a ON a.task_id = s.task_id AND a.media_kind = s.step_type"
             + " JOIN billing_authorization b ON b.id = a.authorization_id"
             + " JOIN business_task t ON t.id = s.task_id"
-            + " WHERE (s.status = 'UNKNOWN' OR (s.status = 'QUEUED' AND t.status = 'UNKNOWN'))"
+            + " WHERE (s.status = 'UNKNOWN' OR (s.status = 'QUEUED' AND t.status IN ('QUEUED','RUNNING','UNKNOWN')))"
             + " AND s.step_type IN ('IMAGE','VIDEO','SPEECH')"
             + " AND b.status IN ('SETTLED','RELEASED') ORDER BY s.id LIMIT #{limit}")
     List<StepRow> closedUnknownSteps(@Param("limit") int limit);
