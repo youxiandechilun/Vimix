@@ -1,0 +1,83 @@
+"""物理网卡直连的有界断点下载。仅GET；逐段验证Content-Range，失败保留断点，不调用生成接口。"""
+from __future__ import annotations
+import concurrent.futures
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+
+def retrieve(spec: dict) -> None:
+    started=time.monotonic();deadline=started+max(1,float(spec['timeoutSec']))
+    result=Path(spec['output']);headers=Path(spec['headers']);cache=Path(spec['cache'])
+    curl=spec.get('curl','curl.exe' if os.name=='nt' else 'curl')
+    # 令牌与签名URL只经stdin传入curl，不放到进程参数或诊断输出。
+    def quoted(value):return '"'+str(value).replace('\\','\\\\').replace('"','\\"').replace('\r','').replace('\n','')+'"'
+    config='url = '+quoted(spec['url'])+'\n'+''.join('header = '+quoted(k+': '+v)+'\n' for k,vs in spec['requestHeaders'].items() if k.lower()!='range' for v in vs)
+    base=[curl,'--config','-','--noproxy','*','--interface',spec['bind'],'--resolve',spec['resolve'],'--http1.1','--connect-timeout','5','--max-filesize',str(1024*1024*1024),'--silent','--show-error']
+    if spec.get('tlsMax')=='TLSv1.2':base+=['--tlsv1.2','--tls-max','1.2']
+    def transfer(begin,end,target,head,seconds,etag=None):
+        command=base+['--max-time',str(max(1,min(seconds,deadline-time.monotonic()))),'--range',f'{begin}-{end}','--dump-header',str(head),'--output',str(target)]
+        if etag:command+=['--header','If-Range: '+etag]
+        p=subprocess.run(command,input=config,text=True,encoding='utf-8',capture_output=True)
+        raw=head.read_text(encoding='iso-8859-1') if head.exists() else ''
+        blocks=re.split(r'(?m)(?=^HTTP/)',raw);last=next((b for b in reversed(blocks) if b.startswith('HTTP/')),'')
+        match=re.match(r'HTTP/\S+\s+(\d+)',last);status=int(match[1]) if match else 0
+        fields={k.lower():v.strip() for k,v in re.findall(r'(?m)^([^:\r\n]+):\s*([^\r\n]*)',last)}
+        return p.returncode,status,fields,last
+    probe=result.with_suffix('.probe');probe_header=headers.with_suffix('.probe')
+    response=None
+    for _ in range(4):
+        response=transfer(0,0,probe,probe_header,15)
+        if response[1]:break
+        if time.monotonic()>=deadline:raise OSError('直连下载连接尚未完成')
+    code,status,fields,raw=response
+    match=re.fullmatch(r'bytes 0-0/(\d+)',fields.get('content-range',''))
+    if not (status==206 and match):
+        if code==0 and status and status!=206:
+            os.replace(probe,result);headers.write_text(raw,encoding='iso-8859-1');return
+        raise OSError('直连下载未取得完整响应')
+    total=int(match[1]);etag=fields.get('etag','')
+    if not 0<total<=1024*1024*1024:raise OSError('下载大小超出限制')
+    digest=hashlib.sha256((spec['url']+'\n'+etag+'\n'+str(total)).encode()).hexdigest()
+    folder=cache/digest;folder.mkdir(parents=True,exist_ok=True)
+    block=65536;count=(total+block-1)//block
+    def segment(i):
+        begin=i*block;end=min(total,begin+block)-1;wanted=end-begin+1;file=folder/f'{i:06d}.part'
+        if file.exists() and file.stat().st_size>wanted:raise OSError('断点大小不合法')
+        while time.monotonic()<deadline:
+            have=file.stat().st_size if file.exists() else 0
+            if have==wanted:return True
+            at=begin+have;temporary=folder/f'{i:06d}.new';head=folder/f'{i:06d}.headers'
+            code,status,values,_=transfer(at,end,temporary,head,18,etag)
+            received=temporary.stat().st_size if temporary.exists() else 0
+            expected=f'bytes {at}-{end}/{total}'
+            if status==206 and values.get('content-range')==expected and 0<received<=wanted-have:
+                with file.open('ab') as stream:stream.write(temporary.read_bytes())
+            temporary.unlink(missing_ok=True)
+            if status in (401,403,404,416):return False
+            if status==200:raise OSError('下载期间原文件或Range支持发生变化，停止拼接')
+            if not received or status!=206:
+                time.sleep(max(0,min(1 if status==429 else .2,deadline-time.monotonic())))
+        return False
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(16,count)) as pool:
+        if not all(pool.map(segment,range(count))):raise OSError('直连下载尚未完成，已保留校验过的字节段')
+    with result.open('wb') as stream:
+        for i in range(count):
+            file=folder/f'{i:06d}.part';expected=min(block,total-i*block)
+            if file.stat().st_size!=expected:raise OSError('字节段不完整')
+            stream.write(file.read_bytes())
+    keep={k:v for k,v in fields.items() if k not in ('content-range','content-length','transfer-encoding')}
+    keep['content-length']=str(total)
+    headers.write_text('HTTP/1.1 200 OK\r\n'+''.join(k+': '+v+'\r\n' for k,v in keep.items())+'\r\n',encoding='iso-8859-1')
+    print(json.dumps({'http':200,'bytes':total,'rangeChunks':count,'bind':spec['bind'],'elapsedSec':round(time.monotonic()-started,2)}),flush=True)
+
+
+if __name__=='__main__':
+    try:retrieve(json.load(sys.stdin))
+    except Exception as error:
+        print(type(error).__name__+': '+str(error)[:150],file=sys.stderr);raise SystemExit(1)

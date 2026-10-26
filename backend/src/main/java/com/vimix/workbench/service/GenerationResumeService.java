@@ -24,7 +24,7 @@ public class GenerationResumeService {
         public Request(String idempotencyKey,Long expectedTotalMicro) { this(idempotencyKey,expectedTotalMicro,null); }
     }
     private record Prepared(TaskRow source, String mode, List<StepRow> steps, Map<Long, InputRow> inputs,
-            Map<Long, CandidateRow> reused, Quote quote) {}
+            Map<Long, CandidateRow> reused, Set<Long> reviewReused, Quote quote) {}
     private final TaskMapper tasks;
     private final ProjectMapper projects;
     private final GenerationReviewMapper review;
@@ -97,6 +97,10 @@ public class GenerationResumeService {
                     reviewAuths.put(unit.stepNo(),billing.authorize(new AuthorizationRequest(userId,key+":review:"+unit.stepNo(),
                             "VIDEO_REVIEW",prepared.source().projectId(),null,prepared.source().planVersionId(),q.modelId(),q.priceVersionId(),
                             q.unitBudgetMicro(),0,0,q.isDev())));
+                for (var step:prepared.steps()) if (prepared.reviewReused().contains(step.id()))
+                    reviewAuths.put(step.stepNo(),billing.authorize(new AuthorizationRequest(userId,key+":review:"+step.stepNo(),
+                            "VIDEO_REVIEW",prepared.source().projectId(),null,prepared.source().planVersionId(),q.modelId(),q.priceVersionId(),
+                            q.unitBudgetMicro(),0,0,q.isDev())));
             }
             result=transactions.execute(tx -> {
                 TaskRow source=prepared.source();
@@ -115,7 +119,7 @@ public class GenerationResumeService {
                 var now=clock.instant();
                 GeneratedId target=new GeneratedId();
                 boolean dev=source.isDev() && quote.lines().stream().allMatch(QuoteLine::isDev);
-                String status=quote.units().isEmpty() ? "SUCCEEDED" : "QUEUED";
+                String status=quote.units().isEmpty() && prepared.reviewReused().isEmpty() ? "SUCCEEDED" : "QUEUED";
                 creation.create(target,new TaskRow(0,userId,source.projectId(),null,"GENERATE",status,key,
                         source.planVersionId(),null,null,null,null,prepared.reused().size(),prepared.steps().size(),
                         null,null,null,null,dev,now,now),now);
@@ -133,7 +137,7 @@ public class GenerationResumeService {
                             reuse && quote.review()!=null ? frozen.inputKind() : reuse || dependency!=null ? null : frozen.inputKind(),
                             reuse || dependency!=null ? null : frozen.sourceCandidateId(),reuse && quote.review()==null ? "[]" : frozen.referenceObjectIds(),
                             now,dependency,frozen.inputMode(),frozen.aspectRatio(),frozen.executionJson()));
-                    if (!reuse && "VIDEO".equals(step.stepType()) && quote.review()!=null) {
+                    if ((!reuse || prepared.reviewReused().contains(step.id())) && "VIDEO".equals(step.stepType()) && quote.review()!=null) {
                         var auth=reviewAuths.get(step.stepNo());
                         quality.insert(new GenerationQualityMapper.Row(id.value(),target.value(),userId,auth.id(),quote.review().modelId(),
                                 json.writeValueAsString(quote.review()),null,"PENDING",null,now,now));
@@ -191,12 +195,13 @@ public class GenerationResumeService {
         requireTerminal(source,steps);
         Map<Long,InputRow> frozen=new LinkedHashMap<>();
         Map<Long,CandidateRow> reused=new HashMap<>();
+        Set<Long> reviewReused=new HashSet<>();
         List<UnitPlan> missing=new ArrayList<>();
         List<String> blockers=new ArrayList<>();
         if ("AUDIO_TIMING_BLOCKED".equals(source.errorCode()))
             blockers.add("配音长度不适合原镜头，请调整时长或语速并保存新方案；已交付结果与冻结时码保留，不能按旧时码直接续跑视频");
         var qualityRows=quality==null ? List.<GenerationQualityMapper.Row>of() : quality.byTask(taskId);
-        if (qualityRows.stream().anyMatch(r->Set.of("REWORK","NEEDS_REVIEW").contains(r.state())))
+        if (qualityRows.stream().anyMatch(r->"REWORK".equals(r.state())))
             blockers.add("有片段内容验收未通过，请查看验收意见；修改方案重新生成，或试听预览后明确接受该片段再继续");
         Map<String,Long> models=new HashMap<>();
         var candidates=tasks.candidatesByTask(taskId);
@@ -212,7 +217,12 @@ public class GenerationResumeService {
                         && Objects.equals(c.stepId(),step.id())
                         && (!recovered.containsKey(step.id()) || c.id()==recovered.get(step.id()))).findFirst()
                         .orElseThrow(()->new BusinessException(ErrorCode.BAD_REQUEST,"已生成结果已不可用，请先恢复结果或创建新方案"));
-                requireCandidate(candidate,step); reused.put(step.id(),candidate); continue;
+                requireCandidate(candidate,step); reused.put(step.id(),candidate);
+                // 迟到找回只证明文件交付，不能沿用已取消或尚未完成的内容验收。
+                if ("VIDEO".equals(step.stepType()) && !qualityRows.isEmpty()
+                        && qualityRows.stream().noneMatch(q->q.stepId()==step.id() && Set.of("PASS","ACCEPTED").contains(q.state())))
+                    reviewReused.add(step.id());
+                continue;
             }
             Long previous=models.putIfAbsent(step.stepType(),row.modelId());
             if (previous!=null && previous!=row.modelId()) throw new BusinessException(ErrorCode.BAD_REQUEST,"原任务使用多个同类模型，暂不能一起继续");
@@ -228,9 +238,10 @@ public class GenerationResumeService {
             missing.add(new UnitPlan(step.stepNo(),step.stepType(),step.shotId(),row.shotNo(),method,null,false,row.prompt(),
                     row.durationMs(),List.of(),row.sourceCandidateId(),null,row.inputMode(),row.executionJson()));
         }
-        Quote quote=planner.quoteRetry(userId,source.planVersionId(),missing,models.get("IMAGE"),models.get("VIDEO"),models.get("SPEECH"),
-                run.mode(),blockers,!qualityRows.isEmpty());
-        return new Prepared(source,run.mode(),steps,frozen,reused,quote);
+        Quote quote=reviewReused.isEmpty()
+                ? planner.quoteRetry(userId,source.planVersionId(),missing,models.get("IMAGE"),models.get("VIDEO"),models.get("SPEECH"),run.mode(),blockers,!qualityRows.isEmpty())
+                : planner.quoteRetry(userId,source.planVersionId(),missing,models.get("IMAGE"),models.get("VIDEO"),models.get("SPEECH"),run.mode(),blockers,true,reviewReused.size());
+        return new Prepared(source,run.mode(),steps,frozen,reused,Set.copyOf(reviewReused),quote);
     }
 
     private TaskRow owned(long userId,long id) {
@@ -266,7 +277,7 @@ public class GenerationResumeService {
     private static boolean sameRecoveryAndQuote(Prepared before,Prepared after) {
         Map<Long,Long> a=new HashMap<>(),b=new HashMap<>();
         before.reused().forEach((id,c)->a.put(id,c.id())); after.reused().forEach((id,c)->b.put(id,c.id()));
-        return a.equals(b) && before.quote().totalMicro()==after.quote().totalMicro()
+        return a.equals(b) && before.reviewReused().equals(after.reviewReused()) && before.quote().totalMicro()==after.quote().totalMicro()
                 && before.quote().units().equals(after.quote().units()) && before.quote().lines().equals(after.quote().lines())
                 && Objects.equals(before.quote().review(),after.quote().review())
                 && after.quote().blockers().isEmpty();

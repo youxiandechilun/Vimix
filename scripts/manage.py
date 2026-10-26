@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import os
+import json
 import subprocess
 import sys
 import time
@@ -46,7 +47,7 @@ def tool(name: str) -> str:
 
 
 def services() -> dict[str, ServiceSpec]:
-    return {
+    configured = {
         "source": ServiceSpec("source", ROOT / "integrations" / "douyin-source",
                               [str(VENV_PY), "source_service.py", "--log-file", str(LOGS / "source.log")], None,
                               {"PYTHONIOENCODING": "utf-8"}),
@@ -62,6 +63,19 @@ def services() -> dict[str, ServiceSpec]:
                               "-I", str(ROOT / "integrations" / "speech" / "server.py")],
                               "http://127.0.0.1:18091/health", {"PYTHONIOENCODING": "utf-8"}),
     }
+    direct_file = ROOT / "data" / "runtime" / "media-direct.json"
+    if direct_file.is_file():
+        direct = json.loads(direct_file.read_text(encoding="utf-8"))
+        settings = {"VIMIX_MEDIA_DIRECT_BIND": direct["bindAddress"],
+                    "VIMIX_MEDIA_DIRECT_HOSTS_FILE": direct["hostsFile"],
+                    "VIMIX_MEDIA_DIRECT_DNS": direct["dnsServer"],
+                    "VIMIX_MEDIA_DIRECT_TLS_MAX": direct.get("tlsMaxVersion", ""),
+                    "VIMIX_MEDIA_RANGE_SCRIPT": str(ROOT / "integrations" / "media" / "direct_download.py"),
+                    "VIMIX_MEDIA_DOWNLOAD_CACHE": str(ROOT / "data" / "temporary" / "direct-download"),
+                    "VIMIX_PYTHON": str(VENV_PY)}
+        for name in ("backend", "host"):
+            configured[name].env.update(settings)
+    return configured
 
 
 def pid_file(name: str) -> Path:
