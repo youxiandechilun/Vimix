@@ -5,7 +5,14 @@ import com.vimix.workbench.model.WorkbenchRows.ShotRow;
 
 /** 图片只编排起始画面，视频编排动作、边界状态和真实台词；配音/后期不再停留在方案说明里。 */
 final class VideoPromptCompiler {
+    private static final String ACTUAL_FRAME_POLICY = "【实际末帧优先】输入图是已经交付的真实0秒状态。若它与方案起始姿势不同，"
+            + "必须从图中真实站位、持物手、剑路和运动阶段平滑接入本镜动作，不先倒回方案姿势，不重演已经完成的入场或接招。"
+            + "这不允许省略本镜要求的行进路径、关键动作或结果，也不能改写本镜目标。";
     private VideoPromptCompiler() { }
+    static String continuationPrompt(String prompt) {
+        String value=prompt==null ? "" : prompt;
+        return value.contains(ACTUAL_FRAME_POLICY) ? value : value+"\n\n"+ACTUAL_FRAME_POLICY;
+    }
     static String image(ShotRow shot, boolean hasReferences, boolean fromPrevious) {
         VideoExecution execution = VideoExecution.read(shot.executionJson());
         StringBuilder text = new StringBuilder("生成本镜开始时的一张静态首帧，不是动作结束帧，不制作拼图、字幕或文字标签。\n");
@@ -63,7 +70,7 @@ final class VideoPromptCompiler {
             else text.append("本镜没有人物台词，不新增对白。\n");
         }
         text.append("不生成画面文字，字幕由后期根据用户显式设置处理。单段只推进本镜动作，不能用跳姿态或长时间静止替代动作。");
-        return text.toString();
+        return continuous ? continuationPrompt(text.toString()) : text.toString();
     }
     private static void append(StringBuilder text,String name,String value) {
         if (value!=null && !value.isBlank()) text.append(name).append("：").append(value).append('\n');

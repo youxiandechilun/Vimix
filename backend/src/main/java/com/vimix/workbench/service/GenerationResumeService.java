@@ -132,7 +132,9 @@ public class GenerationResumeService {
                     boolean reuse=prepared.reused().containsKey(step.id());
                     Long dependency=frozen.sourceStepId()==null ? null : mapped.get(frozen.sourceStepId());
                     if (frozen.sourceStepId()!=null && dependency==null) throw new BusinessException(ErrorCode.VERSION_CONFLICT,"原任务的分段依赖不完整");
-                    inputs.insert(new InputRow(id.value(),frozen.stage(),frozen.modelId(),frozen.prompt(),frozen.durationMs(),frozen.shotNo(),
+                    String nextPrompt=!reuse && "VIDEO".equals(step.stepType()) && "PREVIOUS_VIDEO_LAST_FRAME".equals(frozen.inputMode())
+                            ? VideoPromptCompiler.continuationPrompt(frozen.prompt()) : frozen.prompt();
+                    inputs.insert(new InputRow(id.value(),frozen.stage(),frozen.modelId(),nextPrompt,frozen.durationMs(),frozen.shotNo(),
                             reuse && quote.review()!=null ? frozen.inputObjectId() : reuse || dependency!=null ? null : frozen.inputObjectId(),
                             reuse && quote.review()!=null ? frozen.inputKind() : reuse || dependency!=null ? null : frozen.inputKind(),
                             reuse || dependency!=null ? null : frozen.sourceCandidateId(),reuse && quote.review()==null ? "[]" : frozen.referenceObjectIds(),
@@ -244,7 +246,9 @@ public class GenerationResumeService {
             if (count>limit) blockers.add("镜头 "+row.shotNo()+" 的冻结参考图超过当前协议上限，请创建新方案");
             String method="SPEECH".equals(step.stepType()) ? "TEXT_TO_SPEECH" : "IMAGE".equals(step.stepType())
                     ? row.inputObjectId()==null && row.sourceStepId()==null ? "TEXT_TO_IMAGE" : "IMAGE_EDIT" : "IMAGE_TO_VIDEO";
-            missing.add(new UnitPlan(step.stepNo(),step.stepType(),step.shotId(),row.shotNo(),method,null,false,row.prompt(),
+            String prompt="VIDEO".equals(step.stepType()) && "PREVIOUS_VIDEO_LAST_FRAME".equals(row.inputMode())
+                    ? VideoPromptCompiler.continuationPrompt(row.prompt()) : row.prompt();
+            missing.add(new UnitPlan(step.stepNo(),step.stepType(),step.shotId(),row.shotNo(),method,null,false,prompt,
                     row.durationMs(),List.of(),row.sourceCandidateId(),null,row.inputMode(),row.executionJson()));
         }
         Quote quote=reviewReused.isEmpty()
