@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onScopeDispose, ref } from "vue";
+import { computed, onScopeDispose, ref } from "vue";
 import type { FormInstance, FormRules } from "element-plus";
 import { ElMessage } from 'element-plus';
 import { errorMessage, getToken, points, time } from "@/api";
@@ -9,6 +9,7 @@ import { addModelPrice } from "./api";
 import { createCatalogSubmissionGuard } from './catalog/use-catalog-import';
 import type { ModelView, PriceDraft, PriceInput } from "./types";
 import { modelPriceUnits } from "./types";
+import { allowsFreeLocalSpeech, unitPriceIssue } from "./local-speech-price";
 
 const props = defineProps<{ model: ModelView }>();
 const emit = defineEmits<{ close: []; saved: [model: ModelView] }>();
@@ -16,8 +17,9 @@ const last = props.model.prices[0];
 const form = ref<PriceDraft>({
   rateUncachedInput: Number(last?.rateUncachedInput ?? 0), rateOutput: Number(last?.rateOutput ?? 0),
   rateCacheRead: Number(last?.rateCacheRead ?? 0), rateCacheWrite: Number(last?.rateCacheWrite ?? 0),
-  unitPrice: last?.unitPriceMicro ? Number(last.unitPriceMicro) / 1_000_000 : 1,
+  unitPrice: last?.unitPriceMicro != null ? Number(last.unitPriceMicro) / 1_000_000 : 1,
 });
+const allowsZeroPrice = computed(() => allowsFreeLocalSpeech(props.model.model));
 const rateFields = [
   { key: 'rateUncachedInput', label: '文字输入' }, { key: 'rateOutput', label: '文字输出' },
   { key: 'rateCacheRead', label: '缓存读取' }, { key: 'rateCacheWrite', label: '缓存写入' },
@@ -38,7 +40,10 @@ async function close(): Promise<void> {
 const rateRule: FormRules<PriceDraft>["rateOutput"] = [{ validator: (_rule, value: number, callback) => callback(Number.isFinite(value) && value >= 0 ? undefined : new Error("请填写非负费率，可为 0")), trigger: "change" }];
 const rules: FormRules<PriceDraft> = {
   rateUncachedInput: rateRule, rateOutput: rateRule, rateCacheRead: rateRule, rateCacheWrite: rateRule,
-  unitPrice: [{ validator: (_rule, value: number, callback) => callback(Number.isFinite(value) && value > 0 ? undefined : new Error("每成功单位积分必须大于 0")), trigger: "change" }],
+  unitPrice: [{ validator: (_rule, value: number, callback) => {
+    const issue = unitPriceIssue(props.model.model, value);
+    callback(issue ? new Error(issue) : undefined);
+  }, trigger: "change" }],
 };
 
 async function save(): Promise<void> {
@@ -80,10 +85,10 @@ async function save(): Promise<void> {
         </table>
         <div v-else class="unit-price-row">
           <label for="model-unit-price">{{ model.model.kind === 'IMAGE' ? '每成功生成一张图片' : model.model.kind === 'VIDEO' ? '每成功生成一条视频' : model.model.kind === 'SPEECH' ? '每成功生成一段配音' : '每成功转写一次' }}</label>
-          <el-form-item prop="unitPrice"><el-input-number id="model-unit-price" v-model="form.unitPrice" :min="0.000001" :controls="false" /></el-form-item>
+          <el-form-item prop="unitPrice"><el-input-number id="model-unit-price" v-model="form.unitPrice" :min="allowsZeroPrice ? 0 : 0.000001" :controls="false" /></el-form-item>
         </div>
         <p v-if="model.model.kind === 'TRANSCRIPTION'" class="price-note">音频时长受模型配置限制；转写后的文本分析另按文本模型用量计费。</p>
-        <p v-else-if="model.model.kind === 'SPEECH'" class="price-note">单段最多 4096 字；成功交付音频后结算，未交付时释放预占积分。</p>
+        <p v-else-if="model.model.kind === 'SPEECH'" class="price-note">单段最多 4096 字；成功交付音频后结算，未交付时释放预占积分。<template v-if="allowsZeroPrice">本机配音服务可设置为 0 积分。</template></p>
       </section>
     </el-form>
     <section class="price-section price-history" aria-labelledby="price-history-heading">

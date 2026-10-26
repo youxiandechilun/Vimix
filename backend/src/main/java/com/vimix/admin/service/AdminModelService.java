@@ -6,6 +6,7 @@ import com.vimix.common.web.ErrorCode;
 import com.vimix.common.web.GeneratedId;
 import com.vimix.modelcfg.mapper.ModelMapper;
 import com.vimix.modelcfg.service.ModelConnectionService;
+import com.vimix.modelcfg.service.ModelCatalogService;
 import com.vimix.modelcfg.service.ModelConnectionService.ConnectionInput;
 import com.vimix.modelcfg.model.ModelRows.ModelRow;
 import com.vimix.modelcfg.model.ModelRows.PriceRow;
@@ -82,6 +83,7 @@ public class AdminModelService {
             id = key.value();
         } else {
             requireSameOwner(mapper.lockForUpdate(input.id()).orElseThrow(BusinessException::notFound), input);
+            requireValidZeroPrice(input);
             mapper.update(input, now);
             id = input.id();
         }
@@ -97,10 +99,20 @@ public class AdminModelService {
         }
     }
 
+    private void requireValidZeroPrice(ModelRow bound) {
+        var price = mapper.currentPrice(bound.id(), clock.instant()).orElse(null);
+        if (price != null && price.unitPriceMicro() != null && price.unitPriceMicro() == 0
+                && !ModelCatalogService.isFreeLocalSpeech(bound, price.unitPriceMicro())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "零积分配音仅适用于本机服务，请先配置有效价格再修改模型");
+        }
+    }
+
     @Transactional
     public ModelView setEnabled(AdminPrincipal admin, long id, boolean enabled, String reason) {
         admin.require("models");
-        mapper.lockForUpdate(id).orElseThrow(BusinessException::notFound);
+        ModelRow bound = connections.bind(mapper.find(id).orElseThrow(BusinessException::notFound));
+        bound = connections.bind(mapper.lockForUpdate(id).orElseThrow(BusinessException::notFound));
+        if (enabled) requireValidZeroPrice(bound);
         mapper.setEnabled(id, enabled, clock.instant());
         audit.audit(admin.adminId(), "MODEL_ENABLE", "model", String.valueOf(id), reason, String.valueOf(enabled));
         return new ModelView(mapper.find(id).orElseThrow(), mapper.prices(id));
@@ -109,7 +121,9 @@ public class AdminModelService {
     @Transactional
     public ModelView addPrice(AdminPrincipal admin, long modelId, PriceInput in) {
         admin.require("models");
-        ModelRow model = mapper.lockForUpdate(modelId).orElseThrow(BusinessException::notFound);
+        // 先锁实际供应商，再锁模型，和供应商修改的顺序一致。
+        ModelRow model = connections.bind(mapper.find(modelId).orElseThrow(BusinessException::notFound));
+        model = connections.bind(mapper.lockForUpdate(modelId).orElseThrow(BusinessException::notFound));
         Long unitMicro = null;
         if ("TEXT".equals(model.kind())) {
             for (BigDecimal rate : List.of(nz(in.rateUncachedInput()), nz(in.rateOutput()), nz(in.rateCacheRead()),
@@ -121,13 +135,15 @@ public class AdminModelService {
         } else {
             BigDecimal points = in.unitPricePointsDecimal() != null ? in.unitPricePointsDecimal()
                     : in.unitPricePoints() == null ? null : BigDecimal.valueOf(in.unitPricePoints());
-            if (points == null || points.signum() <= 0) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST, "每成功单位固定积分需为正数");
+            if (points == null || points.signum() < 0
+                    || points.signum() == 0 && !ModelCatalogService.isFreeLocalSpeech(model, 0L)) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "每成功单位固定积分需为正数，只有本机口播配音可设为 0");
             }
             unitMicro = points.movePointRight(6).setScale(0, java.math.RoundingMode.UNNECESSARY).longValueExact();
         }
         int version = mapper.maxPriceVersion(modelId) + 1;
-        Instant now = clock.instant();
+        // DATETIME(3) 会将更高精度的小数向上舍入；先截断，保证刚发布的价格在同一时刻即可查询生效。
+        Instant now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
         mapper.insertPrice(new PriceRow(0, modelId, version, "TEXT".equals(model.kind()) ? in.rateUncachedInput() : null,
                 "TEXT".equals(model.kind()) ? in.rateOutput() : null, "TEXT".equals(model.kind()) ? in.rateCacheRead() : null,
                 "TEXT".equals(model.kind()) ? in.rateCacheWrite() : null, unitMicro, null, now, true, now),

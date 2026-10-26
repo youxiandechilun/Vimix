@@ -1,5 +1,6 @@
 import { array, boolean, instant, integer, member, micro, nullable, numeric, record, text } from "../settings/contracts";
 import type { ModelConnection, ModelRow, ModelView, PriceRow } from "./types";
+import { allowsFreeLocalSpeech } from "./local-speech-price";
 
 function parseModel(value: unknown): ModelRow {
   const row = record(value);
@@ -27,7 +28,8 @@ export function parseModelView(value: unknown): ModelView {
   const prices = array(row.prices, parsePrice);
   if (prices.some((price) => model.kind === "TEXT"
     ? [price.rateUncachedInput, price.rateOutput, price.rateCacheRead, price.rateCacheWrite].some((rate) => rate === null)
-    : price.unitPriceMicro === null || BigInt(price.unitPriceMicro) <= 0n)) throw new Error("模型价格配置不完整");
+    : price.unitPriceMicro === null || BigInt(price.unitPriceMicro) < 0n
+      || (BigInt(price.unitPriceMicro) === 0n && !allowsFreeLocalSpeech(model)))) throw new Error("模型价格配置不完整");
   return { model, prices };
 }
 export function parseModels(value: unknown): ModelView[] { return array(value, parseModelView); }

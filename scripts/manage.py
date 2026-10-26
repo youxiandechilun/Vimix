@@ -2,7 +2,7 @@
 
 用法：python scripts\\manage.py <命令> [参数]
   db migrate|reset|status [--with-dev-seed]   数据库维护（reset 仅 local）
-  start [服务...] / stop [服务...] / status    服务：source host backend admin renderer desktop
+  start [服务...] / stop [服务...] / status    服务：source host backend admin renderer desktop speech
   check                                       后端编译测试、前端类型检查与构建、宿主类型检查
   check backend                               后端编译与回归测试
   check host                                  宿主类型检查、编译与 SDK 接入回归测试
@@ -58,6 +58,9 @@ def services() -> dict[str, ServiceSpec]:
         "renderer": ServiceSpec("renderer", ROOT / "frontend", [tool("pnpm"), "--filter", "@vimix/desktop", "dev"],
                                 "http://127.0.0.1:18173/"),
         "desktop": ServiceSpec("desktop", ROOT / "frontend", [tool("pnpm"), "--filter", "@vimix/desktop", "start"], None),
+        "speech": ServiceSpec("speech", ROOT, [str(ROOT / "data" / "runtime" / "speech-venv" / "Scripts" / "python.exe"),
+                              "-I", str(ROOT / "integrations" / "speech" / "server.py")],
+                              "http://127.0.0.1:18091/health", {"PYTHONIOENCODING": "utf-8"}),
     }
 
 
@@ -162,11 +165,15 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 1
     command, rest = argv[0], argv[1:]
-    order = ["source", "host", "backend", "admin", "renderer", "desktop"]
+    order = ["source", "host", "backend", "admin", "renderer", "desktop", "speech"]
     if command == "db":
         return run_database(rest)
     if command == "start":
         targets = rest or ["source", "host", "backend"]
+        # A configured local deployment participates in the normal startup. A fresh
+        # checkout can still run without downloading multi-gigabyte voice weights.
+        if not rest and (ROOT / "data" / "models" / "speech" / "Qwen3-TTS-12Hz-1.7B-CustomVoice" / "deployment-manifest.json").is_file():
+            targets = [*targets, "speech"]
         if "backend" in targets:
             print("检查数据库升级", flush=True)
             code = run_database(["migrate"])

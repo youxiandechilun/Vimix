@@ -433,6 +433,40 @@ class ModelCatalogImportMysqlTest {
                 selected, "HTTP导入测试", prices));
     }
 
+    @Test void localSpeechCanBeImportedEnabledAtZeroButRemoteFreeImportRollsBack() {
+        var speech = new ModelRow(0, null, "本机中文口播", "SPEECH", "openai-speech", null, null, null, "local-tts",
+                false, null, null, null, "text", null, false, null, true, false, false, null, null);
+        var pricing = List.of(price("local-tts", "SPEECH", "openai-speech", mediaPrice("0")));
+        var local = new ImportInput(new ConnectionInput(0, "本机配音", "http://127.0.0.1:18999/v1", "fixture-local-key", null),
+                List.of(speech), "接入本机免费配音", pricing);
+        var result = transactions.execute(status -> service.importModels(admin, local));
+        var stored = result.models().getFirst();
+        assertTrue(stored.model().enabled()); assertEquals(0, stored.prices().getFirst().unitPriceMicro());
+        assertEquals("http://127.0.0.1:18999/v1", stored.model().baseUrl());
+        var remote = new ImportInput(new ConnectionInput(0, "云配音", "https://paid.example/v1", "fixture-remote-key", null),
+                List.of(speech), "不能零价云配音", pricing);
+        assertThrows(BusinessException.class, () -> transactions.execute(status -> service.importModels(admin, remote)));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM model_connection", Integer.class));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM model_config", Integer.class));
+    }
+
+    @Test void publishedPriceIsImmediatelyEffectiveEvenWhenDatabaseRoundsSubMillisecondTimestamps() {
+        var imported = save(0, List.of(videoModel("price-precision-video", false)));
+        long modelId = imported.models().getFirst().model().id();
+        Instant publishedAt = Instant.parse("2026-10-26T10:00:00.123600Z");
+        var fixedClock = Clock.fixed(publishedAt, java.time.ZoneOffset.UTC);
+        var boundConnections = mock(ModelConnectionService.class);
+        when(boundConnections.bind(any(ModelRow.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        var modelService = new AdminModelService(models, audit, fixedClock, boundConnections);
+        transactions.execute(status -> {
+            modelService.addPrice(admin, modelId, mediaPrice("2.5"));
+            var effective = models.currentPrice(modelId, publishedAt);
+            assertTrue(effective.isPresent(), "新价格应在发布时间立即生效，不能被 DATETIME(3) 舍入到未来");
+            assertEquals(2_500_000L, effective.orElseThrow().unitPriceMicro());
+            return null;
+        });
+    }
+
     private ImportResult save(long connectionId, List<ModelRow> selected) {
         return save(connectionId, selected, List.of());
     }

@@ -1,0 +1,6 @@
+# Windows CPython 3.12 runtime. CUDA DLLs: data/runtime/cuda-libs or the shared speech runtime.
+faster-whisper==1.2.1
+ctranslate2==4.8.4
+# PyAV 19 removed metadata_errors, still used by faster-whisper 1.2.1.
+av==18.1.0
+opencc-python-reimplemented==0.1.7

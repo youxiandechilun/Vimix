@@ -140,6 +140,16 @@ class ModelConnectionServiceTest {
         verify(mapper, never()).delete(anyLong());
     }
 
+    @Test void zeroPriceLocalSpeechMustBeRepricedBeforeChangingToRemoteProvider() {
+        var local = new ConnectionRow(7, "本机配音", "http://127.0.0.1:18999/v1", null, "fixture-cipher", clock.instant());
+        when(mapper.lock(7)).thenReturn(Optional.of(local));
+        when(mapper.zeroPriceModelCount(7, clock.instant())).thenReturn(1L);
+        assertThrows(BusinessException.class, () -> service.save(admin,
+                new ConnectionInput(7, "远程服务", "https://remote.example/v1", "fixture-key", "更换服务")));
+        verify(mapper, never()).update(anyLong(), anyString(), anyString(), any(), any(), any());
+        verify(mapper, never()).refreshModels(anyLong(), anyString(), anyString(), any(), any());
+    }
+
     @Test
     void rejectsInvalidUrlsAndAllowsLocalMockService() {
         assertEquals("http://127.0.0.1:19000/v1", ModelConnectionService.validateUrl("http://127.0.0.1:19000/v1/"));

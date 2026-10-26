@@ -59,32 +59,39 @@ public class BillingService {
 
     @Transactional
     public AuthorizationRow authorize(AuthorizationRequest req) {
-        if (req.maxMicro() <= 0) {
+        boolean freeSpeech = req.maxMicro() == 0 && "SPEECH".equals(req.purpose())
+                && req.mediaUnits() == 1 && req.mediaUnitPriceMicro() == 0 && !req.isDev();
+        if (req.maxMicro() <= 0 && !freeSpeech) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "授权上限必须大于 0");
         }
         var existing = billingMapper.findByKey(req.userId(), req.idempotencyKey());
         if (existing.isPresent()) {
             AuthorizationRow row = existing.get();
             if (row.priceVersionId() != req.priceVersionId() || row.maxMicro() != req.maxMicro()
-                    || row.mediaUnits() != req.mediaUnits()) {
+                    || row.mediaUnits() != req.mediaUnits()
+                    || freeSpeech && (row.modelConfigId() != req.modelConfigId() || !"SPEECH".equals(row.purpose())
+                    || row.mediaUnitPriceMicro() != 0 || row.isDev())) {
                 throw new BusinessException(ErrorCode.AUTHORIZATION_CHANGED);
             }
             return row;
         }
-        catalog.lockForAuthorization(req.modelConfigId(), req.priceVersionId());
+        if (freeSpeech) catalog.lockFreeLocalSpeechAuthorization(req.modelConfigId(), req.priceVersionId());
+        else catalog.lockForAuthorization(req.modelConfigId(), req.priceVersionId());
         Instant now = clock.instant();
         AccountRow account = creditMapper.lockAccount(req.userId()).orElseThrow(BusinessException::notFound);
         if (account.availableMicro() < req.maxMicro()) {
             throw new BusinessException(ErrorCode.CREDIT_INSUFFICIENT, "积分不足",
                     new Shortfall(account.availableMicro(), req.maxMicro(), req.maxMicro() - account.availableMicro()));
         }
-        List<BatchRow> batches = creditMapper.lockSpendableBatches(req.userId(), now);
+        List<BatchRow> batches = freeSpeech ? List.of() : creditMapper.lockSpendableBatches(req.userId(), now);
         GeneratedId key = new GeneratedId();
         AuthorizationRow draft = new AuthorizationRow(0, req.userId(), req.idempotencyKey(), req.purpose(),
                 req.projectId(), req.messageId(), req.planVersionId(), req.modelConfigId(), req.priceVersionId(),
                 req.maxMicro(), req.mediaUnits(), req.mediaUnitPriceMicro(), "RESERVED", 0, 0, BigDecimal.ZERO,
                 req.isDev(), now);
         billingMapper.insert(key, draft, now);
+        // 保留任务所需授权身份，但本机免费配音没有积分预占、批次分配或账单流水。
+        if (freeSpeech) return billingMapper.find(key.value()).orElseThrow();
         long remaining = req.maxMicro();
         long reservedSoFar = 0;
         for (BatchRow batch : batches) {
@@ -300,6 +307,7 @@ public class BillingService {
     }
 
     private void release(AuthorizationRow auth, String eventPrefix, long retainedMicro, Instant now) {
+        if (auth.maxMicro() == 0) return; // 免费本机授权没有分配批次，也不产生零金额释放流水。
         AccountRow account = creditMapper.lockAccount(auth.userId()).orElseThrow();
         List<AllocationRow> allocations = billingMapper.lockAllocations(auth.id());
         creditMapper.lockBatches(allocations.stream().map(AllocationRow::batchId).toList());

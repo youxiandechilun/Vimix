@@ -9,10 +9,12 @@ import com.vimix.modelcfg.model.ModelRows.ModelRow;
 import com.vimix.modelcfg.model.ModelRows.PreferenceRow;
 import com.vimix.modelcfg.model.ModelRows.PriceRow;
 import java.math.BigDecimal;
+import java.net.URI;
 import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
@@ -64,6 +66,24 @@ public class ModelCatalogService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.AUTHORIZATION_CHANGED, "模型价格已变化，请重新确认"));
     }
 
+    /** 零金额仅限真实本机配音；连接先锁，随后按模型、价格顺序复核，避免改址竞态。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockFreeLocalSpeechAuthorization(long modelId, long priceId) {
+        ModelRow before = mapper.find(modelId).orElseThrow(BusinessException::notFound);
+        String url = before.connectionId() == null ? before.baseUrl()
+                : mapper.lockConnectionBaseUrl(before.connectionId()).orElseThrow(BusinessException::notFound);
+        ModelRow model = mapper.lock(modelId).filter(m -> m.enabled() && visible(m)
+                && java.util.Objects.equals(m.connectionId(), before.connectionId()))
+                .orElseThrow(() -> new BusinessException(ErrorCode.AUTHORIZATION_CHANGED));
+        PriceRow price = mapper.lockPrice(priceId).filter(p -> p.modelConfigId() == modelId && p.enabled()
+                && !p.effectiveAt().isAfter(clock.instant()))
+                .orElseThrow(() -> new BusinessException(ErrorCode.AUTHORIZATION_CHANGED));
+        if (!isFreeLocalSpeech(model, price.unitPriceMicro(), model.connectionId() == null ? model.baseUrl() : url)
+                || mapper.currentPrice(modelId, clock.instant()).filter(p -> p.id() == priceId).isEmpty()) {
+            throw new BusinessException(ErrorCode.AUTHORIZATION_CHANGED, "免费本机配音配置已变化，请重新确认");
+        }
+    }
+
     /** 由重复任务配置事务调用，不允许保存已删除或类型不符的模型。 */
     @Transactional(propagation = Propagation.MANDATORY)
     public void lockSelection(long modelId, Kind kind) {
@@ -105,7 +125,7 @@ public class ModelCatalogService {
 
     public ModelOption toOption(ModelRow model) {
         Optional<PriceRow> price = mapper.currentPrice(model.id(), clock.instant());
-        boolean ready = price.map(p -> "TEXT".equals(model.kind()) ? p.textReady() : p.mediaReady()).orElse(false);
+        boolean ready = price.map(p -> "TEXT".equals(model.kind()) ? p.textReady() : p.mediaReady() || isFreeLocalSpeech(model, p)).orElse(false);
         return new ModelOption(model.id(), model.code(), model.displayName(), model.kind(), model.acceptsImages(),
                 model.efforts(), model.contextWindow(), model.maxOutputTokens(), model.inputs(),
                 model.maxDurationSeconds(), model.supportsCancel(), model.isDev(),
@@ -130,7 +150,7 @@ public class ModelCatalogService {
     private PriceRow requirePrice(ModelRow model, Kind kind) {
         PriceRow price = mapper.currentPrice(model.id(), clock.instant())
                 .orElseThrow(() -> new BusinessException(ErrorCode.PRICE_NOT_READY));
-        boolean ready = kind == Kind.TEXT ? price.textReady() : price.mediaReady();
+        boolean ready = kind == Kind.TEXT ? price.textReady() : price.mediaReady() || isFreeLocalSpeech(model, price);
         if (!ready) {
             throw new BusinessException(ErrorCode.PRICE_NOT_READY);
         }
@@ -139,5 +159,31 @@ public class ModelCatalogService {
 
     private BusinessException unavailable(String message) {
         return new BusinessException(ErrorCode.MODEL_UNAVAILABLE, message);
+    }
+
+    public boolean isFreeLocalSpeech(ModelRow model, PriceRow price) {
+        if (price == null || price.modelConfigId() != model.id()) return false;
+        String actualUrl = model.connectionId() == null ? model.baseUrl()
+                : mapper.connectionBaseUrl(model.connectionId()).orElse(null);
+        return isFreeLocalSpeech(model, price.unitPriceMicro(), actualUrl);
+    }
+
+    /** 仅用于已经从供应商连接绑定过的服务端模型；运行时判断使用上面的实际连接查询。 */
+    public static boolean isFreeLocalSpeech(ModelRow model, Long unitPriceMicro) {
+        return model != null && isFreeLocalSpeech(model, unitPriceMicro, model.baseUrl());
+    }
+
+    public static boolean isFreeLocalSpeech(ModelRow model, Long unitPriceMicro, String actualUrl) {
+        return model != null && "SPEECH".equals(model.kind()) && "openai-speech".equals(model.protocol())
+                && !model.isDev() && unitPriceMicro != null && unitPriceMicro == 0 && isLocalSpeechUrl(actualUrl);
+    }
+
+    public static boolean isLocalSpeechUrl(String value) {
+        try {
+            URI uri = URI.create(value);
+            return "http".equals(uri.getScheme()) && Set.of("localhost", "127.0.0.1", "::1", "[::1]").contains(uri.getHost())
+                    && uri.getUserInfo() == null && uri.getQuery() == null && uri.getFragment() == null
+                    && (uri.getPort() == -1 || uri.getPort() > 0 && uri.getPort() <= 65535);
+        } catch (IllegalArgumentException | NullPointerException ex) { return false; }
     }
 }

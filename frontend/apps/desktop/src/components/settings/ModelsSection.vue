@@ -19,7 +19,7 @@ const KINDS: { kind: ModelKind; label: string; icon: string; unit: string; note:
   { kind: "IMAGE", label: "图片生成", icon: "image", unit: "张", note: "生成图片时使用此模型，按成功张数扣积分。" },
   { kind: "VIDEO", label: "视频生成", icon: "play", unit: "条", note: "生成视频时使用此模型，按成功条数扣积分。" },
   { kind: "TRANSCRIPTION", label: "语音转写", icon: "audio", unit: "次成功转写", note: "将音频中的语音转成文字，再交给文本模型。可选择云端模型或本机 Whisper；文本分析另计。" },
-  { kind: "SPEECH", label: "口播配音", icon: "audio", unit: "千字符", note: "将确认后的文案生成配音，生成前确认费用，试听后可插入项目口播音轨。" },
+  { kind: "SPEECH", label: "口播配音", icon: "audio", unit: "段成功配音", note: "将确认后的文案生成配音，按成功交付的配音段数计费；生成前确认费用，试听后可插入项目口播音轨。" },
 ];
 function selection(pref: KindPreference): Selection {
   return pref.status === "LOCAL" ? "LOCAL" : pref.selectedModelId;
@@ -42,7 +42,7 @@ useReturnRefresh(async () => {
 });
 function pref(kind: ModelKind): KindPreference | undefined { return prefs.value.find(p => p.kind === kind); }
 function price(model: ModelOption, unit: string): string {
-  return model.priceReady && model.unitPriceMicro ? `${points(model.unitPriceMicro)} 积分 / ${unit}` : "价格未配置，暂不可用";
+  return model.priceReady && model.unitPriceMicro != null ? `${points(model.unitPriceMicro)} 积分 / ${unit}` : "价格未配置，暂不可用";
 }
 function change(kind: ModelKind, event: Event): void {
   const value = (event.target as HTMLSelectElement).value;
