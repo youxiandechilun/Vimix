@@ -594,6 +594,8 @@ export interface VideoReviewQuote {
 export interface VideoExecution {
   transition: "REBUILD" | "CONTINUE"; scene: string; camera: string; firstFramePrompt: string;
   startState: string; endState: string; motionRequired: boolean;
+  continuity?: { type: "DIRECT" | "TRAVEL" | "CUT"; fromScene: string; toScene: string;
+    route?: string; cause?: string; result?: string; cutReason?: string } | null;
   speech: { speaker: string; voice: string; text: string; startMs: number; endMs: number; speed?: number;
     source: "NATIVE" | "SYNTHESIZED"; kind: "NARRATION" | "DIALOGUE" | "OFFSCREEN_DIALOGUE" }[];
   effects: { type: "MONOCHROME"; startMs: number; endMs: number }[];

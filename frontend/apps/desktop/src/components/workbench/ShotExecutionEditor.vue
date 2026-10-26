@@ -13,6 +13,17 @@ function change(update: (draft: VideoExecution) => void): void {
 function field(key: 'scene' | 'camera' | 'firstFramePrompt' | 'startState' | 'endState', event: Event): void {
   change(d => { d[key] = (event.target as HTMLInputElement).value; });
 }
+function continuityType(event: Event): void {
+  const type = (event.target as HTMLSelectElement).value as NonNullable<VideoExecution['continuity']>['type'] | '';
+  change(d => {
+    if (!type) { d.continuity = null; return; }
+    d.continuity = { fromScene: d.scene, toScene: d.scene, route: '', cause: '', result: '', cutReason: '', ...d.continuity, type };
+    if (type === 'TRAVEL') d.motionRequired = true;
+  });
+}
+function continuityField(key: Exclude<keyof NonNullable<VideoExecution['continuity']>, 'type'>, event: Event): void {
+  change(d => { if (d.continuity) d.continuity[key] = (event.target as HTMLInputElement).value; });
+}
 function cue(index: number, key: keyof VideoExecution['speech'][number], event: Event): void {
   const text = (event.target as HTMLInputElement).value;
   change(d => { Object.assign(d.speech[index]!, { [key]: key === 'speed' ? Number(text) : key === 'startMs' || key === 'endMs' ? Math.round(Number(text) * 1000) : text });
@@ -36,6 +47,16 @@ function addSpeech(kind: 'NARRATION' | 'DIALOGUE'): void {
       <label>首帧静态画面<textarea :value="value.firstFramePrompt" :readonly="readonly" rows="3" maxlength="2000" @input="field('firstFramePrompt', $event)" /></label>
       <label>开始姿态与运动方向<textarea :value="value.startState" :readonly="readonly" rows="2" maxlength="600" @input="field('startState', $event)" /></label>
       <label>结束姿态与动作结果<textarea :value="value.endState" :readonly="readonly" rows="2" maxlength="600" @input="field('endState', $event)" /></label>
+      <label>故事如何衔接<select :value="value.continuity?.type ?? ''" :disabled="readonly" @change="continuityType"><option value="">尚未补充</option><option value="DIRECT">同地点连续动作</option><option value="TRAVEL">沿路径走到新地点</option><option value="CUT">有叙事依据的切镜</option></select></label>
+      <details v-if="value.continuity" :open="value.continuity.type !== 'DIRECT'">
+        <summary>场景路径与动作因果</summary>
+        <p class="muted">人物先走到新地点，再切换机位。更换首帧不能代替移动过程。</p>
+        <div class="pair"><label>起点场景<input :value="value.continuity.fromScene" :readonly="readonly" maxlength="160" @input="continuityField('fromScene', $event)" /></label><label>终点场景<input :value="value.continuity.toScene" :readonly="readonly" maxlength="160" @input="continuityField('toScene', $event)" /></label></div>
+        <label v-if="value.continuity.type === 'TRAVEL'">画面中走过的路径<textarea :value="value.continuity.route" :readonly="readonly" rows="2" maxlength="600" placeholder="出发处 → 连接路径 → 抵达处" @input="continuityField('route', $event)" /></label>
+        <label v-if="value.continuity.type === 'CUT'">切镜依据<textarea :value="value.continuity.cutReason" :readonly="readonly" rows="2" maxlength="600" placeholder="已抵达后换机位，或明确的时间跳跃、蒙太奇" @input="continuityField('cutReason', $event)" /></label>
+        <label>动作起因<textarea :value="value.continuity.cause" :readonly="readonly" rows="2" maxlength="600" @input="continuityField('cause', $event)" /></label>
+        <label>必须拍到的结果<textarea :value="value.continuity.result" :readonly="readonly" rows="2" maxlength="600" @input="continuityField('result', $event)" /></label>
+      </details>
       <h4>配音与对白 · 镜内时码</h4>
       <p class="muted">旁白和画外人物声音使用独立配音，保留并压低环境声与动作音效；画内人物对白优先由视频同时生成声音和口型。字幕按确认文案处理。</p>
       <div v-for="(item, i) in value.speech" :key="i" class="cue">
@@ -67,4 +88,5 @@ function addSpeech(kind: 'NARRATION' | 'DIALOGUE'): void {
 h3, h4, p { margin: 0; }p { line-height: 1.6; }h4 { margin-top: 10px; }label { display: flex; flex-direction: column; gap: 6px; min-width: 0; color: var(--text-2); }
 input:not([type=checkbox]), textarea, select { border: 1px solid var(--border); border-radius: 8px; padding: 8px; background: var(--surface); width: 100%; min-width: 0; }textarea { resize: vertical; line-height: 1.6; }
 .pair { display: flex; flex-wrap: wrap; gap: 10px; }.pair > label { flex: 1; min-width: 120px; }.check { flex-direction: row; align-items: center; }.cue { padding: 10px; border: 1px solid var(--border); border-radius: 8px; display: flex; flex-direction: column; gap: 10px; }
+details[open] { display: flex; flex-direction: column; gap: 10px; }summary { cursor: pointer; }
 </style>

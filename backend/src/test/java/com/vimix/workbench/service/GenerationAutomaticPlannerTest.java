@@ -304,6 +304,34 @@ class GenerationAutomaticPlannerTest {
             else assertTrue(quote.blockers().isEmpty(),quote.blockers().toString());
         }
     }
+    @Test void travelKeepsThePreviousFrameDespiteTheCameraFollowingIntoANewPlace() {
+        var start=new com.vimix.workbench.model.VideoExecution("REBUILD","剑坪","全景","站立","站立","准备走",true,List.of(),List.of(),List.of(),
+                new com.vimix.workbench.model.VideoExecution.Continuity("DIRECT","剑坪","剑坪","","交锋结束","放低剑",null));
+        var travel=new com.vimix.workbench.model.VideoExecution("CONTINUE","从剑坪到回廊","跟拍","尚在剑坪","剑坪起步","跨进回廊",true,List.of(),List.of(),List.of(),
+                new com.vimix.workbench.model.VideoExecution.Continuity("TRAVEL","剑坪","回廊","石台→石阶→门槛","退让后离开","抵达回廊",null));
+        var arrived=new com.vimix.workbench.model.VideoExecution("REBUILD","回廊","中景","已抵达的同一站位","刚走入","继续说话",true,List.of(),List.of(),List.of(),
+                new com.vimix.workbench.model.VideoExecution.Continuity("CUT","回廊","回廊","","前镜已到达","对话", "前镜已跨过门槛后换为中景"));
+        var shots=List.of(withExecution(shot(1,3000),start,null),withExecution(shot(2,5000),travel,null),withExecution(shot(3,3000),arrived,null));
+        var quote=quote("SMART",shots,Map.of());
+        assertTrue(quote.blockers().isEmpty(),quote.blockers().toString());
+        assertEquals(List.of("IMAGE","VIDEO","VIDEO","IMAGE","VIDEO"),quote.units().stream().map(UnitPlan::stepType).toList());
+        assertEquals(2,quote.units().get(2).dependencyStepNo());
+        assertEquals("PREVIOUS_VIDEO_LAST_FRAME",quote.units().get(2).inputMode());
+        assertTrue(quote.units().get(2).prompt().contains("石台→石阶→门槛"));
+        assertTrue(quote.units().get(3).prompt().contains("首帧所在场景：回廊"));
+    }
+    @Test void automaticAndManualQuotesRejectAnUnbridgedChangeOfLocationBeforeAnyCharge() {
+        var shots=List.of("剑坪","回廊").stream().map(scene->{
+            int n=scene.equals("剑坪")?1:2;
+            var e=new com.vimix.workbench.model.VideoExecution("REBUILD",scene,"中景","站立","站立","点头",true,List.of(),List.of(),List.of(),
+                    new com.vimix.workbench.model.VideoExecution.Continuity("DIRECT",scene,scene,"","","",null));
+            return withExecution(shot(n,3000),e,null);
+        }).toList();
+        for(String stage:List.of("SMART","AUTO","CONTINUOUS","IMAGES","VIDEOS")) {
+            var quote=planner.quote(USER,detail(shots,Map.of(),"VIDEO"),shots,IMAGE_MODEL,VIDEO_MODEL,stage,Map.of(1L,501L,2L,502L));
+            assertTrue(quote.blockers().stream().anyMatch(b->b.contains("未承接前镜终点")),stage);
+        }
+    }
     private ShotRow withExecution(ShotRow s,com.vimix.workbench.model.VideoExecution e,String copy) {
         return new ShotRow(s.id(),s.planVersionId(),s.shotNo(),s.durationMs(),s.visual(),copy,s.subtitle(),s.audioNote(),s.generationMethod(),s.prompt(),s.sourceRange(),s.needsUpdate(),e.json());
     }

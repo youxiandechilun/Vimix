@@ -9,7 +9,33 @@ import tools.jackson.databind.json.JsonMapper;
 /** 可编辑且随方案版本保存的执行要求；镜内时码全部从0开始，文字说明不能替代这些执行数据。 */
 public record VideoExecution(String transition, String scene, String camera, String firstFramePrompt,
         String startState, String endState, boolean motionRequired, List<Speech> speech,
-        List<Effect> effects, List<String> acceptance) {
+        List<Effect> effects, List<String> acceptance, Continuity continuity) {
+    /** 叙事衔接与生成用的首帧策略独立；重建图片不等于允许人物换地点。 */
+    public record Continuity(String type, String fromScene, String toScene, String route,
+            String cause, String result, String cutReason) {
+        public boolean travel() { return "TRAVEL".equals(type); }
+        public void validate(boolean motionRequired) {
+            if (!Set.of("DIRECT", "TRAVEL", "CUT").contains(type == null ? "" : type))
+                throw bad("叙事衔接请选择连续动作、场景行进或有依据的切镜");
+            if (blank(fromScene) || blank(toScene)) throw bad("镜头衔接需填写实际起点和终点场景");
+            length(fromScene,160); length(toScene,160); length(route,600);
+            length(cause,600); length(result,600); length(cutReason,600);
+            if ("DIRECT".equals(type) && !fromScene.strip().equals(toScene.strip()))
+                throw bad("连续动作不能直接更换地点，请加入行进镜头或说明切镜依据");
+            if (travel() && (blank(route) || !motionRequired))
+                throw bad("场景行进需填写可见路径并要求实际移动，不能首帧已经抵达");
+            if ("CUT".equals(type) && blank(cutReason))
+                throw bad("切镜需说明已抵达、明确时间跳跃或蒙太奇等叙事依据");
+        }
+    }
+    /** 兼容历史冻结任务、旧方案及尚未补充衔接资料的手工编辑。 */
+    public VideoExecution(String transition,String scene,String camera,String firstFramePrompt,
+            String startState,String endState,boolean motionRequired,List<Speech> speech,
+            List<Effect> effects,List<String> acceptance) {
+        this(transition,scene,camera,firstFramePrompt,startState,endState,motionRequired,speech,effects,acceptance,null);
+    }
+    public String startScene() { return continuity == null ? scene : continuity.fromScene(); }
+    public String endScene() { return continuity == null ? scene : continuity.toScene(); }
     public record Speech(String speaker, String voice, String text, int startMs, int endMs, String source, String kind, double speed) {
         public Speech { if (speed==0) speed=1; }
         public Speech(String speaker,String voice,String text,int startMs,int endMs,String source,String kind) {
@@ -34,6 +60,7 @@ public record VideoExecution(String transition, String scene, String camera, Str
         if (!Set.of("REBUILD", "CONTINUE").contains(transition)) throw bad("镜头衔接请选择重建首帧或末帧续接");
         length(scene, 160); length(camera, 160); length(firstFramePrompt, 2000);
         length(startState, 600); length(endState, 600);
+        if (continuity != null) continuity.validate(motionRequired);
         if (speech.size() > 8 || effects.size() > 16 || acceptance.size() > 12) throw bad("单镜执行条目过多");
         int end = 0;
         for (Speech cue : speech) {
@@ -56,6 +83,7 @@ public record VideoExecution(String transition, String scene, String camera, Str
         return this;
     }
     public static String normalized(String text) { return text == null ? "" : text.replaceAll("[\\p{P}\\p{Z}\\s]", ""); }
+    private static boolean blank(String value) { return value == null || value.isBlank(); }
     private static void length(String text, int max) { if (text != null && text.length() > max) throw bad("镜头执行说明超过长度上限"); }
     private static BusinessException bad(String message) { return new BusinessException(ErrorCode.BAD_REQUEST, message); }
 }
