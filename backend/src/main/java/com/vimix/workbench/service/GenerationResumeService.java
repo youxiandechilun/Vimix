@@ -24,7 +24,7 @@ public class GenerationResumeService {
         public Request(String idempotencyKey,Long expectedTotalMicro) { this(idempotencyKey,expectedTotalMicro,null); }
     }
     private record Prepared(TaskRow source, String mode, List<StepRow> steps, Map<Long, InputRow> inputs,
-            Map<Long, CandidateRow> reused, Set<Long> reviewReused, Quote quote) {}
+            Map<Long, CandidateRow> reused, Set<Long> reviewReused, Map<Long,GenerationQualityMapper.Row> approvedReused, Quote quote) {}
     private final TaskMapper tasks;
     private final ProjectMapper projects;
     private final GenerationReviewMapper review;
@@ -142,6 +142,12 @@ public class GenerationResumeService {
                         quality.insert(new GenerationQualityMapper.Row(id.value(),target.value(),userId,auth.id(),quote.review().modelId(),
                                 json.writeValueAsString(quote.review()),null,"PENDING",null,now,now));
                     }
+                    var approved=prepared.approvedReused().get(step.id());
+                    if (approved!=null) {
+                        // 不复用旧验收子任务ID（唯一键），保留已核验内容、原授权与人工/代理取舍状态。
+                        quality.insert(new GenerationQualityMapper.Row(id.value(),target.value(),userId,approved.authorizationId(),approved.modelId(),
+                                approved.policyJson(),null,approved.state(),approved.reportJson(),now,now));
+                    }
                     mapped.put(step.id(),id.value());
                     if (reuse) {
                         CandidateRow candidate=prepared.reused().get(step.id());
@@ -196,6 +202,7 @@ public class GenerationResumeService {
         Map<Long,InputRow> frozen=new LinkedHashMap<>();
         Map<Long,CandidateRow> reused=new HashMap<>();
         Set<Long> reviewReused=new HashSet<>();
+        Map<Long,GenerationQualityMapper.Row> approvedReused=new HashMap<>();
         List<UnitPlan> missing=new ArrayList<>();
         List<String> blockers=new ArrayList<>();
         if ("AUDIO_TIMING_BLOCKED".equals(source.errorCode()))
@@ -219,9 +226,11 @@ public class GenerationResumeService {
                         .orElseThrow(()->new BusinessException(ErrorCode.BAD_REQUEST,"已生成结果已不可用，请先恢复结果或创建新方案"));
                 requireCandidate(candidate,step); reused.put(step.id(),candidate);
                 // 迟到找回只证明文件交付，不能沿用已取消或尚未完成的内容验收。
-                if ("VIDEO".equals(step.stepType()) && !qualityRows.isEmpty()
-                        && qualityRows.stream().noneMatch(q->q.stepId()==step.id() && Set.of("PASS","ACCEPTED").contains(q.state())))
-                    reviewReused.add(step.id());
+                if ("VIDEO".equals(step.stepType())) {
+                    var approved=approvedReview(source,step,candidate);
+                    if (approved!=null) approvedReused.put(step.id(),approved);
+                    else if (!qualityRows.isEmpty()) reviewReused.add(step.id());
+                }
                 continue;
             }
             Long previous=models.putIfAbsent(step.stepType(),row.modelId());
@@ -241,7 +250,32 @@ public class GenerationResumeService {
         Quote quote=reviewReused.isEmpty()
                 ? planner.quoteRetry(userId,source.planVersionId(),missing,models.get("IMAGE"),models.get("VIDEO"),models.get("SPEECH"),run.mode(),blockers,!qualityRows.isEmpty())
                 : planner.quoteRetry(userId,source.planVersionId(),missing,models.get("IMAGE"),models.get("VIDEO"),models.get("SPEECH"),run.mode(),blockers,true,reviewReused.size());
-        return new Prepared(source,run.mode(),steps,frozen,reused,Set.copyOf(reviewReused),quote);
+        return new Prepared(source,run.mode(),steps,frozen,reused,Set.copyOf(reviewReused),Map.copyOf(approvedReused),quote);
+    }
+
+    /** 兼容旧续跑未复制验收行的链；只接受同用户、项目、方案且实际文件完全相同的前代证明。 */
+    private GenerationQualityMapper.Row approvedReview(TaskRow source,StepRow step,CandidateRow candidate) {
+        if (quality==null) return null;
+        String hash=media.resolve(source.userId(),candidate.id()).sha256();
+        TaskRow current=source; Set<Long> visited=new HashSet<>();
+        for (int depth=0;depth<100 && visited.add(current.id());depth++) {
+            var oldStep=tasks.steps(current.id()).stream().filter(s->s.stepNo()==step.stepNo() && "VIDEO".equals(s.stepType())).findFirst().orElse(null);
+            if (oldStep==null) return null;
+            var row=quality.byTask(current.id()).stream().filter(r->r.stepId()==oldStep.id()).findFirst().orElse(null);
+            if (row!=null) {
+                if (!Set.of("PASS","ACCEPTED").contains(row.state())) return null;
+                boolean same=tasks.candidatesByTask(current.id()).stream().filter(c->Objects.equals(c.stepId(),oldStep.id()) && c.objectId()!=null)
+                        .anyMatch(c->{try{return hash.equals(storage.object(c.objectId()).sha256());}catch(BusinessException missing){return false;}});
+                return same ? row : null;
+            }
+            var previous=continuations.previous(current.id());
+            if (previous.isEmpty()) return null;
+            var parent=tasks.find(previous.get()).orElse(null);
+            if (parent==null || parent.userId()!=source.userId() || !Objects.equals(parent.projectId(),source.projectId())
+                    || !Objects.equals(parent.planVersionId(),source.planVersionId())) return null;
+            current=parent;
+        }
+        return null;
     }
 
     private TaskRow owned(long userId,long id) {
@@ -277,7 +311,7 @@ public class GenerationResumeService {
     private static boolean sameRecoveryAndQuote(Prepared before,Prepared after) {
         Map<Long,Long> a=new HashMap<>(),b=new HashMap<>();
         before.reused().forEach((id,c)->a.put(id,c.id())); after.reused().forEach((id,c)->b.put(id,c.id()));
-        return a.equals(b) && before.reviewReused().equals(after.reviewReused()) && before.quote().totalMicro()==after.quote().totalMicro()
+        return a.equals(b) && before.reviewReused().equals(after.reviewReused()) && before.approvedReused().equals(after.approvedReused()) && before.quote().totalMicro()==after.quote().totalMicro()
                 && before.quote().units().equals(after.quote().units()) && before.quote().lines().equals(after.quote().lines())
                 && Objects.equals(before.quote().review(),after.quote().review())
                 && after.quote().blockers().isEmpty();

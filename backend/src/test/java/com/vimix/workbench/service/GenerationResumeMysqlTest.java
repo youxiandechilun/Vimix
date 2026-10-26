@@ -212,6 +212,46 @@ class GenerationResumeMysqlTest extends ProjectConversationMysqlFixture {
         org.springframework.test.util.ReflectionTestUtils.setField(f.service,"quality",quality);
         var quote=f.service.quote(f.owner,f.source); assertEquals(0,quote.totalMicro());
         var next=f.service.resume(f.owner,f.source,new GenerationResumeService.Request("reviewed",0L));
-        assertEquals("SUCCEEDED",next.status()); verify(quality,never()).insert(any()); verifyNoInteractions(f.billing,f.runner);
+        assertEquals("SUCCEEDED",next.status());
+        var copied=ArgumentCaptor.forClass(GenerationQualityMapper.Row.class);verify(quality).insert(copied.capture());
+        assertEquals("PASS",copied.getValue().state());assertNull(copied.getValue().reviewTaskId());verifyNoInteractions(f.billing,f.runner);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"PASS,true","ACCEPTED,true","PASS,false"})
+    void olderApprovalSurvivesAGapInTheContinuationChain(String state,boolean sameFile) {
+        var f=source();var now=clock.instant();tasks.updateStep(f.video,"SUCCEEDED",null,null,null,now);
+        tasks.insertCandidate(new GeneratedId(),new CandidateRow(0,f.owner,f.project,f.source,f.video,1,"VIDEO","已审阅片段",51L,null,"AVAILABLE",false,false,now,now.plus(Duration.ofHours(1))));
+        // 先模拟旧版续跑：共享文件，但没有把之前已通过的验收复制到子任务。
+        var middle=f.service.resume(f.owner,f.source,new GenerationResumeService.Request("old-middle",0L));
+        mapper(AutomaticVideoMapper.class).finish(middle.id(),"FAILED","旧版合成暂停",now);
+        var pending=new GeneratedId();tasks.insertStep(pending,middle.id(),3,"VIDEO",tasks.steps(f.source).get(1).shotId(),"model:42");
+        tasks.updateStep(pending.value(),"FAILED",null,"VIDEO_QUALITY_BLOCKED","未提交",now);
+        generationInputs.insert(new InputRow(pending.value(),"VIDEOS",42,"剩余片段",3000,2,null,null,null,"[]",now,null,"DIRECT","16:9"));
+        tasks.updateStatus(middle.id(),"PARTIAL",null,null,now);
+        var quality=mock(GenerationQualityMapper.class);
+        var original=new GenerationQualityMapper.Row(f.video,f.source,f.owner,99,98,"{}",123L,state,"{\"summary\":\"原记录\"}",now,now);
+        when(quality.byTask(f.source)).thenReturn(List.of(original));
+        when(quality.byTask(middle.id())).thenReturn(List.of(new GenerationQualityMapper.Row(pending.value(),middle.id(),f.owner,100,98,"{}",null,"CANCELLED",null,now,now)));
+        org.springframework.test.util.ReflectionTestUtils.setField(f.service,"quality",quality);
+        if (!sameFile) {
+            long copiedVideo=tasks.candidatesByTask(middle.id()).stream().filter(c->"VIDEO".equals(c.kind())).findFirst().orElseThrow().id();
+            jdbc.update("UPDATE candidate SET object_id=52 WHERE id=?",copiedVideo);
+            when(f.storage.object(52)).thenReturn(new ObjectRow(52,f.owner,"TEMPORARY","different-hash",10,"video/mp4","temporary/"+f.owner+"/different.mp4",1280,720,3000L,now));
+            var planner=(GenerationPlanner)org.springframework.test.util.ReflectionTestUtils.getField(f.service,"planner");
+            var review=new ReviewQuote(98,"验收模型",97,2_000_000,2,4_000_000,"high","fixture",false);
+            when(planner.quoteRetry(eq(f.owner),eq(f.plan),anyList(),any(),any(),any(),eq("CONTINUOUS"),anyList(),eq(true),eq(1)))
+                    .thenAnswer(call->new Quote(f.plan,List.of(),4_000_000,100_000_000,0,List.of(),call.getArgument(2),"CONTINUOUS",review));
+            var changed=f.service.quote(f.owner,middle.id());
+            assertNotNull(changed.review());assertEquals(2,changed.review().units(),"不同文件不能沿用旧的验收证明");return;
+        }
+        var quote=f.service.quote(f.owner,middle.id());
+        assertEquals(1,quote.units().size());assertEquals(3,quote.units().getFirst().stepNo());
+        var next=f.service.resume(f.owner,middle.id(),new GenerationResumeService.Request("carry-proof",quote.totalMicro()));
+        var copied=ArgumentCaptor.forClass(GenerationQualityMapper.Row.class);verify(quality).insert(copied.capture());
+        assertEquals(state,copied.getValue().state());assertEquals(original.reportJson(),copied.getValue().reportJson());
+        assertNull(copied.getValue().reviewTaskId(),"不能把唯一的旧验收子任务链接复制到新步骤");
+        assertEquals(next.id(),copied.getValue().taskId());assertEquals(99,copied.getValue().authorizationId());
+        assertTrue(tasks.taskAuthorization(next.id(),"VIDEO").isPresent(),"只授权尚未交付的新视频");
     }
 }
