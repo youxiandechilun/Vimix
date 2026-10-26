@@ -138,6 +138,7 @@ public class GenerationPlanner {
             String requestedStage, Map<Long, Long> imageSelections) {
         String stage = stage(requestedStage);
         List<String> blockers = new ArrayList<>();
+        if ("VIDEO".equals(plan.plan().outputKind())) blockers.addAll(VideoContinuity.blockers(shots));
         if (automatic(stage)) return automaticQuote(userId, plan, shots, imageModelId, videoModelId, stage);
         if ("VIDEOS".equals(stage) && !"VIDEO".equals(plan.plan().outputKind())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "海报和商品宣传图只生成静态图片，不能提交视频阶段");
@@ -209,6 +210,7 @@ public class GenerationPlanner {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "静态图片设计不使用视频自动成片");
         }
         List<String> blockers = new ArrayList<>();
+        blockers.addAll(VideoContinuity.blockers(shots));
         List<UnitPlan> units = new ArrayList<>();
         Map<Long, List<Long>> groups = profiles.imageGroups(userId);
         LinkedHashSet<Long> ids = new LinkedHashSet<>();
@@ -226,8 +228,9 @@ public class GenerationPlanner {
                     .filter(id -> assetMap.containsKey(id) && "IMAGE".equals(assetMap.get(id).assetType())).toList();
             List<Long> refs = references(images, groups, assetMap);
             VideoExecution execution = VideoExecution.read(shot.executionJson());
-            boolean sceneChanged = previousExecution!=null && execution!=null
-                    && (!java.util.Objects.equals(previousExecution.scene(),execution.scene())
+            boolean travelling = execution!=null && execution.continuity()!=null && execution.continuity().travel();
+            boolean sceneChanged = previousExecution!=null && execution!=null && !travelling
+                    && (!java.util.Objects.equals(previousExecution.endScene(),execution.startScene())
                         || !java.util.Objects.equals(previousExecution.camera(),execution.camera()));
             boolean rebuild = "AUTO".equals(stage) || previousVideo==null || !previousReferences.containsAll(refs) || sceneChanged
                     || execution!=null && !"CONTINUE".equals(execution.transition())

@@ -12,7 +12,9 @@ final class VideoPromptCompiler {
         if (hasReferences) text.append("使用全部输入参考素材锁定各自人物/商品，不把不同角色合并，不复制参考图的文字。\n");
         if (fromPrevious) text.append("第一张输入为前段最后实际画面，用于保持人物外观与空间方向；其他输入为本镜明确引用的素材。按本镜场景和机位重新构建起始画面，不照搬上一段的结束动作。\n");
         if (execution != null) {
-            append(text,"场景",execution.scene()); append(text,"机位",execution.camera());
+            append(text,"首帧所在场景",execution.startScene()); append(text,"机位",execution.camera());
+            if (execution.continuity()!=null && execution.continuity().travel())
+                text.append("这是行进镜头的起点：首帧必须仍在出发处，目的地只能在实际行进后抵达。目的地素材用于路径与环境衔接，不能把人物提前画到终点。\n");
             append(text,"起始状态",execution.startState());
             append(text,"首帧画面",execution.firstFramePrompt()==null || execution.firstFramePrompt().isBlank() ? shot.visual() : execution.firstFramePrompt());
             if (!execution.effects().isEmpty()) text.append("首帧保持正常彩色；黑白参考仅作为构图与材质参考，精确黑白时段由后期处理。\n");
@@ -30,6 +32,14 @@ final class VideoPromptCompiler {
         if (execution != null) {
             append(text,"场景",execution.scene()); append(text,"机位",execution.camera());
             append(text,"0秒起始状态",execution.startState()); append(text,"镜末必须到达的状态",execution.endState());
+            if (execution.continuity()!=null) {
+                var link=execution.continuity();
+                append(text,"叙事衔接",link.type()); append(text,"实际起点",link.fromScene()); append(text,"实际终点",link.toScene());
+                append(text,"可见行进路径",link.route()); append(text,"动作起因",link.cause()); append(text,"可见动作结果",link.result());
+                append(text,"切镜依据",link.cutReason());
+                if(link.travel()) text.append("必须从起点开始，连续拍出沿路径移动、经过连接处并抵达终点；不能用跳切、淡化或人物已在终点的首帧代替路程。保持前镜角色身份、相对站位、持物手和运动方向。\n");
+            }
+            text.append("人物入场需有可见来路，离场需有实际移动；受伤、落败或物品易手等结果必须有画面中的起因和动作，不能靠下一镜突然换姿态宣告结果。\n");
             for (var cue:execution.speech()) {
                 boolean separate="SYNTHESIZED".equals(cue.source());
                 text.append(cue.startMs()/1000.0).append("—").append(cue.endMs()/1000.0).append("秒，")
