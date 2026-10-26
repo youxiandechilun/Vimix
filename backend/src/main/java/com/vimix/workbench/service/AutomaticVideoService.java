@@ -21,6 +21,8 @@ public class AutomaticVideoService {
     private final Clock clock;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.vimix.asset.service.StorageService storage;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.vimix.workbench.mapper.GenerationQualityMapper quality;
 
     public AutomaticVideoService(AutomaticVideoMapper automatic, TaskMapper tasks, ComposeService compose,
             ProjectMapper projects, Clock clock) {
@@ -41,10 +43,12 @@ public class AutomaticVideoService {
         if (generation == null) { fail(run, "生成任务已不可用"); return; }
         if (!"SUCCEEDED".equals(generation.status())) {
             if (java.util.Set.of("FAILED", "PARTIAL", "CANCELLED").contains(generation.status())) {
-                fail(run, "部分片段未交付，自动成片已暂停；已生成的图片和视频仍可查看");
+                fail(run, "VIDEO_QUALITY_BLOCKED".equals(generation.errorCode()) ? generation.errorMessage()
+                        : "部分片段未交付，自动成片已暂停；已生成的图片和视频仍可查看");
             }
             return;
         }
+        if (quality!=null && quality.byTask(run.taskId()).stream().anyMatch(r->!java.util.Set.of("PASS","ACCEPTED").contains(r.state()))) return;
         var composed = compose.composeAutomatic(run.userId(), run.projectId(), run.planVersionId(), run.taskId());
         if (run.composeTaskId() == null) automatic.linkCompose(run.taskId(), composed.id(), clock.instant());
         if ("SUCCEEDED".equals(composed.status()) && automatic.finish(run.taskId(), "SUCCEEDED", null, clock.instant())==1)

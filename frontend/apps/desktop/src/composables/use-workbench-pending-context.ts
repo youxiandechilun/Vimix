@@ -18,6 +18,12 @@ function write(key: string, values: string[]): void {
   try { localStorage.setItem(key, JSON.stringify(values)); } catch { /* 本机存储不可用时，切换页面仍使用内存状态。 */ }
 }
 
+export function forgetProjectContext(owner: number, project: number): void {
+  const key = storageKey(owner, project);
+  memory.delete(key);
+  try { localStorage.removeItem(key); } catch { /* 清掉当前进程的旧资料状态。 */ }
+}
+
 /** 输入框只展示待发送资料；项目选用本身保留，避免清空正在运行任务的输入。 */
 export function useWorkbenchPendingContext(options: Options) {
   const consumed = ref(new Set<string>());

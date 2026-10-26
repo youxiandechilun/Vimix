@@ -62,7 +62,8 @@ class ComposeCommandTest {
     void instructionsInSubtitleFieldAreNotBurned() {
         assertEquals(null, ComposeCommand.subtitleText("不添加画内字幕。", "口播"));
         assertEquals(null, ComposeCommand.subtitleText("无字幕", null));
-        assertEquals("先看这个细节", ComposeCommand.subtitleText("", "先看这个细节"));
+        assertEquals(null, ComposeCommand.subtitleText("", "先看这个细节"));
+        assertEquals(null, ComposeCommand.subtitleText(null, "台词不应擅自烧成字幕"));
         assertEquals("字幕不是重点，手感才是", ComposeCommand.subtitleText("字幕不是重点，手感才是", null));
     }
 
@@ -160,6 +161,33 @@ class ComposeCommandTest {
         int from=(int)(start*8000),to=Math.min(bytes.length/2,(int)(end*8000)); double sum=0;
         for (int i=from;i<to;i++) { short value=(short)((bytes[i*2]&255)|(bytes[i*2+1]<<8)); double n=value/32768.0; sum+=n*n; }
         return Math.sqrt(sum/(to-from));
+    }
+
+    @Test void exactMonochromeWindowAndDubMuteAreAppliedToRealFramesAndAudio() throws Exception {
+        Path source=ffmpeg("execution-source.mp4","-f","lavfi","-i","color=c=red:s=320x180:r=30:d=2",
+                "-f","lavfi","-i","sine=frequency=440:duration=2","-shortest","-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac");
+        Path dub=ffmpeg("silent-dub.wav","-f","lavfi","-i","anullsrc=r=48000:cl=stereo","-t","0.5","-c:a","pcm_s16le");
+        var clip=new Clip(source,2,true,ComposeCommand.subtitleText("","不要烧入的口播"),
+                List.of(new com.vimix.workbench.model.VideoExecution.Effect("MONOCHROME",500,1000)));
+        var mix=new Mix(1,List.of(new MixTrack(dub,"DUB",0,500,500,1000,1,false,0,0)),List.of());
+        Path out=dir.resolve("execution-output.mp4");
+        var command=ComposeCommand.build("ffmpeg",List.of(clip),mix,out,"16:9");
+        assertFalse(String.join(" ",command).contains("subtitles="));
+        run(command);
+        for (double at:List.of(.3,.7,1.0,1.3)) {
+            Path frame=dir.resolve("color-"+at+".png");
+            run(List.of("ffmpeg","-v","error","-y","-ss",Double.toString(at),"-i",out.toString(),"-frames:v","1",frame.toString()));
+            var image=javax.imageio.ImageIO.read(frame.toFile()); int rgb=image.getRGB(640,360);
+            int delta=Math.abs((rgb>>16&255)-(rgb>>8&255));
+            if (at==.7) assertTrue(delta<5,"仅确认区间应是黑白");
+            else assertTrue(delta>100,"在黑白起点之前及1.0秒结束点必须恢复彩色，时刻="+at);
+        }
+        Path pcm=dir.resolve("execution-audio.pcm");
+        run(List.of("ffmpeg","-v","error","-y","-i",out.toString(),"-vn","-ac","1","-ar","8000","-f","s16le",pcm.toString()));
+        byte[] samples=Files.readAllBytes(pcm);
+        assertTrue(rms(samples,.1,.3)>.02,"配音窗口前保留原声");
+        assertTrue(rms(samples,.65,.85)<.003,"配音窗口必须静音原台词，不能把两套声音叠起来");
+        assertTrue(rms(samples,1.2,1.6)>.02,"配音窗口结束后恢复原声");
     }
 
     private Path ffmpeg(String name, String... args) throws Exception {

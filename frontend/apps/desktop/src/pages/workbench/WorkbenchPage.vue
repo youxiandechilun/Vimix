@@ -475,7 +475,7 @@ function openConfirmation(planId: number, stage?: GenerationStage, shotId: numbe
   resumeTaskId.value = null;
   const plan = wb.messages.value.find(message => message.plan?.id === planId)?.plan;
   const isImage = plan?.outputKind === "POSTER" || plan?.outputKind === "PRODUCT_IMAGE" || wb.designs.value.some(design => design.planVersionId === planId);
-  confirmStage.value = stage ?? (isImage ? "IMAGES" : "CONTINUOUS");
+  confirmStage.value = stage ?? (isImage ? "IMAGES" : "SMART");
   confirmShotId.value = shotId;
   confirmPlanId.value = planId;
 }
@@ -489,6 +489,7 @@ function resumeGeneration(task: TaskView): void {
 }
 
 function viewTask(taskId: number): void {
+  void wb.refreshMessages();
   ui.setCanvasOpen(false);
   focusedTaskId.value = taskId;
   focusRequestKey.value++;

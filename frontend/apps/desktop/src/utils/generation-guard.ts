@@ -1,7 +1,7 @@
 import type { MessageView, TaskView } from "@/types/content";
 
 export function automaticTask(task: TaskView): boolean {
-  return task.generationStage === "AUTO" || task.generationStage === "CONTINUOUS";
+  return task.generationStage === "AUTO" || task.generationStage === "CONTINUOUS" || task.generationStage === "SMART";
 }
 
 /** 服务端任务投影是唯一状态来源；通知与原任务可能引用同一个任务。 */

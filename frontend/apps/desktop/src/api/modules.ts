@@ -8,7 +8,7 @@ import type {
   CreatorDetail, CreatorPreview, CreatorTranscript, MessageView, Notification, PlanDetail, ProfileView, ProjectDetail, Project, Quote,
   ReferenceVideo, RepeatConfig, RuleBody, RuleSkill, RuleVersion, RuleView, Selection, SyncJob, Tag, TaskRow, Work, WorkEvent,
   WorkGroup, PendingWorkCandidate, SourceAccount, SourceAccountPool, SourceAccountPolicy, ReferencePlayback, CanvasView, ElementAction,
-  CandidateView, GenerationStage, ImageSelection, ArchivedChat, ChatArchiveResult, TaskView,
+  CandidateView, GenerationStage, ImageSelection, ArchivedChat, ChatArchiveResult, TaskView, VideoReviewQuote,
 } from "@/types/content";
 
 /** 各业务模块接口；页面只调用这里，不拼接地址。 */
@@ -225,12 +225,13 @@ export const workbenchApi = {
   editPlan: (id: number, draft: unknown) => http.put<PlanDetail>(`/api/v1/plans/${id}`, draft),
   quote: (id: number, stage: GenerationStage = "IMAGES", signal?: AbortSignal) => http.get<Quote>(`/api/v1/plans/${id}/quote?stage=${stage}`, signal),
   generationResumeQuote: (taskId: number, signal?: AbortSignal) => http.get<Quote>(`/api/v1/tasks/${taskId}/generation-resume-quote`, signal),
-  generationResume: (taskId: number, idempotencyKey: string, expectedTotalMicro: string) => http.post<TaskView>(`/api/v1/tasks/${taskId}/generation-resume`, { idempotencyKey, expectedTotalMicro: Number(expectedTotalMicro) }),
+  generationResume: (taskId: number, idempotencyKey: string, expectedTotalMicro: string, expectedReview?: VideoReviewQuote | null) => http.post<TaskView>(`/api/v1/tasks/${taskId}/generation-resume`, { idempotencyKey, expectedTotalMicro: Number(expectedTotalMicro), expectedReview }),
+  acceptVideoReview: (taskId: number, stepId: number) => http.post<TaskView>(`/api/v1/tasks/${taskId}/quality/${stepId}/accept`),
   recoverTaskResults: (taskId: number) => http.post<import("@/types/content").TaskResultRecovery>(`/api/v1/tasks/${taskId}/recover-results`),
-  confirm: (id: number, idempotencyKey: string, expectedTotalMicro: string, stage: GenerationStage = "IMAGES", imageSelections: ImageSelection[] = [], models: { imageModelId?: number; videoModelId?: number } = {}) =>
+  confirm: (id: number, idempotencyKey: string, expectedTotalMicro: string, stage: GenerationStage = "IMAGES", imageSelections: ImageSelection[] = [], models: { imageModelId?: number; videoModelId?: number; speechModelId?: number; expectedReview?: VideoReviewQuote | null } = {}) =>
     http.post<TaskRow>(`/api/v1/plans/${id}/confirm`, { idempotencyKey, expectedTotalMicro: Number(expectedTotalMicro), stage, imageSelections, ...models }),
   shotQuote: (shotId: number, stage: GenerationStage = "IMAGES", signal?: AbortSignal) => http.get<Quote>(`/api/v1/shots/${shotId}/quote?stage=${stage}`, signal),
-  redo: (shotId: number, idempotencyKey: string, expectedTotalMicro: string, stage: GenerationStage = "IMAGES", imageSelections: ImageSelection[] = [], models: { imageModelId?: number; videoModelId?: number } = {}) =>
+  redo: (shotId: number, idempotencyKey: string, expectedTotalMicro: string, stage: GenerationStage = "IMAGES", imageSelections: ImageSelection[] = [], models: { imageModelId?: number; videoModelId?: number; speechModelId?: number; expectedReview?: VideoReviewQuote | null } = {}) =>
     http.post<TaskRow>(`/api/v1/shots/${shotId}/redo`, { idempotencyKey, expectedTotalMicro: Number(expectedTotalMicro), stage, imageSelections, ...models }),
   discard: (candidateId: number) => http.post<CandidateView>(`/api/v1/candidates/${candidateId}/discard`),
   restore: (candidateId: number) => http.post<CandidateView>(`/api/v1/candidates/${candidateId}/restore`),

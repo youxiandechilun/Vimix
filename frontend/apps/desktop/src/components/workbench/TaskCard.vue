@@ -3,6 +3,7 @@ import { computed, ref } from "vue";
 import VIcon from "@/components/common/VIcon.vue";
 import CandidateTile from "./CandidateTile.vue";
 import DiscardedCandidates from "./DiscardedCandidates.vue";
+import VideoQualityReviews from "./VideoQualityReviews.vue";
 import type { CandidateView, TaskView } from "@/types/content";
 import type { TaskRecoveryFeedback } from "@/composables/use-task-result-recovery";
 
@@ -13,13 +14,14 @@ const emit = defineEmits<{ cancel: []; save: [c: CandidateView]; discard: [c: Ca
   reference: [c: CandidateView]; addAudio: [c: CandidateView];
   discardRest: []; compose: []; adjust: []; continueVideo: []; resume: []; recover: []; openPlan: [planId: number]; viewTask: [taskId: number] }>();
 const expanded = ref(false);
-const notSubmitted = (step: TaskView["steps"][number]) => ["DEPENDENCY_FAILED", "MEDIA_NOT_SUBMITTED"].includes(step.errorCode ?? "");
+const notSubmitted = (step: TaskView["steps"][number]) => ["DEPENDENCY_FAILED", "MEDIA_NOT_SUBMITTED", "VIDEO_QUALITY_BLOCKED"].includes(step.errorCode ?? "");
 
 const running = computed(() => ["QUEUED", "RUNNING", "CANCEL_REQUESTED"].includes(props.task.status));
 const recovering = computed(() => props.recoveryBusy || props.task.recoveryInProgress === true);
-const automatic = computed(() => props.task.generationStage === "AUTO" || props.task.generationStage === "CONTINUOUS");
+const automatic = computed(() => ["AUTO", "CONTINUOUS", "SMART"].includes(props.task.generationStage ?? ''));
 const isImageDesign = computed(() => props.task.outputKind === "POSTER" || props.task.outputKind === "PRODUCT_IMAGE");
-const title = computed(() => props.task.taskType === "SPEECH" ? "生成口播配音" : props.task.outputKind === "POSTER" || props.task.outputKind === "PRODUCT_IMAGE" ? "生成宣传图片" : props.task.taskType === "COMPOSE" ? "合成成片" : props.task.generationStage === "CONTINUOUS" ? "连续生成视频" : props.task.generationStage === "AUTO" ? "自动生成分镜" : props.task.generationStage === "IMAGES" ? "生成图片" : props.task.generationStage === "VIDEOS" ? "生成视频" : props.task.taskType === "REDO_SHOT" ? "重做镜头" : "生成镜头");
+const title = computed(() => props.task.taskType === "SPEECH" ? "生成口播配音" : props.task.taskType === "VIDEO_REVIEW" ? "视频内容验收" : props.task.outputKind === "POSTER" || props.task.outputKind === "PRODUCT_IMAGE" ? "生成宣传图片" : props.task.taskType === "COMPOSE" ? "合成成片" : props.task.generationStage === "SMART" ? "按分镜生成视频" : props.task.generationStage === "CONTINUOUS" ? "连续生成视频" : props.task.generationStage === "AUTO" ? "自动生成分镜" : props.task.generationStage === "IMAGES" ? "生成图片" : props.task.generationStage === "VIDEOS" ? "生成视频" : props.task.taskType === "REDO_SHOT" ? "重做镜头" : "生成镜头");
+const stepKind = (type: string) => type === 'IMAGE' ? '图片' : type === 'SPEECH' ? '独立配音' : '视频';
 const statusText = computed(() => ({
   QUEUED: "排队中", RUNNING: "进行中", SUCCEEDED: "已完成", PARTIAL: "部分完成", FAILED: "失败", UNKNOWN: "结果待核实",
   CANCEL_REQUESTED: "取消请求中", CANCELLED: "已取消",
@@ -75,11 +77,12 @@ const stepStatus: Record<string, string> = { QUEUED: "等待", RUNNING: "处理�
     <ol v-if="expanded" class="steps">
       <li v-for="s in task.steps" :key="s.stepNo">
         <span class="no">{{ s.stepNo }}</span>
-        <span class="grow">{{ isImageDesign && s.stepType === 'IMAGE' ? '图片' : `镜头 ${s.shotNo ?? '-'} · ${s.stepType === 'IMAGE' ? '图片' : '视频'}` }}</span>
+        <span class="grow">{{ isImageDesign && s.stepType === 'IMAGE' ? '图片' : `镜头 ${s.shotNo ?? '-'} · ${stepKind(s.stepType)}` }}</span>
         <span class="tag" :class="s.resultRecovered ? '' : s.status === 'FAILED' ? 'danger' : s.status === 'SUCCEEDED' ? '' : 'gray'">{{ s.resultRecovered ? '已找回 · 未扣费' : notSubmitted(s) ? '未提交' : stepStatus[s.status] ?? s.status }}</span>
         <span v-if="s.errorMessage" class="muted small err">{{ s.resultRecovered ? '原截止原因：' : '' }}{{ s.errorMessage }}</span>
       </li>
     </ol>
+    <VideoQualityReviews :task="task" @accepted="emit('viewTask', task.id)" />
     <p v-if="automatic && running && !task.progressText" class="automatic-note muted">{{ task.generationStage === 'CONTINUOUS' ? '正在依次续接上一段末帧，全部完成后自动拼接。' : '正在生成各镜头的首帧与视频，全部完成后自动拼接。' }}</p>
     <div v-if="automatic" class="actions">
       <span class="muted small">{{ deliverySummary }}</span>

@@ -9,6 +9,7 @@ import { useLibrary } from "@/stores/library";
 import { errorMessage } from "@/api/http";
 import { useToast } from "@/stores/toast";
 import { useUi } from "@/stores/ui";
+import { clearDeletedProjectCaches } from "@/utils/deleted-project-cache";
 
 /** 应用外壳：固定左侧分级导航＋主内容区；工作台即首页，设置在主区打开并保留导航。 */
 const session = useSession();
@@ -53,6 +54,9 @@ onMounted(async () => {
   prefetchPages();
   try {
     await Promise.all([session.profile ? Promise.resolve() : session.load(), library.refresh()]);
+    if (session.profile) void clearDeletedProjectCaches(session.profile.id).then(ids => {
+      if (ids.includes(Number(route.params.projectId))) void router.replace('/workbench/new');
+    });
   } catch (error) {
     toast.error(errorMessage(error));
     if (!session.loggedIn) void router.replace("/login");

@@ -58,7 +58,11 @@ public class AgentToolService {
     }
 
     public record ShotArgs(double durationSec, String visual, String copy, String subtitle, String audioNote,
-            String method, String prompt, String sourceRange, List<Long> assetIds) {
+            String method, String prompt, String sourceRange, List<Long> assetIds, com.vimix.workbench.model.VideoExecution execution) {
+        public ShotArgs(double durationSec,String visual,String copy,String subtitle,String audioNote,
+                String method,String prompt,String sourceRange,List<Long> assetIds) {
+            this(durationSec,visual,copy,subtitle,audioNote,method,prompt,sourceRange,assetIds,null);
+        }
     }
 
     public record PlanArgs(String title, String topic, String script, String voicePlan, String subtitlePlan,
@@ -147,11 +151,12 @@ public class AgentToolService {
         boolean landscape = "16:9".equals(aspectRatio);
         context.set("mediaWorkflow", json.valueToTree(Map.of("video", mediaCapability(unit.userId(), com.vimix.modelcfg.model.ModelRows.Kind.VIDEO),
                 "image", mediaCapability(unit.userId(), com.vimix.modelcfg.model.ModelRows.Kind.IMAGE),
+                "speech", mediaCapability(unit.userId(), com.vimix.modelcfg.model.ModelRows.Kind.SPEECH),
                 "output", Map.of("width", landscape ? 1280 : 720, "height", landscape ? 720 : 1280,
                         "aspectRatio", aspectRatio, "fps", 30, "videoFormat", "MP4", "imageFormat", "PNG"),
                 "outputModes", List.of(Map.of("aspectRatio", "9:16", "width", 720, "height", 1280),
                         Map.of("aspectRatio", "16:9", "width", 1280, "height", 720)),
-                "defaultMode", "CONTINUOUS", "modes", List.of("AUTO", "CONTINUOUS"))));
+                "defaultMode", "SMART", "modes", List.of("SMART", "AUTO", "CONTINUOUS"))));
         return ToolReply.ok(json.writeValueAsString(context));
     }
 
@@ -187,6 +192,17 @@ public class AgentToolService {
                 return ToolReply.error("各段时长之和与目标总时长不一致，请保持用户时间顺序，调整分镜时长后再保存");
             }
         }
+        for (var shot:args.shots()) {
+            var execution=shot.execution();
+            if (execution==null || execution.scene()==null || execution.scene().isBlank() || execution.camera()==null || execution.camera().isBlank()
+                    || execution.firstFramePrompt()==null || execution.firstFramePrompt().isBlank() || execution.startState()==null || execution.startState().isBlank()
+                    || execution.endState()==null || execution.endState().isBlank() || execution.acceptance().isEmpty())
+                return ToolReply.error("每镜必须填写execution：首帧静态画面、场景机位、动作起止状态、衔接方式、声音时码和具体验收点。"
+                        +"台词使用speech条目，精确黑白用effects的镜内毫秒区间；不能只放在文字说明里。");
+            if (shot.copy()!=null && !shot.copy().isBlank() && execution.speech().isEmpty())
+                return ToolReply.error("口播/对白原文必须在execution.speech中填写说话人、声音来源和镜内起止时间，不能只写copy或audioNote。");
+            execution.validate((int)Math.round(shot.durationSec()*1000),shot.copy());
+        }
         TaskRow task = tasks.find(unit.taskId()).orElseThrow();
         if (task.planVersionId() != null && !"VIDEO".equals(plans.planRow(task.planVersionId()).outputKind())) {
             return ToolReply.error("当前目标是独立图片设计，请使用 vimix_image_design_save 保存图片设计，不要创建视频方案");
@@ -197,7 +213,7 @@ public class AgentToolService {
         }
         List<ShotDraft> shots = args.shots().stream().map(s -> new ShotDraft((int) Math.round(s.durationSec() * 1000),
                 s.visual(), s.copy(), s.subtitle(), s.audioNote(), s.method(), s.prompt(), s.sourceRange(),
-                s.assetIds())).toList();
+                s.assetIds(),s.execution())).toList();
         var latest = plans.latest(unit.projectId());
         if (task.planVersionId() != null && (latest == null || (latest.id() != task.planVersionId()
                 && (unit.savedPlanId() == null || latest.id() != unit.savedPlanId())))) {

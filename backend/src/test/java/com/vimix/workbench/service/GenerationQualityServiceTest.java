@@ -1,0 +1,93 @@
+package com.vimix.workbench.service;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import com.vimix.agent.service.AgentUnitService;
+import com.vimix.analysis.model.AnalysisModels.TranscriptSegment;
+import com.vimix.analysis.service.TranscriptService;
+import com.vimix.asset.model.StorageRows.ObjectRow;
+import com.vimix.asset.service.StorageService;
+import com.vimix.common.config.VimixProperties;
+import com.vimix.common.web.BusinessException;
+import com.vimix.credit.service.BillingService;
+import com.vimix.modelcfg.service.ModelCatalogService;
+import com.vimix.workbench.mapper.*;
+import com.vimix.workbench.mapper.GenerationQualityMapper.Row;
+import com.vimix.workbench.mapper.GenerationInputMapper.InputRow;
+import com.vimix.workbench.model.VideoExecution;
+import com.vimix.workbench.model.WorkbenchRows.*;
+import java.nio.file.Path;
+import java.time.*;
+import java.util.*;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
+
+class GenerationQualityServiceTest {
+    @TempDir Path root;
+    final Instant now=Instant.parse("2026-10-26T00:00:00Z");
+    final JsonMapper json=JsonMapper.builder().build();
+    final GenerationQualityMapper quality=mock(GenerationQualityMapper.class);
+    final TaskMapper tasks=mock(TaskMapper.class);
+    final GenerationInputMapper inputs=mock(GenerationInputMapper.class);
+    final TranscriptService transcripts=mock(TranscriptService.class);
+    final StorageService storage=mock(StorageService.class);
+    final VideoQualityMedia media=mock(VideoQualityMedia.class);
+    final BillingService billing=mock(BillingService.class);
+    final AgentUnitService units=mock(AgentUnitService.class);
+    final MediaTaskCompletionService completion=mock(MediaTaskCompletionService.class);
+    final GenerationRunner runner=mock(GenerationRunner.class);
+    final AtomicReference<Row> row=new AtomicReference<>();
+    GenerationQualityService service;
+    TaskRow parent;
+    StepRow video,next;
+    @BeforeEach void setup() {
+        var props=mock(VimixProperties.class); when(props.dataPath()).thenReturn(root);
+        service=new GenerationQualityService(quality,inputs,tasks,storage,transcripts,media,mock(ModelCatalogService.class),billing,
+                mock(TaskCreationService.class),units,mock(ProjectMapper.class),completion,mock(TransactionTemplate.class),props,json,Clock.fixed(now,ZoneOffset.UTC));
+        ReflectionTestUtils.setField(service,"runner",runner); ReflectionTestUtils.setField(service,"plans",mock(PlanService.class));
+        parent=new TaskRow(100,7,3L,null,"GENERATE","RUNNING","fixture",4L,null,null,null,null,1,3,null,null,null,null,false,now,now);
+        video=new StepRow(110,100,2,"VIDEO",11L,"SUCCEEDED","model:20",null,null,null,now,now);
+        next=new StepRow(111,100,3,"VIDEO",12L,"QUEUED","model:20",null,null,null,null,null);
+        when(tasks.find(100)).thenReturn(Optional.of(parent)); when(tasks.steps(100)).thenReturn(List.of(video,next));
+        row.set(new Row(110,100,7,44,21,"{}",null,"PENDING",null,now,now));
+        when(quality.find(110)).thenAnswer(call->Optional.of(row.get())); when(quality.byTask(100)).thenAnswer(call->List.of(row.get()));
+        when(quality.finish(eq(110L),anyString(),any(),any())).thenAnswer(call->{
+            var old=row.get(); if (!Set.of("PENDING","RUNNING").contains(old.state())) return 0;
+            row.set(new Row(old.stepId(),old.taskId(),old.userId(),old.authorizationId(),old.modelId(),old.policyJson(),old.reviewTaskId(),call.getArgument(1),call.getArgument(2),now,now)); return 1;
+        });
+    }
+    @Test void actualAudioMismatchStopsUnsubmittedUnitsWithoutPayingForVisionOrRegenerating() {
+        var execution=new VideoExecution("CONTINUE","场景A","正面","起始画面","站立","转身",true,
+                List.of(new VideoExecution.Speech("人物甲","ash","你好。",0,2000,"NATIVE","DIALOGUE")),List.of(),List.of("转身完成"));
+        when(inputs.find(110)).thenReturn(Optional.of(new InputRow(110,"VIDEOS",20,"请求原文你好",3000,1,null,null,null,"[]",now,null,"DIRECT","16:9",execution.json())));
+        when(tasks.candidatesByTask(100)).thenReturn(List.of(new CandidateRow(90,7,3,100,110L,1,"VIDEO","测试片段",80L,null,"AVAILABLE",false,false,now,now.plusSeconds(3600))));
+        var file=new ObjectRow(80,7,"TEMPORARY","hash",100,"video/mp4","temporary/fixture",1280,720,3000L,now);
+        when(storage.object(80)).thenReturn(file); when(storage.path(file)).thenReturn(root.resolve("video.mp4"));
+        when(media.hasAudio(any())).thenReturn(true);
+        when(transcripts.transcribe(eq(7L),eq(80L),any(),eq(true),eq(3000L),isNull())).thenReturn(
+                new TranscriptService.Transcript(true,"zh",List.of(new TranscriptSegment(0.1,1.0,"再见。","本机识别")),"本机测试"));
+        assertFalse(service.advance(parent,video)); assertEquals("REWORK",row.get().state());
+        assertTrue(row.get().reportJson().contains("你好")); assertTrue(row.get().reportJson().contains("再见"));
+        verify(completion).finish(100,111,"FAILED",null,"VIDEO_QUALITY_BLOCKED","前段内容验收未通过，本步骤未提交、未扣生成积分");
+        verify(tasks).updateStatus(eq(100L),eq("PARTIAL"),eq("VIDEO_QUALITY_BLOCKED"),anyString(),eq(now));
+        verify(billing,times(1)).releaseUnused(44); verifyNoInteractions(units,runner); verify(media,never()).frame(any(),any(),anyString(),anyDouble(),anyBoolean());
+    }
+    @Test void queuedOrRunningReviewDoesNotSubmitAnotherReviewAndExplicitPassIsRequired() {
+        var original=row.get();
+        row.set(new Row(110,100,7,44,21,"{}",200L,"RUNNING",null,now,now));
+        assertFalse(service.advance(parent,video)); verifyNoInteractions(units,transcripts);
+        row.set(new Row(110,100,7,44,21,"{}",200L,"PASS","{}",now,now));
+        assertTrue(service.advance(parent,video)); verifyNoInteractions(units,billing);
+    }
+    @Test void anotherUserCannotAcceptAFragmentAndClosedUnusedCapsAreReleasedOnce() {
+        assertThrows(BusinessException.class,()->service.accept(8,100,110)); verify(quality,never()).accept(anyLong(),anyLong(),any());
+        when(quality.closedPending()).thenReturn(List.of(row.get())); when(quality.running()).thenReturn(List.of());
+        service.reconcile(); service.reconcile();
+        assertEquals("CANCELLED",row.get().state()); verify(billing,times(1)).releaseUnused(44);
+    }
+}

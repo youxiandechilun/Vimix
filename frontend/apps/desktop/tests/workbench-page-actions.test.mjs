@@ -102,7 +102,7 @@ for (const outputKind of ['VIDEO', 'POSTER']) test(`工作台${outputKind}方案
   context.mock.method(workbenchApi, 'confirm', async (...args) => { submitted.push(args); });
   const state = await mount(context, { initial: { ...detail(), latestPlan: plan }, messages: [{ id: 101, role: 'AGENT', kind: 'PLAN', status: 'COMPLETE', content: '', createdAt: '2026-10-26T00:00:00Z', plan, task: null, chatTask: null }] });
   await click(button(state.view, outputKind === 'VIDEO' ? '生成完整视频' : '确认并生成图片'));
-  assert.deepEqual(quoted, [outputKind === 'VIDEO' ? 'CONTINUOUS' : 'IMAGES']);
+  assert.deepEqual(quoted, [outputKind === 'VIDEO' ? 'SMART' : 'IMAGES']);
   assert.deepEqual(submitted, []);
 });
 

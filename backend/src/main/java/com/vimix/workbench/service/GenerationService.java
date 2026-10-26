@@ -35,7 +35,11 @@ import tools.jackson.databind.json.JsonMapper;
 public class GenerationService {
 
     public record ConfirmRequest(String idempotencyKey, Long imageModelId, Long videoModelId, Long expectedTotalMicro,
-            String stage, List<ImageSelection> imageSelections) {
+            String stage, List<ImageSelection> imageSelections, GenerationPlanner.ReviewQuote expectedReview,Long speechModelId) {
+        public ConfirmRequest(String idempotencyKey,Long imageModelId,Long videoModelId,Long expectedTotalMicro,
+                String stage,List<ImageSelection> imageSelections) {
+            this(idempotencyKey,imageModelId,videoModelId,expectedTotalMicro,stage,imageSelections,null,null);
+        }
     }
 
     public record TaskCard(long taskId) {
@@ -56,6 +60,8 @@ public class GenerationService {
     private final GenerationInputMapper inputMapper;
     private final GenerationInputService inputs;
     private final AutomaticVideoMapper automatic;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.vimix.workbench.mapper.GenerationQualityMapper quality;
 
     public GenerationService(PlanService plans, GenerationPlanner planner, BillingService billing, TaskMapper tasks,
             ProjectMapper projectMapper, GenerationRunner runner, TransactionTemplate transactions, JsonMapper json,
@@ -176,15 +182,28 @@ public class GenerationService {
         if (req.expectedTotalMicro() == null || req.expectedTotalMicro() != quote.totalMicro()) {
             throw new BusinessException(ErrorCode.AUTHORIZATION_CHANGED, "价格或生成数量已变化，请重新确认", quote);
         }
+        if (!java.util.Objects.equals(req.expectedReview(),quote.review()))
+            throw new BusinessException(ErrorCode.AUTHORIZATION_CHANGED,"内容验收模型或授权上限已变化，请重新确认",quote);
+        if (quote.lines().stream().filter(l->"SPEECH".equals(l.kind())).anyMatch(l->!Long.valueOf(l.modelId()).equals(req.speechModelId())))
+            throw new BusinessException(ErrorCode.AUTHORIZATION_CHANGED,"口播配音模型已变化，请重新确认",quote);
         List<AuthorizationRow> auths = new ArrayList<>();
+        java.util.Map<Integer,AuthorizationRow> reviewAuths=new java.util.LinkedHashMap<>();
         try {
             for (QuoteLine line : quote.lines()) {
-                auths.add(billing.authorize(new AuthorizationRequest(userId, taskKey + ":" + line.kind(), "GENERATION",
+                auths.add(billing.authorize(new AuthorizationRequest(userId, taskKey + ":" + line.kind(), "SPEECH".equals(line.kind()) ? "SPEECH" : "GENERATION",
                         plan.projectId(), null, plan.id(), line.modelId(), line.priceVersionId(), line.subtotalMicro(),
                         line.units(), line.unitPriceMicro(), line.isDev())));
             }
+            if (quote.review()!=null) {
+                if (quality==null) throw new IllegalStateException("内容验收配置不可用");
+                var q=quote.review();
+                for (var unit:quote.units()) if ("VIDEO".equals(unit.stepType()))
+                    reviewAuths.put(unit.stepNo(),billing.authorize(new AuthorizationRequest(userId,taskKey+":review:"+unit.stepNo(),
+                            "VIDEO_REVIEW",plan.projectId(),null,plan.id(),q.modelId(),q.priceVersionId(),q.unitBudgetMicro(),0,0,q.isDev())));
+            }
         } catch (BusinessException ex) {
             auths.forEach(a -> billing.releaseUnused(a.id()));
+            reviewAuths.values().forEach(a -> billing.releaseUnused(a.id()));
             if (ex.code() == ErrorCode.CREDIT_INSUFFICIENT) {
                 throw new BusinessException(ErrorCode.CREDIT_INSUFFICIENT, "积分不足",
                         new BillingService.Shortfall(quote.availableMicro(), quote.totalMicro(), quote.shortfallMicro()));
@@ -192,6 +211,7 @@ public class GenerationService {
             throw ex;
         } catch (RuntimeException ex) {
             auths.forEach(a -> billing.releaseUnused(a.id()));
+            reviewAuths.values().forEach(a -> billing.releaseUnused(a.id()));
             throw ex;
         }
         boolean isDev = quote.lines().stream().allMatch(QuoteLine::isDev);
@@ -223,17 +243,20 @@ public class GenerationService {
                 for (UnitPlan unit : quote.units()) {
                     GeneratedId stepId = new GeneratedId();
                     tasks.insertStep(stepId, taskId.value(), unit.stepNo(), unit.stepType(), unit.shotId(),
-                            unit.stepType().equals("IMAGE") ? lineModel(quote, "IMAGE") : lineModel(quote, "VIDEO"));
+                            lineModel(quote, unit.stepType()));
                     long modelId = quote.lines().stream().filter(l -> l.kind().equals(unit.stepType()))
                             .findFirst().orElseThrow().modelId();
                     if (unit.inputCandidateId() != null) review.validate(userId, plan.id(), unit.shotId(), unit.inputCandidateId());
                     Long sourceStepId = unit.dependencyStepNo() == null ? null : stepIds.get(unit.dependencyStepNo());
                     if (unit.dependencyStepNo() != null && sourceStepId == null) throw new IllegalStateException("自动生成的输入依赖顺序无效");
-                    String inputStage = auto ? ("IMAGE".equals(unit.stepType()) ? "IMAGES" : "VIDEOS") : quote.stage();
+                    String inputStage = auto ? ("IMAGE".equals(unit.stepType()) ? "IMAGES" : "SPEECH".equals(unit.stepType()) ? "SPEECH" : "VIDEOS") : quote.stage();
                     if ("VIDEO".equals(plan.outputKind())) {
                         inputs.freeze(userId, stepId.value(), inputStage, modelId, unit, sourceStepId, plan.aspectRatio());
                     } else inputs.freeze(userId, stepId.value(), inputStage, modelId, unit, sourceStepId);
                     stepIds.put(unit.stepNo(), stepId.value());
+                    if (reviewAuths.containsKey(unit.stepNo())) quality.insert(new com.vimix.workbench.mapper.GenerationQualityMapper.Row(
+                            stepId.value(),taskId.value(),userId,reviewAuths.get(unit.stepNo()).id(),quote.review().modelId(),
+                            json.writeValueAsString(quote.review()),null,"PENDING",null,now,now));
                 }
                 if (auto) {
                     if (automatic == null) throw new IllegalStateException("自动成片配置不可用");
@@ -241,7 +264,8 @@ public class GenerationService {
                 }
                 GeneratedId message = new GeneratedId();
                 projectMapper.insertMessage(message, plan.projectId(), "AGENT", "TASK",
-                        auto ? ("CONTINUOUS".equals(quote.stage()) ? "已开始自动成片：生成首帧后，逐段使用上一段末帧续接，完成后自动拼接。"
+                        auto ? ("SMART".equals(quote.stage()) ? "已开始按分镜生成：按需重建首帧、续接动作并执行配音；各镜通过内容验收后再继续，完成后应用后期效果并合成。"
+                                : "CONTINUOUS".equals(quote.stage()) ? "已开始自动成片：连续动作使用末帧续接，新增素材或换场景时重建首帧，各镜先通过内容验收。"
                                 : "已开始自动成片：分镜图片将自动作为视频首帧，完成后自动拼接。")
                                 : "VIDEOS".equals(quote.stage()) ? "已按确认的图片开始生成视频。"
                                 : !"VIDEO".equals(plan.outputKind()) ? "图片设计已提交生成，完成后可查看、修改或保存宣传图。"
@@ -253,6 +277,7 @@ public class GenerationService {
             });
         } catch (RuntimeException ex) {
             auths.forEach(a -> billing.releaseUnused(a.id()));
+            reviewAuths.values().forEach(a -> billing.releaseUnused(a.id()));
             throw ex;
         }
         if ("QUEUED".equals(task.status())) runner.start(task.id());
@@ -274,6 +299,7 @@ public class GenerationService {
             case "VIDEOS" -> "videos:";
             case "AUTO" -> "auto:";
             case "CONTINUOUS" -> "continuous:";
+            case "SMART" -> "smart:";
             default -> "";
         } + key;
     }

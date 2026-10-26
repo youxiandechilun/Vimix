@@ -67,6 +67,10 @@ function planFrom(userText: string, project: Record<string, unknown> | null): Re
       method,
       prompt: `${visual}；主题：${subject}；竖屏 9:16`,
       assetIds,
+      execution: { transition: "REBUILD", scene: "开发模拟场景", camera: "开发模拟机位", firstFramePrompt: visual,
+        startState: "开发模拟起始状态", endState: "开发模拟结束状态", motionRequired: false,
+        speech: [{speaker: "开发模拟角色",text: copy,startMs: 0,endMs: sec*1000,source: "NATIVE",kind: "DIALOGUE"}], effects: [],
+        acceptance: ["开发模拟数据，不代表真实动作/身份验收"] },
     })),
   };
 }

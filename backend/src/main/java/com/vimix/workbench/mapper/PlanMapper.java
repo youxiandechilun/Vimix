@@ -20,7 +20,7 @@ public interface PlanMapper {
     String COLUMNS = "id, project_id, version_no, status, title, topic, script_text, voice_plan, subtitle_plan, keep_notes,"
             + " change_notes, author, is_dev, created_at, confirmed_at, output_kind, aspect_ratio";
     String SHOT_COLUMNS = "id, plan_version_id, shot_no, duration_ms, visual, copy_text, subtitle, audio_note,"
-            + " generation_method, prompt, source_range, needs_update";
+            + " generation_method, prompt, source_range, needs_update, execution_json";
 
     @Select("SELECT " + COLUMNS + " FROM plan_version WHERE id = #{id}")
     Optional<PlanRow> find(@Param("id") long id);
@@ -70,9 +70,9 @@ public interface PlanMapper {
     Optional<ShotRow> shot(@Param("id") long id);
 
     @Insert("INSERT INTO plan_shot (plan_version_id, shot_no, duration_ms, visual, copy_text, subtitle, audio_note,"
-            + " generation_method, prompt, source_range, needs_update) VALUES (#{s.planVersionId}, #{s.shotNo}, #{s.durationMs},"
+            + " generation_method, prompt, source_range, needs_update, execution_json) VALUES (#{s.planVersionId}, #{s.shotNo}, #{s.durationMs},"
             + " #{s.visual}, #{s.copyText}, #{s.subtitle}, #{s.audioNote}, #{s.generationMethod}, #{s.prompt},"
-            + " #{s.sourceRange}, #{s.needsUpdate})")
+            + " #{s.sourceRange}, #{s.needsUpdate}, #{s.executionJson})")
     @Options(useGeneratedKeys = true, keyProperty = "key.id")
     int insertShot(@Param("key") GeneratedId key, @Param("s") ShotRow shot);
 

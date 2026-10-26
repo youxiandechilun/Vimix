@@ -60,7 +60,7 @@ class ProjectCanvasElementsMysqlTest extends ProjectConversationMysqlFixture {
 
     @Test void planReferencedImagesRemainVisibleWithoutSelectionsAndTwoAnglesStayOneCharacter() {
         long user=user(), project=project(user).id();
-        long a=asset(user,"IMAGE","场景文件名也不能决定类别"), b=asset(user,"IMAGE","同一人物的黑白效果"), c=asset(user,"IMAGE","另一个人物");
+        long a=asset(user,"IMAGE","场景文件名也不能决定类别"), b=asset(user,"IMAGE","同一人物的另一角度"), c=asset(user,"IMAGE","另一个人物");
         var plan=planService.save(user,project,draft(List.of(a,b),List.of(c)),"USER",null,false);
         assertTrue(projects.selections(project).isEmpty());
         var initial=canvas.view(user,project);
@@ -69,8 +69,8 @@ class ProjectCanvasElementsMysqlTest extends ProjectConversationMysqlFixture {
         var saved=elements.save(user,project,new SaveRequest(initial.revision(),List.of(
                 entity(null,"CHARACTER","人物甲",List.of(a,b),List.of(1)),
                 entity(null,"CHARACTER","人物乙",List.of(c),List.of(2)),
-                entity(null,"SCENE","演武台",List.of(),List.of(1)),
-                entity(null,"SCENE","侧廊",List.of(),List.of(2)))),"AGENT");
+                entity(null,"SCENE","工作室",List.of(),List.of(1)),
+                entity(null,"SCENE","展厅",List.of(),List.of(2)))),"AGENT");
         assertEquals(4,saved.elements().size());
         assertEquals(2,saved.elements().stream().filter(e -> e.element().type().equals("CHARACTER")).count());
         var first=saved.elements().stream().filter(e -> e.element().name().equals("人物甲")).findFirst().orElseThrow();

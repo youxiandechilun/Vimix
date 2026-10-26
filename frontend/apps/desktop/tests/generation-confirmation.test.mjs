@@ -221,7 +221,7 @@ test("方案编辑页默认打开连续成片确认，由弹窗提交一次，�
   await click(button(view, "生成完整视频"));
   assert.equal(calls.length, 0);
   await click(button(view, "确认费用并自动成片"));
-  assert.equal(calls.length, 1); assert.equal(calls[0][3], "CONTINUOUS");
+  assert.equal(calls.length, 1); assert.equal(calls[0][3], "SMART");
   assert.deepEqual(pushed, ["/workbench/8"]);
 });
 
@@ -242,7 +242,8 @@ test("连续成片一次展示图片和视频完整报价，显式传两种模�
   const calls = [];
   context.mock.method(workbenchApi, "confirm", async (...args) => { calls.push(args); });
   const view = await mountComponent(context, ConfirmGenerateDialog, { open: true, planId: 6, stage: "CONTINUOUS" });
-  assert.match(textOf(view.body), /每段以上一段的末帧继续/);
+  assert.match(textOf(view.body), /同场景动作使用前段末帧续接/);
+  assert.match(textOf(view.body), /新增素材或场景、机位变化时重建首帧/);
   assert.match(textOf(view.body), /首帧图片模型/); assert.match(textOf(view.body), /分段视频模型/);
   assert.equal(view.nodes().filter(node => node.tag === "select").length, 2);
   assert.equal(flowButton(view, "连续续接").props["aria-pressed"], true);

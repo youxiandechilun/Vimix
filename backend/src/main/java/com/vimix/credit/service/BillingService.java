@@ -60,7 +60,7 @@ public class BillingService {
     @Transactional
     public AuthorizationRow authorize(AuthorizationRequest req) {
         boolean freeSpeech = req.maxMicro() == 0 && "SPEECH".equals(req.purpose())
-                && req.mediaUnits() == 1 && req.mediaUnitPriceMicro() == 0 && !req.isDev();
+                && req.mediaUnits() >= 1 && req.mediaUnitPriceMicro() == 0 && !req.isDev();
         if (req.maxMicro() <= 0 && !freeSpeech) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "授权上限必须大于 0");
         }

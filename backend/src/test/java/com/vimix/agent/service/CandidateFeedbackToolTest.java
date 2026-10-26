@@ -203,7 +203,9 @@ class CandidateFeedbackToolTest {
 
     private tools.jackson.databind.JsonNode planArgs() {
         return json.readTree("{\"title\":\"优化方案\",\"script\":\"完整脚本\",\"shots\":[{\"durationSec\":3,"
-                + "\"visual\":\"优化后的画面\",\"method\":\"IMAGE_TO_VIDEO\",\"prompt\":\"调亮背景\",\"assetIds\":[100]}]}");
+                + "\"visual\":\"优化后的画面\",\"method\":\"IMAGE_TO_VIDEO\",\"prompt\":\"调亮背景\",\"assetIds\":[100],"
+                + "\"execution\":{\"transition\":\"REBUILD\",\"scene\":\"室内\",\"camera\":\"平视\",\"firstFramePrompt\":\"起始构图\","
+                + "\"startState\":\"正面站立\",\"endState\":\"向右转身\",\"motionRequired\":true,\"speech\":[],\"effects\":[],\"acceptance\":[\"完成转身\"]}}]}");
     }
     private static PlanDetail detail(PlanRow plan) {
         return new PlanDetail(plan, List.of(

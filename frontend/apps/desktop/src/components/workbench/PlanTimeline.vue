@@ -2,6 +2,7 @@
 import { computed, ref, watch } from "vue";
 import type { Shot } from "@/types/content";
 import { generationMethodLabel, planTime, planTimeline } from "@/utils/plan-timeline";
+import ShotExecutionSummary from "./ShotExecutionSummary.vue";
 
 const props = withDefaults(defineProps<{ shots: Shot[]; initialLimit?: number }>(), { initialLimit: 3 });
 const expanded = ref(false);
@@ -18,7 +19,7 @@ watch(() => props.shots, () => { expanded.value = false; });
         <p class="visual">{{ shot.visual }}</p>
         <p v-if="shot.copyText"><span class="muted">口播／文案：</span>{{ shot.copyText }}</p>
         <p v-if="shot.subtitle"><span class="muted">字幕：</span>{{ shot.subtitle }}</p>
-        <details><summary>生成提示词与声音安排</summary><p>{{ shot.prompt }}</p><p v-if="shot.audioNote"><span class="muted">声音：</span>{{ shot.audioNote }}</p></details>
+        <details><summary>生成提示词与声音安排</summary><p>{{ shot.prompt }}</p><p v-if="shot.audioNote"><span class="muted">声音：</span>{{ shot.audioNote }}</p><ShotExecutionSummary :value="shot.executionJson" /></details>
       </li>
     </ol>
     <button v-if="shots.length > initialLimit" type="button" class="link-btn more" :aria-expanded="expanded" @click="expanded = !expanded">{{ expanded ? '收起时间轴' : `展开全部 ${shots.length} 段` }}</button>

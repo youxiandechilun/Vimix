@@ -495,6 +495,7 @@ export interface CandidateView {
 }
 
 export interface TaskView {
+  qualityReviews?: VideoQualityReview[];
   outputKind?: CreationOutputKind;
   id: number;
   taskType: string;
@@ -536,6 +537,7 @@ export interface MessageView {
 }
 
 export interface Shot {
+  executionJson?: string | null;
   id: number;
   planVersionId: number;
   shotNo: number;
@@ -559,7 +561,7 @@ export interface PlanDetail {
 }
 
 export interface QuoteLine {
-  kind: "IMAGE" | "VIDEO";
+  kind: "IMAGE" | "VIDEO" | "SPEECH";
   modelId: number;
   modelName: string;
   priceVersionId: number;
@@ -570,10 +572,11 @@ export interface QuoteLine {
   source: string;
 }
 
-export type GenerationStage = "IMAGES" | "VIDEOS" | "AUTO" | "CONTINUOUS";
+export type GenerationStage = "IMAGES" | "VIDEOS" | "AUTO" | "CONTINUOUS" | "SMART";
 export interface ImageSelection { shotId: number; candidateId: number }
 
 export interface Quote {
+  review?: VideoReviewQuote | null;
   planVersionId: number;
   stage: GenerationStage;
   lines: QuoteLine[];
@@ -582,6 +585,24 @@ export interface Quote {
   shortfallMicro: MicroString;
   blockers: string[];
   units: { stepNo: number; stepType: string; shotNo: number; shotId: number; method: string; inputCandidateId: number | null }[];
+}
+
+export interface VideoReviewQuote {
+  modelId: number; modelName: string; priceVersionId: number; unitBudgetMicro: MicroString; units: number;
+  maxMicro: MicroString; reasoningEffort: string | null; fingerprint: string; isDev: boolean;
+}
+export interface VideoExecution {
+  transition: "REBUILD" | "CONTINUE"; scene: string; camera: string; firstFramePrompt: string;
+  startState: string; endState: string; motionRequired: boolean;
+  speech: { speaker: string; voice: string; text: string; startMs: number; endMs: number; speed?: number;
+    source: "NATIVE" | "SYNTHESIZED"; kind: "NARRATION" | "DIALOGUE" }[];
+  effects: { type: "MONOCHROME"; startMs: number; endMs: number }[];
+  acceptance: string[];
+}
+export interface VideoQualityReview {
+  stepId: number; stepNo: number; shotNo: number | null; state: string;
+  report: { verdict: "PASS" | "REWORK" | "NEEDS_REVIEW"; summary: string;
+    checks: { name: string; result: string; detail: string }[] } | null;
 }
 
 export interface ContextEstimate {

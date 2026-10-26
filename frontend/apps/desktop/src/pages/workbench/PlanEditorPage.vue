@@ -6,6 +6,8 @@ import { useRoute, useRouter } from "vue-router";
 import VIcon from "@/components/common/VIcon.vue";
 import ConfirmGenerateDialog from "@/components/workbench/ConfirmGenerateDialog.vue";
 import PlanShotPreview from "@/components/workbench/PlanShotPreview.vue";
+import ShotExecutionEditor from "@/components/workbench/ShotExecutionEditor.vue";
+import { readVideoExecution } from "@/utils/video-execution";
 import { workbenchApi } from "@/api/modules";
 import { errorMessage, getToken, newKey } from "@/api/http";
 import { useShortfall } from "@/composables/useShortfall";
@@ -14,13 +16,13 @@ import { useLibrary } from "@/stores/library";
 import { useSession } from "@/stores/session";
 import { useToast } from "@/stores/toast";
 import { useUi } from "@/stores/ui";
-import type { PlanDetail, Shot, VideoAspectRatio } from "@/types/content";
+import type { PlanDetail, Shot, VideoAspectRatio, VideoExecution } from "@/types/content";
 import { generationMethods, planTime, planTimeline } from "@/utils/plan-timeline";
 import { generationGuardText } from "@/utils/generation-guard";
 
 /** UI-06：用户主动打开的文案与分镜编辑；直接编辑保存为新版本，已确认版本只读，返回原会话保留上下文。 */
 interface ShotDraft { durationMs: number; visual: string; copyText: string; subtitle: string; audioNote: string;
-  generationMethod: Shot["generationMethod"]; prompt: string; sourceRange: string | null; assetIds: number[]; shotId: number | null }
+  generationMethod: Shot["generationMethod"]; prompt: string; sourceRange: string | null; assetIds: number[]; shotId: number | null; execution: VideoExecution | null }
 const route = useRoute();
 const router = useRouter();
 const library = useLibrary();
@@ -95,7 +97,7 @@ function applyDetail(d: PlanDetail): void {
   aspectRatio.value = d.plan.aspectRatio === "16:9" ? "16:9" : "9:16";
   shots.value = d.shots.map((s) => ({ durationMs: s.durationMs, visual: s.visual, copyText: s.copyText ?? "", subtitle: s.subtitle ?? "",
     audioNote: s.audioNote ?? "", generationMethod: s.generationMethod, prompt: s.prompt, sourceRange: s.sourceRange,
-    assetIds: d.shotAssets[String(s.id)] ?? [], shotId: s.id }));
+    assetIds: d.shotAssets[String(s.id)] ?? [], shotId: s.id, execution: readVideoExecution(s.executionJson) }));
   current.value = Math.min(current.value, Math.max(0, shots.value.length - 1));
   const requestedShot = shots.value.findIndex(item => item.shotId === Number(route.query.shot));
   if (requestedShot >= 0) current.value = requestedShot;
@@ -110,6 +112,10 @@ const unregister = ui.registerGuard(() => dirty.value);
 onBeforeUnmount(() => { active = false; version++; controller?.abort(); unregister(); });
 
 function touch(): void { if (!readonly.value) dirty.value = true; }
+function copyChanged(): void {
+  if (shot.value?.execution?.speech.length === 1) shot.value.execution.speech[0]!.text = shot.value.copyText;
+  touch();
+}
 
 const ask = ref("");
 const asking = ref(false);
@@ -135,7 +141,7 @@ async function sendAsk(): Promise<void> {
 function addShot(): void {
   if (shots.value.length >= 120) return;
   shots.value.push({ durationMs: 3000, visual: "", copyText: "", subtitle: "", audioNote: "", generationMethod: "TEXT_TO_VIDEO",
-    prompt: "", sourceRange: null, assetIds: [], shotId: null });
+    prompt: "", sourceRange: null, assetIds: [], shotId: null, execution: null });
   current.value = shots.value.length - 1;
   touch();
 }
@@ -240,7 +246,7 @@ function generated(): void {
           <label class="lbl"><VIcon name="image" />画面与动作</label>
           <textarea v-model="shot.visual" class="input" rows="3" :readonly="readonly" maxlength="1000" aria-label="本段画面与动作" @input="touch" />
           <label class="lbl"><VIcon name="text" />本段口播／文案</label>
-          <textarea v-model="shot.copyText" class="input" rows="2" :readonly="readonly" maxlength="1000" aria-label="本段口播文案" @input="touch" />
+          <textarea v-model="shot.copyText" class="input" rows="2" :readonly="readonly" maxlength="1000" aria-label="本段口播文案" @input="copyChanged" />
           <label class="lbl"><VIcon name="text" />本段字幕</label>
           <textarea v-model="shot.subtitle" class="input" rows="2" :readonly="readonly" maxlength="500" aria-label="本段字幕" placeholder="填写实际展示的字幕文字；无需字幕时留空" @input="touch" />
           <label class="lbl"><VIcon name="sparkle" />提示词</label>
@@ -254,6 +260,7 @@ function generated(): void {
           </div>
           <label class="lbl"><VIcon name="folder" />使用素材</label>
           <div class="muted small">{{ shot.assetIds.length ? `本镜引用 ${shot.assetIds.length} 个素材，用于生成参考；引用素材不代表已生成本镜画面。` : "未绑定参考素材；确认费用后按方案生成。" }}</div>
+          <ShotExecutionEditor v-model="shot.execution" v-model:copy="shot.copyText" :duration-ms="shot.durationMs" :readonly="readonly" @update:model-value="touch" />
           <div class="shot-actions">
             <button v-if="!readonly" type="button" class="btn danger sm" :disabled="shots.length <= 1" @click="removeShot(current)"><VIcon name="trash" :size="15" />删除镜头</button>
             <button v-if="detail.plan.status === 'CONFIRMED' && shot.shotId && !media.pendingTask.value" type="button" class="btn sm" @click="redoShotId = shot.shotId; confirmOpen = true">
@@ -280,7 +287,7 @@ function generated(): void {
       </div>
       <button type="button" class="send" :disabled="!ask.trim() || asking" aria-label="发送到对话" @click="sendAsk"><VIcon name="send" :size="20" /></button>
     </div>
-    <ConfirmGenerateDialog :open="confirmOpen" :plan-id="detail?.plan.id ?? null" :shot-id="redoShotId" :stage="redoShotId ? 'IMAGES' : 'CONTINUOUS'" @close="confirmOpen = false; redoShotId = null" @confirmed="generated" />
+    <ConfirmGenerateDialog :open="confirmOpen" :plan-id="detail?.plan.id ?? null" :shot-id="redoShotId" :stage="redoShotId ? 'IMAGES' : 'SMART'" @close="confirmOpen = false; redoShotId = null" @confirmed="generated" />
   </div>
 </template>
 

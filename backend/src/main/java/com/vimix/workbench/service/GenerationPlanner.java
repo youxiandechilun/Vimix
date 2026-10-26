@@ -10,18 +10,20 @@ import com.vimix.modelcfg.model.ModelRows.Kind;
 import com.vimix.modelcfg.service.ModelCatalogService;
 import com.vimix.modelcfg.service.ModelCatalogService.Resolved;
 import com.vimix.workbench.model.WorkbenchRows.ShotRow;
+import com.vimix.workbench.model.VideoExecution;
 import com.vimix.workbench.service.PlanService.PlanDetail;
 import com.vimix.workbench.service.media.MediaReferencePolicy;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 
 /**
  * 把确认的逐镜方案拆成实际请求供应商的生成单位并报价：图片按成功张、视频按成功条固定积分。
- * 图片与视频分开报价；所有镜头先生成可检查图片，视频只能使用用户明确确认的候选图。
+ * 支持先图后视频及确认整条报价后的自动生成；按镜头选择首帧重建或末帧续接。
  */
 @Service
 public class GenerationPlanner {
@@ -33,13 +35,13 @@ public class GenerationPlanner {
             + "保持完全一致，不增删商品部件，生成这一镜的首帧静态画面：";
 
     /**
-     * stepType: IMAGE / VIDEO；inputAssetId 为用户素材输入；inputCandidateId 为已审核候选图。
+     * stepType: IMAGE / VIDEO / SPEECH；inputAssetId 为用户素材输入；inputCandidateId 为已审核候选图。
      * fromPreviousImage 保留旧响应字段但新任务始终为 false；阶段不能互相串联。
      * referenceAssetIds 为保持外观用的参考图素材（本镜绑定图与所属资料的多角度图），不含 inputAssetId。
      */
     public record UnitPlan(int stepNo, String stepType, long shotId, int shotNo, String method, Long inputAssetId,
             boolean fromPreviousImage, String prompt, int durationMs, List<Long> referenceAssetIds, Long inputCandidateId,
-            Integer dependencyStepNo, String inputMode) {
+            Integer dependencyStepNo, String inputMode, String executionJson) {
 
         public UnitPlan {
             referenceAssetIds = referenceAssetIds == null ? List.of() : List.copyOf(referenceAssetIds);
@@ -47,9 +49,14 @@ public class GenerationPlanner {
         }
 
         public UnitPlan(int stepNo, String stepType, long shotId, int shotNo, String method, Long inputAssetId,
+                boolean fromPreviousImage, String prompt, int durationMs, List<Long> referenceAssetIds, Long inputCandidateId,
+                Integer dependencyStepNo, String inputMode) {
+            this(stepNo,stepType,shotId,shotNo,method,inputAssetId,fromPreviousImage,prompt,durationMs,referenceAssetIds,inputCandidateId,dependencyStepNo,inputMode,null);
+        }
+        public UnitPlan(int stepNo, String stepType, long shotId, int shotNo, String method, Long inputAssetId,
                 boolean fromPreviousImage, String prompt, int durationMs, List<Long> referenceAssetIds, Long inputCandidateId) {
             this(stepNo, stepType, shotId, shotNo, method, inputAssetId, fromPreviousImage, prompt, durationMs,
-                    referenceAssetIds, inputCandidateId, null, "DIRECT");
+                    referenceAssetIds, inputCandidateId, null, "DIRECT", null);
         }
     }
 
@@ -58,14 +65,22 @@ public class GenerationPlanner {
     }
 
     public record Quote(long planVersionId, List<QuoteLine> lines, long totalMicro, long availableMicro,
-            long shortfallMicro, List<String> blockers, List<UnitPlan> units, String stage) {
+            long shortfallMicro, List<String> blockers, List<UnitPlan> units, String stage, ReviewQuote review) {
+        public Quote(long planVersionId,List<QuoteLine> lines,long totalMicro,long availableMicro,long shortfallMicro,
+                List<String> blockers,List<UnitPlan> units,String stage) {
+            this(planVersionId,lines,totalMicro,availableMicro,shortfallMicro,blockers,units,stage,null);
+        }
     }
+    public record ReviewQuote(long modelId,String modelName,long priceVersionId,long unitBudgetMicro,int units,
+            long maxMicro,String reasoningEffort,String fingerprint,boolean isDev) { }
 
     private final ModelCatalogService catalog;
     private final AssetService assets;
     private final CreditAccountService credits;
     private final ProfileService profiles;
     private final GenerationReviewService review;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private GenerationQualityPolicy qualityPolicy;
 
     public GenerationPlanner(ModelCatalogService catalog, AssetService assets, CreditAccountService credits,
             ProfileService profiles, GenerationReviewService review) {
@@ -82,26 +97,34 @@ public class GenerationPlanner {
 
     public static String stage(String value) {
         if (value == null || value.isBlank()) return "IMAGES";
-        if (!List.of("IMAGES", "VIDEOS", "AUTO", "CONTINUOUS").contains(value)) {
+        if (!List.of("IMAGES", "VIDEOS", "AUTO", "CONTINUOUS", "SMART").contains(value)) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "生成阶段无效");
         }
         return value;
     }
 
-    public static boolean automatic(String stage) { return "AUTO".equals(stage) || "CONTINUOUS".equals(stage); }
+    public static boolean automatic(String stage) { return stage!=null && Set.of("AUTO", "CONTINUOUS", "SMART").contains(stage); }
 
     /** 继续使用原任务冻结的单位，不重新读取已编辑的方案或项目资料。 */
     public Quote quoteRetry(long userId, long planId, List<UnitPlan> units, Long imageModelId, Long videoModelId,
             String stage, List<String> inputBlockers) {
+        return quoteRetry(userId,planId,units,imageModelId,videoModelId,null,stage,inputBlockers,false);
+    }
+    public Quote quoteRetry(long userId,long planId,List<UnitPlan> units,Long imageModelId,Long videoModelId,
+            Long speechModelId,String stage,List<String> inputBlockers,boolean reviewRequired) {
         List<String> blockers = new ArrayList<>(inputBlockers);
         List<QuoteLine> lines = new ArrayList<>();
         int images = (int) units.stream().filter(u -> "IMAGE".equals(u.stepType())).count();
-        int videos = units.size() - images;
+        int videos = (int) units.stream().filter(u -> "VIDEO".equals(u.stepType())).count();
+        int speeches = (int) units.stream().filter(u -> "SPEECH".equals(u.stepType())).count();
         if (images > 0) line(userId, Kind.IMAGE, imageModelId, images, lines, blockers, units, Map.of());
         if (videos > 0) line(userId, Kind.VIDEO, videoModelId, videos, lines, blockers, units, Map.of());
+        if (speeches > 0) line(userId,Kind.SPEECH,speechModelId,speeches,lines,blockers,units,Map.of());
         long total = lines.stream().mapToLong(QuoteLine::subtotalMicro).sum();
+        ReviewQuote quality = reviewRequired && qualityPolicy!=null ? qualityPolicy.quote(userId,planId,videos,blockers) : null;
+        if (quality!=null) total+=quality.maxMicro();
         long available = credits.summary(userId).availableMicro();
-        return new Quote(planId, lines, total, available, Math.max(0, total - available), blockers, units, stage);
+        return new Quote(planId, lines, total, available, Math.max(0, total - available), blockers, units, stage,quality);
     }
 
     public Quote quote(long userId, PlanDetail plan, List<ShotRow> shots, Long imageModelId, Long videoModelId,
@@ -135,10 +158,11 @@ public class GenerationPlanner {
                 if ("IMAGE_EDIT".equals(shot.generationMethod()) && image == null) {
                     blockers.add("镜头 " + shot.shotNo() + " 为图像编辑，需要先选择一张图片素材");
                 }
-                String prompt = image == null ? shot.prompt() : ("VIDEO".equals(plan.plan().outputKind()) ? EDIT_PROMPT_PREFIX
+                String prompt = "VIDEO".equals(plan.plan().outputKind()) ? VideoPromptCompiler.image(shot,!references.isEmpty(),false)
+                        : image == null ? shot.prompt() : ("VIDEO".equals(plan.plan().outputKind()) ? EDIT_PROMPT_PREFIX
                         : "以输入图片里的真实商品、人物外观为准，按照以下独立图片设计生成完整宣传图，不生成视频或分镜：") + shot.prompt();
                 units.add(new UnitPlan(step++, "IMAGE", shot.id(), shot.shotNo(), image == null ? "TEXT_TO_IMAGE" : "IMAGE_EDIT",
-                        image, false, prompt, shot.durationMs(), without(references, image), null));
+                        image, false, prompt, shot.durationMs(), without(references, image), null,null,"DIRECT",shot.executionJson()));
             } else {
                 if ("VIDEO_TO_VIDEO".equals(shot.generationMethod())) {
                     blockers.add("镜头 " + shot.shotNo() + " 的视频转换暂不支持同时使用审核图片，请先将方案改为图生视频");
@@ -151,7 +175,7 @@ public class GenerationPlanner {
                 }
                 // 视频统一从审核图片开始，不能隐式补图或使用最新结果替代用户选择。
                 units.add(new UnitPlan(step++, "VIDEO", shot.id(), shot.shotNo(), "IMAGE_TO_VIDEO", null, false,
-                        shot.prompt(), shot.durationMs(), references, selected));
+                        VideoPromptCompiler.video(shot,false), shot.durationMs(), references, selected,null,"DIRECT",shot.executionJson()));
             }
         }
         List<QuoteLine> lines = new ArrayList<>();
@@ -183,37 +207,58 @@ public class GenerationPlanner {
         Map<Long, AssetListRow> assetMap = assets.byIds(userId, List.copyOf(ids)).stream()
                 .collect(Collectors.toMap(AssetListRow::id, a -> a));
         Integer previousVideo = null;
+        List<Long> previousReferences = List.of();
+        VideoExecution previousExecution = null;
         for (ShotRow shot : shots.stream().sorted(java.util.Comparator.comparingInt(ShotRow::shotNo)).toList()) {
             List<Long> images = plan.shotAssets().getOrDefault(shot.id(), List.of()).stream()
                     .filter(id -> assetMap.containsKey(id) && "IMAGE".equals(assetMap.get(id).assetType())).toList();
             List<Long> refs = references(images, groups, assetMap);
+            VideoExecution execution = VideoExecution.read(shot.executionJson());
+            boolean sceneChanged = previousExecution!=null && execution!=null
+                    && (!java.util.Objects.equals(previousExecution.scene(),execution.scene())
+                        || !java.util.Objects.equals(previousExecution.camera(),execution.camera()));
+            boolean rebuild = "AUTO".equals(stage) || previousVideo==null || !previousReferences.containsAll(refs) || sceneChanged
+                    || execution!=null && !"CONTINUE".equals(execution.transition())
+                    || "SMART".equals(stage) && execution==null;
             Integer source;
             String mode;
-            if ("AUTO".equals(stage) || previousVideo == null) {
-                Long image = images.isEmpty() ? null : images.getFirst();
+            if (rebuild) {
+                boolean fromPrevious = previousVideo!=null && !"AUTO".equals(stage);
+                Long image = fromPrevious || images.isEmpty() ? null : images.getFirst();
                 source = units.size() + 1;
-                units.add(new UnitPlan(source, "IMAGE", shot.id(), shot.shotNo(), image == null ? "TEXT_TO_IMAGE" : "IMAGE_EDIT",
-                        image, false, image == null ? shot.prompt() : EDIT_PROMPT_PREFIX + shot.prompt(), shot.durationMs(),
-                        without(refs, image), null));
+                units.add(new UnitPlan(source, "IMAGE", shot.id(), shot.shotNo(), image == null && !fromPrevious ? "TEXT_TO_IMAGE" : "IMAGE_EDIT",
+                        image, false, VideoPromptCompiler.image(shot,!refs.isEmpty(),fromPrevious), shot.durationMs(),
+                        without(refs, image), null,fromPrevious ? previousVideo : null,
+                        fromPrevious ? "PREVIOUS_VIDEO_LAST_FRAME" : "DIRECT",shot.executionJson()));
                 mode = "GENERATED_IMAGE";
             } else {
                 source = previousVideo;
                 mode = "PREVIOUS_VIDEO_LAST_FRAME";
             }
+            if (execution!=null) for (var speech:execution.speech()) if ("SYNTHESIZED".equals(speech.source())) {
+                units.add(new UnitPlan(units.size()+1,"SPEECH",shot.id(),shot.shotNo(),"SPEECH",null,false,
+                        speech.text(),speech.endMs()-speech.startMs(),List.of(),null,null,"DIRECT",
+                        tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(speech)));
+            }
             int number = units.size() + 1;
             units.add(new UnitPlan(number, "VIDEO", shot.id(), shot.shotNo(), "IMAGE_TO_VIDEO", null, false,
-                    shot.prompt(), shot.durationMs(), "AUTO".equals(stage) ? refs : List.of(), null, source, mode));
+                    VideoPromptCompiler.video(shot,!rebuild), shot.durationMs(), "AUTO".equals(stage) ? refs : List.of(), null, source, mode,shot.executionJson()));
             previousVideo = number;
+            previousReferences = refs; previousExecution=execution;
         }
         if (units.isEmpty()) blockers.add("请先生成包含镜头的创作方案");
         List<QuoteLine> lines = new ArrayList<>();
         int imageCount = (int) units.stream().filter(u -> "IMAGE".equals(u.stepType())).count();
         int videoCount = (int) units.stream().filter(u -> "VIDEO".equals(u.stepType())).count();
+        int speechCount = (int) units.stream().filter(u -> "SPEECH".equals(u.stepType())).count();
         if (imageCount > 0) line(userId, Kind.IMAGE, imageModelId, imageCount, lines, blockers, units, assetMap);
         if (videoCount > 0) line(userId, Kind.VIDEO, videoModelId, videoCount, lines, blockers, units, assetMap);
+        if (speechCount > 0) line(userId, Kind.SPEECH, null, speechCount, lines, blockers, units, assetMap);
         long total = lines.stream().mapToLong(QuoteLine::subtotalMicro).sum();
+        ReviewQuote quality = qualityPolicy==null ? null : qualityPolicy.quote(userId,plan.plan().id(),videoCount,blockers);
+        if (quality!=null) total+=quality.maxMicro();
         long available = credits.summary(userId).availableMicro();
-        return new Quote(plan.plan().id(), lines, total, available, Math.max(0, total - available), blockers, units, stage);
+        return new Quote(plan.plan().id(), lines, total, available, Math.max(0, total - available), blockers, units, stage,quality);
     }
 
     public Quote imageEditQuote(long userId, PlanDetail plan, ShotRow shot, long candidateId, String prompt, Long modelId) {
@@ -246,14 +291,14 @@ public class GenerationPlanner {
         try {
             resolved = catalog.resolve(userId, kind, explicitId);
         } catch (BusinessException ex) {
-            blockers.add((kind == Kind.IMAGE ? "图片模型：" : "视频模型：") + ex.getMessage());
+            blockers.add((kind == Kind.IMAGE ? "图片模型：" : kind==Kind.SPEECH ? "配音模型：" : "视频模型：") + ex.getMessage());
             return;
         }
         List<String> inputs = resolved.model().inputs();
         if (kind == Kind.IMAGE) {
             int limit = MediaReferencePolicy.imageInputs(resolved.model().protocol());
             units.stream().filter(unit -> "IMAGE".equals(unit.stepType()))
-                    .filter(unit -> (unit.inputAssetId() == null && unit.inputCandidateId() == null ? 0 : 1)
+                    .filter(unit -> (unit.inputAssetId() == null && unit.inputCandidateId() == null && unit.dependencyStepNo()==null ? 0 : 1)
                             + unit.referenceAssetIds().size() > limit)
                     .forEach(unit -> blockers.add("画面 " + unit.shotNo() + " 超过所选图片协议的 " + limit
                             + " 张输入图上限，请减少参考图片或更换模型"));
@@ -274,7 +319,7 @@ public class GenerationPlanner {
                 // 不把自动附加的本地资料图发送成未经验证的 reference_images 形状。
                 units.replaceAll(u -> "VIDEO".equals(u.stepType()) ? new UnitPlan(u.stepNo(), u.stepType(), u.shotId(),
                         u.shotNo(), u.method(), u.inputAssetId(), u.fromPreviousImage(), u.prompt(), u.durationMs(),
-                        List.of(), u.inputCandidateId(), u.dependencyStepNo(), u.inputMode()) : u);
+                        List.of(), u.inputCandidateId(), u.dependencyStepNo(), u.inputMode(),u.executionJson()) : u);
             }
             if (maxDuration != null) {
                 int limit = maxDuration;
@@ -300,6 +345,8 @@ public class GenerationPlanner {
         if (kind == Kind.IMAGE && units.stream().anyMatch(u -> "IMAGE_EDIT".equals(u.method())) && !inputs.contains("image")) {
             blockers.add("所选图片模型不支持图片编辑，请更换支持图片输入的模型");
         }
+        if (kind==Kind.SPEECH && (!"openai-speech".equals(resolved.model().protocol()) || resolved.model().isDev()))
+            blockers.add("所选配音模型尚未接入真实语音合成协议");
         long price = resolved.price().unitPriceMicro();
         lines.add(new QuoteLine(kind.name(), resolved.model().id(), resolved.model().displayName(), resolved.price().id(),
                 price, count, price * count, resolved.model().isDev(), resolved.source()));
