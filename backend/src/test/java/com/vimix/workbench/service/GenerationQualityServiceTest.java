@@ -90,4 +90,25 @@ class GenerationQualityServiceTest {
         service.reconcile(); service.reconcile();
         assertEquals("CANCELLED",row.get().state()); verify(billing,times(1)).releaseUnused(44);
     }
+    @Test void fullyReplacedOriginalAudioCannotOverrideVerifiedSynthesizedSpeech() {
+        var cue=new VideoExecution.Speech("人物甲","ash","你好。",0,3000,"SYNTHESIZED","NARRATION");
+        var execution=new VideoExecution("REBUILD","场景A","正面","站立","站立","点头",false,List.of(cue),List.of(),List.of("点头完成"));
+        var speech=new StepRow(109,100,1,"SPEECH",11L,"SUCCEEDED","model:30",null,null,null,now,now);
+        when(tasks.steps(100)).thenReturn(List.of(speech,video,next));
+        when(tasks.candidatesByTask(100)).thenReturn(List.of(new CandidateRow(91,7,3,100,109L,1,"AUDIO","配音",81L,"你好。","AVAILABLE",false,false,now,now.plusSeconds(3600))));
+        var file=new ObjectRow(81,7,"TEMPORARY","hash",100,"audio/mpeg","temporary/audio",null,null,1500L,now);
+        when(storage.object(81)).thenReturn(file); when(storage.path(file)).thenReturn(root.resolve("audio.mp3"));
+        when(inputs.find(109)).thenReturn(Optional.of(new InputRow(109,"SPEECH",30,"你好。",3000,1,null,null,null,"[]",now,null,"DIRECT","16:9",json.writeValueAsString(cue))));
+        when(transcripts.transcribe(eq(7L),eq(81L),any(),eq(true),eq(1500L),isNull())).thenReturn(new TranscriptService.Transcript(true,"zh",List.of(new TranscriptSegment(0.0,1.5,"你好。","本机测试")),"测试"));
+        String evidence=service.audioEvidence(parent,video,execution,80,root.resolve("original.mp4"),3033L,3000);
+        assertTrue(evidence.contains("原声全程由独立配音替换")); assertTrue(evidence.contains("原文核对通过"));
+        verify(transcripts,never()).transcribe(eq(7L),eq(80L),any(),anyBoolean(),any(),isNull());
+        verifyNoInteractions(media);
+        var partial=new VideoExecution.Speech("人物甲","ash","你好。",500,3000,"SYNTHESIZED","NARRATION");
+        var partialExecution=new VideoExecution("REBUILD","场景A","正面","站立","站立","点头",false,List.of(partial),List.of(),List.of());
+        when(inputs.find(109)).thenReturn(Optional.of(new InputRow(109,"SPEECH",30,"你好。",2500,1,null,null,null,"[]",now,null,"DIRECT","16:9",json.writeValueAsString(partial))));
+        when(media.hasAudio(any())).thenReturn(true);
+        when(transcripts.transcribe(eq(7L),eq(80L),any(),eq(true),eq(3033L),isNull())).thenReturn(new TranscriptService.Transcript(false,null,List.of(),"原声转写失败"));
+        assertTrue(service.audioEvidence(parent,video,partialExecution,80,root.resolve("original.mp4"),3033L,3000).contains("AUDIO不得判PASS"),"仍有保留原声的窗口时不能忽略取证失败");
+    }
 }

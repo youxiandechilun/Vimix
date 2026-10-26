@@ -79,6 +79,62 @@ class AutomaticGenerationMysqlTest extends SdkBillingMysqlFixture {
     private GenerationRunner queuedRunner;
     private GenerationService generation;
 
+    @ParameterizedTest @ValueSource(strings={"CONTINUOUS","AUTO"})
+    void nextReviewIncludesThePreviousClipsActualEndingMotionAndTheEffectiveTransition(String mode) throws Exception {
+        Fixture f=project("16:9"); var tx=new TransactionTemplate(manager);
+        var preset=new com.vimix.workbench.model.VideoExecution("CONTINUE","工作室","中景","站在桌前","站立","点头",false,List.of(),List.of(),List.of("人物保持一致"));
+        var frozenShots=detail(f).shots().stream().map(s->new ShotRow(s.id(),s.planVersionId(),s.shotNo(),s.durationMs(),s.visual(),null,s.subtitle(),s.audioNote(),s.generationMethod(),s.prompt(),s.sourceRange(),false,preset.json())).toList();
+        when(plans.detail(f.user(),f.plan())).thenAnswer(call->new PlanDetail(detail(f).plan(),frozenShots,Map.of()));
+        var policy=mock(com.vimix.workbench.service.GenerationQualityPolicy.class);
+        var cap=new GenerationPlanner.ReviewQuote(99,"本机验收测试",99,1000,2,2000,"high","boundary-fixture",false);
+        when(policy.quote(eq(f.user()),eq(f.plan()),eq(2),anyList())).thenReturn(cap);
+        org.springframework.test.util.ReflectionTestUtils.setField(planner,"qualityPolicy",policy);
+        try {
+            var adapter=new LocalSamples();
+            var completion=new MediaTaskCompletionService(tasks,projects,billing,inputs,mock(AdminAuthService.class),tx,clock,new MediaRecoveryProperties(5,5));
+            org.springframework.test.util.ReflectionTestUtils.setField(completion,"quality",generationQuality);
+            var actualRunner=new GenerationRunner(tasks,projects,plans,generationInputs,catalog,List.of(adapter),inputs,storage,billing,properties,Runnable::run,clock,completion,new VideoFramePreparation(properties));
+            var asr=mock(com.vimix.analysis.service.TranscriptService.class);
+            when(asr.transcribe(anyLong(),anyLong(),any(),anyBoolean(),any(),isNull())).thenReturn(new com.vimix.analysis.service.TranscriptService.Transcript(true,"zh",List.of(),"本机测试"));
+            var sdk=mock(com.vimix.agent.service.AgentUnitService.class);
+            var gate=new com.vimix.workbench.service.GenerationQualityService(generationQuality,generationInputs,tasks,storage,asr,new com.vimix.workbench.service.VideoQualityMedia(properties),catalog,billing,taskCreation(),sdk,projects,completion,tx,properties,json,clock);
+            org.springframework.test.util.ReflectionTestUtils.setField(gate,"runner",actualRunner);
+            org.springframework.test.util.ReflectionTestUtils.setField(gate,"plans",plans);
+            org.springframework.test.util.ReflectionTestUtils.setField(actualRunner,"quality",gate);
+            var submission=generation(actualRunner); org.springframework.test.util.ReflectionTestUtils.setField(submission,"quality",generationQuality);
+            var quote=submission.quote(f.user(),f.plan(),199L,299L,mode);
+            var task=submission.confirm(f.user(),f.plan(),new ConfirmRequest("review-boundary-"+mode,199L,299L,quote.totalMicro(),mode,null,cap,null));
+            assertEquals(1,adapter.videos);
+            var requests=org.mockito.ArgumentCaptor.forClass(com.vimix.agent.service.AgentUnitService.StartRequest.class);
+            verify(sdk).start(requests.capture()); assertTrue(requests.getValue().text().contains("首镜没有上一段"));
+            var checks=com.vimix.workbench.service.VideoQualityReport.REQUIRED.stream().sorted()
+                    .map(name->new com.vimix.workbench.service.VideoQualityReport.Check(name,"PASS","本机模拟验收" )).toList();
+            var result=new com.vimix.agent.model.AgentModels.UnitResult("boundary","completed",json.writeValueAsString(new com.vimix.workbench.service.VideoQualityReport("PASS","本机测试通过",checks)),null,"fixture-run",true);
+            var first=generationQuality.byTask(task.id()).getFirst();
+            var firstUnit=mock(com.vimix.workbench.model.WorkbenchRows.AgentUnitRow.class); when(firstUnit.taskId()).thenReturn(first.reviewTaskId());
+            billing.releaseUnused(first.authorizationId()); gate.complete(firstUnit,tasks.find(first.reviewTaskId()).orElseThrow(),result); gate.afterComplete(firstUnit,result);
+            assertEquals(2,adapter.videos);
+            verify(sdk,times(2)).start(requests.capture());
+            var second=requests.getValue();
+            assertTrue(second.text().contains("实际执行："+(mode.equals("AUTO") ? "REBUILD" : "CONTINUE")));
+            assertTrue(java.util.regex.Pattern.compile("\"transition\"\\s*:\\s*\"CONTINUE\"").matcher(second.text()).find(),"保留方案预设，但实际AUTO重建时必须按REBUILD验收");
+            var boundary=second.images().stream().filter(image->image.name().startsWith("上一镜")).toList();
+            assertEquals(3,boundary.size()); assertTrue(second.images().getFirst().name().startsWith("上一镜"));
+            assertTrue(boundary.getFirst().name().contains("0.600秒")); assertTrue(boundary.getLast().name().contains("0.960秒"));
+            for (var image:boundary) {
+                var frame=ImageIO.read(new java.io.ByteArrayInputStream(java.util.Base64.getDecoder().decode(image.base64())));
+                var color=new Color(frame.getRGB(frame.getWidth()/2,frame.getHeight()/2));
+                assertTrue(color.getRed()>180 && color.getGreen()<70,"上一镜真实红色视频的结尾，不是下一镜或输入图");
+            }
+            var finalReview=generationQuality.byTask(task.id()).getLast();
+            var finalUnit=mock(com.vimix.workbench.model.WorkbenchRows.AgentUnitRow.class); when(finalUnit.taskId()).thenReturn(finalReview.reviewTaskId());
+            billing.releaseUnused(finalReview.authorizationId()); gate.complete(finalUnit,tasks.find(finalReview.reviewTaskId()).orElseThrow(),result); gate.afterComplete(finalUnit,result);
+            assertEquals("SUCCEEDED",tasks.find(task.id()).orElseThrow().status());
+            assertEquals(0,credits.account(f.user()).orElseThrow().reservedMicro());
+            actualRunner.resume(task.id()); assertEquals(2,adapter.videos);
+        } finally { org.springframework.test.util.ReflectionTestUtils.setField(planner,"qualityPolicy",null); }
+    }
+
     @org.junit.jupiter.api.Test
     void realDeliveredClipWaitsForContentReviewAndUncertaintyStopsTheNextSupplierRequest() throws Exception {
         Fixture f=project("16:9");
