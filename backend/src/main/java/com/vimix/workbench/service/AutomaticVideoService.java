@@ -19,6 +19,8 @@ public class AutomaticVideoService {
     private final ComposeService compose;
     private final ProjectMapper projects;
     private final Clock clock;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.vimix.asset.service.StorageService storage;
 
     public AutomaticVideoService(AutomaticVideoMapper automatic, TaskMapper tasks, ComposeService compose,
             ProjectMapper projects, Clock clock) {
@@ -45,12 +47,21 @@ public class AutomaticVideoService {
         }
         var composed = compose.composeAutomatic(run.userId(), run.projectId(), run.planVersionId(), run.taskId());
         if (run.composeTaskId() == null) automatic.linkCompose(run.taskId(), composed.id(), clock.instant());
-        if ("SUCCEEDED".equals(composed.status())) automatic.finish(run.taskId(), "SUCCEEDED", null, clock.instant());
+        if ("SUCCEEDED".equals(composed.status()) && automatic.finish(run.taskId(), "SUCCEEDED", null, clock.instant())==1)
+            releaseFinishedReferences(run);
         else if (java.util.Set.of("FAILED", "CANCELLED").contains(composed.status())) fail(run, "片段已生成，合成未完成，可重新合成而无需重新生成片段");
     }
 
     private void fail(AutomaticVideoMapper.Run run, String message) {
         if (automatic.finish(run.taskId(), "FAILED", message, clock.instant()) != 1) return;
         projects.insertNoticeOnce(run.projectId(), "automatic-video-paused:" + run.taskId(), message, clock.instant());
+        releaseFinishedReferences(run);
+    }
+
+    private void releaseFinishedReferences(AutomaticVideoMapper.Run run) {
+        if (storage==null) return;
+        // 活动生成转合成期间的保护已经解除；仍有候选、作品或其他任务引用的文件会继续保留。
+        tasks.candidatesByTask(run.taskId()).stream().map(c->c.objectId()).filter(java.util.Objects::nonNull)
+                .distinct().forEach(storage::deleteIfUnreferenced);
     }
 }

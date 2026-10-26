@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import ContentTransition from "@/components/common/ContentTransition.vue";
 import PageHeader from "@/components/common/PageHeader.vue";
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import VIcon from "@/components/common/VIcon.vue";
 import ModalDialog from "@/components/common/ModalDialog.vue";
 import { workApi } from "@/api/modules";
-import { errorMessage } from "@/api/http";
+import { errorMessage, getToken } from "@/api/http";
 import { useWorkActions } from "@/composables/useWorkActions";
 import { useLibrary } from "@/stores/library";
 import { useToast } from "@/stores/toast";
@@ -19,20 +19,34 @@ const router = useRouter();
 const library = useLibrary();
 const toast = useToast();
 const actions = useWorkActions();
+const { deletionTarget, deleting, deletionError } = actions;
 const work = ref<Work | null>(null);
 const events = ref<WorkEvent[]>([]);
-const removeOpen = ref(false);
+const loading = ref(false), loadError = ref("");
+let loadSequence = 0;
 const scriptOpen = ref(false);
 const TYPE_LABEL = { IMAGE: "图片", VIDEO: "视频", AUDIO: "音频", TEXT: "文案" } as const;
 const EVENT_LABEL: Record<string, string> = { SAVE: "保存到作品库", EXTEND: "延长保留", RECOVER: "从恢复区恢复", RECOVERABLE: "到期进入恢复区",
   EXPIRE: "到期进入恢复区", MOVE: "移入素材库", PURGE: "已清理", DELETE: "用户删除" };
 
 async function load(): Promise<void> {
-  const detail = await workApi.get(Number(route.params.workId));
-  work.value = detail.work;
-  events.value = detail.events;
+  const id = Number(route.params.workId), version = ++loadSequence, token = getToken();
+  const current = () => version === loadSequence && token === getToken() && Number(route.params.workId) === id;
+  loading.value = true; loadError.value = "";
+  try {
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error("作品不存在或已删除");
+    const detail = await workApi.get(id);
+    if (!current()) return;
+    work.value = detail.work;
+    events.value = detail.events;
+  } catch (e) { if (current()) { work.value = null; events.value = []; loadError.value = errorMessage(e); } }
+  finally { if (current()) loading.value = false; }
 }
-onMounted(() => void load().catch((e) => toast.error(errorMessage(e))));
+watch(() => route.params.workId, () => {
+  work.value = null; events.value = []; scriptOpen.value = false;
+  if (route.params.workId) void load(); else loadSequence++;
+}, { immediate: true });
+onBeforeUnmount(() => loadSequence++);
 
 const retentionText = computed(() => {
   const w = work.value;
@@ -57,13 +71,13 @@ async function move(): Promise<void> {
   }
 }
 async function remove(): Promise<void> {
-  try {
-    await workApi.remove(Number(route.params.workId));
-    toast.success("作品已删除");
-    void router.replace(backTo.value);
-  } catch (e) {
-    toast.error(errorMessage(e));
-  }
+  const removed = await actions.confirmDeletion();
+  if (!removed) return;
+  loadSequence++;
+  const back = { path: "/works", query: { group: removed.sourceGroupKey, type: removed.workType } };
+  work.value = null; events.value = []; scriptOpen.value = false;
+  void library.refreshWorkGroups().catch(() => undefined);
+  await router.replace(back);
 }
 </script>
 
@@ -80,7 +94,8 @@ async function remove(): Promise<void> {
       <span v-else-if="work?.status === 'RECOVERABLE'" class="state warn"><VIcon name="clock" />恢复区</span>
       <span v-else-if="work" class="state"><VIcon name="check-circle" />已保存</span>
       <span v-if="work?.isDev" class="state warn">开发模拟</span></div>
-    <div v-if="!work" class="skeleton" style="height: 680px" />
+    <div v-if="loadError" class="card unavailable" role="alert"><p>{{ loadError }}</p><button type="button" class="btn" @click="load">重新加载</button><RouterLink to="/works" class="btn">返回作品库</RouterLink></div>
+    <div v-else-if="!work || loading" class="skeleton" style="height: 680px" />
     <div v-else class="cols">
       <div class="media" :class="{ 'audio-media': work.workType === 'AUDIO' }">
         <video v-if="work.workType === 'VIDEO' && work.previewUrl" :src="work.previewUrl" controls />
@@ -106,7 +121,7 @@ async function remove(): Promise<void> {
           </div>
           <div class="acts2">
             <button type="button" class="btn lg" @click="router.push(backTo)"><VIcon name="arrow-left" />返回该博主作品</button>
-            <button type="button" class="btn danger lg" @click="removeOpen = true"><VIcon name="trash" />删除</button>
+            <button type="button" class="btn danger lg" :disabled="deleting" @click="actions.requestDeletion(work)"><VIcon name="trash" />删除作品</button>
           </div>
           <div class="tip"><VIcon name="info" />移入素材库后永久保留，先检查容量；移动失败保留原期限。</div>
         </section>
@@ -124,9 +139,10 @@ async function remove(): Promise<void> {
       </div>
     </div>
     </ContentTransition>
-    <ModalDialog :open="removeOpen" title="删除作品" @close="removeOpen = false">
-      <p>删除后作品文件将被清理，无法在恢复区找回。</p>
-      <template #footer><button type="button" class="btn" @click="removeOpen = false">取消</button><button type="button" class="btn primary" @click="remove">确认删除</button></template>
+    <ModalDialog :open="!!deletionTarget" title="删除作品" @close="actions.closeDeletion">
+      <p>确定删除“{{ deletionTarget?.title }}”？删除后不再显示在作品库，也无法在恢复区找回。原始素材和进行中任务正在使用的文件不受影响。</p>
+      <p v-if="deletionError" class="delete-error" role="alert">{{ deletionError }}</p>
+      <template #footer><button type="button" class="btn" :disabled="deleting" @click="actions.closeDeletion">取消</button><button type="button" class="btn danger" :disabled="deleting" @click="remove">{{ deleting ? '删除中…' : '确认删除' }}</button></template>
     </ModalDialog>
     <ModalDialog :open="scriptOpen" :title="work?.title ?? ''" :width="680" @close="scriptOpen = false"><pre class="full">{{ work?.textContent }}</pre></ModalDialog>
   </div>
@@ -166,4 +182,8 @@ dd { margin: 0; color: var(--text-2); }
 .ev { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .ev li { display: flex; justify-content: space-between; }
 .full { white-space: pre-wrap; font-family: inherit; line-height: 1.7; margin: 0; }
+.delete-error { color: var(--danger); }.unavailable { padding: 32px; }.unavailable .btn { margin-right: 8px; }
+.media video { object-fit: contain; }
+@media (max-width: 1300px) { .cols { grid-template-columns: minmax(280px, 1fr) minmax(360px, 1.2fr); gap: 24px; padding-left: 0; }.media { height: min(70vh, 738px); }dl div { grid-template-columns: 140px 1fr; }.acts { grid-template-columns: 1fr; } }
+@media (max-width: 850px) { .cols { grid-template-columns: 1fr; }.crumbs { flex-wrap: wrap; }.media { height: auto; min-height: 280px; max-height: 70vh; }.media img, .media video { max-height: 70vh; } }
 </style>

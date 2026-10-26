@@ -41,6 +41,14 @@ class WorkbenchAudioAttachmentsControllerTest {
         assertNull(requests.getAllValues().get(2).audioAssetIds());
     }
 
+    @Test void canvasPlanIntentIsPreservedAtTheHttpBoundary() throws Exception {
+        mvc.perform(post("/api/v1/projects/3/messages").requestAttr(AuthInterceptor.USER_ATTR,new CurrentUser(7))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"text\":\"生成方案\",\"clientMessageId\":\"canvas\",\"intent\":\"CANVAS_PLAN\",\"audioIntent\":\"ARRANGE\",\"audioAssetIds\":[]}"))
+                .andExpect(status().isOk());
+        var request=ArgumentCaptor.forClass(ChatService.SendRequest.class); verify(chat).send(eq(7L),eq(3L),request.capture());
+        assertEquals("CANVAS_PLAN",request.getValue().intent());
+    }
+
     @Test void moreThanFourIdsIsRejectedAtTheHttpBoundaryBeforeChatOrBilling() throws Exception {
         mvc.perform(post("/api/v1/projects/3/messages")
                 .requestAttr(AuthInterceptor.USER_ATTR, new CurrentUser(7))

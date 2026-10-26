@@ -146,7 +146,7 @@ public class ComposeService {
                     .collect(Collectors.toMap(s -> s.id(), s -> s.shotId()));
             available = tasks.candidatesByTask(sourceTaskId).stream().filter(c -> "VIDEO".equals(c.kind())
                     && c.userId() == userId && c.projectId() == projectId && c.stepId() != null && stepShots.containsKey(c.stepId())
-                    && c.objectId() != null && (existing.isPresent() || "AVAILABLE".equals(c.status()) && c.expiresAt().isAfter(clock.instant()))
+                    && c.objectId() != null && (existing.isPresent() || "SAVED".equals(c.status()) || "AVAILABLE".equals(c.status()) && c.expiresAt().isAfter(clock.instant()))
                     && shots.stream().anyMatch(s -> Long.valueOf(s.id()).equals(stepShots.get(c.stepId())) && Integer.valueOf(s.shotNo()).equals(c.shotNo())))
                     .toList();
         }

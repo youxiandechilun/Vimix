@@ -1,0 +1,220 @@
+package com.vimix.workbench.service;
+
+import com.vimix.asset.service.StorageService;
+import com.vimix.common.web.*;
+import com.vimix.credit.model.CreditModels.AuthorizationRow;
+import com.vimix.credit.service.BillingService;
+import com.vimix.credit.service.BillingService.AuthorizationRequest;
+import com.vimix.modelcfg.service.ModelCatalogService;
+import com.vimix.workbench.mapper.*;
+import com.vimix.workbench.mapper.GenerationInputMapper.InputRow;
+import com.vimix.workbench.model.WorkbenchRows.*;
+import com.vimix.workbench.service.GenerationPlanner.*;
+import com.vimix.workbench.service.media.MediaReferencePolicy;
+import java.time.Clock;
+import java.util.*;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
+
+/** 明确确认后继续原自动链：成功结果共享原文件，只有未交付单位取得新的授权。 */
+@Service
+public class GenerationResumeService {
+    public record Request(String idempotencyKey, Long expectedTotalMicro) {}
+    private record Prepared(TaskRow source, String mode, List<StepRow> steps, Map<Long, InputRow> inputs,
+            Map<Long, CandidateRow> reused, Quote quote) {}
+    private final TaskMapper tasks;
+    private final ProjectMapper projects;
+    private final GenerationReviewMapper review;
+    private final GenerationInputMapper inputs;
+    private final GenerationContinuationMapper continuations;
+    private final AutomaticVideoMapper automatic;
+    private final GenerationPlanner planner;
+    private final BillingService billing;
+    private final TaskCreationService creation;
+    private final GenerationRunner runner;
+    private final StorageService storage;
+    private final ModelCatalogService catalog;
+    private final CandidateMediaAccess media;
+    private final TransactionTemplate transactions;
+    private final JsonMapper json;
+    private final Clock clock;
+
+    public GenerationResumeService(TaskMapper tasks, ProjectMapper projects, GenerationReviewMapper review,
+            GenerationInputMapper inputs, GenerationContinuationMapper continuations, AutomaticVideoMapper automatic,
+            GenerationPlanner planner, BillingService billing, TaskCreationService creation, GenerationRunner runner,
+            StorageService storage, ModelCatalogService catalog, CandidateMediaAccess media, TransactionTemplate transactions, JsonMapper json, Clock clock) {
+        this.tasks=tasks; this.projects=projects; this.review=review; this.inputs=inputs; this.continuations=continuations;
+        this.automatic=automatic; this.planner=planner; this.billing=billing; this.creation=creation; this.runner=runner;
+        this.storage=storage; this.catalog=catalog; this.media=media; this.transactions=transactions; this.json=json; this.clock=clock;
+    }
+
+    public Quote quote(long userId, long taskId) { return prepare(userId, taskId).quote(); }
+
+    public TaskRow resume(long userId, long taskId, Request request) {
+        owned(userId, taskId);
+        var existing=continuations.next(taskId);
+        if (existing.isPresent()) return owned(userId, existing.get());
+        if (request.idempotencyKey()==null || request.idempotencyKey().isBlank() || request.idempotencyKey().length()>80)
+            throw new BusinessException(ErrorCode.BAD_REQUEST,"缺少有效的继续生成提交标识");
+        Prepared prepared=prepare(userId, taskId);
+        Quote quote=prepared.quote();
+        if (!quote.blockers().isEmpty()) throw new BusinessException(ErrorCode.CAPABILITY_UNSUPPORTED,String.join("；",quote.blockers()),quote);
+        if (request.expectedTotalMicro()==null || request.expectedTotalMicro()!=quote.totalMicro())
+            throw new BusinessException(ErrorCode.AUTHORIZATION_CHANGED,"未交付数量或价格已变化，请重新确认",quote);
+        String key="generation-resume:"+taskId+":"+digest(request.idempotencyKey());
+        List<AuthorizationRow> authorizations=new ArrayList<>();
+        TaskRow result;
+        try {
+            for (QuoteLine line:quote.lines()) {
+                var authorization=billing.authorize(new AuthorizationRequest(userId,
+                    key+":"+line.kind(),"GENERATION",prepared.source().projectId(),null,prepared.source().planVersionId(),
+                    line.modelId(),line.priceVersionId(),line.subtotalMicro(),line.units(),line.unitPriceMicro(),line.isDev()));
+                authorizations.add(authorization);
+                if ("SETTLED".equals(authorization.status()) || "RELEASED".equals(authorization.status())) {
+                    var next=continuations.next(taskId);
+                    if (next.isPresent()) {
+                        var child=owned(userId,next.get());
+                        if (!key.equals(child.idempotencyKey())) authorizations.forEach(a->billing.releaseUnused(a.id()));
+                        return child;
+                    }
+                    throw new BusinessException(ErrorCode.AUTHORIZATION_CHANGED,"上次继续确认已结束，请重新确认报价");
+                }
+            }
+            result=transactions.execute(tx -> {
+                TaskRow source=prepared.source();
+                projects.lock(source.projectId()).filter(p->p.userId()==userId).orElseThrow(BusinessException::notFound);
+                review.lockPlan(source.planVersionId()).orElseThrow(BusinessException::notFound);
+                var next=continuations.next(taskId);
+                if (next.isPresent()) return owned(userId,next.get());
+                guardOtherGeneration(userId,source.projectId());
+                // 项目锁与提交/取消共用；最终再次验证冻结源任务，未知单位绝不重新请求。
+                TaskRow locked=tasks.lockTask(taskId).orElseThrow(BusinessException::notFound);
+                requireTerminal(locked,tasks.lockSteps(taskId));
+                var now=clock.instant();
+                GeneratedId target=new GeneratedId();
+                boolean dev=source.isDev() && quote.lines().stream().allMatch(QuoteLine::isDev);
+                String status=quote.units().isEmpty() ? "SUCCEEDED" : "QUEUED";
+                creation.create(target,new TaskRow(0,userId,source.projectId(),null,"GENERATE",status,key,
+                        source.planVersionId(),null,null,null,null,prepared.reused().size(),prepared.steps().size(),
+                        null,null,null,null,dev,now,now),now);
+                for (int i=0;i<quote.lines().size();i++) tasks.insertTaskAuthorization(target.value(),quote.lines().get(i).kind(),authorizations.get(i).id());
+                Map<Long,Long> mapped=new HashMap<>();
+                for (StepRow step:prepared.steps()) {
+                    InputRow frozen=prepared.inputs().get(step.id());
+                    GeneratedId id=new GeneratedId();
+                    tasks.insertStep(id,target.value(),step.stepNo(),step.stepType(),step.shotId(),"model:"+frozen.modelId());
+                    boolean reuse=prepared.reused().containsKey(step.id());
+                    Long dependency=frozen.sourceStepId()==null ? null : mapped.get(frozen.sourceStepId());
+                    if (frozen.sourceStepId()!=null && dependency==null) throw new BusinessException(ErrorCode.VERSION_CONFLICT,"原任务的分段依赖不完整");
+                    inputs.insert(new InputRow(id.value(),frozen.stage(),frozen.modelId(),frozen.prompt(),frozen.durationMs(),frozen.shotNo(),
+                            reuse || dependency!=null ? null : frozen.inputObjectId(),reuse || dependency!=null ? null : frozen.inputKind(),
+                            reuse || dependency!=null ? null : frozen.sourceCandidateId(),reuse ? "[]" : frozen.referenceObjectIds(),
+                            now,dependency,frozen.inputMode(),frozen.aspectRatio()));
+                    mapped.put(step.id(),id.value());
+                    if (reuse) {
+                        CandidateRow candidate=prepared.reused().get(step.id());
+                        // 确认过程中可能被用户丢弃或过期，复查后才能沿用，不延长原保留期限。
+                        var current=tasks.lockCandidate(userId,candidate.id()).orElseThrow(BusinessException::notFound);
+                        var object=requireCandidate(current,step);
+                        tasks.updateStep(id.value(),"SUCCEEDED",null,"REUSED_RESULT","沿用已生成结果，不重复计费",now);
+                        GeneratedId copied=new GeneratedId();
+                        tasks.insertCandidate(copied,new CandidateRow(0,userId,source.projectId(),target.value(),id.value(),
+                                current.shotNo(),current.kind(),current.title(),object.id(),current.textContent(),current.status(),false,
+                                current.isDev(),current.generatedAt(),current.expiresAt()));
+                        if ("SAVED".equals(current.status())) continuations.reusedCandidate(copied.value(),media.savedSource(userId,current.id()));
+                    }
+                }
+                automatic.insert(target.value(),userId,source.projectId(),source.planVersionId(),prepared.mode(),now);
+                continuations.insert(taskId,target.value(),now);
+                GeneratedId message=new GeneratedId();
+                projects.insertMessage(message,source.projectId(),"AGENT","TASK",
+                        "继续生成：沿用 "+prepared.reused().size()+" 个已完成结果，仅重新生成 "+quote.units().size()+" 个未交付单位，完成后自动拼接。",
+                        json.writeValueAsString(new GenerationService.TaskCard(target.value())),null,"DONE",now);
+                tasks.link(target.value(),message.value(),null,null,null,now);
+                projects.updateStatus(source.projectId(),"GENERATING",now);
+                return tasks.find(target.value()).orElseThrow();
+            });
+        } catch (RuntimeException failure) {
+            authorizations.forEach(a->billing.releaseUnused(a.id()));
+            if (failure instanceof BusinessException business && business.code()==ErrorCode.CREDIT_INSUFFICIENT)
+                throw new BusinessException(ErrorCode.CREDIT_INSUFFICIENT,"积分不足",
+                        new BillingService.Shortfall(quote.availableMicro(),quote.totalMicro(),quote.shortfallMicro()));
+            throw failure;
+        }
+        if (!key.equals(result.idempotencyKey())) authorizations.forEach(a->billing.releaseUnused(a.id()));
+        if ("QUEUED".equals(result.status())) runner.start(result.id());
+        return result;
+    }
+
+    private Prepared prepare(long userId,long taskId) {
+        TaskRow source=owned(userId,taskId);
+        if (continuations.next(taskId).isPresent()) throw new BusinessException(ErrorCode.TASK_ALREADY_SUBMITTED,"该任务已经继续，请查看后续任务");
+        guardOtherGeneration(userId,source.projectId());
+        var run=automatic.find(taskId).orElseThrow(()->new BusinessException(ErrorCode.BAD_REQUEST,"该任务不是可继续的自动成片任务"));
+        if ("SUCCEEDED".equals(source.status()) && !"FAILED".equals(run.state()))
+            throw new BusinessException(ErrorCode.BAD_REQUEST,"自动成片已完成或仍在合成，请查看原任务");
+        List<StepRow> steps=tasks.steps(taskId).stream().sorted(Comparator.comparingInt(StepRow::stepNo)).toList();
+        requireTerminal(source,steps);
+        Map<Long,InputRow> frozen=new LinkedHashMap<>();
+        Map<Long,CandidateRow> reused=new HashMap<>();
+        List<UnitPlan> missing=new ArrayList<>();
+        List<String> blockers=new ArrayList<>();
+        Map<String,Long> models=new HashMap<>();
+        var candidates=tasks.candidatesByTask(taskId);
+        for (StepRow step:steps) {
+            InputRow row=inputs.find(step.id()).orElseThrow(()->new BusinessException(ErrorCode.BAD_REQUEST,"旧任务缺少冻结输入，无法安全继续，请创建新方案"));
+            frozen.put(step.id(),row);
+            if ("SUCCEEDED".equals(step.status())) {
+                CandidateRow candidate=candidates.stream().filter(c->c.userId()==userId && c.projectId()==source.projectId()
+                        && Objects.equals(c.stepId(),step.id())).findFirst()
+                        .orElseThrow(()->new BusinessException(ErrorCode.BAD_REQUEST,"已生成结果已不可用，请先恢复结果或创建新方案"));
+                requireCandidate(candidate,step); reused.put(step.id(),candidate); continue;
+            }
+            Long previous=models.putIfAbsent(step.stepType(),row.modelId());
+            if (previous!=null && previous!=row.modelId()) throw new BusinessException(ErrorCode.BAD_REQUEST,"原任务使用多个同类模型，暂不能一起继续");
+            if (row.sourceStepId()==null && row.inputObjectId()!=null) requireObject(userId,row.inputObjectId());
+            Long[] refs=json.readValue(row.referenceObjectIds(),Long[].class);
+            for (long id:refs) requireObject(userId,id);
+            var model=catalog.model(row.modelId());
+            int limit="IMAGE".equals(step.stepType()) ? MediaReferencePolicy.imageInputs(model.protocol()) : MediaReferencePolicy.videoReferences(model.protocol());
+            int count=refs.length+("IMAGE".equals(step.stepType()) && row.inputObjectId()!=null ? 1 : 0);
+            if (count>limit) blockers.add("镜头 "+row.shotNo()+" 的冻结参考图超过当前协议上限，请创建新方案");
+            String method="IMAGE".equals(step.stepType()) ? row.inputObjectId()==null ? "TEXT_TO_IMAGE" : "IMAGE_EDIT" : "IMAGE_TO_VIDEO";
+            missing.add(new UnitPlan(step.stepNo(),step.stepType(),step.shotId(),row.shotNo(),method,null,false,row.prompt(),
+                    row.durationMs(),List.of(),row.sourceCandidateId(),null,row.inputMode()));
+        }
+        Quote quote=planner.quoteRetry(userId,source.planVersionId(),missing,models.get("IMAGE"),models.get("VIDEO"),run.mode(),blockers);
+        return new Prepared(source,run.mode(),steps,frozen,reused,quote);
+    }
+
+    private TaskRow owned(long userId,long id) {
+        return tasks.find(id).filter(t->t.userId()==userId && t.projectId()!=null && t.planVersionId()!=null).orElseThrow(BusinessException::notFound);
+    }
+    private void guardOtherGeneration(long userId,long projectId) {
+        if (projects.hasActiveMediaGeneration(userId,projectId))
+            throw new BusinessException(ErrorCode.VERSION_CONFLICT,"项目中仍有生成或合成任务，请先查看原任务，避免重复生成");
+    }
+    private static void requireTerminal(TaskRow task,List<StepRow> steps) {
+        if (!Set.of("FAILED","PARTIAL","CANCELLED","SUCCEEDED").contains(task.status()) || steps.isEmpty()
+                || steps.stream().anyMatch(s->!Set.of("SUCCEEDED","FAILED","CANCELLED").contains(s.status())))
+            throw new BusinessException(ErrorCode.VERSION_CONFLICT,"原任务仍在执行或核实，请先查看原请求结果，不要重复提交");
+    }
+    private com.vimix.asset.model.StorageRows.ObjectRow requireCandidate(CandidateRow candidate,StepRow step) {
+        if (!candidate.kind().equals(step.stepType()) || candidate.objectId()==null
+                || !("SAVED".equals(candidate.status()) || "AVAILABLE".equals(candidate.status()) && candidate.expiresAt().isAfter(clock.instant())))
+            throw new BusinessException(ErrorCode.BAD_REQUEST,"已生成结果已过期或移除，请先恢复结果或创建新方案");
+        var object=media.resolve(candidate.userId(),candidate.id());
+        if (!object.kind().name().equals(candidate.kind()))
+            throw new BusinessException(ErrorCode.BAD_REQUEST,"已生成结果的文件类型不一致，无法安全继续");
+        return object;
+    }
+    private void requireObject(long userId,long id) {
+        var object=storage.object(id);
+        if (object.ownerUserId()!=userId || !storage.exists(object)) throw new BusinessException(ErrorCode.BAD_REQUEST,"原任务的输入或已生成文件已不可用，请创建新方案");
+    }
+    private static String digest(String value) {
+        try { return HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8))).substring(0,32); }
+        catch (java.security.NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
+    }
+}

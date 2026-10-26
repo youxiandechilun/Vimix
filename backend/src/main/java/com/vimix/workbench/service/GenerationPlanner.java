@@ -90,6 +90,20 @@ public class GenerationPlanner {
 
     public static boolean automatic(String stage) { return "AUTO".equals(stage) || "CONTINUOUS".equals(stage); }
 
+    /** 继续使用原任务冻结的单位，不重新读取已编辑的方案或项目资料。 */
+    public Quote quoteRetry(long userId, long planId, List<UnitPlan> units, Long imageModelId, Long videoModelId,
+            String stage, List<String> inputBlockers) {
+        List<String> blockers = new ArrayList<>(inputBlockers);
+        List<QuoteLine> lines = new ArrayList<>();
+        int images = (int) units.stream().filter(u -> "IMAGE".equals(u.stepType())).count();
+        int videos = units.size() - images;
+        if (images > 0) line(userId, Kind.IMAGE, imageModelId, images, lines, blockers, units, Map.of());
+        if (videos > 0) line(userId, Kind.VIDEO, videoModelId, videos, lines, blockers, units, Map.of());
+        long total = lines.stream().mapToLong(QuoteLine::subtotalMicro).sum();
+        long available = credits.summary(userId).availableMicro();
+        return new Quote(planId, lines, total, available, Math.max(0, total - available), blockers, units, stage);
+    }
+
     public Quote quote(long userId, PlanDetail plan, List<ShotRow> shots, Long imageModelId, Long videoModelId,
             String requestedStage, Map<Long, Long> imageSelections) {
         String stage = stage(requestedStage);

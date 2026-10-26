@@ -7,8 +7,8 @@ import type {
   AnalysisReport, AnalysisRow, Asset, AssetDetail, AssetType, CommentList, ConnectionStatus, ContextEstimate, Creator,
   CreatorDetail, CreatorPreview, CreatorTranscript, MessageView, Notification, PlanDetail, ProfileView, ProjectDetail, Project, Quote,
   ReferenceVideo, RepeatConfig, RuleBody, RuleSkill, RuleVersion, RuleView, Selection, SyncJob, Tag, TaskRow, Work, WorkEvent,
-  WorkGroup, SourceAccount, SourceAccountPool, SourceAccountPolicy, ReferencePlayback, CanvasView, ElementAction,
-  CandidateView, GenerationStage, ImageSelection, ArchivedChat, ChatArchiveResult,
+  WorkGroup, PendingWorkCandidate, SourceAccount, SourceAccountPool, SourceAccountPolicy, ReferencePlayback, CanvasView, ElementAction,
+  CandidateView, GenerationStage, ImageSelection, ArchivedChat, ChatArchiveResult, TaskView,
 } from "@/types/content";
 
 /** 各业务模块接口；页面只调用这里，不拼接地址。 */
@@ -178,6 +178,13 @@ export const assetApi = {
 };
 
 export const workApi = {
+  candidates: (q: { group?: string | null; type?: string; keyword?: string; page?: number; pageSize?: number }) => {
+    const p = new URLSearchParams({ page: String(q.page ?? 1), pageSize: String(q.pageSize ?? 6) });
+    if (q.group) p.set("group", q.group);
+    if (q.type) p.set("type", q.type);
+    if (q.keyword?.trim()) p.set("keyword", q.keyword.trim());
+    return http.get<PageResult<PendingWorkCandidate>>(`/api/v1/works/candidates?${p.toString()}`);
+  },
   groups: () => http.get<WorkGroup[]>("/api/v1/works/groups"),
   list: (q: { group?: string | null; type?: string | null; recovery?: boolean; keyword?: string; retention?: string; sort?: string; page?: number; pageSize?: number }) => {
     const p = new URLSearchParams({ page: String(q.page ?? 1), pageSize: String(q.pageSize ?? 20), recovery: String(q.recovery ?? false), retention: q.retention ?? "ALL", sort: q.sort ?? "SAVED" });
@@ -211,12 +218,14 @@ export const workbenchApi = {
   remove: (id: number) => http.del<null>(`/api/v1/projects/${id}`),
   messages: (id: number, signal?: AbortSignal) => http.get<MessageView[]>(`/api/v1/projects/${id}/messages`, signal),
   stream: (id: number, signal: AbortSignal) => openEventStream(`/api/v1/projects/${id}/messages/stream`, signal),
-  send: (id: number, body: { text: string; clientMessageId: string; textModelId: number | null; reasoningEffort: string | null; maxPoints: number; candidateId?: number | null; references?: import("@/types/creative").ChatReference[]; audioIntent?: "ARRANGE" | "TRANSCRIBE"; audioAssetIds?: number[] }) =>
+  send: (id: number, body: { text: string; clientMessageId: string; textModelId: number | null; reasoningEffort: string | null; maxPoints: number; intent?: "CANVAS_PLAN"; candidateId?: number | null; references?: import("@/types/creative").ChatReference[]; audioIntent?: "ARRANGE" | "TRANSCRIBE"; audioAssetIds?: number[] }) =>
     http.post<MessageView[]>(`/api/v1/projects/${id}/messages`, body),
   context: (id: number, signal?: AbortSignal) => http.get<ContextEstimate>(`/api/v1/projects/${id}/context`, signal),
   plan: (id: number, signal?: AbortSignal) => http.get<PlanDetail>(`/api/v1/plans/${id}`, signal),
   editPlan: (id: number, draft: unknown) => http.put<PlanDetail>(`/api/v1/plans/${id}`, draft),
   quote: (id: number, stage: GenerationStage = "IMAGES", signal?: AbortSignal) => http.get<Quote>(`/api/v1/plans/${id}/quote?stage=${stage}`, signal),
+  generationResumeQuote: (taskId: number, signal?: AbortSignal) => http.get<Quote>(`/api/v1/tasks/${taskId}/generation-resume-quote`, signal),
+  generationResume: (taskId: number, idempotencyKey: string, expectedTotalMicro: string) => http.post<TaskView>(`/api/v1/tasks/${taskId}/generation-resume`, { idempotencyKey, expectedTotalMicro: Number(expectedTotalMicro) }),
   confirm: (id: number, idempotencyKey: string, expectedTotalMicro: string, stage: GenerationStage = "IMAGES", imageSelections: ImageSelection[] = [], models: { imageModelId?: number; videoModelId?: number } = {}) =>
     http.post<TaskRow>(`/api/v1/plans/${id}/confirm`, { idempotencyKey, expectedTotalMicro: Number(expectedTotalMicro), stage, imageSelections, ...models }),
   shotQuote: (shotId: number, stage: GenerationStage = "IMAGES", signal?: AbortSignal) => http.get<Quote>(`/api/v1/shots/${shotId}/quote?stage=${stage}`, signal),

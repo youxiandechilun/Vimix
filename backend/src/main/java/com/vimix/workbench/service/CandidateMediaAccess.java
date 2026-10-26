@@ -21,6 +21,8 @@ public class CandidateMediaAccess {
     private final StorageService storage;
     private final WorkService works;
     private final Clock clock;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.vimix.workbench.mapper.GenerationContinuationMapper continuations;
 
     public CandidateMediaAccess(TaskMapper tasks, StorageService storage, WorkService works, Clock clock) {
         this.tasks = tasks;
@@ -37,13 +39,25 @@ public class CandidateMediaAccess {
             return temporary(c);
         }
         if ("SAVED".equals(c.status())) {
-            var work = works.savedFromCandidate(userId, candidateId)
+            var work = works.savedFromCandidate(userId, savedSource(userId,candidateId))
                     .filter(w -> "PERMANENT".equals(w.status()) || ("ACTIVE".equals(w.status())
                             && w.expiresAt() != null && w.expiresAt().isAfter(clock.instant())))
                     .orElseThrow(() -> unavailable("已保存作品当前不可用于创作，请到作品库检查保留期限"));
             return checkedObject(c, work.objectId(), "PERSISTENT");
         }
         throw unavailable("DISCARDED".equals(c.status()) ? "请先找回这张候选结果" : "候选结果当前不可用");
+    }
+
+    /** 继续任务的已保存候选沿用原作品，不能伪造新的保存记录或延长作品期限。 */
+    long savedSource(long userId,long candidateId) {
+        long current=candidateId;
+        if (continuations==null) return current;
+        for (int n=0;n<64;n++) {
+            var source=continuations.reusedSource(userId,current);
+            if (source.isEmpty()) return current;
+            current=source.get();
+        }
+        throw unavailable("原作品的复用关系过深，请从作品库重新选用");
     }
 
     /** 仅用于找回判定，不赋予丢弃结果正常预览或生成权限。 */

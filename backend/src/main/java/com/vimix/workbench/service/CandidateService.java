@@ -14,6 +14,7 @@ import com.vimix.work.service.WorkService;
 import com.vimix.work.service.WorkService.SaveCommand;
 import com.vimix.workbench.mapper.ProjectMapper;
 import com.vimix.workbench.mapper.GenerationReviewMapper;
+import com.vimix.workbench.mapper.CandidateUsageMapper;
 import com.vimix.workbench.mapper.TaskMapper;
 import com.vimix.workbench.model.WorkbenchRows.CandidateRow;
 import com.vimix.workbench.model.WorkbenchRows.PlanRow;
@@ -47,10 +48,14 @@ public class CandidateService {
     private final Clock clock;
     private final CandidateMediaAccess media;
     private final GenerationReviewMapper review;
+    private final CandidateUsageMapper usage;
+
+    public static final String IN_USE_MESSAGE = "这个结果正在被生成任务使用，请等待任务结束后再丢弃";
 
     public CandidateService(TaskMapper tasks, ProjectMapper projectMapper, ProjectService projects, PlanService plans,
             CreatorService creators, ReferenceService references, WorkService works, StorageService storage,
-            VimixProperties properties, Clock clock, CandidateMediaAccess media, GenerationReviewMapper review) {
+            VimixProperties properties, Clock clock, CandidateMediaAccess media, GenerationReviewMapper review,
+            CandidateUsageMapper usage) {
         this.tasks = tasks;
         this.projectMapper = projectMapper;
         this.projects = projects;
@@ -63,6 +68,7 @@ public class CandidateService {
         this.clock = clock;
         this.media = media;
         this.review = review;
+        this.usage = usage;
     }
 
     public CandidateRow get(long userId, long id) {
@@ -71,8 +77,12 @@ public class CandidateService {
 
     @Transactional
     public CandidateRow discard(long userId, long id) {
+        usage.lockOwnerProjects(userId);
         CandidateRow c = tasks.lockCandidate(userId, id).orElseThrow(BusinessException::notFound);
         if ("AVAILABLE".equals(c.status()) || "PENDING".equals(c.status())) {
+            if (c.objectId() != null && usage.inUse(userId, c.objectId())) {
+                throw new BusinessException(ErrorCode.CONFLICT, IN_USE_MESSAGE);
+            }
             if (tasks.discardCandidate(userId, id, c.status()) != 1) throw new BusinessException(ErrorCode.CONFLICT);
             review.clearCandidate(id);
         }
@@ -119,7 +129,7 @@ public class CandidateService {
         CandidateRow c = get(userId, id);
         if ("SAVED".equals(c.status())) {
             return works.save(new SaveCommand(userId, c.kind(), c.title(), null, null, "", "", null, null, c.projectId(),
-                    c.id(), c.isDev()));
+                    media.savedSource(userId, c.id()), c.isDev()));
         }
         c = requireAvailable(userId, id);
         ObjectRow persistent = c.objectId() == null ? null : storage.copyTo(media.resolve(userId, id), Scope.PERSISTENT);

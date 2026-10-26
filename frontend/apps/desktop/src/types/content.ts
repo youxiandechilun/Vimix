@@ -321,6 +321,24 @@ export interface ProfileView {
   items: { assetId: number; angleLabel: string | null; assetType: AssetType; assetName: string; url: string | null }[];
 }
 
+export interface PendingWorkCandidate {
+  id: number;
+  projectId: number;
+  projectTitle: string;
+  kind: "IMAGE" | "VIDEO" | "AUDIO" | "TEXT";
+  title: string;
+  shotNo: number | null;
+  previewUrl: string | null;
+  textContent: string | null;
+  generatedAt: IsoTime;
+  expiresAt: IsoTime;
+  isDev: boolean;
+  canSave: boolean;
+  unavailableReason: string | null;
+  canDiscard: boolean;
+  discardUnavailableReason: string | null;
+}
+
 export interface Work {
   id: number;
   workType: "IMAGE" | "VIDEO" | "TEXT" | "AUDIO";
@@ -468,12 +486,15 @@ export interface TaskView {
   taskType: string;
   planVersionId: number | null;
   generationStage: GenerationStage | null;
+  canResume?: boolean;
+  resumeUnavailableReason?: string | null;
+  continuationTaskId?: number | null;
   status: string;
   progressDone: number | null;
   progressTotal: number | null;
   errorMessage: string | null;
   progressText: string | null;
-  steps: { stepNo: number; stepType: string; shotNo: number | null; status: string; errorMessage: string | null }[];
+  steps: { stepNo: number; stepType: string; shotNo: number | null; status: string; errorCode?: string | null; errorMessage: string | null }[];
   candidates: CandidateView[];
   isDev: boolean;
 }

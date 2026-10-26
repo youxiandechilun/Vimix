@@ -51,7 +51,7 @@ function goBack(): void {
 </script>
 
 <template>
-  <ProjectElementCanvas ref="canvas" :project-id="projectId" @back="goBack" @generated="router.push(`/workbench/${projectId}`)" @reference="openChat($event)" @candidate="openChat({ type: 'CANDIDATE', id: $event.id, label: $event.title, previewUrl: null })" @copy="openChat(undefined, $event.content)" @modify="openChat({ type: 'CANDIDATE', id: $event.id, label: $event.title, previewUrl: null }, '请修改这张图片：')" @audio="audioCandidate = null; audioOpen = true" @add-audio="addAudio" @generate-design="confirmPlanId = $event" @reanalyze="reanalyzeDesign" @reference-design="referenceDesign">
+  <ProjectElementCanvas ref="canvas" :project-id="projectId" @view-task="router.push({ path: `/workbench/${projectId}`, query: { task: String($event) } })" @back="goBack" @generated="router.push(`/workbench/${projectId}`)" @reference="openChat($event)" @candidate="openChat({ type: 'CANDIDATE', id: $event.id, label: $event.title, previewUrl: null })" @copy="openChat(undefined, $event.content)" @modify="openChat({ type: 'CANDIDATE', id: $event.id, label: $event.title, previewUrl: null }, '请修改这张图片：')" @audio="audioCandidate = null; audioOpen = true" @add-audio="addAudio" @generate-design="confirmPlanId = $event" @reanalyze="reanalyzeDesign" @reference-design="referenceDesign">
     <template #back><button type="button" class="btn ghost sm" @click="goBack"><VIcon name="arrow-left" :size="15" />{{ returnToAnalysis ? "返回分析" : "返回工作台" }}</button></template>
   </ProjectElementCanvas>
   <ConfirmGenerateDialog :open="confirmPlanId !== null" :plan-id="confirmPlanId" @close="confirmPlanId = null" @confirmed="openChat()" />

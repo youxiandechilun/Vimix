@@ -4,13 +4,13 @@ import VIcon from "@/components/common/VIcon.vue";
 import PlanTimeline from "./PlanTimeline.vue";
 import { workbenchApi } from "@/api/modules";
 import { getToken } from "@/api/http";
-import type { PlanDetail, PlanSummary } from "@/types/content";
+import type { PlanDetail, PlanSummary, TaskView } from "@/types/content";
 import { duration } from "@/utils/format";
 import { videoAspectLabel } from "@/utils/plan-timeline";
 
 /** 方案附件卡：查看／编辑由用户主动打开；已确认版本显示“已确认”，防止重复启动。 */
-const props = defineProps<{ plan: PlanSummary; latest: boolean }>();
-const emit = defineEmits<{ open: []; confirm: [] }>();
+const props = defineProps<{ plan: PlanSummary; latest: boolean; generationTask?: TaskView | null }>();
+const emit = defineEmits<{ open: []; confirm: []; viewTask: [taskId: number] }>();
 const imageDesign = computed(() => props.plan.outputKind === "POSTER" || props.plan.outputKind === "PRODUCT_IMAGE");
 const detail = ref<PlanDetail | null>(null);
 const loading = ref(false);
@@ -45,8 +45,9 @@ onBeforeUnmount(() => controller?.abort());
     <p v-else-if="failed" class="muted preview-note">分镜预览暂不可用，可打开完整方案查看。</p>
     <p v-if="!imageDesign && plan.status === 'DRAFT' && latest" class="muted preview-note">先核对各段画面、口播和画幅，也可以继续对话修改。确认费用后才开始生成。</p>
     <div class="plan-actions">
-      <button type="button" class="btn" @click="emit('open')">{{ imageDesign ? '查看方案' : '查看并编辑方案' }} <VIcon name="arrow-right" :size="16" /></button>
-      <span v-if="plan.status === 'CONFIRMED'" class="confirmed"><VIcon name="check-circle" :size="18" />已确认</span>
+      <button type="button" class="btn" @click="emit('open')">{{ imageDesign ? '查看方案' : plan.status === 'CONFIRMED' ? '查看原方案' : '查看并编辑方案' }} <VIcon name="arrow-right" :size="16" /></button>
+      <button v-if="!imageDesign && generationTask" type="button" class="btn soft" @click="emit('viewTask', generationTask.continuationTaskId ?? generationTask.id)">查看原任务与结果</button>
+      <span v-else-if="plan.status === 'CONFIRMED'" class="confirmed"><VIcon name="check-circle" :size="18" />已确认</span>
       <span v-else-if="plan.status === 'SUPERSEDED' || !latest" class="tag gray">已有新版本</span>
       <button v-else type="button" class="btn primary lg" @click="emit('confirm')"><VIcon name="play-fill" :size="16" />{{ plan.outputKind === 'POSTER' || plan.outputKind === 'PRODUCT_IMAGE' ? '确认并生成图片' : '生成完整视频' }}</button>
     </div>

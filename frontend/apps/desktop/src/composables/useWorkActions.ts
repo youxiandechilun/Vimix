@@ -1,5 +1,7 @@
 import { workApi } from "@/api/modules";
-import { errorMessage } from "@/api/http";
+import { errorMessage, getToken } from "@/api/http";
+import { onBeforeUnmount, onDeactivated, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { useSession } from "@/stores/session";
 import { useToast } from "@/stores/toast";
 import type { Work } from "@/types/content";
@@ -8,6 +10,44 @@ import type { Work } from "@/types/content";
 export function useWorkActions() {
   const session = useSession();
   const toast = useToast();
+  const route = useRoute();
+  const deletionTarget = ref<Work | null>(null);
+  const deleting = ref(false);
+  const deletionError = ref("");
+  let generation = 0;
+  let deletionToken: string | null = null;
+  const invalidate = () => { generation++; deletionTarget.value = null; deletionError.value = ""; };
+  watch(() => route.fullPath, invalidate);
+  onDeactivated(invalidate);
+  onBeforeUnmount(invalidate);
+
+  function requestDeletion(work: Work): void {
+    if (deleting.value) return;
+    deletionToken = getToken();
+    deletionError.value = "";
+    deletionTarget.value = work;
+  }
+  function closeDeletion(): void { if (!deleting.value) invalidate(); }
+  async function confirmDeletion(): Promise<Work | null> {
+    const target = deletionTarget.value;
+    if (!target || deleting.value) return null;
+    if (deletionToken !== getToken()) { invalidate(); return null; }
+    const version = generation, token = deletionToken;
+    const current = () => version === generation && token === getToken();
+    deleting.value = true;
+    deletionError.value = "";
+    try {
+      await workApi.remove(target.id);
+      if (!current()) return null;
+      deletionTarget.value = null;
+      toast.success("作品已删除");
+      window.dispatchEvent(new CustomEvent("vimix:work-deleted", { detail: { workId: target.id } }));
+      return target;
+    } catch (e) {
+      if (current()) deletionError.value = errorMessage(e);
+      return null;
+    } finally { deleting.value = false; }
+  }
 
   function fileName(work: Work): string {
     const ext = work.workType === "VIDEO" ? ".mp4" : work.workType === "IMAGE" ? ".png" : ".txt";
@@ -61,5 +101,5 @@ export function useWorkActions() {
     }
   }
 
-  return { download, extend, move };
+  return { download, extend, move, deletionTarget, deleting, deletionError, requestDeletion, closeDeletion, confirmDeletion };
 }

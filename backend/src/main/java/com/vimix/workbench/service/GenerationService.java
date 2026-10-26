@@ -169,6 +169,7 @@ public class GenerationService {
         if (existing.isPresent()) {
             return existing.get();
         }
+        if ("GENERATE".equals(taskType)) guardActiveGeneration(userId,plan.projectId());
         if (!quote.blockers().isEmpty()) {
             throw new BusinessException(ErrorCode.CAPABILITY_UNSUPPORTED, String.join("；", quote.blockers()), quote);
         }
@@ -202,6 +203,7 @@ public class GenerationService {
                 reviewMapper.lockPlan(plan.id()).orElseThrow(BusinessException::notFound);
                 TaskRow duplicate = tasks.findByKey(userId, taskKey).orElse(null);
                 if (duplicate != null) return duplicate;
+                if ("GENERATE".equals(taskType)) guardActiveGeneration(userId,plan.projectId());
                 boolean auto = GenerationPlanner.automatic(quote.stage());
                 if ("GENERATE".equals(taskType) && (inputMapper.stageSubmitted(plan.id(), quote.stage())
                         || automatic != null && automatic.forPlan(plan.id()).isPresent()
@@ -260,6 +262,11 @@ public class GenerationService {
     private static String lineModel(Quote quote, String kind) {
         return quote.lines().stream().filter(l -> l.kind().equals(kind)).map(l -> "model:" + l.modelId()).findFirst()
                 .orElse(null);
+    }
+
+    private void guardActiveGeneration(long userId,long projectId) {
+        if (projectMapper.hasActiveMediaGeneration(userId,projectId))
+            throw new BusinessException(ErrorCode.VERSION_CONFLICT,"当前项目仍有生成或合成任务，请先查看原任务结果，避免重复提交");
     }
 
     private static String taskKey(String type, long planId, String stage, String key) {

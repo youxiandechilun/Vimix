@@ -74,6 +74,18 @@ public interface ProjectMapper {
             + " AND m.role = 'AGENT' AND m.status = 'RUNNING'))")
     boolean hasUnfinishedWork(@Param("userId") long userId, @Param("id") long id);
 
+    @Select("SELECT EXISTS(SELECT 1 FROM automatic_video_run a WHERE a.project_id=#{projectId} AND a.user_id=#{userId}"
+            + " AND a.state='FAILED' AND NOT EXISTS(SELECT 1 FROM generation_continuation g WHERE g.source_task_id=a.task_id))"
+            + " OR EXISTS(SELECT 1 FROM business_task t WHERE t.project_id=#{projectId} AND t.user_id=#{userId}"
+            + " AND (t.status='UNKNOWN' OR EXISTS(SELECT 1 FROM task_step s WHERE s.task_id=t.id AND s.status='UNKNOWN')))")
+    boolean hasPausedGeneration(@Param("userId") long userId,@Param("projectId") long projectId);
+
+    @Select("SELECT EXISTS(SELECT 1 FROM business_task t WHERE t.project_id=#{projectId} AND t.user_id=#{userId}"
+            + " AND t.task_type IN ('GENERATE','REDO_SHOT','COMPOSE') AND t.status IN ('QUEUED','RUNNING','UNKNOWN','CANCEL_REQUESTED'))"
+            + " OR EXISTS(SELECT 1 FROM automatic_video_run a WHERE a.project_id=#{projectId} AND a.user_id=#{userId}"
+            + " AND a.state IN ('WAITING','COMPOSING'))")
+    boolean hasActiveMediaGeneration(@Param("userId") long userId,@Param("projectId") long projectId);
+
     @Delete("DELETE FROM project WHERE id = #{id} AND user_id = #{userId}")
     int delete(@Param("userId") long userId, @Param("id") long id);
 

@@ -105,7 +105,7 @@ public class WorkService {
         if (cmd.candidateId() != null) {
             var existing = mapper.findByCandidate(cmd.userId(), cmd.candidateId());
             if (existing.isPresent()) {
-                return existing.get();
+                return requireSavedVisible(existing.get());
             }
         }
         PlanVersionRow plan = membership.effective(cmd.userId()).plan();
@@ -123,7 +123,7 @@ public class WorkService {
         try {
             mapper.insert(key, row);
         } catch (DuplicateKeyException ex) {
-            return mapper.findByCandidate(cmd.userId(), cmd.candidateId()).orElseThrow();
+            return requireSavedVisible(mapper.findByCandidate(cmd.userId(), cmd.candidateId()).orElseThrow());
         }
         mapper.insertEvent(key.value(), "SAVE", null, expiresAt, null, purgeAt, "user:" + cmd.userId(), savedAt);
         return get(cmd.userId(), key.value());
@@ -185,16 +185,25 @@ public class WorkService {
 
     public void delete(long userId, long id) {
         WorkRow work = transactions.execute(status -> {
-            WorkRow w = lockOwned(userId, id);
+            WorkRow w = mapper.lock(id).filter(row -> row.userId() == userId).orElseThrow(BusinessException::notFound);
+            // 两个页面同时删除同一作品，只有第一次记录事件和触发文件引用检查。
+            if ("USER_DELETED".equals(w.status())) return null;
             if (mapper.updateStatus(id, w.version(), "USER_DELETED", null) != 1) {
                 throw new BusinessException(ErrorCode.CONFLICT);
             }
             mapper.insertEvent(id, "DELETE", w.expiresAt(), null, w.purgeAt(), null, "user:" + userId, clock.instant());
             return w;
         });
-        if (work.objectId() != null) {
+        if (work != null && work.objectId() != null) {
             storage.deleteIfUnreferenced(work.objectId());
         }
+    }
+
+    private WorkRow requireSavedVisible(WorkRow work) {
+        if ("USER_DELETED".equals(work.status())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "这份结果保存的作品已删除，不能再次保存同一候选");
+        }
+        return work;
     }
 
     /** 下载：有效、永久与恢复期内均可下载，不扣积分、不刷新期限。 */

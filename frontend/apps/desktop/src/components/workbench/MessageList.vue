@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ContentTransition from "@/components/common/ContentTransition.vue";
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import BrandMark from "@/components/common/BrandMark.vue";
 import UserAvatar from "@/components/common/UserAvatar.vue";
 import VIcon from "@/components/common/VIcon.vue";
@@ -10,22 +10,28 @@ import ImageDesignCard from "@/components/creation/ImageDesignCard.vue";
 import type { ImageDesign } from "@/types/creative";
 import type { CandidateView, MessageView, TaskView } from "@/types/content";
 import { chatTime } from "@/utils/format";
+import { unfinishedTask } from "@/utils/generation-guard";
 
 /** 用户消息靠右、Agent 回复靠左；执行状态与错误不冒充已完成回复。 */
 const props = defineProps<{ messages: MessageView[]; userName: string; userAvatar: string | null; latestPlanId: number | null;
-  focusMessageId: number | null; candidateBusyIds?: number[]; bottomClearance?: number; designs?: ImageDesign[] }>();
+  focusMessageId: number | null; focusRequestKey?: number; candidateBusyIds?: number[]; bottomClearance?: number; designs?: ImageDesign[] }>();
 const emit = defineEmits<{
   openPlan: [planId: number]; confirmPlan: [planId: number]; cancelTask: [task: TaskView];
   save: [c: CandidateView]; discard: [c: CandidateView]; select: [c: CandidateView, selected: boolean];
   discardRest: [task: TaskView]; compose: []; adjust: []; openWork: [workId: number];
   restore: [c: CandidateView]; restoreAll: [cs: CandidateView[]]; modify: [c: CandidateView]; optimize: [c: CandidateView];
   chooseImage: [c: CandidateView]; continueVideo: [task: TaskView];
+  resumeGeneration: [task: TaskView]; viewTask: [taskId: number];
   reference: [c: CandidateView]; addAudio: [c: CandidateView]; referenceText: [message: MessageView];
   editDesign: [design: ImageDesign];
   referenceDesign: [design: ImageDesign];
 }>();
 const scroller = ref<HTMLElement | null>(null);
 const content = ref<HTMLElement | null>(null);
+const unfinishedGeneration = computed(() => unfinishedTask(props.messages, true));
+function generationTask(planId: number): TaskView | null {
+  return unfinishedGeneration.value ?? props.messages.find(message => message.task?.planVersionId === planId)?.task ?? null;
+}
 let following = true;
 let focusedId: number | null = null;
 let frame: number | null = null;
@@ -53,7 +59,8 @@ function follow(): void {
 }
 
 watch(() => props.messages[0]?.id, () => { following = true; focusedId = null; }, { flush: "sync" });
-watch([() => props.messages, () => props.focusMessageId], async () => { await nextTick(); follow(); }, { immediate: true, flush: "post" });
+watch(() => props.focusRequestKey, () => { focusedId = null; }, { flush: "sync" });
+watch([() => props.messages, () => props.focusMessageId, () => props.focusRequestKey], async () => { await nextTick(); follow(); }, { immediate: true, flush: "post" });
 onMounted(() => {
   observer = new ResizeObserver(follow);
   if (content.value) observer.observe(content.value);
@@ -104,8 +111,10 @@ function designFor(planId: number): ImageDesign | undefined { return props.desig
           <button v-if="m.kind === 'TEXT' && m.status !== 'RUNNING' && m.status !== 'FAILED' && m.content" type="button" class="message-reference link-btn" @click="emit('referenceText', m)"><VIcon name="message" :size="14" />引用这段文案</button>
           <ImageDesignCard v-if="m.kind === 'PLAN' && m.plan && designFor(m.plan.id)" :design="designFor(m.plan.id)!" @edit="emit('editDesign', designFor(m.plan.id)!)" @generate="emit('confirmPlan', m.plan.id)" @reference="emit('referenceDesign', designFor(m.plan.id)!)" />
           <PlanCard v-else-if="m.kind === 'PLAN' && m.plan" :plan="m.plan" :latest="m.plan.id === latestPlanId || m.plan.outputKind === 'POSTER' || m.plan.outputKind === 'PRODUCT_IMAGE'"
+                    :generation-task="generationTask(m.plan.id)" @view-task="id => emit('viewTask', id)"
                     @open="m.plan.outputKind === 'POSTER' || m.plan.outputKind === 'PRODUCT_IMAGE' ? emit('confirmPlan', m.plan.id) : emit('openPlan', m.plan.id)" @confirm="emit('confirmPlan', m.plan.id)" />
-          <TaskCard v-if="m.kind === 'TASK' && m.task" :task="m.task" :candidate-busy-ids="candidateBusyIds" @cancel="emit('cancelTask', m.task)"
+          <TaskCard v-if="m.task" :task="m.task" :candidate-busy-ids="candidateBusyIds" @cancel="emit('cancelTask', m.task)"
+                    @resume="emit('resumeGeneration', m.task)" @open-plan="id => emit('openPlan', id)" @view-task="id => emit('viewTask', id)"
                     @save="(c) => emit('save', c)" @discard="(c) => emit('discard', c)" @select="(c, v) => emit('select', c, v)"
                     @discard-rest="emit('discardRest', m.task)" @compose="emit('compose')" @adjust="emit('adjust')"
                     @restore="c => emit('restore', c)" @restore-all="cs => emit('restoreAll', cs)"

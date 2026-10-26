@@ -12,8 +12,10 @@ const { useProjectElementCanvas } = await server.ssrLoadModule('/src/composables
 const { useElementCanvasGraph } = await server.ssrLoadModule('/src/composables/use-element-canvas-graph.ts');
 const { canvasApi, assetApi, modelApi, workbenchApi, referenceApi } = await server.ssrLoadModule('/src/api/modules.ts');
 const { useToast } = await server.ssrLoadModule('/src/stores/toast.ts');
+const { ApiError } = await server.ssrLoadModule('/src/api/http.ts');
 const flush = async () => { await settle(); await settle(); await settle(); };
 const deferred = () => { let resolve; let reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
+const generate = async state => { await state.prepareGenerate(); await state.generate(); };
 const element = text => ({ element: { id: 'person', type: 'CHARACTER', name: '人物', description: '创作人物', shots: [] },
   action: text ? 'REPLACE' : 'KEEP', replacement: text ? { kind: 'TEXT', text } : null, stale: false });
 const snapshot = (id = 8, overrides = {}) => ({ projectId: id, projectTitle: `项目 ${id}`, source: 'CREATION', projectMode: 'SAME_STYLE',
@@ -33,6 +35,7 @@ function setup(context, options = {}) {
   });
   context.mock.method(modelApi, 'preferences', async () => options.preferences ? options.preferences() : [{ kind: 'TEXT', selectedModelId: 3,
     options: [{ id: 3, priceReady: true }], reasoningEffort: 'high' }]);
+  context.mock.method(workbenchApi, 'messages', async () => options.messages ? options.messages() : []);
   context.mock.method(workbenchApi, 'send', async (...args) => { calls.send.push(args); return options.send?.(...args); });
   const scope = effectScope(); context.after(() => scope.stop());
   const state = scope.run(() => useProjectElementCanvas({ projectId, ownerId, token, refreshKey, onGenerated: () => { calls.generated++; } }));
@@ -101,23 +104,82 @@ test('实际来源或分析版本改变时更新图上下文，普通设置刷�
 
 test('生成使用已选文本模型且防重复提交，成功只通知父组件一次，不操作路由', async context => {
   const pending = deferred(); const app = setup(context, { send: () => pending.promise }); await flush();
-  const generating = app.state.generate(); await flush(); await app.state.generate();
+  const generating = generate(app.state); await flush(); await generate(app.state);
   assert.equal(app.calls.send.length, 1); assert.equal(app.calls.generated, 0);
   assert.equal(app.calls.send[0][0], 8); assert.equal(app.calls.send[0][1].textModelId, 3);
   assert.equal(app.calls.send[0][1].reasoningEffort, 'high');
   pending.resolve([]); await generating; assert.equal(app.calls.generated, 1); assert.equal(app.state.generating.value, false);
 });
 
+test('画布先读取任务和模型并等待明确确认，取消不收费，确认提交专用意图', async context => {
+  const app = setup(context); await flush();
+  await app.state.prepareGenerate();
+  assert.equal(app.state.generationDialogOpen.value, true); assert.equal(app.calls.send.length, 0);
+  assert.equal(app.state.generationPreview.value.body.maxPoints, 20);
+  app.state.generationDialogOpen.value = false; await app.state.generate(); assert.equal(app.calls.send.length, 0);
+  await app.state.prepareGenerate(); await app.state.generate();
+  assert.equal(app.calls.send.length, 1); assert.equal(app.calls.send[0][1].intent, 'CANVAS_PLAN');
+  await app.state.prepareGenerate(); await app.state.generate(); assert.equal(app.calls.send.length, 1);
+});
+
+test('运行、待核实或暂停任务均阻止画布新建方案，已有结果仍能读取', async context => {
+  const task = { id: 7, taskType: 'GENERATE', generationStage: 'CONTINUOUS', status: 'PARTIAL', canResume: true };
+  let messages = [{ task, chatTask: null }]; const app = setup(context, { messages: () => messages }); await flush();
+  assert.equal(app.state.blockingTask.value.id, 7); assert.ok(app.state.canvas.value);
+  await app.state.prepareGenerate(); assert.equal(app.state.generationDialogOpen.value, false);
+  for (const status of ['RUNNING', 'UNKNOWN']) {
+    messages = [{ task: { ...task, status, canResume: false }, chatTask: null }];
+    await app.state.load(); await app.state.prepareGenerate(); assert.equal(app.state.blockingTask.value.status, status);
+  }
+  assert.equal(app.calls.send.length, 0);
+  messages = [{ task: { ...task, continuationTaskId: 9 }, chatTask: null }, { task: { ...task, id: 9, status: 'SUCCEEDED', canResume: false }, chatTask: null }];
+  await app.state.load(); await app.state.prepareGenerate(); assert.equal(app.state.generationDialogOpen.value, true);
+});
+
+test('确认前其他入口启动任务则复检拦截，任务读取失败也不提交', async context => {
+  let messages = []; let fail = false;
+  const app = setup(context, { messages: () => { if (fail) throw new Error('状态读取失败'); return messages; } }); await flush();
+  await app.state.prepareGenerate();
+  messages = [{ task: null, chatTask: { id: 11, taskType: 'CHAT', status: 'RUNNING' } }];
+  await app.state.generate(); assert.equal(app.calls.send.length, 0); assert.match(app.state.generationError.value, /仍在执行/);
+  messages = []; fail = true; await app.state.generate();
+  assert.equal(app.calls.send.length, 0); assert.match(app.state.generationError.value, /状态读取失败/);
+});
+
+test('画布未知提交结果重开后保留原请求键，画布变更不得提交旧预览', async context => {
+  let fail = true;
+  const app = setup(context, { get: id => snapshot(id, { revision: 'a' }), send: () => { if (fail) throw new Error('连接断开'); return []; } }); await flush();
+  await generate(app.state); assert.match(app.state.generationError.value, /连接断开/);
+  app.state.generationDialogOpen.value = false; await app.state.prepareGenerate(); fail = false; await app.state.generate();
+  assert.equal(app.calls.send.length, 2); assert.deepEqual(app.calls.send[0], app.calls.send[1]);
+  await app.state.load(); await app.state.prepareGenerate(); app.state.canvas.value.revision = 'b';
+  await app.state.generate(); assert.equal(app.calls.send.length, 2); assert.match(app.state.generationError.value, /画布已更新/);
+});
+
+test('明确4xx拒绝丢弃旧授权请求键，重新确认使用新key；5xx仍保留同次请求', async context => {
+  let status = 409;
+  const app = setup(context, { send: () => { if (status) throw new ApiError('VERSION_CONFLICT', '原任务执行中', status, null, ''); return []; } }); await flush();
+  await generate(app.state);
+  assert.equal(app.state.generationPreview.value, null); assert.equal(app.state.generationDialogOpen.value, false);
+  assert.match(app.errors.at(-1), /原任务执行中/);
+  const firstKey = app.calls.send[0][1].clientMessageId;
+  status = 503; await generate(app.state);
+  assert.notEqual(app.calls.send[1][1].clientMessageId, firstKey);
+  assert.ok(app.state.generationPreview.value); assert.equal(app.state.generationDialogOpen.value, true);
+  status = 0; await app.state.generate();
+  assert.equal(app.calls.send[2][1].clientMessageId, app.calls.send[1][1].clientMessageId);
+});
+
 test('模型偏好或生成响应迟到时，不向新会话提交或通知；无可用模型保留画布', async context => {
   const preference = deferred(); const app = setup(context, { preferences: () => preference.promise }); await flush();
-  const generating = app.state.generate(); app.projectId.value = 9; await flush();
+  const generating = generate(app.state); app.projectId.value = 9; await flush();
   preference.resolve([{ kind: 'TEXT', selectedModelId: 3, options: [{ id: 3, priceReady: true }] }]); await generating;
   assert.deepEqual(app.calls.send, []); assert.equal(app.calls.generated, 0);
-  context.mock.method(modelApi, 'preferences', async () => []); await app.state.generate();
+  context.mock.method(modelApi, 'preferences', async () => []); await generate(app.state);
   assert.equal(app.calls.send.length, 0); assert.ok(app.errors[0].includes('文本模型')); assert.equal(app.state.canvas.value.projectId, 9);
   const pendingSend = deferred(); context.mock.method(modelApi, 'preferences', async () => [{ kind: 'TEXT', selectedModelId: 3, options: [{ id: 3, priceReady: true }] }]);
   context.mock.method(workbenchApi, 'send', () => pendingSend.promise);
-  const sending = app.state.generate(); await flush(); app.ownerId.value = 10; await flush(); pendingSend.resolve([]); await sending;
+  const sending = generate(app.state); await flush(); app.ownerId.value = 10; await flush(); pendingSend.resolve([]); await sending;
   assert.equal(app.calls.generated, 0);
 });
 
@@ -129,7 +191,7 @@ test('卸载后所有待处理读取与生成均不能发布结果或事件', as
 test('读取模型偏好期间更换参考视频时，不再提交旧来源方案', async context => {
   const preference = deferred(); let source = snapshot();
   const app = setup(context, { get: () => source, preferences: () => preference.promise }); await flush();
-  const generating = app.state.generate(); source = snapshot(8, { source: 'REFERENCE', referenceId: 4, analysis: { id: 12 } });
+  const generating = generate(app.state); source = snapshot(8, { source: 'REFERENCE', referenceId: 4, analysis: { id: 12 } });
   await app.state.load(); preference.resolve([{ kind: 'TEXT', selectedModelId: 3, options: [{ id: 3, priceReady: true }] }]); await generating;
   assert.deepEqual(app.calls.send, []); assert.equal(app.calls.generated, 0); assert.equal(app.state.generating.value, false);
 });
@@ -138,7 +200,7 @@ test('刷新来源已发出但新画布尚未返回时，迟到的模型偏好�
   const preference = deferred(); const refreshedCanvas = deferred();
   const app = setup(context, { get: (id, count) => count === 1 ? snapshot(id) : refreshedCanvas.promise,
     preferences: () => preference.promise }); await flush();
-  const initial = app.state.canvas.value; const generating = app.state.generate();
+  const initial = app.state.canvas.value; const generating = generate(app.state);
   app.refreshKey.value++; await flush();
   assert.equal(app.state.canvas.value, initial); assert.equal(app.state.refreshing.value, true);
   preference.resolve([{ kind: 'TEXT', selectedModelId: 3, options: [{ id: 3, priceReady: true }] }]); await generating;
@@ -149,7 +211,7 @@ test('刷新来源已发出但新画布尚未返回时，迟到的模型偏好�
 
 test('来源变更后已经受理的生成响应仍通知同账号项目，工作台可读取已提交任务', async context => {
   const accepted = deferred(); const app = setup(context, { send: () => accepted.promise }); await flush();
-  const generating = app.state.generate(); await flush(); assert.equal(app.calls.send.length, 1);
+  const generating = generate(app.state); await flush(); assert.equal(app.calls.send.length, 1);
   app.refreshKey.value++; await flush();
   accepted.resolve([]); await generating;
   assert.equal(app.calls.generated, 1); assert.equal(app.state.generating.value, false);
@@ -165,7 +227,7 @@ test('新来源读取中或失败后旧画布只能浏览，重试成功恢复�
     await app.state.bind(view, { action: 'REPLACE', text: '旧来源设置' });
     await app.state.dropOn(view, { kind: 'ASSET', id: 9, type: 'IMAGE', name: '素材', url: null });
     await app.state.uploadFor(view, 'IMAGE', new File(['test'], 'source.jpg', { type: 'image/jpeg' }));
-    await app.state.generate();
+    await generate(app.state);
     assert.deepEqual(app.calls.bind, []); assert.deepEqual(app.calls.upload, []); assert.deepEqual(app.calls.send, []);
   }
   await tryStaleWrites(); pending.reject(new Error('新来源读取失败')); await flush();

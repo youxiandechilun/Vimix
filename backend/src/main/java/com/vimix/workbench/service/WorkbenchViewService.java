@@ -33,7 +33,10 @@ public class WorkbenchViewService {
         }
     }
 
-    public record StepView(int stepNo, String stepType, Integer shotNo, String status, String errorMessage) {
+    public record StepView(int stepNo, String stepType, Integer shotNo, String status, String errorMessage, String errorCode) {
+        public StepView(int stepNo,String stepType,Integer shotNo,String status,String errorMessage) {
+            this(stepNo,stepType,shotNo,status,errorMessage,null);
+        }
     }
 
     public record CandidateView(long id, String kind, String title, Integer shotNo, String url, String status,
@@ -43,7 +46,14 @@ public class WorkbenchViewService {
 
     public record TaskView(long id, String taskType, String status, Integer progressDone, Integer progressTotal,
             String errorMessage, String progressText, List<StepView> steps, List<CandidateView> candidates, boolean isDev,
-            Long planVersionId, String generationStage, String outputKind) {
+            Long planVersionId, String generationStage, String outputKind, boolean canResume,
+            String resumeUnavailableReason, Long continuationTaskId) {
+        public TaskView(long id,String taskType,String status,Integer progressDone,Integer progressTotal,
+                String errorMessage,String progressText,List<StepView> steps,List<CandidateView> candidates,boolean isDev,
+                Long planVersionId,String generationStage,String outputKind) {
+            this(id,taskType,status,progressDone,progressTotal,errorMessage,progressText,steps,candidates,isDev,
+                    planVersionId,generationStage,outputKind,false,null,null);
+        }
     }
 
     public record MessageView(long id, String role, String kind, String content, String status, Instant createdAt,
@@ -58,6 +68,8 @@ public class WorkbenchViewService {
     private final Clock clock;
     private final GenerationReviewMapper review;
     private final AutomaticVideoMapper automatic;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.vimix.workbench.mapper.GenerationContinuationMapper continuations;
 
     public WorkbenchViewService(ProjectMapper projectMapper, TaskMapper tasks, PlanService plans, CandidateMediaAccess media,
             JsonMapper json, Clock clock, GenerationReviewMapper review) {
@@ -99,21 +111,29 @@ public class WorkbenchViewService {
         List<CandidateView> candidates = tasks.candidatesByTask(t.id()).stream().map(c -> candidate(c, now)).toList();
         String progress = tasks.unitByTask(t.id()).map(u -> u.progressText()).orElse(null);
         if ("CHAT".equals(t.taskType())) progress = ChatProgressText.safe(progress);
-        String stage = generationStage(t, steps);
+        var autoRun=automatic==null || !"GENERATE".equals(t.taskType()) ? null : automatic.find(t.id()).orElse(null);
+        String stage = autoRun==null ? generationStage(t, steps) : autoRun.mode();
         String status = t.status();
         String error = t.errorMessage();
         if (automatic != null && GenerationPlanner.automatic(stage) && "SUCCEEDED".equals(status)) {
-            var run = automatic.find(t.id()).orElse(null);
+            var run = autoRun;
             if (run != null && java.util.Set.of("WAITING", "COMPOSING").contains(run.state())) {
                 status = "RUNNING"; progress = "片段已生成，正在自动拼接";
             } else if (run != null && "FAILED".equals(run.state())) {
                 status = "PARTIAL"; error = run.errorMessage();
             }
         }
+        Long next=continuations==null ? null : continuations.next(t.id()).orElse(null);
+        boolean terminal=(java.util.Set.of("FAILED","PARTIAL","CANCELLED").contains(t.status())
+                || "SUCCEEDED".equals(t.status()) && autoRun!=null && "FAILED".equals(autoRun.state()))
+                && !steps.isEmpty() && steps.stream().allMatch(s->java.util.Set.of("SUCCEEDED","FAILED","CANCELLED").contains(s.status()));
+        boolean canResume=autoRun!=null && terminal && next==null;
+        String resumeReason=autoRun==null || canResume ? null : next!=null ? "已创建后续任务"
+                : "UNKNOWN".equals(t.status()) ? "正在核实原请求，请等待核实结束" : null;
         return new TaskView(t.id(), t.taskType(), status, t.progressDone(), t.progressTotal(), error,
                 progress, steps.stream().map(s -> new StepView(s.stepNo(), s.stepType(), shotNos.get(s.id()), s.status(),
-                        s.errorMessage())).toList(), candidates, t.isDev(), t.planVersionId(), stage,
-                t.planVersionId() == null ? null : plans.planRow(t.planVersionId()).outputKind());
+                        s.errorMessage(),s.errorCode())).toList(), candidates, t.isDev(), t.planVersionId(), stage,
+                t.planVersionId() == null ? null : plans.planRow(t.planVersionId()).outputKind(),canResume,resumeReason,next);
     }
 
     private MessageView view(MessageRow m, TaskRow chatTask) {
@@ -126,6 +146,14 @@ public class WorkbenchViewService {
         if ("TASK".equals(m.kind()) && m.payloadJson() != null) {
             long taskId = json.readValue(m.payloadJson(), TaskCard.class).taskId();
             task = tasks.find(taskId).map(this::task).orElse(null);
+        }
+        if ("NOTICE".equals(m.kind()) && m.clientMessageId()!=null
+                && m.clientMessageId().matches("automatic-video-paused:[1-9][0-9]*")) {
+            try {
+                long taskId=Long.parseLong(m.clientMessageId().substring("automatic-video-paused:".length()));
+                task=tasks.find(taskId).filter(t->Long.valueOf(m.projectId()).equals(t.projectId()))
+                        .filter(t->automatic!=null && automatic.find(t.id()).isPresent()).map(this::task).orElse(null);
+            } catch (NumberFormatException ignored) { /* 仅解释服务端的受控通知标识。 */ }
         }
         TaskView chat = chatTask == null ? null : task(chatTask);
         return new MessageView(m.id(), m.role(), m.kind(), m.content(), m.status(), m.createdAt(), plan, task, chat);
