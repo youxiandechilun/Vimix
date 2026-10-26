@@ -54,10 +54,25 @@ test("旧方案卡不批量读取历史分镜，旧画幅缺省按竖屏展示",
   assert.equal(workbenchApi.plan.mock.calls.length, 0);
 });
 
+test('原自动任务未完成时新草稿只提供查看原任务，浏览与编辑原方案仍可用', async context => {
+  context.mock.method(workbenchApi, 'plan', async () => detail());
+  const events = [];
+  const view = await mountComponent(context, PlanCard, { plan: summary({ id: 9, versionNo: 2 }), latest: true,
+    generationTask: { id: 7, planVersionId: 6, generationStage: 'CONTINUOUS', status: 'PARTIAL', canResume: true },
+    onViewTask: id => events.push(['task', id]), onOpen: () => events.push(['open']), onConfirm: () => assert.fail('不能误启动新草稿') });
+  assert.equal(button(view, '生成完整视频'), undefined);
+  await click(button(view, '查看原任务与结果')); await click(button(view, '查看并编辑方案'));
+  assert.deepEqual(events, [['task', 7], ['open']]);
+  view.props.value = { ...view.props.value, generationTask: { ...view.props.value.generationTask, continuationTaskId: 12 } }; await settle();
+  await click(button(view, '查看原任务与结果')); assert.deepEqual(events.at(-1), ['task', 12]);
+});
+
 test("编辑横竖、逐段时长和字幕保存同一方案的新版本，浏览与保存不报价或生成", async context => {
   const original = detail(); let saved; const writes = [];
   context.mock.method(workbenchApi, "plan", async id => id === 7 ? saved : original);
   context.mock.method(assetApi, "list", async () => ({ list: [] }));
+  context.mock.method(assetApi, "get", async id => ({ asset: { id, assetType: "IMAGE", name: "参考图", url: null } }));
+  context.mock.method(workbenchApi, "messages", async () => []);
   context.mock.method(workbenchApi, "editPlan", async (id, body) => {
     writes.push([id, JSON.parse(JSON.stringify(body))]);
     saved = { plan: { ...original.plan, ...body, id: 7, versionNo: 2 },

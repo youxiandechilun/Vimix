@@ -5,14 +5,18 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import VIcon from "@/components/common/VIcon.vue";
 import ConfirmGenerateDialog from "@/components/workbench/ConfirmGenerateDialog.vue";
-import { assetApi, workbenchApi } from "@/api/modules";
-import { errorMessage, newKey } from "@/api/http";
+import PlanShotPreview from "@/components/workbench/PlanShotPreview.vue";
+import { workbenchApi } from "@/api/modules";
+import { errorMessage, getToken, newKey } from "@/api/http";
 import { useShortfall } from "@/composables/useShortfall";
+import { usePlanEditorMedia } from "@/composables/use-plan-editor-media";
 import { useLibrary } from "@/stores/library";
+import { useSession } from "@/stores/session";
 import { useToast } from "@/stores/toast";
 import { useUi } from "@/stores/ui";
 import type { PlanDetail, Shot, VideoAspectRatio } from "@/types/content";
 import { generationMethods, planTime, planTimeline } from "@/utils/plan-timeline";
+import { generationGuardText } from "@/utils/generation-guard";
 
 /** UI-06：用户主动打开的文案与分镜编辑；直接编辑保存为新版本，已确认版本只读，返回原会话保留上下文。 */
 interface ShotDraft { durationMs: number; visual: string; copyText: string; subtitle: string; audioNote: string;
@@ -20,11 +24,14 @@ interface ShotDraft { durationMs: number; visual: string; copyText: string; subt
 const route = useRoute();
 const router = useRouter();
 const library = useLibrary();
+const session = useSession();
 const toast = useToast();
 const ui = useUi();
 const handleShortfall = useShortfall();
 const projectId = computed(() => Number(route.params.projectId));
 const detail = ref<PlanDetail | null>(null);
+const loading = ref(false);
+const loadError = ref("");
 const tab = ref<"script" | "shots">("shots");
 const current = ref(0);
 const script = ref("");
@@ -44,13 +51,40 @@ const shot = computed(() => shots.value[current.value]);
 const timeline = computed(() => planTimeline(shots.value));
 const totalDurationMs = computed(() => timeline.value.at(-1)?.endMs ?? 0);
 const METHODS = generationMethods;
+const media = usePlanEditorMedia(detail, computed(() => session.profile?.id ?? null));
+const previews = computed(() => shots.value.map(item => media.media(item.shotId, item.assetIds)));
+const scope = computed(() => `${session.profile?.id ?? ""}:${route.fullPath}`);
+let version = 0;
+let active = true;
+let controller: AbortController | null = null;
+function currentRequest() {
+  const expected = version;
+  const token = getToken();
+  return () => active && expected === version && token === getToken();
+}
 
 async function load(): Promise<void> {
-  let planId = Number(route.query.plan ?? 0);
-  if (!planId) planId = (await workbenchApi.get(projectId.value)).latestPlan?.id ?? 0;
-  if (!planId) { detail.value = null; return; }
-  const d = await workbenchApi.plan(planId);
-  applyDetail(d);
+  version++;
+  controller?.abort();
+  controller = new AbortController();
+  const signal = controller.signal;
+  const current = currentRequest();
+  const id = projectId.value;
+  detail.value = null;
+  shots.value = [];
+  loading.value = true;
+  loadError.value = "";
+  dirty.value = false;
+  confirmOpen.value = false;
+  redoShotId.value = null;
+  try {
+    let planId = Number(route.query.plan ?? 0);
+    if (!planId) planId = (await workbenchApi.get(id, signal)).latestPlan?.id ?? 0;
+    if (!current() || !planId) return;
+    const d = await workbenchApi.plan(planId, signal);
+    if (current() && d.plan.projectId === id) applyDetail(d);
+  } catch (cause) { if (current()) loadError.value = errorMessage(cause); }
+  finally { if (current()) loading.value = false; }
 }
 function applyDetail(d: PlanDetail): void {
   detail.value = d;
@@ -67,35 +101,33 @@ function applyDetail(d: PlanDetail): void {
   if (requestedShot >= 0) current.value = requestedShot;
   dirty.value = false;
 }
-watch(() => route.fullPath, () => {
-  if (/^\/workbench\/\d+\/plan$/.test(route.path)) void load().catch((e) => toast.error(errorMessage(e)));
-}, { immediate: true });
+watch(scope, () => {
+  ask.value = "";
+  if (/^\/workbench\/\d+\/plan$/.test(route.path)) void load();
+  else { version++; controller?.abort(); }
+}, { immediate: false, flush: "sync" });
 const unregister = ui.registerGuard(() => dirty.value);
-onBeforeUnmount(unregister);
+onBeforeUnmount(() => { active = false; version++; controller?.abort(); unregister(); });
 
 function touch(): void { if (!readonly.value) dirty.value = true; }
 
-// 镜头缩略图来自已绑定的素材；对话框把修改意见带上镜头编号发回原会话
-const assetUrls = ref<Record<number, string>>({});
-void assetApi.list("IMAGE", "", 1, 100).then((page) => {
-  assetUrls.value = Object.fromEntries(page.list.filter((a) => a.url).map((a) => [a.id, a.url as string]));
-}).catch(() => undefined);
-function thumb(s: ShotDraft): string | null {
-  const id = s.assetIds.find((a) => assetUrls.value[a]);
-  return id ? assetUrls.value[id] ?? null : null;
-}
 const ask = ref("");
 const asking = ref(false);
+void load();
 async function sendAsk(): Promise<void> {
   if (!ask.value.trim() || asking.value) return;
+  const currentPage = currentRequest();
+  const id = projectId.value;
+  const submitted = ask.value;
   asking.value = true;
   try {
-    await workbenchApi.send(projectId.value, { text: `【镜头 ${current.value + 1}】${ask.value.trim()}`, clientMessageId: newKey(),
-      textModelId: null, reasoningEffort: null, maxPoints: 20 });
-    ask.value = "";
-    void router.push(`/workbench/${projectId.value}`);
+    await workbenchApi.send(id, { text: `【镜头 ${current.value + 1}】${submitted.trim()}`, clientMessageId: newKey(),
+      textModelId: null, reasoningEffort: null, maxPoints: 20, audioIntent: "ARRANGE", audioAssetIds: [] });
+    if (!currentPage()) return;
+    if (ask.value === submitted) ask.value = "";
+    void router.push(`/workbench/${id}`);
   } catch (e) {
-    if (!handleShortfall(e, route.fullPath)) toast.error(errorMessage(e));
+    if (currentPage() && !handleShortfall(e, route.fullPath)) toast.error(errorMessage(e));
   } finally {
     asking.value = false;
   }
@@ -120,16 +152,18 @@ async function save(): Promise<boolean> {
     toast.error("方案须包含 1–120 段，每段时长为 1–60 秒；实际生成还需符合所选模型上限"); return false;
   }
   saving.value = true;
+  const currentPage = currentRequest();
   try {
     const saved = await workbenchApi.editPlan(detail.value.plan.id, { title: detail.value.plan.title, topic: detail.value.plan.topic,
       scriptText: script.value, voicePlan: voicePlan.value, subtitlePlan: subtitlePlan.value, keepNotes: detail.value.plan.keepNotes,
       changeNotes: changeNotes.value, aspectRatio: aspectRatio.value, shots: shots.value.map(({ shotId: _id, ...s }) => s) });
+    if (!currentPage()) return false;
     applyDetail(saved);
     toast.success(`已保存为方案 v${saved.plan.versionNo}`);
     await router.replace({ query: { plan: String(saved.plan.id) } });
     return true;
   } catch (e) {
-    toast.error(errorMessage(e));
+    if (currentPage()) toast.error(errorMessage(e));
     return false;
   } finally {
     saving.value = false;
@@ -137,6 +171,11 @@ async function save(): Promise<boolean> {
 }
 
 async function confirm(): Promise<void> {
+  const currentPage=currentRequest();
+  await media.reload();
+  if (!currentPage()) return;
+  if (media.pendingTask.value) { toast.error(generationGuardText(media.pendingTask.value)); return; }
+  if (media.failed.value) { toast.error("任务与预览状态尚未完整读取，请刷新后再生成"); return; }
   if (dirty.value && !(await save())) return;
   confirmOpen.value = true;
 }
@@ -150,47 +189,54 @@ function generated(): void {
 
 <template>
   <div class="editor">
-    <PageHeader title="文案与分镜" description="先核对每段时间、画面、口播和生成方式；保存与调整方案不会开始媒体生成。">
+    <PageHeader title="文案与分镜" description="逐段核对画面与声音，保存为新版本；确认费用后才开始生成。">
       <button type="button" class="btn" @click="router.push(`/workbench/${projectId}`)"><VIcon name="arrow-left" :size="16" />返回对话</button>
       <button v-if="!readonly" type="button" class="btn" :disabled="!dirty || saving" @click="save">保存修改</button>
-      <button v-if="!readonly" type="button" class="btn primary" :disabled="saving" @click="confirm"><VIcon name="play-fill" :size="15" />生成完整视频</button>
+      <button v-if="media.pendingTask.value" type="button" class="btn primary" @click="router.push(`/workbench/${projectId}?task=${media.pendingTask.value.id}`)"><VIcon name="play-fill" :size="15" />查看原任务与结果</button>
+      <button v-else-if="!readonly" type="button" class="btn primary" :disabled="saving || media.loading.value" @click="confirm"><VIcon name="play-fill" :size="15" />生成完整视频</button>
     </PageHeader>
     <div class="crumbs plan-context"><VIcon name="panel" class="muted" :size="16" /><strong>{{ creatorName }}</strong><span class="slash">/</span><strong>{{ project?.title ?? '创作' }}</strong><span v-if="detail" class="status"><i :class="{ ok: detail.plan.status === 'CONFIRMED' }" />{{ detail.plan.status === 'CONFIRMED' ? '已确认' : dirty ? '未保存' : '草稿' }} · v{{ detail.plan.versionNo }}</span></div>
-    <div v-if="!detail" class="empty">还没有方案。回到对话让 Agent 准备，或描述你的拍摄想法。</div>
+    <div v-if="loading" class="empty" role="status">正在读取创作方案…</div>
+    <div v-else-if="loadError" class="empty"><p>{{ loadError }}</p><button type="button" class="btn" @click="load">重试读取方案</button></div>
+    <div v-else-if="!detail" class="empty">还没有方案。回到对话让 Agent 准备，或描述你的拍摄想法。</div>
     <template v-else>
-      <div class="plan-format">
+      <div class="plan-toolbar"><div class="plan-format">
         <label for="plan-aspect-ratio">视频画幅</label>
         <select id="plan-aspect-ratio" v-model="aspectRatio" class="input" :disabled="readonly || saving" @change="touch"><option value="9:16">竖屏 9:16</option><option value="16:9">横屏 16:9</option></select>
-        <span class="muted">{{ shots.length }} 段 · 总时长 {{ planTime(totalDurationMs) }} · 修改后保存为新版本</span>
+        <span class="muted">{{ shots.length }} 段 · 总时长 {{ planTime(totalDurationMs) }}</span>
       </div>
       <div class="tabs" role="tablist">
         <button type="button" role="tab" :aria-selected="tab === 'script'" :class="{ on: tab === 'script' }" @click="tab = 'script'">文案</button>
         <button type="button" role="tab" :aria-selected="tab === 'shots'" :class="{ on: tab === 'shots' }" @click="tab = 'shots'">分镜</button>
-      </div>
+      </div></div>
       <div v-if="readonly" class="ro"><VIcon name="info" :size="16" />该版本已确认或已被替代，只读；如需修改，请在对话中说明，系统会形成新版本。</div>
-      <ContentTransition :view-key="`${detail.plan.id}:${tab}`">
+      <ContentTransition :view-key="`${detail.plan.id}:${tab}`" fill class="editor-content">
         <div v-if="tab === 'script'" class="script card">
         <textarea v-model="script" class="input" rows="14" :readonly="readonly" aria-label="口播文案" @input="touch" />
         <div class="muted small">{{ script.length }} 字 · 修改文案后，关联镜头的字幕与配音会标记为需要更新</div>
       </div>
       <div v-else class="cols">
-        <section class="list card">
-          <div class="list-head"><strong>分段时间轴</strong><span class="muted">{{ shots.length }} 段 · {{ planTime(totalDurationMs) }}</span></div>
-          <button v-for="(s, i) in shots" :key="i" type="button" class="shot" :class="{ on: i === current }" @click="current = i">
-            <span class="no">{{ i + 1 }}</span>
-            <span class="th"><img v-if="thumb(s)" :src="thumb(s)!" alt="" /><VIcon v-else :name="s.generationMethod.endsWith('VIDEO') ? 'film' : 'image'" /></span>
-            <span class="grow"><strong class="ellipsis">{{ s.visual.split(/[，。：；]/)[0] || "未描述镜头" }}</strong>
-              <small class="muted">{{ planTime(timeline[i]!.startMs) }} – {{ planTime(timeline[i]!.endMs) }}</small></span>
-            <span v-if="detail.shots[i]?.needsUpdate" class="tag warn">需更新</span>
+        <section class="list card" aria-label="分段时间轴">
+          <div class="list-head"><strong>分段时间轴</strong><button type="button" class="icon" :disabled="media.loading.value" aria-label="刷新分镜预览" title="刷新已生成结果与参考素材" @click="media.reload"><VIcon name="refresh" :size="15" /></button></div>
+          <p v-if="media.failed.value" class="preview-warning">部分预览未能读取，可点击上方刷新重试。</p>
+          <div class="shot-list">
+          <button v-for="(s, i) in shots" :key="s.shotId ?? `new-${i}`" type="button" class="shot" :class="{ on: i === current }" :aria-current="i === current ? 'step' : undefined" :aria-label="`编辑镜头 ${i + 1}`" @click="current = i">
+            <PlanShotPreview :media="previews[i]!" compact />
+            <span class="shot-copy"><span class="shot-time">{{ String(i + 1).padStart(2, '0') }} <span>{{ planTime(timeline[i]!.startMs) }} – {{ planTime(timeline[i]!.endMs) }}</span></span>
+              <strong class="shot-title" :title="s.visual">{{ s.visual.split(/[，。：；]/)[0] || "未描述镜头" }}</strong>
+              <span class="shot-origin">{{ previews[i]!.label }}</span>
+              <span v-if="detail.shots.find(item => item.id === s.shotId)?.needsUpdate" class="shot-update">内容已修改</span></span>
           </button>
+          </div>
           <button v-if="!readonly" type="button" class="btn add" :disabled="shots.length >= 120" @click="addShot"><VIcon name="plus" />新增镜头</button>
         </section>
-        <section v-if="shot" class="detail card">
+        <div class="editing-area">
+        <section v-if="shot" class="detail card" aria-label="镜头内容编辑">
           <ContentTransition :view-key="current">
-            <div class="detail-head"><span class="no big">{{ current + 1 }}</span><strong class="grow">{{ shot.visual.split(/[，。：；]/)[0] || "镜头" }}</strong>
-            <span class="muted">{{ planTime(timeline[current]!.startMs) }} – {{ planTime(timeline[current]!.endMs) }}</span>
+            <div class="detail-head"><div class="detail-heading"><span class="eyebrow">镜头 {{ current + 1 }} / {{ shots.length }} · {{ planTime(timeline[current]!.startMs) }} – {{ planTime(timeline[current]!.endMs) }}</span><h2>{{ shot.visual.split(/[，。：；]/)[0] || "未描述镜头" }}</h2></div>
             <button type="button" class="icon" aria-label="上一个镜头" :disabled="current === 0" @click="current--"><VIcon name="chevron-left" /></button>
             <button type="button" class="icon" aria-label="下一个镜头" :disabled="current === shots.length - 1" @click="current++"><VIcon name="chevron-right" /></button></div>
+          <PlanShotPreview :media="previews[current]!" />
           <label class="lbl"><VIcon name="image" />画面与动作</label>
           <textarea v-model="shot.visual" class="input" rows="3" :readonly="readonly" maxlength="1000" aria-label="本段画面与动作" @input="touch" />
           <label class="lbl"><VIcon name="text" />本段口播／文案</label>
@@ -207,29 +253,31 @@ function generated(): void {
                      @input="shot.durationMs = Math.round(Number(($event.target as HTMLInputElement).value) * 1000); touch()" /></div>
           </div>
           <label class="lbl"><VIcon name="folder" />使用素材</label>
-          <div class="muted small">{{ shot.assetIds.length ? `已绑定素材 ${shot.assetIds.length} 个（在对话中选用素材后由方案引用）` : "未绑定素材：确认生成后按提示词准备首帧与视频" }}</div>
+          <div class="muted small">{{ shot.assetIds.length ? `本镜引用 ${shot.assetIds.length} 个素材，用于生成参考；引用素材不代表已生成本镜画面。` : "未绑定参考素材；确认费用后按方案生成。" }}</div>
           <div class="shot-actions">
             <button v-if="!readonly" type="button" class="btn danger sm" :disabled="shots.length <= 1" @click="removeShot(current)"><VIcon name="trash" :size="15" />删除镜头</button>
-            <button v-if="detail.plan.status === 'CONFIRMED' && shot.shotId" type="button" class="btn sm" @click="redoShotId = shot.shotId; confirmOpen = true">
+            <button v-if="detail.plan.status === 'CONFIRMED' && shot.shotId && !media.pendingTask.value" type="button" class="btn sm" @click="redoShotId = shot.shotId; confirmOpen = true">
               <VIcon name="refresh" :size="15" />重做本镜头图片</button>
           </div>
           </ContentTransition>
         </section>
-        <section class="aside">
+        <section class="aside" aria-label="声音字幕与修改说明">
           <div class="card box"><h3><VIcon name="volume" />声音与字幕</h3>
-            <label class="lbl2">配音安排</label><textarea v-model="voicePlan" class="input" rows="3" :readonly="readonly" @input="touch" />
-            <label class="lbl2">字幕样式</label><textarea v-model="subtitlePlan" class="input" rows="2" :readonly="readonly" @input="touch" />
-            <label class="lbl2">本镜声音</label><textarea v-if="shot" v-model="shot.audioNote" class="input" rows="2" :readonly="readonly" @input="touch" /></div>
+            <label class="lbl2">全片配音安排</label><textarea v-model="voicePlan" class="input" rows="5" :readonly="readonly" aria-label="全片配音安排" @input="touch" />
+            <label class="lbl2">全片字幕样式</label><textarea v-model="subtitlePlan" class="input" rows="3" :readonly="readonly" aria-label="全片字幕样式" @input="touch" />
+            <label class="lbl2">镜头 {{ current + 1 }} 的声音</label><textarea v-if="shot" v-model="shot.audioNote" class="input" rows="4" :readonly="readonly" aria-label="本镜声音" @input="touch" /></div>
           <div class="card box"><h3><VIcon name="file" />关联修改说明</h3>
-            <textarea v-model="changeNotes" class="input" rows="5" maxlength="300" :readonly="readonly" @input="touch" />
-            <div class="muted small right">{{ changeNotes.length }}/300</div></div>
+            <textarea v-model="changeNotes" class="input" rows="5" maxlength="300" :readonly="readonly" aria-label="关联修改说明" @input="touch" />
+            <div class="muted small right">{{ changeNotes.length }} 字</div></div>
         </section>
+        </div>
       </div>
       </ContentTransition>
     </template>
-    <div v-if="detail" class="ask card">
-      <textarea v-model="ask" class="text" rows="1" placeholder="告诉我这个镜头怎么改…" aria-label="镜头修改意见"
+    <div v-if="detail" class="ask">
+      <div class="ask-field"><label for="shot-change-request">对话修改 · 镜头 {{ current + 1 }}</label><textarea id="shot-change-request" v-model="ask" class="text" rows="2" placeholder="描述想调整的画面、口播或节奏…" aria-label="镜头修改意见"
                 @keydown.enter.exact.prevent="sendAsk" />
+      </div>
       <button type="button" class="send" :disabled="!ask.trim() || asking" aria-label="发送到对话" @click="sendAsk"><VIcon name="send" :size="20" /></button>
     </div>
     <ConfirmGenerateDialog :open="confirmOpen" :plan-id="detail?.plan.id ?? null" :shot-id="redoShotId" :stage="redoShotId ? 'IMAGES' : 'CONTINUOUS'" @close="confirmOpen = false; redoShotId = null" @confirmed="generated" />
@@ -237,48 +285,53 @@ function generated(): void {
 </template>
 
 <style scoped>
-.editor { height: 100%; overflow: auto; scrollbar-gutter: stable; padding: 0 28px 28px; }
-.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; }
-.plan-context { padding: 0 0 16px; margin-bottom: 14px; border-bottom: 1px solid var(--border); }
-.plan-format { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; font-size: 13px; }.plan-format select { width: 150px; }
+.editor { height: 100%; min-height: 0; min-width: 0; overflow: hidden; display: flex; flex-direction: column; padding: 0 20px 12px; container: plan-editor / inline-size; }
+.editor :deep(.page-header) { margin-bottom: 12px; gap: 12px; }.editor :deep(.page-title) { font-size: 24px; line-height: 30px; }.editor :deep(.page-description) { font-size: 12px; margin-top: 4px; }
+.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; flex: none; min-width: 0; }
+.plan-context { margin-bottom: 10px; }.plan-context strong { font-weight: 500; max-width: 38%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.plan-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex: none; padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--border); }
+.plan-format { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }.plan-format select { width: 134px; min-height: 34px; padding-block: 5px; }
 .slash { color: var(--faint); }
-.status { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); font-size: 13px; color: var(--text-2); margin-left: 6px; }
+.status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); margin-left: auto; }
 .status i { width: 7px; height: 7px; border-radius: 50%; background: var(--warning); }
 .status i.ok { background: var(--accent); }
-.tabs { display: flex; gap: 28px; border-bottom: 1px solid var(--border); margin-bottom: 14px; }
-.tabs button { height: 40px; border: 0; background: none; font-size: 17px; border-bottom: 3px solid transparent; padding: 0 16px; }
-.tabs button.on { color: var(--primary-text); border-bottom-color: var(--primary); font-weight: 700; }
-.ro { display: flex; align-items: center; gap: 6px; padding: 10px 14px; border-radius: 10px; background: var(--info-soft); color: var(--info); margin-bottom: 12px; }
-.script { padding: 18px; }
-.cols { display: grid; grid-template-columns: 320px 1fr 330px; gap: 12px; align-items: start; }
+.tabs { display: flex; gap: 3px; flex: none; padding: 3px; background: var(--surface-soft); border-radius: 8px; }
+.tabs button { height: 30px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 13px; padding: 0 14px; }
+.tabs button.on { color: var(--text); background: var(--surface); box-shadow: 0 1px 3px #0000000d; font-weight: 500; }
+.ro { display: flex; align-items: center; gap: 6px; flex: none; padding: 0 0 10px; color: var(--muted); font-size: 12px; }
+.editor-content { overflow: hidden; }.script { flex: 1; min-height: 0; padding: 18px; overflow: auto; }.script textarea { min-height: 260px; }
+.cols { flex: 1; min-height: 0; min-width: 0; display: grid; grid-template-columns: minmax(210px, 270px) minmax(0, 1fr); gap: 12px; overflow: hidden; }
+.editing-area { min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(230px, .52fr); gap: 12px; overflow: hidden; }
 .card { box-shadow: none; }
-.list { padding: 14px; display: flex; flex-direction: column; gap: 8px; }
-.list-head { display: flex; gap: 10px; align-items: baseline; padding: 4px 4px 8px; }
-.shot { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 12px; border: 1px solid transparent; background: none; text-align: left; }
+.list { min-width: 0; min-height: 0; padding: 10px; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.list-head { display: flex; justify-content: space-between; gap: 8px; align-items: center; flex: none; font-size: 13px; padding: 0 2px; }.list-head strong { font-weight: 600; }
+.shot-list { min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-gutter: stable; display: flex; flex-direction: column; gap: 6px; }
+.shot { min-width: 0; display: flex; align-items: center; gap: 9px; padding: 9px 7px; border-radius: 8px; border: 1px solid transparent; background: none; text-align: left; }
 .shot:hover { background: var(--surface-soft); }
-.shot.on { border-color: var(--accent); background: var(--primary-soft); }
-.shot small { display: block; margin-top: 4px; }
-.th { width: 92px; height: 70px; border-radius: 8px; overflow: hidden; background: var(--surface-muted); display: grid; place-items: center; color: var(--muted); flex: none; }
-.th img { width: 100%; height: 100%; object-fit: cover; }
-.ask { position: sticky; bottom: 0; display: flex; align-items: center; gap: 12px; margin-top: 14px; padding: 12px 12px 12px 20px; }
-.ask .text { flex: 1; border: 0; outline: none; resize: none; font: inherit; font-size: 15px; background: transparent; }
-.ask .send { width: 48px; height: 48px; border-radius: 50%; border: 0; background: var(--primary); color: var(--on-primary); display: grid; place-items: center; }
+.shot.on { border-color: var(--border-strong); background: var(--surface-soft); }
+.shot-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }.shot-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: 12px; font-weight: 500; line-height: 1.5; }
+.shot-time { font-size: 11px; color: var(--text-2); font-variant-numeric: tabular-nums; display: flex; gap: 6px; flex-wrap: wrap; }.shot-time span { white-space: nowrap; }.shot-origin, .shot-update { font-size: 10px; line-height: 1.4; color: var(--muted); }.shot-update { color: var(--warning); }
+.preview-warning { margin: 0; font-size: 11px; color: var(--muted); line-height: 1.5; }
+.ask { flex: none; min-width: 0; display: flex; align-items: flex-end; gap: 12px; margin-top: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+.ask-field { flex: 1; min-width: 0; }.ask-field label { display: block; margin-bottom: 4px; color: var(--muted); font-size: 11px; }
+.ask .text { display: block; width: 100%; min-width: 0; max-height: 88px; border: 0; outline: none; resize: none; font: inherit; font-size: 13px; line-height: 1.5; color: var(--text); background: transparent; }
+.ask .send { width: 36px; height: 36px; flex: none; border-radius: 50%; border: 0; background: var(--primary); color: var(--on-primary); display: grid; place-items: center; }
 .ask .send:disabled { background: var(--primary-disabled); color: var(--on-primary-disabled); cursor: not-allowed; }
-.no { width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--border-strong); display: grid; place-items: center; font-size: 13px; flex: none; background: var(--surface); }
-.no.big { width: 34px; height: 34px; font-size: 15px; }
-.add { margin-top: 6px; }
-.detail { padding: 18px 20px; display: flex; flex-direction: column; gap: 8px; }
-.detail-head { display: flex; align-items: center; gap: 12px; font-size: 19px; padding-bottom: 10px; border-bottom: 1px solid var(--border); margin-bottom: 6px; }
-.icon { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); display: grid; place-items: center; }
-.lbl { display: flex; align-items: center; gap: 8px; font-weight: 600; margin-top: 10px; }
-.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 8px; }
-.shot-actions { display: flex; gap: 10px; margin-top: 12px; }
-.aside { display: flex; flex-direction: column; gap: 12px; }
-.box { padding: 16px 18px; display: flex; flex-direction: column; gap: 6px; }
-.box h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 17px; }
-.lbl2 { font-size: 13px; color: var(--text-2); font-weight: 600; margin-top: 6px; }
-.small { font-size: 13px; }
+.add { flex: none; min-height: 32px; font-size: 12px; }
+.detail { min-width: 0; min-height: 0; padding: 16px; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.detail-head { display: flex; align-items: center; gap: 8px; padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--border); }.detail-heading { min-width: 0; flex: 1; }.eyebrow { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }.detail-heading h2 { font-size: 16px; font-weight: 600; line-height: 1.5; margin: 4px 0 0; overflow-wrap: anywhere; }
+.icon { width: 28px; height: 28px; flex: none; border-radius: 7px; border: 1px solid var(--border); background: var(--surface); display: grid; place-items: center; }.icon:disabled { opacity: .45; }
+.lbl { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; margin: 16px 0 6px; }
+.editor textarea.input { width: 100%; min-width: 0; line-height: 1.7; font-size: 13px; resize: vertical; }.editor .input { max-width: 100%; }.row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .6fr); gap: 12px; margin-top: 14px; }.field { min-width: 0; }.field label { font-size: 12px; }
+.shot-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
+.aside { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.box { flex: none; min-width: 0; padding: 14px; display: flex; flex-direction: column; gap: 6px; }
+.box h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 6px; font-size: 14px; font-weight: 600; }
+.lbl2 { font-size: 12px; color: var(--text-2); font-weight: 500; margin-top: 8px; }
+.small { font-size: 12px; line-height: 1.6; }
 .right { text-align: right; }
-@media (max-width: 1280px) { .cols { grid-template-columns: 260px minmax(0, 1fr); }.aside { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }.th { width: 56px; height: 50px; }.detail-head { flex-wrap: wrap; } }
-@media (max-width: 760px) { .editor { padding-inline: 16px; }.cols, .aside { grid-template-columns: minmax(0, 1fr); }.list { max-height: 270px; overflow: auto; }.row2 { grid-template-columns: minmax(0, 1fr); } }
+@container plan-editor (max-width: 1120px) { .cols { grid-template-columns: minmax(190px, 230px) minmax(0, 1fr); }.editing-area { display: block; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }.detail, .aside { overflow: visible; }.aside { margin-top: 12px; }.editor :deep(.page-description) { max-width: 400px; } }
+@container plan-editor (max-width: 640px) { .cols { display: flex; flex-direction: column; }.list { flex: none; max-height: 188px; }.shot-list { flex: 0 0 84px; flex-direction: row; overflow-x: auto; overflow-y: hidden; }.shot { flex: 0 0 230px; padding-block: 6px; }.shot-time { flex-wrap: nowrap; }.shot-title { -webkit-line-clamp: 1; }.shot-update { display: none; }.list-head { padding: 0; }.add { align-self: flex-start; padding: 3px 9px; min-height: 25px; }.editing-area { flex: 1; }.detail :deep(.preview-surface) { height: 116px; }.plan-toolbar { flex-wrap: wrap; gap: 6px; }.plan-format { flex: 1; }.plan-format > label { display: none; }.plan-format select { width: 118px; }.row2 { grid-template-columns: minmax(0, 1fr); }.editor :deep(.page-description) { display: none; }.editor :deep(.page-header) { gap: 8px; }.editor :deep(.page-actions) { gap: 6px; }.editor :deep(.page-actions .btn) { font-size: 12px; padding-inline: 9px; min-height: 32px; }.ro { font-size: 11px; } }
+@container plan-editor (max-width: 480px) { .editor :deep(.page-header) { flex-wrap: wrap; }.editor :deep(.page-heading) { flex: 1 1 100%; }.editor :deep(.page-title) { font-size: 20px; line-height: 26px; }.editor :deep(.page-actions) { justify-content: flex-start; } }
+@media (max-height: 650px) { .editor :deep(.page-description) { display: none; }.editor :deep(.page-header) { margin-bottom: 8px; }.plan-context { margin-bottom: 7px; }.ask { padding-block: 7px; }.ask .text { max-height: 40px; } }
 </style>

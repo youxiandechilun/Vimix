@@ -5,13 +5,14 @@ import CandidateTile from "./CandidateTile.vue";
 import DiscardedCandidates from "./DiscardedCandidates.vue";
 import type { CandidateView, TaskView } from "@/types/content";
 
-/** 原会话中的任务卡：真实步骤与状态；只有可靠计数时显示“已完成 n / m”，不编造百分比或时间。 */
+/** 原会话中的任务卡：处理进度与成功交付分开呈现，依赖失败不得冒充已经提交。 */
 const props = withDefaults(defineProps<{ task: TaskView; candidateBusyIds?: number[] }>(), { candidateBusyIds: () => [] });
 const emit = defineEmits<{ cancel: []; save: [c: CandidateView]; discard: [c: CandidateView]; select: [c: CandidateView, selected: boolean];
   restore: [c: CandidateView]; restoreAll: [candidates: CandidateView[]]; modify: [c: CandidateView]; optimize: [c: CandidateView]; chooseImage: [c: CandidateView];
   reference: [c: CandidateView]; addAudio: [c: CandidateView];
-  discardRest: []; compose: []; adjust: []; continueVideo: [] }>();
+  discardRest: []; compose: []; adjust: []; continueVideo: []; resume: []; openPlan: [planId: number]; viewTask: [taskId: number] }>();
 const expanded = ref(false);
+const notSubmitted = (step: TaskView["steps"][number]) => ["DEPENDENCY_FAILED", "MEDIA_NOT_SUBMITTED"].includes(step.errorCode ?? "");
 
 const running = computed(() => ["QUEUED", "RUNNING", "CANCEL_REQUESTED"].includes(props.task.status));
 const automatic = computed(() => props.task.generationStage === "AUTO" || props.task.generationStage === "CONTINUOUS");
@@ -26,14 +27,20 @@ const summary = computed(() => {
   const s = props.task.steps;
   const runningStep = s.find((x) => x.status === "RUNNING");
   const queued = s.filter((x) => x.status === "QUEUED").length;
-  const failed = s.filter((x) => x.status === "FAILED").length;
+  const failed = s.filter((x) => x.status === "FAILED" && !notSubmitted(x)).length;
+  const skipped = s.filter(notSubmitted).length;
   const parts: string[] = [];
   if (runningStep) parts.push(isImageDesign.value && runningStep.stepType === "IMAGE" ? "宣传图片生成中" : `镜头 ${runningStep.shotNo ?? "-"} ${runningStep.stepType === "IMAGE" ? "关键帧" : "视频"}处理中`);
   if (queued) parts.push(`${queued} 个单位等待中`);
-  if (failed) parts.push(`${failed} 个失败（未交付不扣积分）`);
+  if (failed) parts.push(`${failed} 个步骤未交付`);
+  if (skipped) parts.push(`${skipped} 个步骤未提交`);
   return parts.join("，");
 });
 const visible = computed(() => props.task.candidates.filter((c) => c.status !== "DISCARDED"));
+const deliverySummary = computed(() => `已交付 ${props.task.candidates.filter(candidate => candidate.kind === "IMAGE").length} 张图片、${props.task.candidates.filter(candidate => candidate.kind === "VIDEO").length} 段视频`);
+const resultSummary = computed(() => [
+  ["IMAGE", "张图片"], ["VIDEO", "段视频"], ["AUDIO", "段音频"],
+].flatMap(([kind, label]) => { const count = visible.value.filter(candidate => candidate.kind === kind).length; return count ? [`${count} ${label}`] : []; }).join("、"));
 const discarded = computed(() => props.task.candidates.filter((c) => c.status === "DISCARDED"));
 const hasLive = computed(() => props.task.candidates.some((c) => c.status === "AVAILABLE"));
 const hasSelected = computed(() => props.task.candidates.some((c) => c.selectedForCompose && c.status === "AVAILABLE"));
@@ -52,7 +59,7 @@ const stepStatus: Record<string, string> = { QUEUED: "等待", RUNNING: "处理�
       </svg>
       <div class="grow">
         <div class="headline">
-          {{ title }}<template v-if="task.progressTotal"> · 已完成 {{ task.progressDone ?? 0 }} / {{ task.progressTotal }}</template>
+          {{ title }}<template v-if="task.progressTotal"> · 已处理 {{ task.progressDone ?? 0 }} / {{ task.progressTotal }}</template>
           <span class="tag" :class="task.status === 'FAILED' ? 'danger' : task.status === 'UNKNOWN' || task.status === 'PARTIAL' ? 'warn' : running ? 'info' : ''">{{ statusText }}</span>
           <span v-if="task.isDev" class="tag dev">开发模拟</span>
         </div>
@@ -67,13 +74,21 @@ const stepStatus: Record<string, string> = { QUEUED: "等待", RUNNING: "处理�
       <li v-for="s in task.steps" :key="s.stepNo">
         <span class="no">{{ s.stepNo }}</span>
         <span class="grow">{{ isImageDesign && s.stepType === 'IMAGE' ? '图片' : `镜头 ${s.shotNo ?? '-'} · ${s.stepType === 'IMAGE' ? '图片' : '视频'}` }}</span>
-        <span class="tag" :class="s.status === 'FAILED' ? 'danger' : s.status === 'SUCCEEDED' ? '' : 'gray'">{{ stepStatus[s.status] ?? s.status }}</span>
+        <span class="tag" :class="s.status === 'FAILED' ? 'danger' : s.status === 'SUCCEEDED' ? '' : 'gray'">{{ notSubmitted(s) ? '未提交' : stepStatus[s.status] ?? s.status }}</span>
         <span v-if="s.errorMessage" class="muted small err">{{ s.errorMessage }}</span>
       </li>
     </ol>
     <p v-if="automatic && running && !task.progressText" class="automatic-note muted">{{ task.generationStage === 'CONTINUOUS' ? '正在依次续接上一段末帧，全部完成后自动拼接。' : '正在生成各镜头的首帧与视频，全部完成后自动拼接。' }}</p>
-    <details v-if="automatic && visible.length" class="process-results">
-      <summary>查看已生成的图片与片段 · {{ visible.length }} 个</summary>
+    <div v-if="automatic" class="actions">
+      <span class="muted small">{{ deliverySummary }}</span>
+      <button v-if="task.planVersionId" type="button" class="btn" @click="emit('openPlan', task.planVersionId)">查看原方案</button>
+      <button v-if="task.continuationTaskId" type="button" class="btn soft" @click="emit('viewTask', task.continuationTaskId)">查看后续任务</button>
+      <button v-else-if="task.canResume" type="button" class="btn primary" @click="emit('resume')"><VIcon name="play-fill" :size="14" />继续生成</button>
+    </div>
+    <p v-if="automatic && summary" class="automatic-note muted">{{ summary }}；未交付不扣生成积分。</p>
+    <p v-if="automatic && !task.canResume && !task.continuationTaskId && task.resumeUnavailableReason && ['PARTIAL', 'FAILED', 'UNKNOWN'].includes(task.status)" class="automatic-note muted">{{ task.resumeUnavailableReason }}</p>
+    <details v-if="automatic && visible.length" class="process-results" :open="!running">
+      <summary>查看已生成结果 · {{ resultSummary }}</summary>
       <div class="tiles"><CandidateTile v-for="c in visible" :key="c.id" :candidate="c" :busy="candidateBusyIds.includes(c.id)" managed :allow-video-select="false" @save="emit('save', c)" @reference="emit('reference', c)" /></div>
     </details>
     <div v-else-if="visible.length" class="tiles">

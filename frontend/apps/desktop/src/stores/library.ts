@@ -11,6 +11,7 @@ export const useLibrary = defineStore("library", () => {
   const loaded = ref(false);
   const workGroups = ref<WorkGroup[]>([]);
   let refreshVersion = 0;
+  let workRefreshVersion = 0;
 
   async function refresh(): Promise<void> {
     const version = ++refreshVersion;
@@ -23,7 +24,9 @@ export const useLibrary = defineStore("library", () => {
   }
 
   async function refreshWorkGroups(): Promise<void> {
-    workGroups.value = await workApi.groups();
+    const version = ++workRefreshVersion, token = getToken();
+    const groups = await workApi.groups();
+    if (version === workRefreshVersion && token === getToken()) workGroups.value = groups;
   }
 
   function projectsOf(creatorId: number | null): Project[] {

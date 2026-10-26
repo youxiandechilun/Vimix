@@ -188,6 +188,33 @@ class ChatCandidateFeedbackTest {
         verify(repeats).maybeAutoGenerate(7, 3, 31);
     }
 
+    @Test void canvasPlanCannotStartWhileGenerationRunsOrIsPaused() {
+        var request=new ChatService.SendRequest("生成画布方案","canvas",1L,null,20L,null,List.of(),"ARRANGE",List.of(),"CANVAS_PLAN");
+        when(messages.hasUnfinishedWork(7,3)).thenReturn(true);
+        assertThrows(BusinessException.class,()->service.send(7,3,request));
+        when(messages.hasUnfinishedWork(7,3)).thenReturn(false);
+        when(messages.hasPausedGeneration(7,3)).thenReturn(true);
+        assertThrows(BusinessException.class,()->service.send(7,3,request));
+        verifyNoInteractions(billing,units,taskCreation);
+    }
+
+    @Test void canvasPlanRechecksInsideProjectLockAndReleasesUnusedAuthorization() {
+        var request=new ChatService.SendRequest("生成画布方案","canvas",1L,null,20L,null,List.of(),null,null,"CANVAS_PLAN");
+        when(messages.hasUnfinishedWork(7,3)).thenReturn(false,true);
+        assertThrows(BusinessException.class,()->service.send(7,3,request));
+        verify(billing).authorize(any()); verify(billing).releaseUnused(40);
+        verifyNoInteractions(units,taskCreation);
+        verify(messages,never()).insertMessage(any(),anyLong(),anyString(),anyString(),anyString(),any(),any(),anyString(),any());
+    }
+
+    @Test void releasedAuthorizationCannotStartANewChatWithoutAnotherConfirmation() {
+        var closed=mock(AuthorizationRow.class); when(closed.status()).thenReturn("RELEASED");
+        when(billing.authorize(any())).thenReturn(closed);
+        assertEquals(com.vimix.common.web.ErrorCode.AUTHORIZATION_CHANGED,
+                assertThrows(BusinessException.class,()->service.send(7,3,request(null))).code());
+        verifyNoInteractions(units,taskCreation);
+    }
+
     private void withAudio() {
         var object = new ObjectRow(80, 7, "PERSISTENT", "audio", 1, "audio/wav", "persistent/7/audio.wav",
                 null, null, 1000L, Instant.EPOCH);

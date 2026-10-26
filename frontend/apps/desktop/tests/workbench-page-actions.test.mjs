@@ -106,6 +106,56 @@ for (const outputKind of ['VIDEO', 'POSTER']) test(`工作台${outputKind}方案
   assert.deepEqual(submitted, []);
 });
 
+test('暂停NOTICE显示原任务真实交付数量、大图入口与继续按钮，打开续跑只报价缺失部分', async context => {
+  const task = { id: 7, taskType: 'GENERATE', planVersionId: 1, generationStage: 'CONTINUOUS', status: 'PARTIAL', canResume: true,
+    continuationTaskId: null, progressDone: 10, progressTotal: 10, errorMessage: '部分片段未交付', progressText: null, isDev: false,
+    steps: [{ stepNo: 1, stepType: 'IMAGE', status: 'SUCCEEDED', shotNo: 1 }, { stepNo: 2, stepType: 'VIDEO', status: 'FAILED', shotNo: 1, errorCode: 'MEDIA_RECONCILIATION_EXPIRED' },
+      ...Array.from({ length: 8 }, (_, i) => ({ stepNo: i + 3, stepType: 'VIDEO', status: 'FAILED', shotNo: i + 2, errorCode: 'DEPENDENCY_FAILED' }))],
+    candidates: [{ id: 77, kind: 'IMAGE', shotId: 50, shotNo: 1, status: 'AVAILABLE', title: '已交付首帧', url: '/local-test.png', expiresAt: '2099-01-01T00:00:00Z', isDev: false }] };
+  const messages = [{ id: 100, role: 'AGENT', kind: 'NOTICE', status: 'COMPLETE', content: '自动成片暂停', createdAt: '2026-10-26T00:00:00Z', plan: null, task, chatTask: null }];
+  const quotes = [], submissions = [];
+  context.mock.method(workbenchApi, 'plan', async id => ({ plan: { id, projectId: 8, title: '原确认方案', versionNo: 1, scriptText: '原冻结文案' }, shots: [], shotAssets: {} }));
+  context.mock.method(workbenchApi, 'generationResumeQuote', async id => { quotes.push(id); return { planVersionId: 1, stage: 'CONTINUOUS', totalMicro: '9000000', availableMicro: '10000000', shortfallMicro: '0', blockers: [], lines: [], units: [{ stepNo: 2, stepType: 'VIDEO', shotId: 50 }] }; });
+  context.mock.method(workbenchApi, 'generationResume', async (...args) => { submissions.push(args); return { id: 9 }; });
+  context.mock.method(workbenchApi, 'confirm', async () => assert.fail('不能按最新v2重新全价生成'));
+  const state = await mount(context, { messages });
+  assert.match(textOf(state.view.host), /已处理 10 \/ 10/); assert.doesNotMatch(textOf(state.view.host), /已完成 10 \/ 10/);
+  assert.match(textOf(state.view.host), /已交付 1 张图片、0 段视频/);
+  assert.match(textOf(state.view.host), /1 个步骤未交付，8 个步骤未提交/);
+  assert.equal(state.view.nodes().find(node => node.tag === 'details' && String(node.props.class).includes('process-results')).props.open, true);
+  assert.ok(labeled(state.view, '查看大图：已交付首帧')); assert.ok(button(state.view, '查看原方案'));
+  await click(button(state.view, '继续生成'));
+  assert.deepEqual(quotes, [7]); assert.deepEqual(submissions, []);
+  assert.match(textOf(state.view.body), /原确认方案/);
+  await click(button(state.view, '确认费用并继续生成'));
+  assert.equal(submissions.length, 1); assert.equal(submissions[0][0], 7); assert.equal(submissions[0][2], '9000000');
+});
+
+test('待核实任务不提供继续生成，已续跑的旧任务只引导后续任务，普通通知不猜测任务ID', async context => {
+  const task = { id: 7, taskType: 'GENERATE', planVersionId: 1, generationStage: 'CONTINUOUS', status: 'UNKNOWN', canResume: false,
+    resumeUnavailableReason: '原视频结果仍待核实', continuationTaskId: null, progressDone: 1, progressTotal: 2, steps: [], candidates: [], isDev: false };
+  const messages = [{ id: 100, role: 'AGENT', kind: 'NOTICE', status: 'COMPLETE', content: '任务 999 暂停', createdAt: '2026-10-26T00:00:00Z', plan: null, task, chatTask: null },
+    { id: 101, role: 'AGENT', kind: 'NOTICE', status: 'COMPLETE', content: '任务 888 暂停', createdAt: '2026-10-26T00:00:00Z', plan: null, task: null, chatTask: null }];
+  const state = await mount(context, { messages });
+  assert.equal(button(state.view, '继续生成'), undefined); assert.match(textOf(state.view.host), /原视频结果仍待核实/);
+  assert.equal(state.view.nodes().filter(node => node.tag === 'button' && textOf(node).trim() === '查看原方案').length, 1);
+  task.status = 'PARTIAL'; task.continuationTaskId = 9;
+  task.candidates = [{ id: 77, kind: 'IMAGE', shotId: 50, shotNo: 1, status: 'AVAILABLE', title: '未发送引用', url: '/local.png', expiresAt: '2099-01-01T00:00:00Z', isDev: false }];
+  messages.push({ id: 102, role: 'AGENT', kind: 'TASK', status: 'COMPLETE', content: '后续任务', createdAt: '2026-10-26T00:00:00Z', plan: null, task: { ...task, id: 9, status: 'SUCCEEDED', continuationTaskId: null, candidates: [] }, chatTask: null });
+  await state.router.push('/workbench/9'); await settle(); await state.router.push('/workbench/8'); await settle();
+  assert.equal(button(state.view, '继续生成'), undefined);
+  // 轻量宿主不实现 document.querySelector，引用完成后的焦点操作不影响本项状态断言。
+  globalThis.document.querySelector = () => null;
+  await click(labeled(state.view, '未发送引用 的操作')); await click(button(state.view, '引用到对话')); await type(state.view, '尚未发送的修改要求');
+  assert.ok(labeled(state.view, '取消引用 未发送引用'));
+  const originalPath = state.router.currentRoute.value.fullPath;
+  await click(button(state.view, '查看后续任务'));
+  assert.equal(state.router.currentRoute.value.fullPath, originalPath);
+  assert.ok(String(state.view.nodes().find(node => node.props['data-mid'] === 102).props.class).includes('focused'));
+  assert.ok(labeled(state.view, '取消引用 未发送引用')); assert.equal(labeled(state.view, '对话输入').props.value, '尚未发送的修改要求');
+  await click(button(state.view, '查看后续任务')); assert.ok(labeled(state.view, '取消引用 未发送引用'));
+});
+
 test('真实页面setup延迟期间，取消资料、发送及再次切换来源均不发写请求，输入继续保留', async context => {
   const pending = deferred();
   const state = await mount(context, { setup: () => pending.promise });

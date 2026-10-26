@@ -39,6 +39,23 @@ class AutomaticVideoServiceTest {
         service = new AutomaticVideoService(automatic, tasks, compose, projects, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
+    @Test void successfulAutomaticCompositionReleasesOnlyUnreferencedFrozenObjects() {
+        var storage=mock(com.vimix.asset.service.StorageService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"storage",storage);
+        when(tasks.find(SOURCE)).thenReturn(Optional.of(task(SOURCE,"GENERATE","SUCCEEDED")));
+        when(compose.composeAutomatic(USER,PROJECT,PLAN,SOURCE)).thenReturn(task(COMPOSE,"COMPOSE","SUCCEEDED"));
+        when(automatic.finish(eq(SOURCE),eq("SUCCEEDED"),isNull(),any())).thenReturn(1);
+        var a=mock(com.vimix.workbench.model.WorkbenchRows.CandidateRow.class);
+        var b=mock(com.vimix.workbench.model.WorkbenchRows.CandidateRow.class);
+        when(a.objectId()).thenReturn(400L); when(b.objectId()).thenReturn(400L);
+        when(tasks.candidatesByTask(SOURCE)).thenReturn(List.of(a,b));
+        service.advance(run(null));
+        var order=inOrder(automatic,storage);
+        order.verify(automatic).finish(eq(SOURCE),eq("SUCCEEDED"),isNull(),any());
+        order.verify(storage).deleteIfUnreferenced(400L);
+        verifyNoMoreInteractions(storage);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"QUEUED", "RUNNING", "UNKNOWN", "CANCEL_REQUESTED"})
     void incompleteOrUnknownGenerationNeverStartsComposition(String status) {

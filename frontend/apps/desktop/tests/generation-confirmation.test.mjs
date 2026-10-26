@@ -45,6 +45,46 @@ test("默认只报价图片，完整方案与镜头可查看，未确认前不�
   assert.equal(writes, 0);
 });
 
+test('继续原任务只读取缺失报价，固定原模型与方式，确认前不提交并保留网络重试键', async context => {
+  mockReads(context); let fail = true; const calls = [], events = [];
+  context.mock.method(workbenchApi, 'generationResumeQuote', async () => quote('CONTINUOUS'));
+  context.mock.method(workbenchApi, 'generationResume', async (...args) => { calls.push(args); if (fail) throw new Error('连接中断'); return { id: 12 }; });
+  context.mock.method(workbenchApi, 'confirm', async () => assert.fail('续跑不能重新确认整条方案'));
+  const view = await mountComponent(context, ConfirmGenerateDialog, { open: true, planId: 6, stage: 'CONTINUOUS', resumeTaskId: 7, onConfirmed: () => events.push('confirmed') });
+  assert.equal(workbenchApi.generationResumeQuote.mock.calls[0].arguments[0], 7);
+  assert.equal(workbenchApi.quote.mock.calls.length, 0); assert.equal(modelApi.preferences.mock.calls.length, 0);
+  assert.equal(view.nodes().filter(node => node.tag === 'select').length, 0);
+  assert.match(textOf(view.body), /保留已交付结果/); assert.match(textOf(view.body), /本次补齐：视频片段/);
+  assert.equal(calls.length, 0);
+  await click(button(view, '确认费用并继续生成')); assert.match(textOf(view.body), /连接中断/);
+  view.props.value = { ...view.props.value, open: false }; await settle();
+  view.props.value = { ...view.props.value, open: true }; await settle(); fail = false;
+  await click(button(view, '确认费用并继续生成'));
+  assert.deepEqual(calls[1], calls[0]); assert.equal(calls[0][0], 7); assert.equal(calls[0][2], '2000000'); assert.deepEqual(events, ['confirmed']);
+});
+
+test('全部素材已交付时零积分重新合成仍可确认，普通空方案不因此放开', async context => {
+  mockReads(context); const calls = [];
+  context.mock.method(workbenchApi, 'generationResumeQuote', async () => quote('AUTO', { units: [], lines: [], totalMicro: '0' }));
+  context.mock.method(workbenchApi, 'generationResume', async (...args) => calls.push(args));
+  const view = await mountComponent(context, ConfirmGenerateDialog, { open: true, planId: 6, stage: 'AUTO', resumeTaskId: 7 });
+  assert.match(textOf(view.body), /不调用生成模型/); assert.match(textOf(view.body), /本次预占\s*0 积分/);
+  await click(button(view, '确认重新合成'));
+  assert.equal(calls.length, 1); assert.equal(calls[0][2], '0');
+  context.mock.method(workbenchApi, 'quote', async () => quote('AUTO', { units: [], lines: [], totalMicro: '0' }));
+  view.props.value = { ...view.props.value, resumeTaskId: null }; await settle();
+  assert.equal(button(view, '确认费用并自动成片').props.disabled, true);
+});
+
+test('原任务不允许继续时显示真实阻塞原因且不创建后继任务', async context => {
+  mockReads(context); let writes = 0;
+  context.mock.method(workbenchApi, 'generationResumeQuote', async () => quote('CONTINUOUS', { blockers: ['原视频结果正在核实，暂不能继续'] }));
+  context.mock.method(workbenchApi, 'generationResume', async () => { writes++; });
+  const view = await mountComponent(context, ConfirmGenerateDialog, { open: true, planId: 6, stage: 'CONTINUOUS', resumeTaskId: 7 });
+  assert.match(textOf(view.body), /原视频结果正在核实/);
+  assert.equal(await click(button(view, '确认费用并继续生成')), false); assert.equal(writes, 0);
+});
+
 test("提交期间阻止重复点击和关闭，成功后只触发confirmed事件", async context => {
   mockReads(context);
   let release; const events = [], calls = [];

@@ -63,7 +63,7 @@ const closeAudioConfirm = ref(false);
 const audioCandidate = ref<CandidateView | null>(null);
 const removeProjectConfirm = ref(false);
 const editDesign = ref<ImageDesign | null>(null);
-const projectCandidates = computed(() => wb.messages.value.flatMap(message => message.task?.candidates ?? []));
+const projectCandidates = computed(() => [...new Map(wb.messages.value.flatMap(message => message.task?.candidates ?? []).map(candidate => [candidate.id, candidate])).values()]);
 const sending = ref(false);
 const modelSaving = ref(false);
 const selectionBusy = ref(false);
@@ -79,6 +79,9 @@ const draftReference = ref<number | null>(null);
 const modelId = ref<number | null>(null);
 const effort = ref<string | null>(null);
 const confirmPlanId = ref<number | null>(null);
+const resumeTaskId = ref<number | null>(null);
+const focusedTaskId = ref<number | null>(null);
+const focusRequestKey = ref(0);
 const confirmStage = ref<GenerationStage>("IMAGES");
 const confirmShotId = ref<number | null>(null);
 const editCandidate = ref<CandidateView | null>(null);
@@ -129,6 +132,7 @@ async function canvasGenerated(): Promise<void> {
 const candidateScope = computed(() => `${ownerId.value}:${route.fullPath}`);
 let sendEpoch = 0;
 watch(candidateScope, () => { sendEpoch++; }, { flush: "sync" });
+watch(candidateScope, () => { focusedTaskId.value = null; }, { flush: "sync" });
 const candidateActions = useCandidateActions(candidateScope, wb.refreshMessages,
   (message, failed) => failed ? toast.error(message) : toast.success(message));
 const currentTextModel = computed(() => wb.textPref.value?.options.find(m => m.id === modelId.value) ?? null);
@@ -164,9 +168,9 @@ const pendingAssets = computed(() => wb.selectedAssets.value.filter(asset => pen
 const pendingSources = computed(() => selectedSources.value.filter(source => pendingContext.pending(source.itemType, source.itemId)));
 const crumbs = computed(() => [creator.value?.nickname ?? "未选博主", project.value?.title ?? "新建创作"]);
 const focusMessageId = computed(() => {
-  if (route.query.message) return Number(route.query.message);
-  const taskId = Number(route.query.task ?? 0);
-  return taskId ? wb.messages.value.find((m) => m.task?.id === taskId)?.id ?? null : null;
+  if (focusedTaskId.value === null && route.query.message) return Number(route.query.message);
+  const taskId = focusedTaskId.value ?? Number(route.query.task ?? 0);
+  return taskId ? wb.messages.value.find((m) => m.task?.id === taskId || m.chatTask?.id === taskId)?.id ?? null : null;
 });
 
 function queryItemId(value: unknown): number | null {
@@ -465,11 +469,26 @@ async function chooseReference(id: number): Promise<void> {
 }
 
 function openConfirmation(planId: number, stage?: GenerationStage, shotId: number | null = null): void {
+  resumeTaskId.value = null;
   const plan = wb.messages.value.find(message => message.plan?.id === planId)?.plan;
   const isImage = plan?.outputKind === "POSTER" || plan?.outputKind === "PRODUCT_IMAGE" || wb.designs.value.some(design => design.planVersionId === planId);
   confirmStage.value = stage ?? (isImage ? "IMAGES" : "CONTINUOUS");
   confirmShotId.value = shotId;
   confirmPlanId.value = planId;
+}
+
+function resumeGeneration(task: TaskView): void {
+  if (!task.canResume || !task.planVersionId || !task.generationStage || task.continuationTaskId) return;
+  confirmStage.value = task.generationStage;
+  confirmShotId.value = null;
+  resumeTaskId.value = task.id;
+  confirmPlanId.value = task.planVersionId;
+}
+
+function viewTask(taskId: number): void {
+  ui.setCanvasOpen(false);
+  focusedTaskId.value = taskId;
+  focusRequestKey.value++;
 }
 
 function continueVideo(task: TaskView): void {
@@ -480,6 +499,7 @@ function continueVideo(task: TaskView): void {
 
 async function generated(): Promise<void> {
   confirmPlanId.value = null;
+  resumeTaskId.value = null;
   await Promise.all([wb.refreshDetail(), wb.refreshMessages()]);
 }
 
@@ -586,13 +606,13 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
                   @save-script="saveScript" @open-plan="projectId && router.push(`/workbench/${projectId}/plan`)" />
     <section class="center conversation-pane" aria-label="聊天区域">
       <MessageList :messages="wb.messages.value" :designs="wb.designs.value" :user-name="session.profile?.nickname ?? '我'" :user-avatar="session.profile?.avatarUrl ?? null"
-                   :latest-plan-id="wb.detail.value?.latestPlan?.id ?? null" :focus-message-id="focusMessageId" :candidate-busy-ids="candidateActions.busyIds.value" :bottom-clearance="contextHeight"
+                   :latest-plan-id="wb.detail.value?.latestPlan?.id ?? null" :focus-message-id="focusMessageId" :focus-request-key="focusRequestKey" :candidate-busy-ids="candidateActions.busyIds.value" :bottom-clearance="contextHeight"
                    @open-plan="(id) => router.push({ path: `/workbench/${projectId}/plan`, query: { plan: String(id) } })"
                    @confirm-plan="id => openConfirmation(id)" @cancel-task="cancelTask"
                    @save="c => candidateActions.run('save', [c])" @discard="c => candidateActions.run('discard', [c])" @select="(c, v) => candidateActions.run('select', [c], v)"
                    @restore="c => candidateActions.run('restore', [c])" @restore-all="cs => candidateActions.run('restore', cs)"
                    @modify="c => openCandidate(c, 'modify')" @optimize="c => openCandidate(c, 'optimize')" @choose-image="c => candidateActions.run('chooseImage', [c])"
-                   @continue-video="continueVideo"
+                   @continue-video="continueVideo" @resume-generation="resumeGeneration" @view-task="viewTask"
                    @reference="referenceCandidate" @add-audio="openAudio" @reference-text="referenceText"
                    @edit-design="editDesign = $event" @reference-design="referenceDesign"
                    @discard-rest="discardRest" @compose="compose" @adjust="text = text || '这一版需要调整：'" @open-work="(id) => router.push(`/works/${id}`)">
@@ -626,14 +646,14 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
       </div>
     </section>
     <section v-if="canvasMounted && projectId !== null" v-show="canvasVisible" class="canvas-pane" aria-label="元素画布区域">
-      <ProjectElementCanvas :project-id="projectId" embedded :refresh-key="canvasRefreshKey" @generated="canvasGenerated" @reference="referenceObject" @candidate="referenceCandidate" @copy="referenceText" @modify="c => openCandidate(c, 'modify')" @audio="openAudio()" @add-audio="openAudio" @generate-design="id => openConfirmation(id, 'IMAGES')" @reanalyze="reanalyzeDesign" @reference-design="referenceDesign" />
+      <ProjectElementCanvas :project-id="projectId" embedded :refresh-key="canvasRefreshKey" @view-task="viewTask" @generated="canvasGenerated" @reference="referenceObject" @candidate="referenceCandidate" @copy="referenceText" @modify="c => openCandidate(c, 'modify')" @audio="openAudio()" @add-audio="openAudio" @generate-design="id => openConfirmation(id, 'IMAGES')" @reanalyze="reanalyzeDesign" @reference-design="referenceDesign" />
     </section>
     <SidePanel v-if="ui.sidePanelOpen" v-show="!canvasVisible" class="materials-pane" :key="ownerId ?? 'anonymous'" :creator="creator" :mode="mode" :selections="selections" :reference-video-id="referenceVideoId"
                :rule-version-id="ruleVersionId" :selection-busy="selectionBusy || sending || deletingProject || canvasBusy" :picking-reference="referencePickerOpen" :creator-profile-open="creatorProfileOpen"
                :model-id="modelId" :model-supports-images="Boolean(currentTextModel?.acceptsImages && currentTextModel.priceReady)"
                @toggle="toggleSelection" @pick-reference="chooseReference" @change-reference="openReferencePicker" @cancel-reference="closeReferencePicker" @reference-analyzed="referenceAnalysisRevision++"
                @view-creator="openCreatorProfile" @close-creator-profile="closeCreatorProfile" />
-    <ConfirmGenerateDialog :open="confirmPlanId !== null" :plan-id="confirmPlanId" :shot-id="confirmShotId" :stage="confirmStage" @close="confirmPlanId = null" @confirmed="generated" />
+    <ConfirmGenerateDialog :open="confirmPlanId !== null" :plan-id="confirmPlanId" :shot-id="confirmShotId" :stage="confirmStage" :resume-task-id="resumeTaskId" @close="confirmPlanId = null" @confirmed="generated" />
     <CandidateEditDialog :open="editCandidate !== null" :candidate="editCandidate" :mode="editMode" :project-id="projectId" :owner-id="ownerId"
                          :text-model="currentTextModel" :effort="effort" @close="editCandidate = null" @submitted="candidateSubmitted" />
     <RepeatConfigDialog :open="repeatOpen" :project="project" :creator="creator" :rule-name="null" :asset-names="assetNames"

@@ -15,7 +15,7 @@ public interface AutomaticVideoMapper {
     int insert(@Param("taskId") long taskId, @Param("userId") long userId, @Param("projectId") long projectId,
             @Param("planId") long planId, @Param("mode") String mode, @Param("now") Instant now);
 
-    @Select("SELECT * FROM automatic_video_run WHERE plan_version_id=#{planId}")
+    @Select("SELECT * FROM automatic_video_run WHERE plan_version_id=#{planId} ORDER BY created_at DESC,task_id DESC LIMIT 1")
     Optional<Run> forPlan(@Param("planId") long planId);
 
     @Select("SELECT * FROM automatic_video_run WHERE task_id=#{taskId}")

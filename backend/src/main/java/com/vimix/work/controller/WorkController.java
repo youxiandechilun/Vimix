@@ -12,6 +12,8 @@ import com.vimix.work.model.WorkRows.WorkEventRow;
 import com.vimix.work.model.WorkRows.WorkExtraRow;
 import com.vimix.work.model.WorkRows.WorkRow;
 import com.vimix.work.service.WorkService;
+import com.vimix.work.service.WorkCandidateService;
+import com.vimix.work.service.WorkCandidateService.PendingView;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -45,11 +47,14 @@ public class WorkController {
     private final WorkService works;
     private final StorageService storage;
     private final NotificationService notifications;
+    private final WorkCandidateService candidates;
 
-    public WorkController(WorkService works, StorageService storage, NotificationService notifications) {
+    public WorkController(WorkService works, StorageService storage, NotificationService notifications,
+            WorkCandidateService candidates) {
         this.works = works;
         this.storage = storage;
         this.notifications = notifications;
+        this.candidates = candidates;
     }
 
     @GetMapping("/works/groups")
@@ -73,6 +78,14 @@ public class WorkController {
     @GetMapping("/works/{id}")
     public ApiResponse<WorkDetail> get(CurrentUser user, @PathVariable long id) {
         return ApiResponse.ok(new WorkDetail(detailView(user.userId(), works.get(user.userId(), id)), works.events(user.userId(), id)));
+    }
+
+    @GetMapping("/works/candidates")
+    public ApiResponse<PageResult<PendingView>> candidates(CurrentUser user,
+            @RequestParam(required = false) String group, @RequestParam(required = false) String type,
+            @RequestParam(required = false) String keyword, @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "6") int pageSize) {
+        return ApiResponse.ok(candidates.list(user.userId(), group, type, keyword, page, pageSize));
     }
 
     @PostMapping("/works/{id}/download")

@@ -27,12 +27,13 @@ import type { ComposerReference, ImageDesign, ImageDesignReanalysis } from "@/ty
 import { planTime, planTimeline, videoAspectLabel } from "@/utils/plan-timeline";
 
 const props = withDefaults(defineProps<{ projectId: number; embedded?: boolean; refreshKey?: string | number }>(), { embedded: false });
-const emit = defineEmits<{ generated: []; back: []; reference: [reference: ComposerReference]; candidate: [candidate: CandidateView]; modify: [candidate: CandidateView]; copy: [value: { content: string }]; audio: []; addAudio: [candidate: CandidateView]; generateDesign: [planId: number]; reanalyze: [request: ImageDesignReanalysis]; referenceDesign: [design: ImageDesign] }>();
+const emit = defineEmits<{ generated: []; back: []; viewTask: [taskId: number]; reference: [reference: ComposerReference]; candidate: [candidate: CandidateView]; modify: [candidate: CandidateView]; copy: [value: { content: string }]; audio: []; addAudio: [candidate: CandidateView]; generateDesign: [planId: number]; reanalyze: [request: ImageDesignReanalysis]; referenceDesign: [design: ImageDesign] }>();
 const session = useSession();
 const state = useProjectElementCanvas({ projectId: computed(() => props.projectId), ownerId: computed(() => session.profile?.id ?? null),
   token: computed(() => session.token), refreshKey: computed(() => props.refreshKey), onGenerated: () => emit("generated") });
 const { canvas, loading, refreshing, loadError, refreshError, images, audios, profiles, busy, generating,
-  isCreation, views, graphKey, writable, actionLabel, load, bind, generate } = state;
+  isCreation, views, graphKey, writable, actionLabel, load, bind, generate, prepareGenerate,
+  blockingTask, generationBlocked, generationDialogOpen, generationPreview, generationError } = state;
 const selectedId = ref<string | null>(null);
 const selected = computed(() => views.value.find(view => view.element.id === selectedId.value) ?? null);
 const draftText = ref("");
@@ -129,7 +130,8 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
         <button type="button" class="btn ghost sm" @click="historyOpen = true">全部记录</button>
         <button type="button" class="btn ghost sm" @click="emit('audio')"><VIcon name="audio" :size="15" />声音</button>
         <button type="button" class="btn ghost sm" :aria-expanded="sideOpen" :aria-controls="`${graphId}-side`" @click="sideOpen = !sideOpen"><VIcon name="panel" :size="15" />素材与详情</button>
-        <button type="button" class="btn primary sm" :disabled="!writable || !views.length || generating || busy" @click="generate"><VIcon name="wand" :size="16" />{{ generating ? "提交中…" : isCreation ? "生成创作方案" : "生成复刻方案" }}</button>
+        <button v-if="blockingTask" type="button" class="btn soft sm" :title="generationBlocked" @click="emit('viewTask', blockingTask.continuationTaskId ?? blockingTask.id)">查看原任务与结果</button>
+        <button type="button" class="btn primary sm" :title="generationBlocked || undefined" :disabled="!writable || !views.length || generating || busy || !!generationBlocked" @click="prepareGenerate"><VIcon name="wand" :size="16" />{{ generating ? "读取中…" : isCreation ? "生成创作方案" : "生成复刻方案" }}</button>
       </div>
     </header>
 
@@ -258,12 +260,22 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
       </template>
     </ModalDialog>
     <CandidateImagePreview v-if="preview" :open="true" :candidate="preview" @close="preview = null" />
+    <ModalDialog :open="generationDialogOpen" :title="canvas?.planId ? '确认生成新方案' : isCreation ? '生成创作方案' : '生成复刻方案'" :width="540" @close="!generating && (generationDialogOpen = false)">
+      <template v-if="generationPreview">
+        <p>使用 {{ generationPreview.modelName }}，根据当前画布生成一版可审阅的方案。本次文字授权上限为 <strong>20 积分</strong>，按实际用量结算。</p>
+        <p v-if="canvas?.planId">已有方案会保留记录；本次将新建方案版本。若只想查看已有方案或结果，请返回画布查看。</p>
+        <p>生成图片和视频需要另行确认方案与报价。</p>
+        <p v-if="generationError" class="generation-error" role="alert">{{ generationError }}</p>
+      </template>
+      <template #footer><button type="button" class="btn" :disabled="generating" @click="generationDialogOpen = false">返回画布</button><button type="button" class="btn primary" :disabled="generating || !!blockingTask" @click="generate">{{ generating ? '正在提交…' : '确认并生成方案' }}</button></template>
+    </ModalDialog>
     <ImageDesignDialog :design="editDesign" @close="editDesign = null" @saved="load(); emit('generated')" @reanalyze="emit('reanalyze', $event)" />
     <CreativeHistoryDialog ref="historyDialog" :open="historyOpen" :project-id="projectId" :busy-ids="candidateActions.busyIds.value" @close="historyOpen = false" @candidate="emit('candidate', $event); historyOpen = false" @copy="emit('copy', $event); historyOpen = false" @modify="emit('modify', $event); historyOpen = false" @design="editDesign = $event; historyOpen = false" @generate="emit('generateDesign', $event); historyOpen = false" @save="candidateActions.run('save', [$event])" @discard="candidateActions.run('discard', [$event])" @add-audio="emit('addAudio', $event); historyOpen = false" @reference-design="emit('referenceDesign', $event); historyOpen = false" />
   </div>
 </template>
 
 <style scoped>
+.generation-error { color: var(--danger); line-height: 1.7; overflow-wrap: anywhere; }
 .canvas-page { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; width: 100%; gap: 12px; padding: 44px 20px 12px; overflow: hidden; container: project-element-canvas / inline-size; }
 .canvas-page.embedded { padding: 12px; gap: 8px; }
 .bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 12px; flex: none; }

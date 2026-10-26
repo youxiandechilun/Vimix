@@ -10,7 +10,7 @@ import { generationMethodLabel, planTime, planTimeline, videoAspectLabel } from 
 import type { ModelOption } from "@/types/api";
 
 /** 自动成片一次确认完整报价；兼容手动图片／视频阶段，未知提交结果沿用同一次请求。 */
-const props = withDefaults(defineProps<{ open: boolean; planId: number | null; shotId?: number | null; stage?: GenerationStage }>(), { stage: "IMAGES" });
+const props = withDefaults(defineProps<{ open: boolean; planId: number | null; shotId?: number | null; stage?: GenerationStage; resumeTaskId?: number | null }>(), { stage: "IMAGES" });
 const emit = defineEmits<{ close: []; confirmed: [] }>();
 const quote = ref<Quote | null>(null);
 const detail = ref<PlanDetail | null>(null);
@@ -31,21 +31,22 @@ let revision = 0;
 let loadedToken: string | null = null;
 let pending: { scope: string; key: string; quote: Quote; selections: ImageSelection[];
   models: { imageModelId?: number; videoModelId?: number } } | null = null;
-const scope = computed(() => `${props.planId}:${props.shotId ?? "all"}:${stage.value}`);
-const visibleShots = computed(() => detail.value?.shots.filter(s => !props.shotId || s.id === props.shotId) ?? []);
+const scope = computed(() => `${props.resumeTaskId ?? "new"}:${props.planId}:${props.shotId ?? "all"}:${stage.value}`);
+const visibleShots = computed(() => detail.value?.shots.filter(s => props.resumeTaskId ? quote.value?.units.some(unit => unit.shotId === s.id) : !props.shotId || s.id === props.shotId) ?? []);
+const composeOnly = computed(() => !!props.resumeTaskId && quote.value?.units.length === 0);
 const timeline = computed(() => planTimeline(detail.value?.shots ?? []));
 const ranges = computed(() => new Map(timeline.value.map(row => [row.shot.id, `${planTime(row.startMs)} – ${planTime(row.endMs)}`])));
 const isDesign = computed(() => detail.value?.plan.outputKind === "POSTER" || detail.value?.plan.outputKind === "PRODUCT_IMAGE");
 const automatic = computed(() => stage.value === "AUTO" || stage.value === "CONTINUOUS");
-const canChooseFlow = computed(() => !isDesign.value && !props.shotId && (props.stage === "AUTO" || props.stage === "CONTINUOUS"));
-const title = computed(() => isDesign.value ? "确认设计并生成图片" : automatic.value ? "确认并生成完整视频" : stage.value === "VIDEOS" ? props.shotId ? "确认图片并生成本镜视频" : "确认图片并生成视频" : props.shotId ? "重做本镜头图片" : "确认方案并生成细节图片");
-const stageNote = computed(() => isDesign.value ? "本次仅生成已确认设计的宣传图片，生成结果会同时出现在对话与画布中。"
+const canChooseFlow = computed(() => !props.resumeTaskId && !isDesign.value && !props.shotId && (props.stage === "AUTO" || props.stage === "CONTINUOUS"));
+const title = computed(() => props.resumeTaskId ? composeOnly.value ? "确认重新合成" : "确认继续生成" : isDesign.value ? "确认设计并生成图片" : automatic.value ? "确认并生成完整视频" : stage.value === "VIDEOS" ? props.shotId ? "确认图片并生成本镜视频" : "确认图片并生成视频" : props.shotId ? "重做本镜头图片" : "确认方案并生成细节图片");
+const stageNote = computed(() => props.resumeTaskId ? composeOnly.value ? "已交付的图片与视频全部保留，本次只重新合成，不调用生成模型，不重复扣生成积分。" : "沿用原任务确认的方案、模型与输入，保留已交付结果，只生成下方缺失步骤。确认本次报价后会创建后续任务，完成后自动合成。" : isDesign.value ? "本次仅生成已确认设计的宣传图片，生成结果会同时出现在对话与画布中。"
   : stage.value === "CONTINUOUS" ? "先生成首张画面，再依次生成视频；每段以上一段的末帧继续，全部完成后自动拼接成片。确认一次即可，无需逐张审核。"
   : stage.value === "AUTO" ? "为每个镜头生成首帧图片和视频，全部完成后按分镜顺序自动拼接成片。确认一次即可，无需逐张审核。"
   : stage.value === "IMAGES" ? "本次只生成细节图片。逐张查看、修改或优化并确认后，再生成视频。"
   : "请核对本次镜头和已选图片。确认后只提交下方列出的视频任务。");
 const shortfall = computed(() => quote.value !== null && Number(quote.value.shortfallMicro) > 0);
-const canConfirm = computed(() => !!quote.value && quote.value.stage === stage.value && !!detail.value && !loading.value && !busy.value && !shortfall.value && quote.value.blockers.length === 0 && quote.value.units.length > 0);
+const canConfirm = computed(() => !!quote.value && quote.value.stage === stage.value && !!detail.value && !loading.value && !busy.value && !shortfall.value && quote.value.blockers.length === 0 && (quote.value.units.length > 0 || !!props.resumeTaskId));
 const inputId = (shotId: number): number | null => quote.value?.units.find(u => u.shotId === shotId)?.inputCandidateId ?? null;
 const inputImage = (shotId: number): CandidateView | undefined => images.value.find(c => c.id === inputId(shotId));
 
@@ -65,9 +66,9 @@ async function load(): Promise<void> {
   const current = (): boolean => version === revision && !signal.aborted && token === getToken();
   try {
     const [estimate, plan, preferences] = await Promise.all([
-      props.shotId ? workbenchApi.shotQuote(props.shotId, stage.value, signal) : workbenchApi.quote(props.planId, stage.value, signal),
+      props.resumeTaskId ? workbenchApi.generationResumeQuote(props.resumeTaskId, signal) : props.shotId ? workbenchApi.shotQuote(props.shotId, stage.value, signal) : workbenchApi.quote(props.planId, stage.value, signal),
       workbenchApi.plan(props.planId, signal),
-      modelApi.preferences(signal),
+      props.resumeTaskId ? Promise.resolve([]) : modelApi.preferences(signal),
     ]);
     if (!current()) return;
     quote.value = pending?.quote ?? estimate;
@@ -105,7 +106,7 @@ function changeStage(value: GenerationStage): void {
   stage.value = value;
   void load();
 }
-watch(() => [props.open, props.planId, props.shotId, props.stage] as const, (value, previous) => {
+watch(() => [props.open, props.planId, props.shotId, props.stage, props.resumeTaskId] as const, (value, previous) => {
   if (!previous || value.slice(1).some((part, index) => part !== previous[index + 1])) stage.value = props.stage;
   void load();
 }, { immediate: true });
@@ -122,7 +123,8 @@ async function confirm(): Promise<void> {
   const submission = pending;
   busy.value = true; error.value = null;
   try {
-    if (props.shotId) await workbenchApi.redo(props.shotId, submission.key, submission.quote.totalMicro, submission.quote.stage, submission.selections, submission.models);
+    if (props.resumeTaskId) await workbenchApi.generationResume(props.resumeTaskId, submission.key, submission.quote.totalMicro);
+    else if (props.shotId) await workbenchApi.redo(props.shotId, submission.key, submission.quote.totalMicro, submission.quote.stage, submission.selections, submission.models);
     else await workbenchApi.confirm(props.planId, submission.key, submission.quote.totalMicro, submission.quote.stage, submission.selections, submission.models);
     pending = null; uncertain.value = false;
     if (props.open && version === revision && scope.value === currentScope && token === getToken()) emit("confirmed");
@@ -151,7 +153,7 @@ async function confirm(): Promise<void> {
         <button type="button" :aria-pressed="stage === 'IMAGES'" :class="{ chosen: stage === 'IMAGES' }" @click="changeStage('IMAGES')"><strong>逐步审核</strong><span>先看图片，再确认视频</span></button>
       </fieldset>
       <div class="stage-note">{{ stageNote }}</div>
-      <div class="model-grid" :class="{ dual: automatic }">
+      <div v-if="!resumeTaskId" class="model-grid" :class="{ dual: automatic }">
         <label v-if="stage !== 'VIDEOS'" class="model-select">图片模型<select :value="selectedImageModelId ?? ''" :disabled="busy || uncertain" @change="changeModel('IMAGE', $event)"><option value="" disabled>请选择可用模型</option><option v-for="model in imageModels" :key="model.id" :value="model.id" :disabled="!model.priceReady">{{ model.displayName }}{{ model.priceReady ? '' : '（不可用）' }}</option></select></label>
         <label v-if="stage !== 'IMAGES'" class="model-select">视频模型<select :value="selectedVideoModelId ?? ''" :disabled="busy || uncertain" @change="changeModel('VIDEO', $event)"><option value="" disabled>请选择可用模型</option><option v-for="model in videoModels" :key="model.id" :value="model.id" :disabled="!model.priceReady">{{ model.displayName }}{{ model.priceReady ? '' : '（不可用）' }}</option></select></label>
       </div>
@@ -170,6 +172,7 @@ async function confirm(): Promise<void> {
       <ol class="shots">
         <li v-for="shot in visibleShots" :key="shot.id" class="shot-review">
           <div class="shot-heading"><strong>{{ isDesign ? '宣传画面' : `镜头 ${shot.shotNo}` }}</strong><span v-if="!isDesign" class="muted">{{ ranges.get(shot.id) }} · {{ duration(shot.durationMs) }}</span></div>
+          <p v-if="resumeTaskId">本次补齐：{{ quote.units.filter(unit => unit.shotId === shot.id).map(unit => unit.stepType === 'IMAGE' ? '首帧图片' : '视频片段').join('、') }}</p>
           <p v-if="!isDesign" class="muted">计划生成方式：{{ generationMethodLabel(shot.generationMethod) }}</p>
           <p class="preserve">{{ shot.visual }}</p>
           <p v-if="shot.copyText"><strong>文案：</strong>{{ shot.copyText }}</p>
@@ -216,8 +219,8 @@ async function confirm(): Promise<void> {
         <span :class="shortfall ? 'shortfall' : 'muted'">{{ shortfall ? `还差 ${points(quote.shortfallMicro)} 积分` : `可用 ${points(quote.availableMicro)} 积分` }}</span>
       </div>
       <span v-else-if="loading" class="footer-price muted" role="status">正在更新报价…</span>
-      <button type="button" class="btn" :disabled="busy" @click="close">返回修改</button>
-      <button type="button" class="btn primary" :disabled="!canConfirm" @click="confirm"><VIcon name="play-fill" :size="14" />{{ busy ? '正在提交…' : isDesign ? '确认费用并生成图片' : automatic ? '确认费用并自动成片' : stage === 'VIDEOS' ? shotId ? '确认图片并生成本镜视频' : '确认图片并生成视频' : '确认并生成细节图片' }}</button>
+      <button type="button" class="btn" :disabled="busy" @click="close">{{ resumeTaskId ? '返回任务' : '返回修改' }}</button>
+      <button type="button" class="btn primary" :disabled="!canConfirm" @click="confirm"><VIcon name="play-fill" :size="14" />{{ busy ? '正在提交…' : resumeTaskId ? composeOnly ? '确认重新合成' : '确认费用并继续生成' : isDesign ? '确认费用并生成图片' : automatic ? '确认费用并自动成片' : stage === 'VIDEOS' ? shotId ? '确认图片并生成本镜视频' : '确认图片并生成视频' : '确认并生成细节图片' }}</button>
     </template>
   </ModalDialog>
 </template>

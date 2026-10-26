@@ -104,7 +104,7 @@ for (const generationStage of ["AUTO", "CONTINUOUS"]) test(`${generationStage}�
   assert.doesNotMatch(textOf(view.host), /确认图片后再生成视频/);
   for (const label of ["选作视频首帧", "确认图片并生成视频", "合成选中镜头", "丢弃未选结果", "修改", "优化"]) assert.equal(button(view, label), undefined);
   assert.match(textOf(view.host), /片段已生成，成片请查看后续合成任务/);
-  assert.match(textOf(view.host), /查看已生成的图片与片段/);
+  assert.match(textOf(view.host), /查看已生成结果/);
   await click(view.nodes().find(node => node.props["aria-label"] === "镜头一候选2 的操作"));
   assert.equal(button(view, "取消选入合成"), undefined);
   assert.equal(button(view, "丢弃这个结果"), undefined);

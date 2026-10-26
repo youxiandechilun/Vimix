@@ -52,7 +52,11 @@ public class ChatService implements CompletionHandler {
 
     public record SendRequest(String text, String clientMessageId, Long textModelId, String reasoningEffort,
             Long maxPoints, Long candidateId, List<CreativeReferenceService.Reference> references, String audioIntent,
-            List<Long> audioAssetIds) {
+            List<Long> audioAssetIds, String intent) {
+        public SendRequest(String text,String clientMessageId,Long textModelId,String reasoningEffort,Long maxPoints,
+                Long candidateId,List<CreativeReferenceService.Reference> references,String audioIntent,List<Long> audioAssetIds) {
+            this(text,clientMessageId,textModelId,reasoningEffort,maxPoints,candidateId,references,audioIntent,audioAssetIds,null);
+        }
         public SendRequest(String text, String clientMessageId, Long textModelId, String reasoningEffort, Long maxPoints,
                 Long candidateId, List<CreativeReferenceService.Reference> references, String audioIntent) {
             this(text, clientMessageId, textModelId, reasoningEffort, maxPoints, candidateId, references, audioIntent, null);
@@ -133,6 +137,8 @@ public class ChatService implements CompletionHandler {
         if (projectMapper.messageByClientId(projectId, req.clientMessageId()).isPresent()) {
             return;
         }
+        if (req.intent()!=null && !"CANVAS_PLAN".equals(req.intent())) throw new BusinessException(ErrorCode.BAD_REQUEST,"对话操作类型无效");
+        guardCanvasPlan(userId,projectId,req.intent());
         Resolved resolved = catalog.resolve(userId, Kind.TEXT, req.textModelId());
         if (req.audioIntent() != null && !List.of("ARRANGE", "TRANSCRIBE").contains(req.audioIntent())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "音频用途无效");
@@ -156,6 +162,8 @@ public class ChatService implements CompletionHandler {
         AuthorizationRow auth = billing.authorize(new AuthorizationRequest(userId, "chat:" + projectId + ":"
                 + req.clientMessageId(), "CHAT", projectId, null, null, resolved.model().id(), resolved.price().id(),
                 points * CreditModels.MICRO, 0, 0, resolved.model().isDev()));
+        if ("SETTLED".equals(auth.status()) || "RELEASED".equals(auth.status()))
+            throw new BusinessException(ErrorCode.AUTHORIZATION_CHANGED,"上次确认已结束，请重新确认后发送");
         Instant now = clock.instant();
         record Created(long agentMessageId, TaskRow task) {
         }
@@ -164,6 +172,7 @@ public class ChatService implements CompletionHandler {
             created = transactions.execute(status -> {
                 // 分叉和删除持有相同项目锁，不能在检查后插入半轮对话。
                 projectMapper.lock(projectId).filter(p -> p.userId() == userId).orElseThrow(BusinessException::notFound);
+                guardCanvasPlan(userId,projectId,req.intent());
                 GeneratedId userMessage = new GeneratedId();
                 projectMapper.insertMessage(userMessage, projectId, "USER", "TEXT", text, null, req.clientMessageId(), "DONE", now);
                 GeneratedId agentMessage = new GeneratedId();
@@ -206,6 +215,13 @@ public class ChatService implements CompletionHandler {
             }
         } catch (RuntimeException ex) {
             failed(created.task(), created.agentMessageId(), ex);
+        }
+    }
+
+    private void guardCanvasPlan(long userId,long projectId,String intent) {
+        if ("CANVAS_PLAN".equals(intent) && (projectMapper.hasUnfinishedWork(userId,projectId)
+                || projectMapper.hasPausedGeneration(userId,projectId))) {
+            throw new BusinessException(ErrorCode.VERSION_CONFLICT,"当前创作已有运行或暂停的任务，请查看原任务或继续生成，避免重复生成方案");
         }
     }
 

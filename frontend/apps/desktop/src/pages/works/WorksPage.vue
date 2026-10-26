@@ -8,8 +8,9 @@ import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useRoute, useRouter } from "vue-router";
 import VIcon from "@/components/common/VIcon.vue";
 import ModalDialog from "@/components/common/ModalDialog.vue";
+import PendingWorkResults from "./PendingWorkResults.vue";
 import { billingApi, workApi } from "@/api/modules";
-import { errorMessage } from "@/api/http";
+import { errorMessage, getToken } from "@/api/http";
 import { useWorkActions } from "@/composables/useWorkActions";
 import { useLibrary } from "@/stores/library";
 import { useToast } from "@/stores/toast";
@@ -24,6 +25,7 @@ const router = useRouter();
 const library = useLibrary();
 const toast = useToast();
 const actions = useWorkActions();
+const { deletionTarget, deleting, deletionError } = actions;
 const group = ref<string | null>(route.query.group ? String(route.query.group) : null);
 const type = ref<WorkType>(["IMAGE", "VIDEO", "AUDIO", "TEXT"].includes(String(route.query.type)) ? (route.query.type as WorkType) : "VIDEO");
 const keyword = ref("");
@@ -39,7 +41,6 @@ const loading = ref(false);
 let loadSequence = 0;
 const view = ref<"grid" | "list">("grid");
 const menuFor = ref<number | null>(null);
-const removing = ref<Work | null>(null);
 const preview = ref<Work | null>(null);
 const plan = ref<PlanVersion | null>(null);
 const TYPES: { key: WorkType; label: string }[] = [{ key: "IMAGE", label: "图片" }, { key: "VIDEO", label: "视频" }, { key: "AUDIO", label: "音频" }, { key: "TEXT", label: "文案" }];
@@ -64,18 +65,19 @@ const retentionNote = computed(() => {
 
 async function load(): Promise<void> {
   const request = ++loadSequence;
+  const token = getToken();
   const query = { group: group.value, type: type.value, keyword: keyword.value, retention: retention.value, sort: sort.value, page: page.value, pageSize: pageSize.value };
   loading.value = true;
   try {
     const result = await workApi.list(query);
-    if (request !== loadSequence) return;
+    if (request !== loadSequence || token !== getToken()) return;
     total.value = result.total;
     const lastPage = Math.max(1, Math.ceil(result.total / query.pageSize));
     if (page.value > lastPage) { page.value = lastPage; return; }
     works.value = result.list;
     contentKey.value = JSON.stringify(query);
   } catch (e) {
-    if (request === loadSequence) toast.error(errorMessage(e));
+    if (request === loadSequence && token === getToken()) toast.error(errorMessage(e));
   } finally {
     if (request === loadSequence) loading.value = false;
   }
@@ -110,16 +112,19 @@ async function extend(w: Work): Promise<void> {
   if (await actions.extend(w)) await load();
 }
 async function remove(): Promise<void> {
-  if (!removing.value) return;
-  try {
-    await workApi.remove(removing.value.id);
-    toast.success("作品已删除");
-    removing.value = null;
-    await load();
-    await library.refreshWorkGroups();
-  } catch (e) {
-    toast.error(errorMessage(e));
-  }
+  const removed = await actions.confirmDeletion();
+  if (!removed) return;
+  loadSequence++;
+  works.value = works.value.filter(w => w.id !== removed.id);
+  total.value = Math.max(0, total.value - 1);
+  if (preview.value?.id === removed.id) preview.value = null;
+  await load();
+  void library.refreshWorkGroups().catch(() => undefined);
+}
+function saved(work: Work): void {
+  if (type.value !== work.workType) type.value = work.workType;
+  else resetPage();
+  void library.refreshWorkGroups().catch(() => undefined);
 }
 function recoveryLink(): void {
   void router.push({ path: "/works/recovery", query: group.value ? { group: group.value } : {} });
@@ -129,6 +134,8 @@ function recoveryLink(): void {
 <template>
   <div ref="pageViewport" class="page" @click="menuFor = null">
     <ContentTransition :view-key="group ?? 'all'" preserve><PageHeader :title="title" description="保存选定的创作成果，随时预览、导出或再次使用。" /></ContentTransition>
+    <PendingWorkResults :group="group" :keyword="keyword" @saved="saved" />
+    <h2 class="saved-heading">已保存作品</h2>
       <div class="tools">
         <label class="search"><VIcon name="search" /><input v-model="keyword" placeholder="搜索作品名称或关联项目" aria-label="搜索作品" /></label>
         <div class="filter"><span>保存状态</span>
@@ -159,7 +166,6 @@ function recoveryLink(): void {
               <div v-if="menuFor === w.id" class="menu card" @click.stop>
                 <button v-if="!w.permanent" type="button" @click="extend(w)"><VIcon name="clock" />延长保留</button>
                 <button type="button" @click="router.push(`/works/${w.id}`)"><VIcon name="file" />查看详情</button>
-                <button type="button" class="danger" @click="removing = w; menuFor = null"><VIcon name="trash" />删除</button>
               </div></span></div>
           <div class="muted src ellipsis">来自：{{ w.sourceGroupName }}<template v-if="w.projectTitle"> · {{ w.projectTitle }}</template></div>
           <template v-if="w.permanent"><div class="perm"><VIcon name="sparkle" />永久保存</div><div class="meta muted"><span>保存时间</span>{{ dateOnly(w.savedAt) }}</div></template>
@@ -171,6 +177,7 @@ function recoveryLink(): void {
             <button type="button" class="btn" @click="w.workType === 'TEXT' ? (preview = w) : router.push(`/works/${w.id}`)"><VIcon name="eye" />预览</button>
             <button type="button" class="btn" @click="actions.download(w)"><VIcon name="download" />导出</button>
             <button v-if="w.workType !== 'TEXT'" type="button" class="btn" @click="move(w)"><VIcon name="folder" />移入素材库</button>
+            <button type="button" class="btn danger delete-work" :disabled="deleting" :aria-label="`删除作品：${w.title}`" @click.stop="menuFor = null; actions.requestDeletion(w)"><VIcon name="trash" />删除</button>
           </div>
         </div>
       </article>
@@ -178,9 +185,10 @@ function recoveryLink(): void {
     </ContentTransition>
     <CollectionPagination v-model="page" v-model:page-size="pageSize" class="work-pagination" :total="total" :loading="loading" label="作品库分页" />
     <div class="note"><VIcon name="volume" />{{ retentionNote }}</div>
-    <ModalDialog :open="!!removing" title="删除作品" @close="removing = null">
-      <p>删除后作品文件将被清理，无法在恢复区找回。已移入素材库的副本不受影响。</p>
-      <template #footer><button type="button" class="btn" @click="removing = null">取消</button><button type="button" class="btn primary" @click="remove">确认删除</button></template>
+    <ModalDialog :open="!!deletionTarget" title="删除作品" @close="actions.closeDeletion">
+      <p>确定删除“{{ deletionTarget?.title }}”？删除后不再显示在作品库，也无法在恢复区找回。原始素材和进行中任务正在使用的文件不受影响。</p>
+      <p v-if="deletionError" class="delete-error" role="alert">{{ deletionError }}</p>
+      <template #footer><button type="button" class="btn" :disabled="deleting" @click="actions.closeDeletion">取消</button><button type="button" class="btn danger" :disabled="deleting" @click="remove">{{ deleting ? '删除中…' : '确认删除' }}</button></template>
     </ModalDialog>
     <ModalDialog :open="!!preview" :title="preview?.title ?? ''" :width="640" @close="preview = null">
       <pre class="pre">{{ preview?.textContent }}</pre>
@@ -190,6 +198,8 @@ function recoveryLink(): void {
 
 <style scoped>
 .work-pagination { margin-top: 16px; }
+.saved-heading { margin: 0 0 16px; font-size: 18px; }
+.delete-error { color: var(--danger); }
 .tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 18px; }
 .search { display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 14px; width: 288px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--muted); }
 .search input { flex: 1; border: 0; outline: none; font-size: 15px; min-width: 0; }
@@ -229,9 +239,12 @@ function recoveryLink(): void {
 .perm, .soon { display: flex; align-items: center; gap: 6px; font-weight: 600; }
 .perm { color: var(--primary-text); }
 .soon { color: var(--warning); }
-.acts { display: grid; grid-template-columns: 1fr 1fr 1.4fr; gap: 10px; margin-top: 4px; }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.acts .btn { flex: 1; white-space: nowrap; padding-inline: 10px; }
 .acts .btn { height: 42px; }
 .note { display: flex; align-items: center; gap: 10px; margin-top: 14px; padding: 12px 18px; border-radius: 10px; background: var(--bg-mint); color: var(--text-2); }
 .empty { padding: 60px; text-align: center; color: var(--muted); box-shadow: none; }
 .pre { white-space: pre-wrap; font-family: inherit; line-height: 1.7; margin: 0; }
+@media (max-width: 1200px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 750px) { .grid { grid-template-columns: 1fr; }.list .thumb { width: 180px; }.tabs { gap: 12px; } }
 </style>

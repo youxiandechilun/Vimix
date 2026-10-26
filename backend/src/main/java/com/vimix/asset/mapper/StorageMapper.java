@@ -36,6 +36,8 @@ public interface StorageMapper {
     @Select("SELECT (SELECT COUNT(*) FROM asset WHERE object_id = #{id})"
             + " + (SELECT COUNT(*) FROM final_work WHERE object_id = #{id} AND status NOT IN ('PURGED','USER_DELETED','MOVED'))"
             + " + (SELECT COUNT(*) FROM candidate WHERE object_id = #{id} AND status IN ('PENDING','AVAILABLE','DISCARDED'))"
+            + " + (SELECT COUNT(*) FROM candidate c JOIN automatic_video_run a ON a.task_id=c.task_id"
+            + " WHERE c.object_id=#{id} AND c.status='SAVED' AND a.state IN ('WAITING','COMPOSING'))"
             + " + (SELECT COUNT(*) FROM task_audio_input ai JOIN business_task atask ON atask.id=ai.task_id"
             + " WHERE ai.object_id=#{id} AND atask.status IN ('QUEUED','RUNNING','CANCEL_REQUESTED','UNKNOWN'))"
             + " + (SELECT COUNT(*) FROM task_media_input mi JOIN task_step ms ON ms.id = mi.step_id"

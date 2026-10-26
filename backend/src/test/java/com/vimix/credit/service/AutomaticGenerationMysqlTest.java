@@ -229,7 +229,7 @@ class AutomaticGenerationMysqlTest extends SdkBillingMysqlFixture {
                     "普通自动成片第二镜应使用本镜黄色生成图：" + second);
         }
         var candidates = new CandidateService(tasks, projects, null, plans, null, null, null, storage,
-                properties, clock, media, generationReviews);
+                properties, clock, media, generationReviews, mock(com.vimix.workbench.mapper.CandidateUsageMapper.class));
         var canvas = mock(ElementCanvasService.class);
         when(canvas.effectiveBindings(f.user(), f.plan())).thenReturn(List.of());
         var audio = mock(AudioTimelineService.class);

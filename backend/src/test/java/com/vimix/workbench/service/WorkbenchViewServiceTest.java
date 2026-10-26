@@ -77,6 +77,27 @@ class WorkbenchViewServiceTest {
         verify(automatic).find(10);
     }
 
+    @Test void pausedNoticeAttachesOnlyItsOwnedProjectTaskAndContinuationMetadata() {
+        var source=new TaskRow(10,1,3L,5L,"GENERATE","PARTIAL","generate:9:continuous:fixture",9L,
+                null,null,null,null,2,2,null,null,null,null,false,NOW,NOW);
+        when(plans.planRow(9)).thenReturn(new PlanRow(9,3,1,"CONFIRMED","原方案",null,null,null,null,null,null,"USER",false,NOW,NOW));
+        when(plans.shot(90)).thenReturn(new ShotRow(90,9,1,3000,"画面",null,null,null,"IMAGE_TO_VIDEO","原提示",null,false));
+        when(tasks.find(10)).thenReturn(Optional.of(source));
+        when(tasks.steps(10)).thenReturn(List.of(new StepRow(20,10,1,"IMAGE",90L,"SUCCEEDED",null,null,null,null,NOW,NOW),
+                new StepRow(21,10,2,"VIDEO",90L,"FAILED",null,null,"MEDIA_RECONCILIATION_EXPIRED","未交付",NOW,NOW)));
+        when(automatic.find(10)).thenReturn(Optional.of(new AutomaticVideoMapper.Run(10,1,3,9,"CONTINUOUS",null,"FAILED","暂停",NOW,NOW)));
+        when(projects.recentMessages(3,200)).thenReturn(List.of(new MessageRow(5,3,"AGENT","NOTICE","暂停",null,"automatic-video-paused:10","DONE",NOW)));
+        var continuations=mock(GenerationContinuationMapper.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(views,"continuations",continuations);
+        var result=views.messages(3).getFirst().task();
+        assertNotNull(result); assertTrue(result.canResume()); assertEquals(9L,result.planVersionId());
+        assertEquals("MEDIA_RECONCILIATION_EXPIRED",result.steps().get(1).errorCode());
+        when(continuations.next(10)).thenReturn(Optional.of(11L));
+        result=views.messages(3).getFirst().task(); assertFalse(result.canResume()); assertEquals(11L,result.continuationTaskId());
+        when(tasks.find(10)).thenReturn(Optional.of(new TaskRow(10,2,4L,5L,"GENERATE","PARTIAL","foreign",9L,null,null,null,null,2,2,null,null,null,null,false,NOW,NOW)));
+        assertNull(views.messages(3).getFirst().task());
+    }
+
     private static TaskRow task(String type, Long plan, String key) {
         return new TaskRow(10, 1, 3L, 5L, type, "SUCCEEDED", key, plan, null, null, null, null,
                 1, 1, null, null, null, null, false, NOW, NOW);

@@ -75,7 +75,7 @@ class CandidateRecoveryMysqlTest extends SdkBillingMysqlFixture {
         var works = new WorkService(workRows, null, null, storage, new TransactionTemplate(manager), clock);
         media = new CandidateMediaAccess(tasks, storage, works, clock);
         var target = new CandidateService(tasks, projects, null, null, null, null, works, storage,
-                properties, clock, media, generationReviews);
+                properties, clock, media, generationReviews, mock(com.vimix.workbench.mapper.CandidateUsageMapper.class));
         var proxy = new ProxyFactory(target); proxy.setProxyTargetClass(true);
         proxy.addAdvice(new TransactionInterceptor(manager, new AnnotationTransactionAttributeSource()));
         candidates = (CandidateService) proxy.getProxy();
