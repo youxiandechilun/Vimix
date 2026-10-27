@@ -332,6 +332,25 @@ class GenerationAutomaticPlannerTest {
             assertTrue(quote.blockers().stream().anyMatch(b->b.contains("未承接前镜终点")),stage);
         }
     }
+    @Test void declaredDirectActionDoesNotRebuildForParaphrasedSceneOrCameraDescriptions() {
+        var first=new com.vimix.workbench.model.VideoExecution("REBUILD","剑坪宽景","西南侧平视","站立","站立","行走",true,List.of(),List.of(),List.of(),
+                new com.vimix.workbench.model.VideoExecution.Continuity("DIRECT","剑坪","剑坪","","发现拦路","走近",null));
+        var next=new com.vimix.workbench.model.VideoExecution("CONTINUE","剑坪中的连续动作","沿原轴线继续跟随，保持站位","继续走","正在走近","护住同伴",true,List.of(),List.of(),List.of(),
+                new com.vimix.workbench.model.VideoExecution.Continuity("DIRECT","剑坪","剑坪","","前镜走近","护住同伴",null));
+        var quote=quote("SMART",List.of(withExecution(shot(1,3000),first,null),withExecution(shot(2,3000),next,null)),Map.of());
+        assertTrue(quote.blockers().isEmpty());
+        assertEquals(List.of("IMAGE","VIDEO","VIDEO"),quote.units().stream().map(UnitPlan::stepType).toList());
+    }
+    @Test void aDeclaredCutRebuildsEvenWhenCameraTextAndIncorrectContinueFlagAreUnchanged() {
+        var direct=new com.vimix.workbench.model.VideoExecution("REBUILD","房间","中景","站立","站立","点头",false,List.of(),List.of(),List.of(),
+                new com.vimix.workbench.model.VideoExecution.Continuity("DIRECT","房间","房间","","","",null));
+        var cut=new com.vimix.workbench.model.VideoExecution("CONTINUE","房间","中景","次日坐着","次日坐着","阅读",false,List.of(),List.of(),List.of(),
+                new com.vimix.workbench.model.VideoExecution.Continuity("CUT","房间","房间","","次日","阅读","用户明确要求次日同一房间"));
+        var quote=quote("SMART",List.of(withExecution(shot(1,3000),direct,null),withExecution(shot(2,3000),cut,null)),Map.of());
+        assertTrue(quote.blockers().isEmpty());
+        assertEquals(List.of("IMAGE","VIDEO","IMAGE","VIDEO"),quote.units().stream().map(UnitPlan::stepType).toList());
+        assertTrue(quote.units().get(2).prompt().contains("用户明确要求次日同一房间"));
+    }
     private ShotRow withExecution(ShotRow s,com.vimix.workbench.model.VideoExecution e,String copy) {
         return new ShotRow(s.id(),s.planVersionId(),s.shotNo(),s.durationMs(),s.visual(),copy,s.subtitle(),s.audioNote(),s.generationMethod(),s.prompt(),s.sourceRange(),s.needsUpdate(),e.json());
     }

@@ -228,11 +228,14 @@ public class GenerationPlanner {
                     .filter(id -> assetMap.containsKey(id) && "IMAGE".equals(assetMap.get(id).assetType())).toList();
             List<Long> refs = references(images, groups, assetMap);
             VideoExecution execution = VideoExecution.read(shot.executionJson());
-            boolean travelling = execution!=null && execution.continuity()!=null && execution.continuity().travel();
-            boolean sceneChanged = previousExecution!=null && execution!=null && !travelling
+            boolean declaredContinuation = previousExecution!=null && execution!=null && execution.continuity()!=null
+                    && "CONTINUE".equals(execution.transition()) && !"CUT".equals(execution.continuity().type())
+                    && java.util.Objects.equals(previousExecution.endScene(),execution.startScene());
+            boolean declaredCut = execution!=null && execution.continuity()!=null && "CUT".equals(execution.continuity().type());
+            boolean sceneChanged = previousExecution!=null && execution!=null && !declaredContinuation
                     && (!java.util.Objects.equals(previousExecution.endScene(),execution.startScene())
                         || !java.util.Objects.equals(previousExecution.camera(),execution.camera()));
-            boolean rebuild = "AUTO".equals(stage) || previousVideo==null || !previousReferences.containsAll(refs) || sceneChanged
+            boolean rebuild = "AUTO".equals(stage) || previousVideo==null || !previousReferences.containsAll(refs) || sceneChanged || declaredCut
                     || execution!=null && !"CONTINUE".equals(execution.transition())
                     || "SMART".equals(stage) && execution==null;
             Integer source;

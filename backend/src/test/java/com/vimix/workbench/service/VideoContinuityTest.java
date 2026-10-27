@@ -68,4 +68,11 @@ class VideoContinuityTest {
         assertEquals(prompt,VideoPromptCompiler.continuationPrompt(prompt),"多次续跑不重复叠加规则");
         assertFalse(VideoPromptCompiler.video(shot(1,e),false).contains("【实际末帧优先】"),"新首帧不冒充末帧续接");
     }
+    @Test void explicitTimeCutsCanEstablishTheNewLocationWithoutBeingForcedToWalkThere() {
+        var e=execution("CUT","办公室","办公室","","用户要求次日办公室的时间跳跃");
+        String image=VideoPromptCompiler.image(shot(2,e),true,true);
+        assertTrue(image.contains("首帧所在场景：办公室"));
+        assertTrue(image.contains("明确切镜依据：用户要求次日办公室的时间跳跃"));
+        assertFalse(image.contains("保留已经发生的动作结果、实际地点"),"明确跳时不能又强制保留旧地点");
+    }
 }
