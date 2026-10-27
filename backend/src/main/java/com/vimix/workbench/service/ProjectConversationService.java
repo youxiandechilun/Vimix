@@ -63,6 +63,9 @@ public class ProjectConversationService {
             return projects.find(userId, request.targetProjectId()).orElseThrow(BusinessException::notFound);
         }
         ProjectRow source = ownedLocked(userId, sourceId);
+        if (!"WORKBENCH".equals(source.workspace())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "创作空间项目不能作为工作台聊天分叉");
+        }
         if (mapper.hasActiveChat(sourceId)) {
             throw new BusinessException(ErrorCode.CONFLICT, "当前回复尚未结束，请等待回复完成后再分叉对话");
         }

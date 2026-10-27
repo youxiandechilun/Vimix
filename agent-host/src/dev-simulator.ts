@@ -31,6 +31,122 @@ function tryJson(text: string): Record<string, unknown> | null {
   }
 }
 
+type StudioRecord = Record<string, unknown>;
+const studioRecord = (value: unknown): StudioRecord => value && typeof value === "object" && !Array.isArray(value) ? value as StudioRecord : {};
+const studioRows = (value: unknown): StudioRecord[] => Array.isArray(value) ? value.map(studioRecord) : [];
+const studioNames = (value: unknown): string[] => Array.isArray(value) ? value.filter((name): name is string => typeof name === "string") : [];
+// Match the compatible result validator's spoken capacity, without changing source bytes.
+function studioSpeechTicks(text: string): number {
+  const count = [...text.replace(/[\s\p{P}\p{S}]/gu, "")].length;
+  return Math.max(1, Math.ceil((count / 4.2 + 0.3) * 10 - 1e-8));
+}
+
+/** Deterministic development data only. Preserve exact source ranges and authoring scope;
+ * unsupported input yields no partial candidate rather than claiming a successful plan. */
+function studioStoryboards(input: StudioRecord, warnings: string[]): StudioRecord {
+  const operation = input.operation;
+  const supported = ["STORYBOARD", "STORYBOARD_SPLIT", "STORYBOARD_DETAIL", "STORYBOARD_REFINE", "STORYBOARD_REGENERATE"];
+  const unavailable = (message: string): StudioRecord => ({ shots: [], warnings: [...warnings, `开发模拟未生成候选：${message}`] });
+  if (typeof operation !== "string" || !supported.includes(operation)) return unavailable("当前操作尚无模拟实现。");
+  const context = studioRecord(input.compatibility);
+  const limits = [input.maxShotDurationSeconds, context.maxShotDurationSeconds]
+    .filter((value): value is number => typeof value === "number" && Number.isFinite(value) && value > 0);
+  const cap = Math.floor(Math.min(30, ...limits));
+  if (cap < 1) return unavailable("模型时长上限不足一秒。");
+  const beats = studioRows(input.beats);
+  if (!beats.length || beats.some(beat => typeof beat.id !== "string" || typeof beat.text !== "string" || !beat.text))
+    return unavailable("缺少完整的已识别原文段落。");
+  const assets = studioRows(input.assets);
+  const knownCharacters = new Set(assets.filter(asset => asset.kind === "character").map(asset => asset.name));
+  const narrator = /^(旁白|画外音|解说|VO|V\.O\.)$/i;
+  const characters = (beat: StudioRecord): string[] => [...new Set([
+    ...studioNames(beat.characters), ...(typeof beat.speaker === "string" && !narrator.test(beat.speaker) ? [beat.speaker] : []),
+  ])].filter(name => !narrator.test(name) && (!knownCharacters.size || knownCharacters.has(name)));
+  const scene = (beat: StudioRecord): string => {
+    if (typeof beat.sceneName === "string" && beat.sceneName) return beat.sceneName;
+    const known = assets.find(asset => asset.kind === "scene" && typeof asset.name === "string");
+    return typeof known?.name === "string" ? known.name : "未指定场景";
+  };
+  const splitsSurrogate = (text: string, offset: number): boolean => offset > 0 && offset < text.length
+    && /[\uD800-\uDBFF]/.test(text[offset - 1] as string) && /[\uDC00-\uDFFF]/.test(text[offset] as string);
+  const base = (beat: StudioRecord, index: number, text: string): StudioRecord => ({
+    title: `开发模拟镜头 ${index + 1}`, scene: scene(beat),
+    visual: `（开发模拟，请人工完善画面）${text.slice(0, 900)}`,
+    characters: characters(beat),
+    props: assets.filter(asset => asset.kind === "prop" && typeof asset.name === "string" && text.includes(asset.name)).map(asset => asset.name),
+    ...(beat.characterLooks && typeof beat.characterLooks === "object" ? { characterLooks: beat.characterLooks } : {}),
+    ...(context.stage === "PLAN" || operation === "STORYBOARD_SPLIT" ? {} : { shotSize: "中景", camera: "固定镜头", cameraPosition: "平视" }),
+    startState: "（开发模拟）按原文建立起始状态", endState: "（开发模拟）按原文保留结束状态", transition: "rebuild",
+  });
+  const targets = studioRows(input.targetShots);
+  if (operation === "STORYBOARD_DETAIL" || operation === "STORYBOARD_REFINE") {
+    if (!targets.length || targets.length > 300) return unavailable("缺少明确的待处理镜头范围。");
+    const byId = new Map(beats.map(beat => [beat.id, beat]));
+    const shots: StudioRecord[] = [];
+    for (const target of targets) {
+      const timeline = studioRows(target.timeline);
+      const duration = target.durationSeconds;
+      if (typeof target.id !== "string" || !Number.isInteger(duration) || (duration as number) < 1 || (duration as number) > cap || !timeline.length)
+        return unavailable("目标镜长或时间轴不能满足当前模型上限，请先重新拆镜。");
+      let endTime = 0;
+      const sources: StudioRecord[] = [];
+      let excerpt = "";
+      for (const part of timeline) {
+        const beat = byId.get(part.sourceBeatId);
+        const start = part.sourceStart, end = part.sourceEnd, beginTime = part.startSeconds, finishTime = part.endSeconds;
+        if (!beat || typeof beat.text !== "string" || !Number.isInteger(start) || !Number.isInteger(end)
+          || (start as number) < 0 || (end as number) > beat.text.length || (end as number) < (start as number)
+          || splitsSurrogate(beat.text, start as number) || splitsSurrogate(beat.text, end as number)
+          || typeof beginTime !== "number" || typeof finishTime !== "number" || beginTime !== endTime || finishTime <= beginTime || finishTime > (duration as number))
+          return unavailable("目标原文范围或时间轴无效，未改写已有镜头。");
+        const text = beat.text.slice(start as number, end as number);
+        if (beat.kind === "dialogue" && studioSpeechTicks(text) > Math.round((finishTime - beginTime) * 10))
+          return unavailable("目标对白超出原镜时间容量，模拟器不会压缩或删改台词。");
+        if (!text && !(beat.kind === "action" && part.actionContinuation === true && end === beat.text.length))
+          return unavailable("目标空原文范围不是明确的动作续镜。");
+        sources.push({ beatId: beat.id, start, end, startSeconds: beginTime, endSeconds: finishTime });
+        excerpt += text; endTime = finishTime;
+      }
+      if (endTime !== duration) return unavailable("目标时间轴未覆盖完整镜长。");
+      const first = byId.get(timeline[0]?.sourceBeatId) as StudioRecord;
+      const shot = base(first, shots.length, excerpt);
+      // Development DETAIL/REFINE deliberately preserve existing author text and associations.
+      for (const field of ["title", "visual", "shotSize", "camera", "cameraPosition", "characters", "characterLooks", "startState", "endState", "transition"])
+        if (target[field] !== undefined && target[field] !== "") shot[field] = target[field];
+      if (typeof target.sceneName === "string" && target.sceneName) shot.scene = target.sceneName;
+      const manualIds = studioNames(target.linkedAssetIds);
+      if (manualIds.length) shot.props = assets.filter(asset => asset.kind === "prop" && manualIds.includes(String(asset.id))).map(asset => asset.name);
+      shots.push({ ...shot, id: target.id, durationSeconds: duration, sources });
+    }
+    return { shots, warnings };
+  }
+  const shots: StudioRecord[] = [];
+  for (const beat of beats) {
+    const text = beat.text as string;
+    let start = 0;
+    while (start < text.length) {
+      let end = text.length;
+      if (beat.kind === "dialogue") {
+        end = start;
+        // Iterate code points while reporting UTF-16 offsets, never split a surrogate pair.
+        for (const point of text.slice(start)) {
+          const next = end + point.length;
+          if (studioSpeechTicks(text.slice(start, next)) > cap * 10) break;
+          end = next;
+        }
+        if (end === start) return unavailable("单字对白也不能满足模型时间容量。");
+      }
+      const excerpt = text.slice(start, end);
+      const duration = beat.kind === "dialogue" ? Math.max(1, Math.ceil(studioSpeechTicks(excerpt) / 10)) : Math.min(cap, 3);
+      if (shots.length >= 300) return unavailable("按真实时长拆分后超过300镜，未返回截断稿。");
+      shots.push({ ...base(beat, shots.length, excerpt), durationSeconds: duration,
+        sources: [{ beatId: beat.id, start, end, startSeconds: 0, endSeconds: duration }] });
+      start = end;
+    }
+  }
+  return { shots, warnings };
+}
+
 function planFrom(userText: string, project: Record<string, unknown> | null): Record<string, unknown> {
   const subject = userText.replace(/[，。！？,.!?]/g, " ").trim().slice(0, 40) || "新作品";
   const assets = Array.isArray(project?.assets) ? (project.assets as { id?: number; name?: string }[]) : [];
@@ -87,6 +203,33 @@ function decide(purpose: string, system: string, messages: ChatMessage[], tools:
   const afterUser = messages.slice(turnIndex + 1);
   const toolResults = afterUser.filter((m) => m.role === "tool").map((m) => textOf(m.content));
   const done = (name: string) => afterUser.some((m) => m.role === "assistant" && JSON.stringify(m.tool_calls ?? "").includes(name));
+
+  if (purpose === "STUDIO") {
+    const input = tryJson(userText) ?? {};
+    const script = typeof input.script === "string" ? input.script : "";
+    const warnings = ["开发模拟：仅用于验证任务、费用与结构回填，不代表真实模型的剧本理解或画面质量。"];
+    if (input.operation === "ASSETS") {
+      const assets: { kind: string; name: string; description: string; sourceText: string }[] = [];
+      const add = (kind: string, name: string, description: string): void => {
+        if (name && script.includes(name) && !assets.some(asset => asset.kind === kind && asset.name === name))
+          assets.push({ kind, name, description: `（开发模拟）${description}`, sourceText: name });
+      };
+      for (const raw of Array.isArray(input.assets) ? input.assets : []) {
+        if (!raw || typeof raw !== "object") continue;
+        const asset = raw as { kind?: unknown; name?: unknown; description?: unknown };
+        if (typeof asset.kind === "string" && ["character", "scene", "prop"].includes(asset.kind) && typeof asset.name === "string")
+          add(asset.kind, asset.name, typeof asset.description === "string" ? asset.description : "外观未说明，请人工补全。");
+      }
+      for (const line of script.split(/\r?\n/)) {
+        const scene = /^\s*[【\[]?场景[：:]([^】\]\n]+)[】\]]?\s*$/.exec(line);
+        if (scene?.[1]) add("scene", scene[1].trim(), "场景空间与光照请按原文补充。");
+        const speaker = /^\s*([^：:\n]{1,24})[：:]/.exec(line);
+        if (speaker?.[1] && !scene && !/旁白|画外音|场景/.test(speaker[1])) add("character", speaker[1].trim(), "原文未说明的年龄、外观与服装不做推断。");
+      }
+      return { text: JSON.stringify({ assets: assets.slice(0, 100), warnings }) };
+    }
+    return { text: JSON.stringify(studioStoryboards(input, warnings)) };
+  }
 
   if (purpose === "ANALYSIS") {
     const referenceId = Number(marker(system, "参考视频ID") ?? "0");

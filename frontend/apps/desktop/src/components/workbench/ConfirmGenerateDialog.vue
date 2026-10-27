@@ -39,11 +39,12 @@ const visibleShots = computed(() => detail.value?.shots.filter(s => props.resume
 const composeOnly = computed(() => !!props.resumeTaskId && quote.value?.units.length === 0);
 const timeline = computed(() => planTimeline(detail.value?.shots ?? []));
 const ranges = computed(() => new Map(timeline.value.map(row => [row.shot.id, `${planTime(row.startMs)} – ${planTime(row.endMs)}`])));
-const isDesign = computed(() => detail.value?.plan.outputKind === "POSTER" || detail.value?.plan.outputKind === "PRODUCT_IMAGE");
+const isDesign = computed(() => ["IMAGE", "POSTER", "PRODUCT_IMAGE"].includes(detail.value?.plan.outputKind ?? ""));
 const automatic = computed(() => ["AUTO", "CONTINUOUS", "SMART"].includes(stage.value));
 const canChooseFlow = computed(() => !props.resumeTaskId && !isDesign.value && !props.shotId && ["AUTO", "CONTINUOUS", "SMART"].includes(props.stage));
-const title = computed(() => props.resumeTaskId ? composeOnly.value ? "确认重新合成" : "确认继续生成" : isDesign.value ? "确认设计并生成图片" : automatic.value ? "确认并生成完整视频" : stage.value === "VIDEOS" ? props.shotId ? "确认图片并生成本镜视频" : "确认图片并生成视频" : props.shotId ? "重做本镜头图片" : "确认方案并生成细节图片");
-const stageNote = computed(() => props.resumeTaskId ? composeOnly.value ? "已交付的图片与视频全部保留，本次只重新合成，不调用生成模型，不重复扣生成积分。" : "沿用原任务确认的方案、模型与输入，保留已交付结果，只生成下方缺失步骤。确认本次报价后会创建后续任务，完成后自动合成。" : isDesign.value ? "本次仅生成已确认设计的宣传图片，生成结果会同时出现在对话与画布中。"
+const title = computed(() => props.resumeTaskId ? composeOnly.value ? "确认重新合成" : "确认继续生成" : isDesign.value ? "确认设计并生成图片" : stage.value === "DIRECT_VIDEO" ? "确认并生成视频" : automatic.value ? "确认并生成完整视频" : stage.value === "VIDEOS" ? props.shotId ? "确认图片并生成本镜视频" : "确认图片并生成视频" : props.shotId ? "重做本镜头图片" : "确认方案并生成细节图片");
+const stageNote = computed(() => props.resumeTaskId ? composeOnly.value ? "已交付的图片与视频全部保留，本次只重新合成，不调用生成模型，不重复扣生成积分。" : "沿用原任务确认的方案、模型与输入，保留已交付结果，只生成下方缺失步骤。确认本次报价后会创建后续任务，完成后自动合成。" : isDesign.value ? "本次仅生成已确认的图片方案，生成结果会保留在项目中。"
+  : stage.value === "DIRECT_VIDEO" ? "本次仅调用视频模型。首帧图确定视频开始的画面，辅助参考图约束人物、场景或风格；未指定首帧时由视频模型生成起始画面。不额外生成图片、执行内容验收或自动合成，请在生成后检查视频内容。"
   : stage.value === "SMART" ? "按每镜设置选择首帧重建或末帧续接；新增人物、素材或更换场景、机位时重建首帧。执行配音、内容验收和本地后期后自动合成，验收未通过会暂停。"
   : stage.value === "CONTINUOUS" ? "同场景动作使用前段末帧续接；新增素材或场景、机位变化时重建首帧。每镜交付后核对实际内容，再继续后续生成与合成。"
   : stage.value === "AUTO" ? "为每个镜头生成首帧图片和视频，全部完成后按分镜顺序自动拼接成片。确认一次即可，无需逐张审核。"
@@ -53,6 +54,12 @@ const shortfall = computed(() => quote.value !== null && Number(quote.value.shor
 const canConfirm = computed(() => !!quote.value && quote.value.stage === stage.value && !!detail.value && !loading.value && !busy.value && !shortfall.value && quote.value.blockers.length === 0 && (quote.value.units.length > 0 || !!props.resumeTaskId));
 const inputId = (shotId: number): number | null => quote.value?.units.find(u => u.shotId === shotId && u.stepType === 'VIDEO')?.inputCandidateId ?? null;
 const inputImage = (shotId: number): CandidateView | undefined => images.value.find(c => c.id === inputId(shotId));
+const videoInputSummary = computed(() => {
+  const units = quote.value?.units.filter(unit => unit.stepType === "VIDEO") ?? [];
+  const frames = units.filter(unit => unit.inputAssetId != null).length;
+  const references = new Set(units.flatMap(unit => unit.referenceAssetIds ?? [])).size;
+  return { frames, references };
+});
 
 function close(): void { if (!busy.value) emit("close"); }
 
@@ -163,8 +170,9 @@ async function confirm(): Promise<void> {
         <button type="button" :aria-pressed="stage === 'IMAGES'" :class="{ chosen: stage === 'IMAGES' }" @click="changeStage('IMAGES')"><strong>逐步审核</strong><span>先看图片，再确认视频</span></button>
       </fieldset>
       <div class="stage-note">{{ stageNote }}</div>
+      <div v-if="stage === 'DIRECT_VIDEO'" class="video-input-summary" aria-label="本次视频图片输入"><span>{{ videoInputSummary.frames ? `指定首帧图 ${videoInputSummary.frames} 张` : '未指定首帧图' }}</span><span>{{ videoInputSummary.references ? `辅助参考图 ${videoInputSummary.references} 张` : '未使用辅助参考图' }}</span></div>
       <div v-if="!resumeTaskId" class="model-grid" :class="{ dual: automatic }">
-        <label v-if="stage !== 'VIDEOS'" class="model-select">图片模型<select :value="selectedImageModelId ?? ''" :disabled="busy || uncertain" @change="changeModel('IMAGE', $event)"><option value="" disabled>请选择可用模型</option><option v-for="model in imageModels" :key="model.id" :value="model.id" :disabled="!model.priceReady">{{ model.displayName }}{{ model.priceReady ? '' : '（不可用）' }}</option></select></label>
+        <label v-if="stage !== 'VIDEOS' && stage !== 'DIRECT_VIDEO'" class="model-select">图片模型<select :value="selectedImageModelId ?? ''" :disabled="busy || uncertain" @change="changeModel('IMAGE', $event)"><option value="" disabled>请选择可用模型</option><option v-for="model in imageModels" :key="model.id" :value="model.id" :disabled="!model.priceReady">{{ model.displayName }}{{ model.priceReady ? '' : '（不可用）' }}</option></select></label>
         <label v-if="stage !== 'IMAGES'" class="model-select">视频模型<select :value="selectedVideoModelId ?? ''" :disabled="busy || uncertain" @change="changeModel('VIDEO', $event)"><option value="" disabled>请选择可用模型</option><option v-for="model in videoModels" :key="model.id" :value="model.id" :disabled="!model.priceReady">{{ model.displayName }}{{ model.priceReady ? '' : '（不可用）' }}</option></select></label>
         <label v-if="quote.units.some(u => u.stepType === 'SPEECH')" class="model-select">口播配音模型<select :value="selectedSpeechModelId ?? ''" :disabled="busy || uncertain" @change="changeModel('SPEECH', $event)"><option value="" disabled>请选择可用模型</option><option v-for="model in speechModels" :key="model.id" :value="model.id" :disabled="!model.priceReady">{{ model.displayName }}</option></select></label>
       </div>
@@ -182,7 +190,7 @@ async function confirm(): Promise<void> {
       </section>
       <ol class="shots">
         <li v-for="shot in visibleShots" :key="shot.id" class="shot-review">
-          <div class="shot-heading"><strong>{{ isDesign ? '宣传画面' : `镜头 ${shot.shotNo}` }}</strong><span v-if="!isDesign" class="muted">{{ ranges.get(shot.id) }} · {{ duration(shot.durationMs) }}</span></div>
+          <div class="shot-heading"><strong>{{ isDesign ? detail?.plan.outputKind === 'IMAGE' ? `图片 ${shot.shotNo}` : '宣传画面' : `镜头 ${shot.shotNo}` }}</strong><span v-if="!isDesign" class="muted">{{ ranges.get(shot.id) }} · {{ duration(shot.durationMs) }}</span></div>
           <p v-if="resumeTaskId">本次补齐：{{ quote.units.filter(unit => unit.shotId === shot.id).map(unit => unit.stepType === 'IMAGE' ? '首帧图片' : unit.stepType === 'SPEECH' ? '独立配音' : '视频片段').join('、') }}</p>
           <p v-if="!isDesign" class="muted">计划生成方式：{{ generationMethodLabel(shot.generationMethod) }}</p>
           <p class="preserve">{{ shot.visual }}</p>
@@ -237,7 +245,7 @@ async function confirm(): Promise<void> {
       </div>
       <span v-else-if="loading" class="footer-price muted" role="status">正在更新报价…</span>
       <button type="button" class="btn" :disabled="busy" @click="close">{{ resumeTaskId ? '返回任务' : '返回修改' }}</button>
-      <button type="button" class="btn primary" :disabled="!canConfirm" @click="confirm"><VIcon name="play-fill" :size="14" />{{ busy ? '正在提交…' : resumeTaskId ? composeOnly ? '确认重新合成' : '确认费用并继续生成' : isDesign ? '确认费用并生成图片' : automatic ? '确认费用并自动成片' : stage === 'VIDEOS' ? shotId ? '确认图片并生成本镜视频' : '确认图片并生成视频' : '确认并生成细节图片' }}</button>
+      <button type="button" class="btn primary" :disabled="!canConfirm" @click="confirm"><VIcon name="play-fill" :size="14" />{{ busy ? '正在提交…' : resumeTaskId ? composeOnly ? '确认重新合成' : '确认费用并继续生成' : isDesign ? '确认费用并生成图片' : stage === 'DIRECT_VIDEO' ? '确认费用并生成视频' : automatic ? '确认费用并自动成片' : stage === 'VIDEOS' ? shotId ? '确认图片并生成本镜视频' : '确认图片并生成视频' : '确认并生成细节图片' }}</button>
     </template>
   </ModalDialog>
 </template>
@@ -254,6 +262,7 @@ async function confirm(): Promise<void> {
 .model-grid.dual .model-select { align-items: stretch; flex-direction: column; gap: 8px; }
 .model-select { display: flex; align-items: center; gap: 12px; font-size: 14px; margin-block: 12px; }.model-select select { flex: 1; min-width: 0; padding: 9px; border: 1px solid var(--border); border-radius: 7px; color: var(--text); background: var(--surface); }
 .stage-note { padding: 12px 14px; background: var(--info-soft); color: var(--info); border-radius: 10px; line-height: 1.7; margin-block: 12px; }
+.video-input-summary { display: flex; flex-wrap: wrap; gap: 8px 20px; color: var(--text-2); font-size: 12px; margin: 12px 0 18px; }
 .plan-review { border-bottom: 1px solid var(--border); padding-bottom: 14px; }
 h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin: 8px 0; font-size: 17px; }
 h3 span { font-size: 13px; font-weight: 500; }

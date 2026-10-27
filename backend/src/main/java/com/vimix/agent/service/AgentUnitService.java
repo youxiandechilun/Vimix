@@ -23,6 +23,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Lazy;
@@ -42,11 +44,45 @@ public class AgentUnitService {
     private static final Logger log = LoggerFactory.getLogger(AgentUnitService.class);
     private static final SecureRandom RANDOM = new SecureRandom();
 
+    /** Resolved transport identity only. Inline credentials never enter persistence or messages.
+     * Legacy environment values are resolved by the host, so only their configured name is provable here. */
+    public record TextRouteProof(String baseUrl,String apiKeyEnv,Long connectionId,String inlineKeySha256) {
+        public Map<String,Object> snapshot() {
+            var value=new LinkedHashMap<String,Object>();value.put("version",1);value.put("baseUrl",baseUrl);
+            value.put("apiKeyEnv",apiKeyEnv);value.put("connectionId",connectionId);value.put("inlineKeySha256",inlineKeySha256);
+            return java.util.Collections.unmodifiableMap(value);
+        }
+        public static TextRouteProof retained(Object value) {
+            if(!(value instanceof Map<?,?> map)||!(map.get("version") instanceof Number version)||version.doubleValue()!=1
+                    ||!(map.get("baseUrl") instanceof String url)||url.isBlank()
+                    ||map.get("apiKeyEnv")!=null&&!(map.get("apiKeyEnv") instanceof String)
+                    ||map.get("inlineKeySha256")!=null&&(!(map.get("inlineKeySha256") instanceof String hash)||!hash.matches("[0-9a-f]{64}"))
+                    ||map.get("connectionId")!=null&&(!(map.get("connectionId") instanceof Number id)||!Double.isFinite(id.doubleValue())||id.doubleValue()!=id.longValue()||id.longValue()<1))
+                throw new BusinessException(ErrorCode.AUTHORIZATION_CHANGED,"首轮缺少可验证的服务连接记录，原结果可查看，不能扩展第二轮");
+            return new TextRouteProof(url,(String)map.get("apiKeyEnv"),map.get("connectionId")==null?null:((Number)map.get("connectionId")).longValue(),(String)map.get("inlineKeySha256"));
+        }
+    }
+
     /** 一次单元启动所需的业务上下文；实际模型与价格已固定在任务授权中。 */
     public record StartRequest(long userId, TaskRow task, Long projectId, String purpose, Long referenceVideoId,
             Long creatorId, Long agentMessageId, ModelRow model, String reasoningEffort, String instructions, String text,
             List<UnitImage> images, List<String> skills, List<InlineSkill> inlineSkills, List<String> tools,
-            int maxSteps) {
+            int maxSteps, Integer maxOutputTokens, boolean exactInstructions,TextRouteProof expectedRouteProof) {
+
+        public StartRequest(long userId, TaskRow task, Long projectId, String purpose, Long referenceVideoId,
+                Long creatorId, Long agentMessageId, ModelRow model, String reasoningEffort, String instructions, String text,
+                List<UnitImage> images, List<String> skills, List<InlineSkill> inlineSkills, List<String> tools,
+                int maxSteps,Integer maxOutputTokens,boolean exactInstructions) {
+            this(userId,task,projectId,purpose,referenceVideoId,creatorId,agentMessageId,model,reasoningEffort,instructions,text,
+                    images,skills,inlineSkills,tools,maxSteps,maxOutputTokens,exactInstructions,null);
+        }
+
+        public StartRequest(long userId, TaskRow task, Long projectId, String purpose, Long referenceVideoId,
+                Long creatorId, Long agentMessageId, ModelRow model, String reasoningEffort, String instructions, String text,
+                List<UnitImage> images, List<String> skills, List<InlineSkill> inlineSkills, List<String> tools,int maxSteps) {
+            this(userId,task,projectId,purpose,referenceVideoId,creatorId,agentMessageId,model,reasoningEffort,instructions,text,
+                    images,skills,inlineSkills,tools,maxSteps,null,false);
+        }
 
         public StartRequest(long userId, TaskRow task, Long projectId, String purpose, Long referenceVideoId,
                 Long creatorId, Long agentMessageId, ModelRow model, String reasoningEffort, String instructions,
@@ -99,9 +135,13 @@ public class AgentUnitService {
         }
         var credentials = m.isDev() ? null : secrets.forTextModel(m);
         String baseUrl = m.isDev() ? host.devSimulatorBaseUrl() : credentials.baseUrl();
+        if(req.expectedRouteProof()!=null&&!req.expectedRouteProof().equals(routeProof(m,credentials,baseUrl)))
+            throw new BusinessException(ErrorCode.AUTHORIZATION_CHANGED,"服务连接已变化，未向新的上游提交；请核实原任务");
+        int outputLimit=req.maxOutputTokens()==null?m.maxOutputTokens():Math.min(m.maxOutputTokens(),req.maxOutputTokens());
+        if(outputLimit<1)throw new BusinessException(ErrorCode.BAD_REQUEST,"文字输出上限无效");
         UnitRoute route = new UnitRoute(m.protocol(), m.modelId(), baseUrl, credentials == null ? null : credentials.apiKeyEnv(),
                 m.acceptsImages(), req.reasoningEffort(), m.efforts(),
-                m.contextWindow(), m.maxOutputTokens(), m.isDev(), credentials == null ? null : credentials.apiKey());
+                m.contextWindow(), outputLimit, m.isDev(), credentials == null ? null : credentials.apiKey());
         transactions.executeWithoutResult(ignored -> {
             if (req.task().authorizationId() != null) billing.lockAuthorization(req.task().authorizationId());
             TaskRow task = tasks.lockTask(req.task().id()).filter(t -> t.userId() == req.userId())
@@ -112,10 +152,10 @@ public class AgentUnitService {
             tasks.insertUnit(new AgentUnitRow(unitId, req.userId(), task.id(), req.projectId(), req.purpose(),
                     Tokens.sha256(token), "STARTING", req.referenceVideoId(), req.creatorId(), null, null, null,
                     req.agentMessageId(), null, false, null, null, null),
-                    new UnitRouteRow(m.code(), m.modelId(), m.protocol(), m.contextWindow(), m.maxOutputTokens()), clock.instant());
+                    new UnitRouteRow(m.code(), m.modelId(), m.protocol(), m.contextWindow(), outputLimit), clock.instant());
             tasks.link(task.id(), req.agentMessageId(), unitId, null, null, clock.instant());
         });
-        String instructions = "单元用途：" + req.purpose() + "\n" + req.instructions();
+        String instructions = req.exactInstructions()?req.instructions():"单元用途：" + req.purpose() + "\n" + req.instructions();
         host.start(new UnitRequest(unitId, token, "user:" + req.userId(), req.purpose(), route, instructions, req.text(),
                 req.images() == null ? List.of() : req.images(), req.skills(),
                 req.inlineSkills() == null ? List.of() : req.inlineSkills(), req.tools(), req.maxSteps()));
@@ -123,6 +163,17 @@ public class AgentUnitService {
         // 取消可能恰好发生在登记完成、宿主尚未接收请求之间；接收后再补发一次取消。
         if (tasks.find(req.task().id()).map(t -> "CANCEL_REQUESTED".equals(t.status())).orElse(false)) host.cancel(unitId);
         return unitId;
+    }
+
+    /** Read-only local configuration resolution; start resolves once again and checks this proof against that same UnitRoute. */
+    public TextRouteProof resolveTextRouteProof(ModelRow model) {
+        var credentials=model.isDev()?null:secrets.forTextModel(model);
+        return routeProof(model,credentials,model.isDev()?host.devSimulatorBaseUrl():credentials.baseUrl());
+    }
+    private static TextRouteProof routeProof(ModelRow model,SecretResolver.TextCredentials credentials,String baseUrl) {
+        if(baseUrl==null||baseUrl.isBlank())throw new BusinessException(ErrorCode.MODEL_UNAVAILABLE,"服务连接地址未配置");
+        return new TextRouteProof(baseUrl,credentials==null?null:credentials.apiKeyEnv(),model.connectionId(),
+                credentials==null||credentials.apiKey()==null?null:Tokens.sha256(credentials.apiKey()));
     }
 
     /** 校验内部回调的单元令牌，返回该单元的业务上下文。 */

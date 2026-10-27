@@ -119,12 +119,12 @@ public class GenerationService {
         TaskRow existing = submission(userId, planId, req.idempotencyKey(), stage);
         if (existing != null) return existing;
         PlanDetail detail = plans.detail(userId, planId);
-        if (("IMAGES".equals(stage) || GenerationPlanner.automatic(stage)) && "CONFIRMED".equals(detail.plan().status())) {
+        if (("IMAGES".equals(stage) || "DIRECT_VIDEO".equals(stage) || GenerationPlanner.automatic(stage)) && "CONFIRMED".equals(detail.plan().status())) {
             throw new BusinessException(ErrorCode.TASK_ALREADY_SUBMITTED);
         }
         Quote quote = planner.quote(userId, detail, detail.shots(), req.imageModelId(), req.videoModelId(), stage,
                 "VIDEOS".equals(stage) ? review.explicitSelections(detail.shots(), req.imageSelections()) : java.util.Map.of());
-        return submit(userId, detail.plan(), quote, req, "GENERATE", "IMAGES".equals(stage) || GenerationPlanner.automatic(stage));
+        return submit(userId, detail.plan(), quote, req, "GENERATE", "IMAGES".equals(stage) || "DIRECT_VIDEO".equals(stage) || GenerationPlanner.automatic(stage));
     }
 
     /** 结果回传重试时复用已提交的同一自动出片任务，查询先于方案终态校验。 */
@@ -138,7 +138,7 @@ public class GenerationService {
     }
 
     public TaskRow redoShot(long userId, long shotId, ConfirmRequest req) {
-        if (GenerationPlanner.automatic(GenerationPlanner.stage(req.stage()))) {
+        if (GenerationPlanner.automatic(GenerationPlanner.stage(req.stage())) || "DIRECT_VIDEO".equals(GenerationPlanner.stage(req.stage()))) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "单镜重做请选择图片或视频阶段，自动成片从完整新方案开始");
         }
         ShotRow shot = plans.shot(shotId);
@@ -225,7 +225,7 @@ public class GenerationService {
                 if (duplicate != null) return duplicate;
                 if ("GENERATE".equals(taskType)) guardActiveGeneration(userId,plan.projectId());
                 boolean auto = GenerationPlanner.automatic(quote.stage());
-                if ("GENERATE".equals(taskType) && (inputMapper.stageSubmitted(plan.id(), quote.stage())
+                if ("GENERATE".equals(taskType) && (inputMapper.stageSubmitted(plan.id(), "DIRECT_VIDEO".equals(quote.stage()) ? "VIDEOS" : quote.stage())
                         || automatic != null && automatic.forPlan(plan.id()).isPresent()
                         || auto && (inputMapper.stageSubmitted(plan.id(), "IMAGES") || inputMapper.stageSubmitted(plan.id(), "VIDEOS")))) {
                     throw new BusinessException(ErrorCode.TASK_ALREADY_SUBMITTED, "该阶段已提交，请对需要修改的镜头单独重做");
@@ -249,8 +249,8 @@ public class GenerationService {
                     if (unit.inputCandidateId() != null) review.validate(userId, plan.id(), unit.shotId(), unit.inputCandidateId());
                     Long sourceStepId = unit.dependencyStepNo() == null ? null : stepIds.get(unit.dependencyStepNo());
                     if (unit.dependencyStepNo() != null && sourceStepId == null) throw new IllegalStateException("自动生成的输入依赖顺序无效");
-                    String inputStage = "SPEECH".equals(unit.stepType()) ? "SPEECH" : auto ? ("IMAGE".equals(unit.stepType()) ? "IMAGES" : "VIDEOS") : quote.stage();
-                    if ("VIDEO".equals(plan.outputKind())) {
+                    String inputStage = "SPEECH".equals(unit.stepType()) ? "SPEECH" : auto ? ("IMAGE".equals(unit.stepType()) ? "IMAGES" : "VIDEOS") : "DIRECT_VIDEO".equals(quote.stage()) ? "VIDEOS" : quote.stage();
+                    if ("VIDEO".equals(plan.outputKind()) || "IMAGE".equals(plan.outputKind())) {
                         inputs.freeze(userId, stepId.value(), inputStage, modelId, unit, sourceStepId, plan.aspectRatio());
                     } else inputs.freeze(userId, stepId.value(), inputStage, modelId, unit, sourceStepId);
                     stepIds.put(unit.stepNo(), stepId.value());
@@ -267,6 +267,7 @@ public class GenerationService {
                         auto ? ("SMART".equals(quote.stage()) ? "已开始按分镜生成：按需重建首帧、续接动作并执行配音；各镜通过内容验收后再继续，完成后应用后期效果并合成。"
                                 : "CONTINUOUS".equals(quote.stage()) ? "已开始自动成片：连续动作使用末帧续接，新增素材或换场景时重建首帧，各镜先通过内容验收。"
                                 : "已开始自动成片：分镜图片将自动作为视频首帧，完成后自动拼接。")
+                                : "DIRECT_VIDEO".equals(quote.stage()) ? "已使用所选图片作为首帧开始生成视频。"
                                 : "VIDEOS".equals(quote.stage()) ? "已按确认的图片开始生成视频。"
                                 : !"VIDEO".equals(plan.outputKind()) ? "图片设计已提交生成，完成后可查看、修改或保存宣传图。"
                                 : "图片生成已开始，完成后请检查并反馈，确认图片后再生成视频。",
@@ -300,6 +301,7 @@ public class GenerationService {
             case "AUTO" -> "auto:";
             case "CONTINUOUS" -> "continuous:";
             case "SMART" -> "smart:";
+            case "DIRECT_VIDEO" -> "direct-video:";
             default -> "";
         } + key;
     }

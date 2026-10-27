@@ -50,11 +50,25 @@ final class MediaResponses {
     }
 
     static String taskId(JsonNode body) {
+        String explicit=explicitTaskId(body);
+        if (explicit!=null) return explicit;
         for (String field : List.of("task_id", "taskId", "id")) {
-            for (JsonNode node : List.of(body, body.path("data"), body.path("data").path("data"))) {
+            for (JsonNode node : List.of(body, body.path("data"), body.path("data").path("data"),body.path("output"),body.path("task"),body.path("job"))) {
                 JsonNode id = node.path(field);
                 if (id.isString() && validTaskId(id.asString())) return id.asString();
             }
+        }
+        return null;
+    }
+
+    private static String explicitTaskId(JsonNode node) {
+        if (node.isObject()) for (String field:List.of("task_id","taskId","job_id","jobId","task","job")) {
+            var id=node.path(field);
+            if (id.isString() && validTaskId(id.asString())) return id.asString();
+        }
+        for (JsonNode child:node) {
+            String found=explicitTaskId(child);
+            if (found!=null) return found;
         }
         return null;
     }
@@ -69,6 +83,10 @@ final class MediaResponses {
         boolean failed = FAILED.contains(status) && (httpStatus < 500 || !Set.of("error", "failure").contains(status));
         RejectedException business = businessRejection(body);
         boolean error = hasError(body) || business != null;
+        // ov/SC 的容量码来自老马自身网关，不是当前三种供应商协议的“未受理”合同。
+        // 已知任务/结果优先保留；其余未证明的429（包括普通rate_limit）不能释放为确定未提交。
+        if (httpStatus==429 && (hasAdmissionEvidence(body) || business==null || "PROVIDER_UNAVAILABLE".equals(business.errorCode())))
+            throw unknown("供应商返回429，是否受理尚未明确，保留原请求核实",body);
         if ((failed || error || httpStatus >= 400) && hasLiveOrResultEvidence(body)) {
             throw unknown("供应商响应同时包含受理或结果信息，需按原记录核实，不能重新提交", body);
         }

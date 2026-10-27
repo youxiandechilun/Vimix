@@ -34,6 +34,18 @@ const visibleCreators = computed(() => {
 const openGroups = ref<Set<string>>(new Set());
 const openCreators = ref<Set<number | "none">>(new Set());
 const currentProjectId = computed(() => Number(route.params.projectId ?? 0));
+const inStudio = computed(() => navKey.value === "studio" || /^\/studio(?:\/|$)/.test(route.path));
+const studioProjects = computed(() => route.path === "/studio/projects");
+const studioExpanded = ref(false);
+const studioSection = computed<"overview" | "creative" | "media">(() => {
+  const section = route.query.section;
+  if (section === "overview" || section === "creative" || section === "media") return section;
+  if (route.query.tab === "image" || route.query.tab === "video") return "media";
+  if (["script", "cast", "storyboard"].includes(String(route.query.tab ?? ""))) return "creative";
+  return "overview";
+});
+const studioProjectPath = computed(() => Number.isSafeInteger(currentProjectId.value) && currentProjectId.value > 0 ? `/studio/${currentProjectId.value}` : "/studio");
+watch(() => route.fullPath, () => { if (inStudio.value) studioExpanded.value = true; }, { immediate: true });
 const toast = useToast();
 const chatActions = useChatActions({
   ownerId: computed(() => session.profile?.id ?? null),
@@ -159,7 +171,17 @@ function newCreation(creatorId: number | null): void {
       <RouterLink to="/workbench/new" class="item top" :class="{ active: navKey === 'workbench' }">
         <VIcon name="home" :size="20" /><span>工作台</span>
       </RouterLink>
-
+      <div class="studio-navigation">
+        <button type="button" class="item top" :class="{active:inStudio&&!studioExpanded,current:inStudio}" :aria-expanded="studioExpanded" aria-controls="studio-sections" @click="studioExpanded=!studioExpanded">
+          <VIcon name="layers" :size="20" /><span class="grow">创作空间</span><VIcon :name="studioExpanded ? 'chevron-up' : 'chevron-down'" :size="16" />
+        </button>
+        <div v-if="studioExpanded" id="studio-sections" class="children studio-children" role="group" aria-label="创作空间分区">
+          <RouterLink :to="{path:'/studio',query:{section:'overview'}}" class="child" :class="{active:inStudio&&!studioProjects&&studioSection==='overview'}"><VIcon name="grid" :size="18" /><span>创作总览</span></RouterLink>
+          <RouterLink :to="{path:studioProjectPath,query:{section:'creative',tab:'script'}}" class="child" :class="{active:inStudio&&!studioProjects&&studioSection==='creative'}"><VIcon name="film" :size="18" /><span>创作工坊</span></RouterLink>
+          <RouterLink :to="{path:studioProjectPath,query:{section:'media',tab:'image'}}" class="child" :class="{active:inStudio&&!studioProjects&&studioSection==='media'}"><VIcon name="image" :size="18" /><span>影像工坊</span></RouterLink>
+          <RouterLink to="/studio/projects" class="child" :class="{active:studioProjects}"><VIcon name="folder" :size="18" /><span>项目管理</span></RouterLink>
+        </div>
+      </div>
       <div v-if="session.profile" class="workbench-creators">
         <div class="section">
           <button type="button" class="section-toggle" :aria-label="creatorsExpanded ? '收起博主菜单' : '展开博主菜单'"

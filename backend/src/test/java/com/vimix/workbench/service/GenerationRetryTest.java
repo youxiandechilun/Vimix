@@ -21,6 +21,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -59,6 +60,26 @@ class GenerationRetryTest {
         verify(f.completion).submitted(2L, 3L, "accepted-original");
         verify(f.completion).finish(2L, 3L, "FAILED", "accepted-original", "PROVIDER_FAILED", "供应商确认生成失败");
         verify(f.completion).complete(2L);
+        var order = inOrder(f.completion, f.adapter);
+        order.verify(f.completion).begin(2L, 3L);
+        order.verify(f.adapter).submit(f.input);
+        order.verify(f.completion).submitted(2L, 3L, "accepted-original");
+        order.verify(f.adapter).poll(f.input, "accepted-original");
+    }
+
+    @Test void videoStepChangedBeforeAdmissionIsNotSubmittedOrBegunAgain() {
+        var f = fixture();
+        var queued = new StepRow(3, 2, 1, "VIDEO", 4L, "QUEUED", "model:99", null, null, null, null, null);
+        var alreadyRunning = new StepRow(3, 2, 1, "VIDEO", 4L, "RUNNING", "model:99", null, null, null, Instant.now(), null);
+        when(f.tasks.steps(2)).thenReturn(List.of(queued), List.of(alreadyRunning));
+
+        f.runner.start(2L);
+
+        verify(f.adapter).supports(any());
+        verify(f.completion, never()).begin(anyLong(), anyLong());
+        verify(f.adapter, never()).submit(any());
+        verify(f.adapter, never()).poll(any(), any());
+        verify(f.completion).complete(2L);
     }
 
     @Test void unknownAdmissionIsNeverRetriedEvenWhenUpstreamIsUnstable() {
@@ -81,7 +102,7 @@ class GenerationRetryTest {
     }
 
     private record Fixture(GenerationRunner runner, MediaAdapter adapter, MediaTaskCompletionService completion,
-            MediaAdapter.Input input) { }
+            MediaAdapter.Input input, TaskMapper tasks) { }
 
     private Fixture fixture() {
         var tasks = mock(TaskMapper.class); var mapper = mock(GenerationInputMapper.class);
@@ -99,15 +120,19 @@ class GenerationRetryTest {
         when(tasks.find(2)).thenReturn(Optional.of(task));
         when(task.id()).thenReturn(2L); when(task.userId()).thenReturn(7L); when(task.status()).thenReturn("QUEUED");
         when(tasks.claimQueued(eq(2L), any())).thenReturn(1);
-        when(tasks.steps(2)).thenReturn(List.of(step), List.of(running));
+        // Capacity admission re-reads the queued row. Reads do not change its state;
+        // only completion.begin represents the committed QUEUED -> RUNNING transition.
+        var began = new AtomicBoolean();
+        when(tasks.steps(2)).thenAnswer(call -> List.of(began.get() ? running : step));
         when(tasks.taskAuthorization(2, "VIDEO")).thenReturn(Optional.of(9L));
         when(mapper.find(3)).thenReturn(Optional.of(frozen)); when(billing.authorization(9)).thenReturn(authorization);
         when(authorization.modelConfigId()).thenReturn(99L); when(catalog.model(99)).thenReturn(model);
         when(adapter.supports(model)).thenReturn(true); when(properties.dataPath()).thenReturn(dataDir);
         when(inputs.input(7, frozen, model, MediaAdapter.Kind.VIDEO, workDir)).thenReturn(input);
-        when(completion.begin(2, 3)).thenReturn(true); when(completion.submitted(eq(2L), eq(3L), any())).thenReturn(true);
+        when(completion.begin(2, 3)).thenAnswer(call -> began.compareAndSet(false, true));
+        when(completion.submitted(eq(2L), eq(3L), any())).thenReturn(true);
         var runner = new GenerationRunner(tasks, mock(ProjectMapper.class), mock(PlanService.class), mapper, catalog,
                 List.of(adapter), inputs, mock(StorageService.class), billing, properties, Runnable::run, Clock.systemUTC(), completion);
-        return new Fixture(runner, adapter, completion, input);
+        return new Fixture(runner, adapter, completion, input, tasks);
     }
 }

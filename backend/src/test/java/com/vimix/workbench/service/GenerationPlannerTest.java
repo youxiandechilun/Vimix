@@ -43,11 +43,12 @@ class GenerationPlannerTest {
     private GenerationPlanner planner;
     private ProfileService profiles;
     private ModelCatalogService catalog;
+    private AssetService assets;
 
     @BeforeEach
     void setUp() {
         catalog = mock(ModelCatalogService.class);
-        AssetService assets = mock(AssetService.class);
+        assets = mock(AssetService.class);
         CreditAccountService credits = mock(CreditAccountService.class);
         profiles = mock(ProfileService.class);
         when(profiles.imageGroups(USER)).thenReturn(PROFILE);
@@ -95,10 +96,67 @@ class GenerationPlannerTest {
     }
 
     @Test
+    void directVideoUsesExactSingleUserImageAndOnlyBillsVideo() {
+        var shots=List.of(shot(1,"IMAGE_TO_VIDEO"));
+        var quote=planner.quote(USER,detail(shots,Map.of(1L,List.of(11L))),shots,null,null,"DIRECT_VIDEO",Map.of());
+        assertTrue(quote.blockers().isEmpty(),quote.blockers().toString());
+        assertEquals(List.of("VIDEO"),quote.lines().stream().map(GenerationPlanner.QuoteLine::kind).toList());
+        assertEquals(List.of("VIDEO"),quote.units().stream().map(UnitPlan::stepType).toList());
+        assertEquals(11L,quote.units().getFirst().inputAssetId());
+        assertEquals("DIRECT",quote.units().getFirst().inputMode());
+        assertTrue(quote.units().getFirst().referenceAssetIds().isEmpty(),"不要自动附加资料其他角度");
+        assertNull(quote.review(),"单视频不包含额外验收费用");
+        var old=planner.quote(USER,detail(shots,Map.of(1L,List.of(11L))),shots,null,null,"SMART",Map.of());
+        assertEquals(List.of("IMAGE","VIDEO"),old.units().stream().map(UnitPlan::stepType).toList());
+    }
+
+    @Test
+    void directVideoRejectsExtraOrMissingImagesAndModelWithoutImageCapability() {
+        var shots=List.of(shot(1,"IMAGE_TO_VIDEO"));
+        assertFalse(planner.quote(USER,detail(shots,Map.of(1L,List.of(20L,21L))),shots,null,null,"DIRECT_VIDEO",Map.of()).blockers().isEmpty());
+        assertFalse(planner.quote(USER,detail(shots,Map.of()),shots,null,null,"DIRECT_VIDEO",Map.of()).blockers().isEmpty());
+        var model=new ModelRow(2,"video","视频","VIDEO","openai-video","relay","http://x","K","alias",false,
+                null,null,null,"text",15,false,null,true,false,false,null,null);
+        var price=new PriceRow(3,2,1,null,null,null,null,30_000_000L,null,Instant.EPOCH,true,Instant.EPOCH);
+        when(catalog.resolve(USER,Kind.VIDEO,null)).thenReturn(new Resolved(model,price,"USER"));
+        var quote=planner.quote(USER,detail(shots,Map.of(1L,List.of(20L))),shots,null,null,"DIRECT_VIDEO",Map.of());
+        assertTrue(quote.blockers().stream().anyMatch(x->x.contains("不支持图生视频")));
+        var frozenUnit=new UnitPlan(1,"VIDEO",1,1,"IMAGE_TO_VIDEO",null,false,"画面",3000,List.of(),null,null,"DIRECT");
+        var retry=planner.quoteRetry(USER,100,List.of(frozenUnit),null,null,"DIRECT_VIDEO",List.of());
+        assertTrue(retry.blockers().stream().anyMatch(x->x.contains("不支持图生视频")),"冻结输入续跑也核对图片能力");
+    }
+
+    @Test void directVideoSeparatesOptionalFirstFrameAndReferenceInputsWithoutAddingImageFees() {
+        var shots=List.of(shot(1,"IMAGE_TO_VIDEO"));
+        var original=detail(shots,Map.of(1L,List.of(20L,21L)));
+        var separated=new PlanDetail(original.plan(),shots,original.shotAssets(),Map.of(1L,11L));
+        var quote=planner.quote(USER,separated,shots,null,null,"DIRECT_VIDEO",Map.of());
+        assertTrue(quote.blockers().isEmpty(),quote.blockers().toString());
+        assertEquals(11L,quote.units().getFirst().inputAssetId());
+        assertEquals(List.of(20L,21L),quote.units().getFirst().referenceAssetIds());
+        assertEquals(List.of("VIDEO"),quote.lines().stream().map(GenerationPlanner.QuoteLine::kind).toList());
+        for(String method:List.of("TEXT_TO_VIDEO","REFERENCE_TO_VIDEO")) {
+            var next=List.of(shot(1,method));
+            var result=planner.quote(USER,detail(next,method.equals("TEXT_TO_VIDEO")?Map.of():Map.of(1L,List.of(20L,21L))),next,null,null,"DIRECT_VIDEO",Map.of());
+            assertTrue(result.blockers().isEmpty(),result.blockers().toString());
+            assertNull(result.units().getFirst().inputAssetId());
+            assertEquals(method,result.units().getFirst().method());
+            assertEquals(List.of("VIDEO"),result.lines().stream().map(GenerationPlanner.QuoteLine::kind).toList());
+        }
+    }
+
+    @Test
     void severalBoundImagesAreComposedByEditFirst() {
         List<UnitPlan> units = quote(List.of(shot(1, "IMAGE_TO_VIDEO")), Map.of(1L, List.of(20L, 21L))).units();
         assertEquals(List.of("IMAGE"), units.stream().map(UnitPlan::stepType).toList());
         assertEquals(List.of(21L), units.get(0).referenceAssetIds());
+    }
+
+    @Test
+    void userReferenceOrderStaysAheadOfAutomaticallyAppendedProfileAngles() {
+        List<UnitPlan> units=quote(List.of(shot(1,"IMAGE_TO_VIDEO")),Map.of(1L,List.of(20L,13L,21L))).units();
+        assertEquals(20L,units.getFirst().inputAssetId());
+        assertEquals(List.of(13L,21L,11L,12L),units.getFirst().referenceAssetIds());
     }
 
     @Test
@@ -177,6 +235,35 @@ class GenerationPlannerTest {
         Quote quote = planner.quote(USER, detail(shots, Map.of()), shots, null, null, "VIDEOS", Map.of(1L, 51L));
         assertTrue(quote.blockers().stream().anyMatch(s -> s.contains("5 秒上限")), quote.blockers().toString());
     }
+    @Test void suppliedStoryboardFramesAreConsumedWithoutAnotherImageChargeAndKeepAuxiliaryReferencesSeparate() {
+        var shots=List.of(shot(1,"IMAGE_TO_VIDEO"),shot(2,"IMAGE_TO_VIDEO"));
+        var original=detail(shots,Map.of(1L,List.of(20L),2L,List.of(21L)));
+        var plan=new PlanDetail(original.plan(),shots,original.shotAssets(),Map.of(1L,31L,2L,32L));
+        Quote quote=planner.quote(USER,plan,shots,null,null,"SMART",Map.of());
+        assertTrue(quote.blockers().isEmpty(),quote.blockers().toString());
+        assertEquals(List.of("VIDEO","VIDEO"),quote.units().stream().map(UnitPlan::stepType).toList());
+        assertEquals(List.of(31L,32L),quote.units().stream().map(UnitPlan::inputAssetId).toList());
+        assertEquals(List.of(20L),quote.units().getFirst().referenceAssetIds());
+        assertEquals(List.of("VIDEO"),quote.lines().stream().map(GenerationPlanner.QuoteLine::kind).toList());
+    }
+    @Test void mixedStoryboardOnlyBuildsMissingFramesAndTailContinuationCanFollowAnExplicitFrame() {
+        var shots=List.of(shot(1,"IMAGE_TO_VIDEO"),shot(2,"IMAGE_TO_VIDEO"));
+        var original=detail(shots,Map.of());
+        var plan=new PlanDetail(original.plan(),shots,original.shotAssets(),Map.of(1L,31L));
+        Quote quote=planner.quote(USER,plan,shots,null,null,"SMART",Map.of());
+        assertTrue(quote.blockers().isEmpty(),quote.blockers().toString());
+        assertEquals(1,quote.units().stream().filter(unit->unit.stepType().equals("IMAGE")).count());
+        assertEquals(2,quote.units().stream().filter(unit->unit.stepType().equals("VIDEO")).count());
+        assertEquals(31L,quote.units().getFirst().inputAssetId());
+    }
+    @Test void deletingAnAuxiliaryReferenceAfterPreparationBlocksAutomaticChargeDespiteAValidFirstFrame() {
+        when(assets.byIds(eq(USER),anyList())).thenAnswer(inv->inv.<List<Long>>getArgument(1).stream().filter(id->id!=20L)
+                .map(id->new AssetListRow(id,"IMAGE","图"+id,null,id,null,"UPLOAD",1L,"image/png",8,8,null,Instant.EPOCH)).toList());
+        var shots=List.of(shot(1,"IMAGE_TO_VIDEO"));var original=detail(shots,Map.of(1L,List.of(20L)));
+        Quote quote=planner.quote(USER,new PlanDetail(original.plan(),shots,original.shotAssets(),Map.of(1L,31L)),shots,null,null,"SMART",Map.of());
+        assertTrue(quote.blockers().stream().anyMatch(message->message.contains("参考图片已不可用")),quote.blockers().toString());
+        assertEquals(List.of("VIDEO"),quote.units().stream().map(UnitPlan::stepType).toList());
+    }
 
     @Test
     void yuanAiNeverInheritsOfficialFifteenSecondLimitEvenIfMisconfigured() {
@@ -191,6 +278,22 @@ class GenerationPlannerTest {
                 null, null, null, "text,image", max, false, null, true, false, false, null, null);
         PriceRow price = new PriceRow(3, 2, 1, null, null, null, null, 30_000_000L, null, Instant.EPOCH, true, Instant.EPOCH);
         when(catalog.resolve(USER, Kind.VIDEO, null)).thenReturn(new Resolved(model, price, "USER"));
+    }
+
+    @Test void studioImageIdentityFreezesParentStepDependencyAndDoesNotUseOldParentReference() {
+        var shots=List.of(shot(1,"TEXT_TO_IMAGE"),shot(2,"IMAGE_EDIT"),shot(3,"TEXT_TO_IMAGE"));
+        var original=detail(shots,Map.of(2L,List.of(12L)));
+        var p=original.plan();var imagePlan=new PlanRow(p.id(),p.projectId(),p.versionNo(),p.status(),p.title(),p.topic(),p.scriptText(),p.voicePlan(),p.subtitlePlan(),
+                p.keepNotes(),p.changeNotes(),p.author(),p.isDev(),p.createdAt(),p.confirmedAt(),"IMAGE","2:1");
+        var mapping=Map.of(1L,new com.vimix.workbench.model.CreationStudioModels.AssetPlanRow(1,"main",null,"2:1"),
+                2L,new com.vimix.workbench.model.CreationStudioModels.AssetPlanRow(2,"look",1L,"2:1"),
+                3L,new com.vimix.workbench.model.CreationStudioModels.AssetPlanRow(3,"scene",null,"16:9"));
+        var plan=new PlanDetail(imagePlan,shots,original.shotAssets(),Map.of(),mapping);
+        var quote=planner.quote(USER,plan,shots,null,null,"IMAGES",Map.of());
+        var look=quote.units().get(1);
+        assertEquals(1,look.dependencyStepNo());assertEquals("IDENTITY_IMAGE",look.inputMode());assertNull(look.inputAssetId());assertNull(look.inputCandidateId());
+        assertEquals(shots.get(1).prompt(),look.prompt());
+        assertEquals(List.of(12L),look.referenceAssetIds());assertEquals(3,quote.units().size());assertTrue(quote.blockers().isEmpty(),quote.blockers().toString());
     }
 
     private static ShotRow longShot(int duration) {

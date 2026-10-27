@@ -201,13 +201,18 @@ export const workApi = {
 };
 
 export const workbenchApi = {
-  projects: () => http.get<Project[]>("/api/v1/projects"),
+  projects: (workspace?: "WORKBENCH" | "STUDIO") => http.get<Project[]>(workspace ? `/api/v1/projects?workspace=${workspace}` : "/api/v1/projects"),
+  manageProjects: (keyword: string, archived: boolean, page: number, pageSize: number, signal?: AbortSignal) => {
+    const query = new URLSearchParams({ keyword, archived: String(archived), page: String(page), pageSize: String(pageSize) });
+    return http.get<PageResult<Project>>(`/api/v1/projects/manage?${query}`, signal);
+  },
+  renameProject: (id: number, title: string) => http.put<Project>(`/api/v1/projects/${id}/title`, { title }),
   archived: (page: number, pageSize: number, signal?: AbortSignal) =>
     http.get<PageResult<ArchivedChat>>(`/api/v1/projects/archived?page=${page}&pageSize=${pageSize}`, signal),
   archive: (id: number, archived: boolean) =>
     http.put<ChatArchiveResult>(`/api/v1/projects/${id}/archive`, { archived }),
   fork: (id: number, idempotencyKey: string) => http.post<Project>(`/api/v1/projects/${id}/fork`, { idempotencyKey }),
-  create: (setup: { creatorId: number | null; mode: string; replaceMode?: string; title?: string; referenceVideoId?: number | null; ruleVersionId?: number | null }) =>
+  create: (setup: { creatorId: number | null; mode: string; replaceMode?: string; title?: string; referenceVideoId?: number | null; ruleVersionId?: number | null; workspace?: "WORKBENCH" | "STUDIO" }) =>
     http.post<ProjectDetail>("/api/v1/projects", setup),
   get: (id: number, signal?: AbortSignal) => http.get<ProjectDetail>(`/api/v1/projects/${id}`, signal),
   setup: (id: number, setup: { creatorId: number | null; mode: string; replaceMode: string; title: string; referenceVideoId: number | null; ruleVersionId: number | null }) =>
@@ -217,6 +222,7 @@ export const workbenchApi = {
     http.post<Selection[]>(`/api/v1/projects/${id}/selections`, { itemType, itemId, selected }),
   remove: (id: number) => http.del<null>(`/api/v1/projects/${id}`),
   messages: (id: number, signal?: AbortSignal) => http.get<MessageView[]>(`/api/v1/projects/${id}/messages`, signal),
+  studioMessages: (id: number, signal?: AbortSignal) => http.get<MessageView[]>(`/api/v1/projects/${id}/messages?studio=true`, signal),
   stream: (id: number, signal: AbortSignal) => openEventStream(`/api/v1/projects/${id}/messages/stream`, signal),
   send: (id: number, body: { text: string; clientMessageId: string; textModelId: number | null; reasoningEffort: string | null; maxPoints: number; intent?: "CANVAS_PLAN"; candidateId?: number | null; references?: import("@/types/creative").ChatReference[]; audioIntent?: "ARRANGE" | "TRANSCRIBE"; audioAssetIds?: number[] }) =>
     http.post<MessageView[]>(`/api/v1/projects/${id}/messages`, body),

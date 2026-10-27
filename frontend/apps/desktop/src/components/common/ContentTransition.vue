@@ -10,12 +10,32 @@ let animation: Animation | null = null;
 let previousKey = key.value;
 let ghost: HTMLElement | null = null;
 let ghostAnimation: Animation | null = null;
-const canAnimate = () => Boolean(surface.value?.isConnected) && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const canAnimate = () => Boolean(surface.value?.isConnected) && !surface.value?.closest(".route-motion-enter-active")
+  && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 function clearGhost(): void {
   ghostAnimation?.cancel();
   ghostAnimation = null;
   ghost?.remove();
   ghost = null;
+}
+function freezeMedia(original: HTMLElement, copy: HTMLElement): void {
+  const sources = original.querySelectorAll<HTMLMediaElement | HTMLIFrameElement>("video, audio, iframe");
+  const copies = copy.querySelectorAll<HTMLElement>("video, audio, iframe");
+  sources.forEach((source, index) => {
+    const target = copies[index];
+    if (!target) return;
+    // 淡出的副本只保留静态画面，不创建第二个播放器或再次请求媒体。
+    const still = document.createElement("canvas");
+    still.className = target.className;
+    const style = getComputedStyle(source);
+    Object.assign(still.style, { width: `${source.offsetWidth}px`, height: `${source.offsetHeight}px`,
+      objectFit: style.objectFit, objectPosition: style.objectPosition, background: style.backgroundColor });
+    if (source instanceof HTMLVideoElement && source.readyState >= 2 && source.videoWidth && source.videoHeight) {
+      still.width = source.videoWidth; still.height = source.videoHeight;
+      try { still.getContext("2d")?.drawImage(source, 0, 0); } catch { /* 尚不可绘制的视频保持原区域背景。 */ }
+    }
+    target.replaceWith(still);
+  });
 }
 // 表单用不可交互的视觉副本淡出；真实实例始终保留，输入和倒计时不会重建。
 onBeforeUpdate(() => {
@@ -23,9 +43,10 @@ onBeforeUpdate(() => {
   previousKey = key.value;
   clearGhost();
   const element = surface.value;
-  if (!props.preserve || !element || !canAnimate() || element.querySelector("video, audio, iframe")) return;
+  if (!props.preserve || !element || !canAnimate()) return;
   const previousStyle = getComputedStyle(element);
   ghost = element.cloneNode(true) as HTMLElement;
+  freezeMedia(element, ghost);
   ghost.classList.add("content-transition-ghost");
   ghost.setAttribute("aria-hidden", "true");
   ghost.setAttribute("inert", "");
@@ -34,14 +55,13 @@ onBeforeUpdate(() => {
   Object.assign(ghost.style, { left: `${element.offsetLeft}px`, top: `${element.offsetTop}px`, width: `${element.offsetWidth}px`, height: `${element.offsetHeight}px` });
   element.parentElement?.append(ghost);
   const currentGhost = ghost;
-  ghostAnimation = ghost.animate([{ opacity: previousStyle.opacity, transform: previousStyle.transform }, { opacity: 0, transform: "translateY(-4px)" }], { duration: 180, easing: "ease" });
+  ghostAnimation = ghost.animate([{ opacity: previousStyle.opacity }, { opacity: 0 }], { duration: 160, easing: "ease" });
   ghostAnimation.onfinish = () => { if (ghost === currentGhost) clearGhost(); };
 });
 watch(key, () => {
   if (!props.preserve || !surface.value || !canAnimate()) return;
   animation?.cancel();
-  animation = surface.value.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "translateY(0)" }],
-    { duration: 220, easing: "cubic-bezier(.22, 1, .36, 1)" });
+  animation = surface.value.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "ease" });
 }, { flush: "post" });
 onBeforeUnmount(() => { animation?.cancel(); clearGhost(); });
 </script>

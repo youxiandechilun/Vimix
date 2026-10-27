@@ -12,7 +12,6 @@ import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
 import com.vimix.creator.mapper.ReferenceMapper;
 import com.vimix.creator.service.ReferenceService;
-import com.vimix.workbench.mapper.UserTaskMapper;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -113,12 +112,10 @@ class AnalysisDeletionMysqlTest extends ProjectConversationMysqlFixture {
         jdbc.update("UPDATE video_analysis SET task_id=? WHERE id IN (?,?)", task, first.id(), second.id());
         jdbc.update("INSERT INTO agent_unit(unit_id,user_id,task_id,purpose,token_hash,status,reference_video_id,saved_analysis_id,created_at)"
                 + " VALUES(?,?,?,'ANALYSIS',REPEAT('a',64),'SUCCEEDED',?,?,UTC_TIMESTAMP(3))", key(), owner, task, video, second.id());
-        String expression = UserTaskMapper.COLUMNS.substring(UserTaskMapper.COLUMNS.lastIndexOf(", CASE WHEN saved.id") + 2);
-        String query = "SELECT " + expression + " FROM business_task t JOIN reference_video r ON r.id=t.reference_video_id"
-                + " LEFT JOIN agent_unit u ON u.task_id=t.id" + UserTaskMapper.ANALYSIS + " WHERE t.id=?";
-        assertEquals(second.id(), jdbc.queryForObject(query, Long.class, task));
+        userTasks.insertEntry(owner, task);
+        assertEquals(second.id(), userTasks.findOwned(owner, task).orElseThrow().analysisId());
         deletions.deleteVersion(owner, second.id());
-        assertNull(jdbc.queryForObject(query, Long.class, task));
+        assertNull(userTasks.findOwned(owner, task).orElseThrow().analysisId());
         assertTrue(reports.findVisible(owner, first.id()).isPresent());
     }
 

@@ -44,7 +44,7 @@ class GenerationCancellationTest {
         var model = mock(ModelRow.class); var authorization = mock(AuthorizationRow.class);
         when(properties.dataPath()).thenReturn(dataDir); when(authorization.modelConfigId()).thenReturn(99L);
         when(billing.authorization(anyLong())).thenReturn(authorization); when(catalog.model(99)).thenReturn(model);
-        when(adapter.supports(model)).thenReturn(true); when(completion.begin(anyLong(), anyLong())).thenReturn(true);
+        when(adapter.supports(model)).thenReturn(true);
         when(completion.submitted(anyLong(), anyLong(), any())).thenReturn(true);
         for (long taskId : List.of(2L, 5L)) {
             long stepId = taskId + 1; String prompt = taskId == 2 ? "first" : "second";
@@ -54,7 +54,11 @@ class GenerationCancellationTest {
             when(tasks.taskAuthorization(taskId, "VIDEO")).thenReturn(Optional.of(9L));
             var queued = new StepRow(stepId, taskId, 1, "VIDEO", 4L, "QUEUED", "model:99", null, null, null, null, null);
             var running = new StepRow(stepId, taskId, 1, "VIDEO", 4L, "RUNNING", "model:99", null, null, null, Instant.now(), null);
-            when(tasks.steps(taskId)).thenReturn(List.of(queued), List.of(running));
+            // The account-capacity gate reads the row again before claiming it.
+            // Advance state on the committed begin, not on an incidental mapper read.
+            var began = new AtomicBoolean();
+            when(tasks.steps(taskId)).thenAnswer(call -> List.of(began.get() ? running : queued));
+            when(completion.begin(taskId, stepId)).thenAnswer(call -> began.compareAndSet(false, true));
             when(snapshots.find(stepId)).thenReturn(Optional.of(new InputRow(stepId, "VIDEOS", 99, prompt, 3000, 1,
                     null, null, null, "[]", Instant.now())));
         }

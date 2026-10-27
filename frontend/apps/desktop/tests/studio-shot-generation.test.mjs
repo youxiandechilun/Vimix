@@ -1,0 +1,673 @@
+import assert from "node:assert/strict";
+import { after, test } from "node:test";
+import { resolve } from "node:path";
+import { createServer } from "vite";
+import { effectScope, nextTick, ref } from "vue";
+import { rawShot } from "./fixtures/laoma-original-cases.mjs";
+
+const root = resolve(import.meta.dirname, "..");
+const server = await createServer({ root, configFile: false, appType: "custom", logLevel: "silent",
+  resolve: { alias: { "@": resolve(root, "src") } }, server: { middlewareMode: true, hmr: false }, optimizeDeps: { noDiscovery: true } });
+after(() => server.close());
+const { useStudioShotGeneration } = await server.ssrLoadModule("/src/composables/use-studio-shot-generation.ts");
+const { emptyStudio, readStudio } = await server.ssrLoadModule("/src/creation/studio-document.ts");
+const { parseScreenplay, buildStoryboards, resolveShotAssets, compileShotPrompt } = await server.ssrLoadModule("/src/creation/algorithms.ts");
+const {videoSettings}=await server.ssrLoadModule("/src/creation/laoma-video-settings.ts");
+const {projectOriginalShots}=await server.ssrLoadModule("/src/creation/studio-original-director.ts");
+const {originalEditorFingerprint}=await server.ssrLoadModule("/src/creation/original-storyboard-state.ts");
+const {patchOriginalStudioShot,resizeOriginalStudioShot}=await server.ssrLoadModule("/src/creation/original-shot-edit.ts");
+const flush = async () => { for (let index = 0; index < 4; index++) { await nextTick(); await new Promise(resolve => setImmediate(resolve)); } };
+const waitFor = async predicate => {
+  const until = Date.now() + 3000;
+  while (!predicate() && Date.now() < until) { await flush(); await new Promise(resolve => setTimeout(resolve, 5)); }
+  assert.ok(predicate(), "expected mocked shot-generation boundary was not reached");
+};
+const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
+const journalKey = (owner = 1, project = 8) => `vimix.studio.shot-runs.v1:${owner}:${project}`;
+const digest=async value=>[...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value)))].map(byte=>byte.toString(16).padStart(2,"0")).join("");
+// Exact v1 object/order contract, retained as a fixture for existing local receipts.
+async function legacySignature(document,id,version=1) {
+  const index=document.shots.findIndex(shot=>shot.id===id);let first=index;while(first>0&&document.shots[first]?.transition==="continue")first--;
+  const clean=({title,imageUrl,videoUrl,imageCandidateId,videoCandidateId,firstFrameAssetId,firstFrameUrl,firstFrameSignature,firstFrameSignatureVersion,firstFrameSource,firstFrameSourceCandidateId,...shot})=>shot;
+  const input={script:document.script,source:document.storyboardSourceScript,ratio:document.settings.aspectRatio,style:document.settings.visualStyle,
+    chain:document.shots.slice(first,index+1).map(shot=>({shot:clean(shot),prompt:compileShotPrompt(shot,document.assets,document.settings.visualStyle),refs:resolveShotAssets(shot,document.assets).map(item=>item.assetId)}))};
+  return digest(version===1?JSON.stringify(input):JSON.stringify(input,(_key,value)=>value&&typeof value==="object"&&!Array.isArray(value)?Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]])):value));
+}
+function documentFixture() {
+  const document = emptyStudio();
+  document.script = "【场景：咖啡店】\n林夏：你好。\n【场景：车站】\n林夏：再见。";
+  const parsed = parseScreenplay(document.script);
+  document.beats = parsed.beats; document.assets = parsed.assets.map((asset, index) => ({ ...asset, assetId: 100 + index, imageUrl: `/reference-${index}.png` }));
+  document.analysedScript = document.script; document.storyboardSourceScript = document.script;
+  document.shots = buildStoryboards(document.beats, { targetDurationSeconds: 5 });
+  assert.equal(document.shots.length, 2);
+  return document;
+}
+function planFixture(id, input, projectId) {
+  const shotId = id * 1000 + 1;
+  return { plan: { id, projectId, outputKind: input.kind, aspectRatio: input.aspectRatio, status: "DRAFT" },
+    shots: [{ id: shotId, planVersionId: id, shotNo: 1, prompt: input.prompt, durationMs: input.durationSeconds * 1000 }],
+    shotAssets: { [shotId]: [...input.referenceAssetIds] }, firstFrameAssets: { [shotId]: input.firstFrameAssetId ?? null } };
+}
+function candidate(plan, extra = {}) {
+  const id = plan.plan.id * 100 + 1;
+  return { candidateId: id, kind: plan.plan.outputKind, title: "真实本镜候选", status: "AVAILABLE", taskStatus: "SUCCEEDED",
+    planVersionId: plan.plan.id, shotId: plan.shots[0].id, shotNo: 1, previewUrl: `/result-${id}.${plan.plan.outputKind === "VIDEO" ? "mp4" : "png"}`,
+    thumbnailUrl: null, textContent: null, generatedAt: new Date().toISOString(), expiresAt: "2099-01-01T00:00:00.000Z",
+    selectedForCompose: false, selectedForVideo: false, canRestore: false, restoreUnavailableReason: null, isDev: false, ...extra };
+}
+function message(plan, status = "SUCCEEDED") { return { id: plan.plan.id, createdAt: new Date().toISOString(), task: {
+  id: plan.plan.id + 800, taskType: "GENERATE", planVersionId: plan.plan.id, generationStage: plan.plan.outputKind === "IMAGE" ? "IMAGES" : "DIRECT_VIDEO",
+  status, candidates: [], isDev: false }, chatTask: null }; }
+
+async function setup(context, overrides = {}) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const storage = new Map([["vimix.token", "shot-generation-test"], ...(overrides.initialStorage ?? [])]);
+  const calls = { resolveLinks: [], prepareBatch: [], stopSubmissions: [], prepare: [], quote: [], confirm: [], messages: [], history: [], saveCandidate: [], move: [], asset: [], tailFrame: [], save: 0, changed: 0, errors: [] };
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => { if (overrides.storageWrite) overrides.storageWrite(key, value); storage.set(key, value); },
+    removeItem: key => storage.delete(key),
+  } });
+  context.after(() => { if (previous) Object.defineProperty(globalThis, "localStorage", previous); else delete globalThis.localStorage; });
+  const ownerId = ref(1), projectId = ref(8), document = ref(overrides.document ?? documentFixture()), ready = ref(true), maxDurationSeconds = ref(6);
+  const plans = new Map(), confirmed = new Set(), externalVideos = ref(overrides.externalVideos ?? {});
+  const state = { ownerId, projectId, document, ready, maxDurationSeconds, storage, calls, plans, confirmed, externalVideos };
+  const quoteFixture = (id, stage) => ({ planVersionId: id, stage, blockers: [], shortfallMicro: "0", totalMicro: "200",
+    lines: [{ kind: plans.get(id).plan.outputKind, modelId: stage === "IMAGES" ? 10 : 12 }],
+    units: [{ stepType: plans.get(id).plan.outputKind, shotId: plans.get(id).shots[0].id }] });
+  state.quoteFixture = quoteFixture;
+  const transport = {
+    async prepare(id, input) { calls.prepare.push({ projectId: id, input: structuredClone(input) });
+      const plan = overrides.prepare ? await overrides.prepare(id, input, state) : planFixture(200 + calls.prepare.length, input, id);
+      plans.set(plan.plan.id, plan); return plan; },
+    async quote(id, stage) { calls.quote.push({ id, stage }); return overrides.quote ? overrides.quote(id, stage, state) : quoteFixture(id, stage); },
+    async confirm(...args) { calls.confirm.push({ args: JSON.parse(JSON.stringify(args)), journal: JSON.parse(storage.get(journalKey(ownerId.value, projectId.value)) ?? "null") });
+      const result = overrides.confirm ? await overrides.confirm(args, state) : { id: 900 + args[0], status: "QUEUED", planVersionId: args[0] };
+      confirmed.add(args[0]); return result; },
+    async messages(id) { calls.messages.push(id); return overrides.messages ? overrides.messages(id, state) : [...confirmed].map(planId => message(plans.get(planId))); },
+    async history(id, page) { calls.history.push({ id, page }); return overrides.history ? overrides.history(id, page, state)
+      : { candidates: [...confirmed].map(planId => candidate(plans.get(planId))), total: confirmed.size, page, pageSize: 12 }; },
+    async saveCandidate(id) { calls.saveCandidate.push(id); return overrides.saveCandidate ? overrides.saveCandidate(id, state)
+      : { id: 10000 + id, workType: "IMAGE", projectId: projectId.value, status: "SAVED", movedAssetId: null, isDev: false }; },
+    async move(id) { calls.move.push(id); return overrides.move ? overrides.move(id, state) : { id: 10000 + id }; },
+    async asset(id) { calls.asset.push(id); return overrides.asset ? overrides.asset(id, state) : { asset: { id, assetType: "IMAGE", url: `/controlled-${id}.png` } }; },
+    async tailFrame(id, input) { calls.tailFrame.push({ projectId: id, input: structuredClone(input) }); return overrides.tailFrame ? overrides.tailFrame(id, input, state)
+      : { asset: { id: 9501, assetType: "IMAGE", url: "/actual-tail.png" } }; },
+  };
+  if(overrides.prepareBatch) transport.prepareBatch=async(id,input)=>{
+    calls.prepareBatch.push({id,input:structuredClone(input)});
+    const plan=await overrides.prepareBatch(id,input,state);plans.set(plan.plan.id,plan);return plan;
+  };
+  if(overrides.stopSubmissions) transport.stopSubmissions=async(id,taskId)=>{calls.stopSubmissions.push({id,taskId});return overrides.stopSubmissions(id,taskId,state);};
+  if(overrides.resolveLinks)transport.resolveLinks=async(id,items)=>{calls.resolveLinks.push({id,items:structuredClone(items)});return overrides.resolveLinks(id,items,state);};
+  function mount() {
+    const scope = effectScope();
+    const generation = scope.run(() => useStudioShotGeneration({ ownerId, projectId, document, ready, maxDurationSeconds, transport,
+      pollIntervalMs: 0, maxPolls: 2, save: async () => { calls.save++; return overrides.save ? overrides.save(state) : true; },
+      onError: message => calls.errors.push(message), onChanged: () => { calls.changed++; }, externalVideos: () => externalVideos.value }));
+    context.after(() => scope.stop()); return { generation, scope };
+  }
+  const mounted = mount(); await flush(); return { ...state, ...mounted, mount };
+}
+
+test("显式生成首帧后，单独视频提交真实首帧和辅助参考图", async context => {
+  const state = await setup(context), id = state.document.value.shots[0].id;
+  const references = resolveShotAssets(state.document.value.shots[0], state.document.value.assets).map(item => item.assetId);
+  assert.equal(await state.generation.start({ stage: "image", shotIds: [id], skipExisting: true }),true);
+  assert.equal(await state.generation.start({ stage: "video", shotIds: [id], skipExisting: true }), true, state.generation.error.value);
+  assert.deepEqual(state.calls.prepare.map(item => item.input.kind), ["IMAGE", "VIDEO"]);
+  const [image, video] = state.calls.prepare.map(item => item.input), frame = state.document.value.shots[0];
+  assert.equal(image.firstFrameAssetId, null); assert.deepEqual(image.referenceAssetIds, references);
+  assert.equal(frame.firstFrameAssetId, state.calls.move[0] + 10000);
+  assert.equal(video.firstFrameAssetId, frame.firstFrameAssetId); assert.deepEqual(video.referenceAssetIds, references);
+  assert.equal(video.referenceAssetIds.includes(frame.firstFrameAssetId), false);
+  assert.deepEqual(state.calls.quote.map(item => item.stage), ["IMAGES", "DIRECT_VIDEO"]);
+  assert.deepEqual(state.calls.confirm.map(item => item.args[3]), ["IMAGES", "DIRECT_VIDEO"]);
+  assert.deepEqual(state.calls.confirm[1].args[5], { videoModelId: 12 });
+  assert.equal(state.calls.saveCandidate.length, 1); assert.equal(state.calls.move.length, 1);
+  assert.match(frame.firstFrameSignature, /^[0-9a-f]{64}$/);
+  assert.equal(frame.firstFrameUrl, `/controlled-${frame.firstFrameAssetId}.png`);
+  assert.equal(state.calls.confirm.every(item => item.journal.runs.some(run => run.submission?.key === item.args[1])), true);
+  await waitFor(() => !!state.generation.generatedVideos.value[id]);
+  assert.equal(state.generation.generatedVideos.value[id].kind, "VIDEO");
+  assert.deepEqual(JSON.parse(state.storage.get(journalKey())).runs.map(run => run.phase), ["DONE", "DONE"]);
+  assert.equal(JSON.parse(state.storage.get(journalKey())).queue, null);
+});
+
+test("确认响应未知后重启恢复原请求，方案、模型、费用和幂等标识不变", async context => {
+  const state = await setup(context, { confirm: async (args, state) => {
+    if (state.calls.confirm.length === 1) throw new TypeError("Failed to fetch");
+    return { id: 901, planVersionId: args[0], status: "QUEUED" };
+  } });
+  const id = state.document.value.shots[0].id;
+  assert.equal(await state.generation.start({ stage: "image", shotIds: [id], skipExisting: true }), false);
+  const original = structuredClone(state.calls.confirm[0].args), journal = JSON.parse(state.storage.get(journalKey()));
+  assert.equal(journal.runs[0].submission.key, original[1]); assert.equal(state.calls.prepare.length, 1);
+  state.scope.stop(); const resumed = state.mount(); await flush();
+  assert.equal(await resumed.generation.resume(), true);
+  assert.equal(state.calls.prepare.length, 1); assert.equal(state.calls.quote.length, 1);
+  assert.equal(state.calls.confirm.length, 2); assert.deepEqual(state.calls.confirm[1].args, original);
+  assert.equal(JSON.parse(state.storage.get(journalKey())).runs[0].submission, undefined);
+});
+
+test("未知确认的原任务已完成时，改镜头或首帧后继续原队列也不能新建方案或换标识收费", async context => {
+  for (const stage of ["image", "video"]) {
+    const state = await setup(context, { confirm: async (args, state) => {
+      // Upstream accepted the request, but its successful response did not reach the client.
+      state.confirmed.add(args[0]); throw new TypeError("Failed to fetch");
+    } });
+    const id = state.document.value.shots[0].id;
+    if (stage === "video") assert.equal(await state.generation.bindFirstFrame(id, { id: 9001, assetType: "IMAGE", url: "/old-frame.png" }), true);
+    assert.equal(await state.generation.start({ stage, shotIds: [id], skipExisting: true }), false);
+    const original = structuredClone(state.calls.confirm[0].args);
+    const originalQueue = structuredClone(JSON.parse(state.storage.get(journalKey())).queue);
+    assert.equal(state.calls.prepare.length, 1); assert.equal(state.calls.confirm.length, 1);
+    if (stage === "image") state.document.value.shots[0].visual = "用户修改了镜头内容";
+    else assert.equal(await state.generation.bindFirstFrame(id, { id: 9002, assetType: "IMAGE", url: "/new-frame.png" }), true);
+    await flush();
+    assert.equal(await state.generation.resume(), false);
+    assert.equal(state.calls.prepare.length, 1, "继续原队列不得创建当前新输入的付费方案");
+    assert.equal(state.calls.quote.length, 1); assert.equal(state.calls.confirm.length, 1);
+    const saved = JSON.parse(state.storage.get(journalKey()));
+    assert.equal(saved.runs.length, 1); assert.equal(saved.runs[0].planId, original[0]);
+    if (saved.runs[0].submission) assert.equal(saved.runs[0].submission.key, original[1]);
+    else assert.ok(["SUBMITTED", "DONE"].includes(saved.runs[0].phase), "只有已观察原任务受理/完成后才能清除未知提交记录");
+    assert.deepEqual(saved.queue.signatures, originalQueue.signatures); assert.deepEqual(saved.queue.firstFrames, originalQueue.firstFrames);
+    assert.equal(saved.queue.index, 0, "原请求需核实，不能跳过并推进为新请求");
+  }
+});
+
+test("本机存储失败在排队或冻结提交时阻止收费", async context => {
+  const state = await setup(context, { storageWrite: key => { if (key.startsWith("vimix.studio.shot-runs")) throw Error("quota"); } });
+  assert.equal(await state.generation.start({ stage: "image", shotIds: [state.document.value.shots[0].id], skipExisting: true }), false);
+  assert.equal(state.calls.prepare.length, 0); assert.equal(state.calls.quote.length, 0); assert.equal(state.calls.confirm.length, 0);
+  assert.match(state.generation.error.value, /本机存储/);
+});
+
+test("方案已准备但提交记录不能持久化时也不能确认收费", async context => {
+  const state = await setup(context, { storageWrite: (key, value) => {
+    if (key.startsWith("vimix.studio.shot-runs") && JSON.parse(value).runs.some(run => run.submission)) throw Error("quota");
+  } });
+  assert.equal(await state.generation.start({ stage: "image", shotIds: [state.document.value.shots[0].id], skipExisting: true }), false);
+  assert.equal(state.calls.prepare.length, 1); assert.equal(state.calls.quote.length, 1); assert.equal(state.calls.confirm.length, 0);
+  assert.match(state.generation.error.value, /本机存储/);
+});
+
+test("镜头在报价等待期间改变会阻止原快照确认", async context => {
+  const gate = deferred(), state = await setup(context, { quote: () => gate.promise });
+  const request = state.generation.start({ stage: "image", shotIds: [state.document.value.shots[0].id], skipExisting: true });
+  await waitFor(() => state.calls.quote.length === 1);
+  state.document.value.shots[0].visual = "用户在等待期间改了动作";
+  gate.resolve(state.quoteFixture(201, "IMAGES")); assert.equal(await request, false);
+  assert.equal(state.calls.confirm.length, 0); assert.match(state.generation.error.value, /分镜.*已变化/);
+  assert.equal(state.document.value.shots[0].firstFrameAssetId, undefined);
+});
+
+test("生成期间编辑镜头后旧首帧可保留为作品，但不能绑定新镜头或继续生成视频", async context => {
+  const gate = deferred(), state = await setup(context, { saveCandidate: () => gate.promise });
+  const request = state.generation.start({ stage: "image", shotIds: [state.document.value.shots[0].id], skipExisting: true });
+  await waitFor(() => state.calls.saveCandidate.length === 1);
+  state.document.value.shots[0].visual = "重新编排后的新画面";
+  gate.resolve({ id: 4001, workType: "IMAGE", projectId: 8, status: "SAVED", isDev: false });
+  assert.equal(await request, false); assert.equal(state.calls.prepare.length, 1); assert.equal(state.calls.confirm.length, 1);
+  assert.equal(state.document.value.shots[0].firstFrameAssetId, undefined);
+  assert.equal(Object.keys(state.generation.generatedImages.value).length, 0);
+  assert.match(state.generation.error.value, /镜头已变化/);
+});
+
+test("账号项目切换后的迟到方案不能报价、提交或写入新项目首帧", async context => {
+  const gate = deferred(), state = await setup(context, { prepare: () => gate.promise });
+  const request = state.generation.start({ stage: "image", shotIds: [state.document.value.shots[0].id], skipExisting: true });
+  await waitFor(() => state.calls.prepare.length === 1);
+  const input = state.calls.prepare[0].input;
+  state.ownerId.value = 2; state.projectId.value = 9; state.storage.set("vimix.token", "second-account"); state.document.value = documentFixture();
+  gate.resolve(planFixture(201, input, 8)); assert.equal(await request, false); await flush();
+  assert.equal(state.calls.quote.length, 0); assert.equal(state.calls.confirm.length, 0); assert.equal(state.calls.saveCandidate.length, 0);
+  assert.equal(state.document.value.shots.some(shot => shot.firstFrameAssetId), false);
+  assert.equal(Object.keys(state.generation.generatedImages.value).length, 0); assert.equal(state.generation.pending.value, false);
+  assert.equal(state.storage.has(journalKey(2, 9)), false);
+  assert.ok(state.storage.has(journalKey(1, 8)), "原项目记录应保留供原请求恢复");
+});
+
+test("确认等待时切换账号不会把旧成功结果带到新账号", async context => {
+  const gate = deferred(), state = await setup(context, { confirm: () => gate.promise });
+  const request = state.generation.start({ stage: "image", shotIds: [state.document.value.shots[0].id], skipExisting: true });
+  await waitFor(() => state.calls.confirm.length === 1);
+  state.ownerId.value = 2; state.projectId.value = 9; state.storage.set("vimix.token", "second-account");
+  state.document.value = documentFixture(); gate.resolve({ id: 901, status: "QUEUED", planVersionId: 201 });
+  assert.equal(await request, false); await flush();
+  assert.equal(state.calls.saveCandidate.length, 0); assert.equal(state.calls.move.length, 0);
+  assert.equal(state.document.value.shots.some(shot => shot.firstFrameAssetId), false);
+  assert.equal(Object.keys(state.generation.generatedImages.value).length, 0);
+});
+
+test("切换账号后旧确认失败也不能写新项目日志或污染新账号状态", async context => {
+  const gate = deferred(), state = await setup(context, { confirm: () => gate.promise });
+  const request = state.generation.start({ stage: "image", shotIds: [state.document.value.shots[0].id], skipExisting: true });
+  await waitFor(() => state.calls.confirm.length === 1);
+  const original = structuredClone(JSON.parse(state.storage.get(journalKey())));
+  state.ownerId.value = 2; state.projectId.value = 9; state.storage.set("vimix.token", "second-account");
+  state.document.value = documentFixture(); gate.reject(new TypeError("Failed to fetch"));
+  assert.equal(await request, false); await flush();
+  assert.equal(state.storage.has(journalKey(2, 9)), false, "旧请求catch不得为新账号创建或覆盖生成日志");
+  assert.deepEqual(JSON.parse(state.storage.get(journalKey())), original);
+  assert.equal(state.generation.error.value, ""); assert.deepEqual(state.calls.errors, []);
+  assert.equal(state.calls.saveCandidate.length, 0); assert.equal(state.calls.move.length, 0);
+});
+
+test("停止后续队列保留当前已提交任务，完成后不再提交下一镜，允许继续原队列", async context => {
+  const gate = deferred(), state = await setup(context, { confirm: async (args, state) => state.calls.confirm.length === 1 ? gate.promise : { id: 902, planVersionId: args[0], status: "QUEUED" } });
+  const ids = state.document.value.shots.map(shot => shot.id), request = state.generation.start({ stage: "image", shotIds: ids, skipExisting: true });
+  await waitFor(() => state.calls.confirm.length === 1); state.generation.stop();
+  gate.resolve({ id: 901, status: "QUEUED", planVersionId: 201 }); assert.equal(await request, false);
+  assert.equal(state.calls.prepare.length, 1); assert.equal(state.calls.confirm.length, 1); assert.equal(state.calls.saveCandidate.length, 1);
+  const journal = JSON.parse(state.storage.get(journalKey())); assert.equal(journal.queue.index, 1); assert.equal(journal.runs[0].phase, "DONE");
+  assert.match(state.generation.status.value, /已停止后续队列/);
+  assert.equal(await state.generation.resume(), true); assert.equal(state.calls.prepare.length, 2); assert.equal(state.calls.confirm.length, 2);
+});
+
+test("已有且匹配当前镜头的受控首帧会跳过图片生成，视频仍独立提交辅助图", async context => {
+  const state = await setup(context), shot = state.document.value.shots[0], id = shot.id;
+  assert.equal(await state.generation.bindFirstFrame(id, { id: 9001, assetType: "IMAGE", url: "/user-uploaded.png" }), true);
+  assert.equal(await state.generation.start({ stage: "image", shotIds: [id], skipExisting: true }), true);
+  assert.equal(state.calls.prepare.length, 0); assert.equal(state.calls.confirm.length, 0);
+  assert.equal(await state.generation.start({ stage: "video", shotIds: [id], skipExisting: true }), true, state.generation.error.value);
+  assert.deepEqual(state.calls.prepare.map(item => item.input.kind), ["VIDEO"]);
+  assert.equal(state.calls.prepare[0].input.firstFrameAssetId, 9001); assert.equal(state.calls.prepare[0].input.referenceAssetIds.includes(9001), false);
+  assert.equal(state.calls.saveCandidate.length, 0); assert.equal(state.calls.move.length, 0);
+});
+
+test("只改标题或展示元数据同步保留本镜视频预览，真实语义变化才立即隐藏", async context => {
+  const state = await setup(context), id = state.document.value.shots[0].id;
+  assert.equal(await state.generation.bindFirstFrame(id, { id: 9001, assetType: "IMAGE", url: "/fixed-frame.png" }), true);
+  assert.equal(await state.generation.start({ stage: "video", shotIds: [id], skipExisting: true }), true);
+  await waitFor(() => !!state.generation.generatedVideos.value[id]);
+  const candidateId = state.generation.generatedVideos.value[id].candidateId;
+  state.document.value.shots[0].title = "修改显示标题";
+  assert.equal(state.generation.generatedVideos.value[id]?.candidateId, candidateId, "标题不能瞬间清空预览、重建播放器");
+  state.document.value.calibrationRecords = [];
+  assert.equal(state.generation.generatedVideos.value[id]?.candidateId, candidateId, "校准记录不是媒体输入");
+  state.document.value.shots[0].videoUrl = "/derived-display.mp4";
+  assert.equal(state.generation.generatedVideos.value[id]?.candidateId, candidateId, "派生预览URL不是媒体输入");
+  state.document.value.shots[0].visual = "改变真实画面";
+  assert.equal(state.generation.generatedVideos.value[id], undefined);
+  await flush(); assert.equal(state.generation.generatedVideos.value[id], undefined);
+});
+
+function continuationDocument() {
+  const document = emptyStudio();
+  document.script = "【场景：咖啡店】\n林夏：你终于来了，我一直在这里等你。\n林夏：请坐下喝杯咖啡，然后再慢慢讲。";
+  const parsed = parseScreenplay(document.script);
+  document.beats = parsed.beats; document.assets = parsed.assets;
+  document.analysedScript = document.script; document.storyboardSourceScript = document.script;
+  document.shots = buildStoryboards(parsed.beats, { targetDurationSeconds: 5, maxSegments: 1 });
+  assert.ok(document.shots.length >= 2); document.shots[1].transition = "continue"; document.settings.video={carryTail:true};
+  return document;
+}
+function previousCandidate() {
+  return candidate(planFixture(150, { kind: "VIDEO", aspectRatio: "9:16", referenceAssetIds: [], prompt: "原前镜视频", durationSeconds: 5 }, 8));
+}
+
+test("承接模式从上一镜真实VIDEO免费提末帧并直接生视频，不额外生成AI图片", async context => {
+  const document = continuationDocument(), previous = previousCandidate(), id = document.shots[1].id;
+  const state = await setup(context, { document, externalVideos: { [document.shots[0].id]: previous } });
+  assert.equal(await state.generation.start({ stage: "video", shotIds: [id], skipExisting: true }), true, state.generation.error.value);
+  assert.deepEqual(state.calls.tailFrame, [{ projectId: 8, input: { candidateId: previous.candidateId, aspectRatio: "9:16" } }]);
+  assert.deepEqual(state.calls.prepare.map(item => item.input.kind), ["VIDEO"]);
+  assert.equal(state.calls.prepare[0].input.firstFrameAssetId, 9501);
+  assert.deepEqual(state.calls.quote.map(item => item.stage), ["DIRECT_VIDEO"]);
+  assert.deepEqual(state.calls.confirm.map(item => item.args[3]), ["DIRECT_VIDEO"]);
+  assert.equal(state.calls.saveCandidate.length, 0); assert.equal(state.calls.move.length, 0);
+  const current = state.document.value.shots[1];
+  assert.equal(current.transition, "continue"); assert.equal(current.firstFrameSource, "PREVIOUS_TAIL");
+  assert.equal(current.firstFrameSourceCandidateId, previous.candidateId); assert.equal(current.firstFrameAssetId, 9501);
+});
+
+test("原始分镜投影的rebuild展示字段不阻止原连续规则，批量下一镜使用刚交付的实际视频尾帧",async context=>{
+  const document=continuationDocument(),raw=document.shots.slice(0,2).map(shot=>{
+    const source=rawShot(shot.dialogue,{sceneName:"咖啡店",durationSeconds:5});source.timeline[0].endSeconds=5;
+    source.structuredPrompt.scenes=["咖啡店"];return source;
+  });
+  document.shots=projectOriginalShots(document,raw,["original-1","original-2"]);
+  document.originalStoryboard={version:1,sourceScript:document.script,sourceRevision:3,template:"标准分镜",responseText:"原模型响应",
+    rawShots:structuredClone(raw),packed:{version:1,durationSeconds:15,rawShots:structuredClone(raw),shots:structuredClone(raw)},
+    shotIds:document.shots.map(shot=>shot.id),editorFingerprint:originalEditorFingerprint(document.shots)};
+  assert.ok(document.shots.every(shot=>shot.transition==="rebuild"));
+  const state=await setup(context,{document});
+  assert.equal(await state.generation.start({stage:"video",shotIds:document.shots.map(shot=>shot.id),skipExisting:false}),true,state.generation.error.value);
+  assert.equal(state.calls.confirm.length,2);assert.equal(state.calls.tailFrame.length,1);
+  assert.equal(state.calls.tailFrame[0].input.candidateId,candidate(state.plans.get(201)).candidateId);
+  assert.equal(state.calls.prepare[1].input.firstFrameAssetId,9501);
+  assert.equal(state.document.value.shots[1].firstFrameSourceCandidateId,state.calls.tailFrame[0].input.candidateId);
+  assert.ok(state.calls.prepare.every(call=>call.input.kind==="VIDEO"));
+});
+
+test("前镜结果不可用或在提帧/报价期间改变时，不能提交后镜视频或偷偷重建AI首帧", async context => {
+  const missingDocument = continuationDocument(), missing = await setup(context, { document: missingDocument });
+  assert.equal(await missing.generation.start({ stage: "video", shotIds: [missingDocument.shots[1].id], skipExisting: true }), false);
+  assert.equal(missing.calls.tailFrame.length, 0); assert.equal(missing.calls.prepare.length, 0); assert.equal(missing.calls.confirm.length, 0);
+  for (const boundary of ["tail", "quote"]) {
+    const document = continuationDocument(), previous = previousCandidate(), gate = deferred();
+    const state = await setup(context, { document, externalVideos: { [document.shots[0].id]: previous },
+      ...(boundary === "tail" ? { tailFrame: () => gate.promise } : { quote: () => gate.promise }) });
+    const request = state.generation.start({ stage: "video", shotIds: [document.shots[1].id], skipExisting: true });
+    await waitFor(() => boundary === "tail" ? state.calls.tailFrame.length === 1 : state.calls.quote.length === 1);
+    state.externalVideos.value[document.shots[0].id] = { ...previous, candidateId: previous.candidateId + 1 };
+    gate.resolve(boundary === "tail" ? { asset: { id: 9501, assetType: "IMAGE", url: "/old-tail.png" } } : state.quoteFixture(201, "DIRECT_VIDEO"));
+    assert.equal(await request, false);
+    assert.equal(state.calls.confirm.length, 0); assert.equal(state.calls.saveCandidate.length, 0); assert.equal(state.calls.move.length, 0);
+    assert.equal(state.calls.prepare.filter(item => item.input.kind === "IMAGE").length, 0);
+    assert.match(state.generation.error.value, /前镜.*变化|上一镜/);
+  }
+});
+
+test("首帧模式缺少当前首帧时阻止视频，不隐藏创建或重新固定图片", async context => {
+  const state = await setup(context), id = state.document.value.shots[0].id;
+  assert.equal(await state.generation.start({ stage: "image", shotIds: [id], skipExisting: true }), true);
+  delete state.document.value.shots[0].firstFrameAssetId; delete state.document.value.shots[0].firstFrameUrl;
+  delete state.document.value.shots[0].firstFrameSignature;
+  state.document.value.settings.video={referenceMode:"first"};
+  assert.equal(await state.generation.start({ stage: "video", shotIds: [id], skipExisting: true }), false);
+  assert.equal(state.calls.prepare.filter(item=>item.input.kind==="VIDEO").length,0);
+  assert.equal(state.calls.prepare.filter(item=>item.input.kind==="IMAGE").length,1);
+  assert.equal(state.calls.saveCandidate.length,1);
+  assert.match(state.generation.error.value,/首帧/);
+});
+
+test("项目尚未就绪时迟到准备响应失效，不能在读取或冲突处理中继续收费", async context => {
+  const gate = deferred(), state = await setup(context, { prepare: () => gate.promise });
+  const request = state.generation.start({ stage: "image", shotIds: [state.document.value.shots[0].id], skipExisting: true });
+  await waitFor(() => state.calls.prepare.length === 1); state.ready.value = false;
+  gate.resolve(planFixture(201, state.calls.prepare[0].input, 8)); assert.equal(await request, false);
+  assert.equal(state.calls.quote.length, 0); assert.equal(state.calls.confirm.length, 0); assert.equal(state.calls.saveCandidate.length, 0);
+  assert.equal(state.generation.running.value, false); assert.equal(Object.keys(state.generation.generatedImages.value).length, 0);
+});
+
+test("视频报价期间更换首帧即阻止旧首帧快照确认，保留新上传的首帧", async context => {
+  const gate = deferred(), state = await setup(context, { quote: () => gate.promise }), id = state.document.value.shots[0].id;
+  assert.equal(await state.generation.bindFirstFrame(id, { id: 9001, assetType: "IMAGE", url: "/first.png" }), true);
+  const request = state.generation.start({ stage: "video", shotIds: [id], skipExisting: true });
+  await waitFor(() => state.calls.quote.length === 1);
+  assert.equal(await state.generation.bindFirstFrame(id, { id: 9002, assetType: "IMAGE", url: "/replacement.png" }), true);
+  gate.resolve(state.quoteFixture(201, "DIRECT_VIDEO")); assert.equal(await request, false);
+  assert.equal(state.calls.confirm.length, 0); assert.equal(state.document.value.shots[0].firstFrameAssetId, 9002);
+  assert.match(state.generation.error.value, /首帧已变化/);
+});
+
+test("过期、开发和其他镜头候选不能当成首帧成功或驱动视频", async context => {
+  const state = await setup(context, { history: (id, page, state) => ({ candidates: [...state.confirmed].flatMap(planId => {
+    const plan = state.plans.get(planId); return [candidate(plan, { expiresAt: "2000-01-01T00:00:00.000Z" }), candidate(plan, { candidateId: 80001, isDev: true }),
+      candidate(plan, { candidateId: 80002, shotId: 999999 })];
+  }), total: state.confirmed.size * 3, page, pageSize: 12 }) });
+  assert.equal(await state.generation.start({ stage: "video", shotIds: [state.document.value.shots[0].id], skipExisting: true }), false);
+  assert.equal(state.calls.prepare.length, 1); assert.equal(state.calls.confirm.length, 1); assert.equal(state.calls.saveCandidate.length, 0);
+  assert.equal(state.calls.move.length, 0); assert.equal(state.document.value.shots[0].firstFrameAssetId, undefined);
+  assert.equal(Object.keys(state.generation.generatedImages.value).length, 0); assert.match(state.generation.error.value, /未返回可用结果/);
+});
+
+function batchPlan(input,projectId=8,id=700) {
+  const shots=input.items.map((item,index)=>({id:id*1000+index+1,planVersionId:id,shotNo:index+1,prompt:item.prompt,durationMs:item.durationSeconds*1000}));
+  return {plan:{id,projectId,outputKind:"VIDEO",aspectRatio:input.items[0].aspectRatio,status:"DRAFT"},shots,
+    shotAssets:Object.fromEntries(shots.map((shot,index)=>[shot.id,input.items[index].referenceAssetIds])),
+    firstFrameAssets:Object.fromEntries(shots.filter((_,index)=>input.items[index].firstFrameAssetId).map(shot=>[shot.id,input.items[shot.shotNo-1].firstFrameAssetId]))};
+}
+const batchQuote=(plan,stage)=>({planVersionId:plan.plan.id,stage,blockers:[],shortfallMicro:"0",totalMicro:String(plan.shots.length*200),
+  lines:[{kind:"VIDEO",modelId:12,units:plan.shots.length}],units:plan.shots.map(shot=>({stepType:"VIDEO",shotId:shot.id}))});
+const batchHistory=state=>{const rows=[...state.confirmed].flatMap(id=>state.plans.get(id).shots.map((shot,index)=>candidate(state.plans.get(id),{shotId:shot.id,shotNo:index+1,candidateId:id*100+index+1})));
+  return {candidates:rows,total:rows.length,page:1,pageSize:12};};
+
+test("默认全能多参和纯文本视频直接提交，不隐式创建首帧图片任务",async context=>{
+  for(const referenceMode of ["all","text"]){
+    const document=documentFixture();document.settings.video={referenceMode};
+    const state=await setup(context,{document});
+    assert.equal(await state.generation.start({stage:"video",shotIds:[document.shots[0].id],skipExisting:false}),true,state.generation.error.value);
+    assert.deepEqual(state.calls.prepare.map(call=>call.input.kind),["VIDEO"]);
+    assert.equal(state.calls.prepare[0].input.firstFrameAssetId,null);
+    assert.equal(state.calls.saveCandidate.length,0);assert.equal(state.calls.move.length,0);
+    if(referenceMode==="text")assert.deepEqual(state.calls.prepare[0].input.referenceAssetIds,[]);
+    else assert.ok(state.calls.prepare[0].input.referenceAssetIds.length>0);
+  }
+});
+
+test("并行视频一次冻结多镜方案、一次确认，所有镜头共享同一任务且没有图片费用",async context=>{
+  const state=await setup(context,{prepareBatch:async(id,input)=>batchPlan(input,id),quote:(id,stage,state)=>batchQuote(state.plans.get(id),stage),history:(_,__,state)=>batchHistory(state)});
+  assert.equal(await state.generation.start({stage:"video",shotIds:state.document.value.shots.map(shot=>shot.id),skipExisting:false}),true,state.generation.error.value);
+  assert.equal(state.calls.prepareBatch.length,1);assert.equal(state.calls.prepare.length,0,JSON.stringify({prepare:state.calls.prepare,journal:JSON.parse(state.storage.get(journalKey()))}));
+  assert.equal(state.calls.quote.length,1);assert.equal(state.calls.confirm.length,1);
+  assert.deepEqual(state.calls.prepareBatch[0].input.items.map(item=>item.kind),["VIDEO","VIDEO"]);
+  assert.equal(state.calls.saveCandidate.length,0);assert.equal(state.calls.move.length,0);
+  assert.equal(Object.keys(state.generation.generatedVideos.value).length,2);
+  const saved=JSON.parse(state.storage.get(journalKey()));assert.equal(saved.queue,null);
+  assert.equal(new Set(saved.runs.map(run=>run.planId)).size,1);assert.deepEqual(saved.runs.map(run=>run.phase),["DONE","DONE"]);
+});
+
+test("并行批量免费准备响应迟到且镜头已改变，禁止提交旧快照",async context=>{
+  const gate=deferred(),state=await setup(context,{prepareBatch:()=>gate.promise});
+  const operation=state.generation.start({stage:"video",shotIds:state.document.value.shots.map(shot=>shot.id),skipExisting:false});
+  await waitFor(()=>state.calls.prepareBatch.length===1);
+  state.document.value.shots[1].visual="新动作";
+  gate.resolve(batchPlan(state.calls.prepareBatch[0].input));
+  assert.equal(await operation,false);assert.equal(state.calls.confirm.length,0);assert.equal(state.calls.quote.length,0);
+  assert.match(state.generation.error.value,/变化/);
+});
+
+test("批次第二镜在本镜刷新时完成，只消费原结果而不再创建方案或确认收费",async context=>{
+  let observed=0;
+  const state=await setup(context,{prepareBatch:async(id,input)=>batchPlan(input,id),
+    quote:(id,stage,state)=>batchQuote(state.plans.get(id),stage),
+    messages:(_,state)=>{if(!state.confirmed.size)return [];observed++;return [...state.confirmed].map(id=>message(state.plans.get(id),observed===1?"RUNNING":"SUCCEEDED"));},
+    history:(_,__,state)=>{const result=batchHistory(state);if(observed===1)result.candidates=result.candidates.slice(0,1);return {...result,total:result.candidates.length};}});
+  assert.equal(await state.generation.start({stage:"video",shotIds:state.document.value.shots.map(shot=>shot.id),skipExisting:false}),true,state.generation.error.value);
+  assert.equal(state.calls.prepareBatch.length,1);
+  assert.equal(state.calls.prepare.length,0,"原batch刷新出的DONE镜头不得另建单镜付费方案");
+  assert.equal(state.calls.quote.length,1);assert.equal(state.calls.confirm.length,1);
+  assert.equal(Object.keys(state.generation.generatedVideos.value).length,2);
+  const journal=JSON.parse(state.storage.get(journalKey()));assert.equal(journal.queue,null);
+  assert.equal(journal.runs.length,2);assert.ok(journal.runs.every(run=>run.planId===700&&run.phase==="DONE"));
+});
+
+test("新建批次未知确认重启后仅JSON对象键顺序改变，仍按原收据恢复不另建授权",async context=>{
+  const state=await setup(context,{prepareBatch:async(id,input)=>batchPlan(input,id),quote:(id,stage,state)=>batchQuote(state.plans.get(id),stage),
+    confirm:async(args,state)=>{if(state.calls.confirm.length===1)throw Error("响应中断");return {id:1500,status:"QUEUED",planVersionId:args[0]};},
+    history:(_,__,state)=>batchHistory(state)});
+  const id=state.document.value.shots[0].id;
+  assert.equal(await state.generation.start({stage:"video",shotIds:[id],skipExisting:false}),false);
+  const original=structuredClone(state.calls.confirm[0].args),journal=structuredClone(JSON.parse(state.storage.get(journalKey())));
+  state.scope.stop();
+  state.document.value.shots=state.document.value.shots.map(shot=>Object.fromEntries(Object.entries(shot).reverse()));
+  const restarted=state.mount();await flush();
+  assert.equal(await restarted.generation.resume(),true,restarted.generation.error.value);
+  assert.equal(state.calls.prepareBatch.length,1);assert.equal(state.calls.prepare.length,0);assert.equal(state.calls.quote.length,1);
+  assert.deepEqual(state.calls.confirm.map(call=>call.args),[original,original]);
+  const saved=JSON.parse(state.storage.get(journalKey()));assert.equal(saved.runs[0].planId,journal.runs[0].planId);assert.equal(saved.queue,null);
+});
+
+test("未标版本的v1未知批次保持原字节语义与原提交收据，不重签或另建任务",async context=>{
+  const state=await setup(context,{prepareBatch:async(id,input)=>batchPlan(input,id),quote:(id,stage,state)=>batchQuote(state.plans.get(id),stage),
+    confirm:async(args,state)=>{if(state.calls.confirm.length===1)throw Error("旧确认响应中断");return {id:1500,status:"QUEUED",planVersionId:args[0]};},history:(_,__,state)=>batchHistory(state)});
+  const id=state.document.value.shots[0].id;
+  assert.equal(await state.generation.start({stage:"video",shotIds:[id],skipExisting:false}),false);
+  const original=structuredClone(state.calls.confirm[0].args),old=JSON.parse(state.storage.get(journalKey())),base=await legacySignature(state.document.value,id);
+  delete old.queue.semanticVersion;old.queue.signatures[id]=base;old.queue.videoInput=JSON.stringify(videoSettings(state.document.value.settings.video));
+  for(const run of old.runs){delete run.semanticVersion;run.signature=`${base}:0`;run.videoInput=old.queue.videoInput;}
+  state.scope.stop();state.storage.set(journalKey(),JSON.stringify(old));const restarted=state.mount();await flush();
+  assert.equal(await restarted.generation.resume(),true,restarted.generation.error.value);
+  assert.deepEqual(state.calls.confirm.map(call=>call.args),[original,original]);assert.equal(state.calls.prepareBatch.length,1);assert.equal(state.calls.prepare.length,0);assert.equal(state.calls.quote.length,1);
+  const saved=JSON.parse(state.storage.get(journalKey()));assert.equal(saved.runs[0].semanticVersion,undefined);assert.equal(saved.runs[0].signature,old.runs[0].signature);
+  assert.equal(saved.queue,null);
+});
+
+test("旧v1已受理请求重启只查询原任务，不再次POST或改为v2收据",async context=>{
+  const state=await setup(context,{prepareBatch:async(id,input)=>batchPlan(input,id),quote:(id,stage,state)=>batchQuote(state.plans.get(id),stage),
+    confirm:async(args,state)=>{state.confirmed.add(args[0]);throw Error("响应丢失但原任务已受理");},history:(_,__,state)=>batchHistory(state)});
+  const id=state.document.value.shots[0].id;assert.equal(await state.generation.start({stage:"video",shotIds:[id],skipExisting:false}),false);
+  const old=JSON.parse(state.storage.get(journalKey())),base=await legacySignature(state.document.value,id);
+  delete old.queue.semanticVersion;old.queue.signatures[id]=base;old.queue.videoInput=JSON.stringify(videoSettings(state.document.value.settings.video));
+  delete old.runs[0].semanticVersion;old.runs[0].signature=`${base}:0`;old.runs[0].videoInput=old.queue.videoInput;
+  state.scope.stop();state.storage.set(journalKey(),JSON.stringify(old));const restarted=state.mount();await flush();
+  assert.equal(await restarted.generation.resume(),true,restarted.generation.error.value);
+  assert.equal(state.calls.confirm.length,1);assert.equal(state.calls.quote.length,1);assert.equal(state.calls.prepareBatch.length,1);
+  const saved=JSON.parse(state.storage.get(journalKey()));assert.equal(saved.runs[0].semanticVersion,undefined);assert.equal(saved.runs[0].submission,undefined);assert.equal(saved.runs[0].signature,old.runs[0].signature);
+});
+
+test("v1首帧独立验证后可供v2视频使用，新绑定v2首帧在JSON键重排后仍有效",async context=>{
+  for(const frameVersion of [1,2]){
+    const state=await setup(context),id=state.document.value.shots[0].id;
+    assert.equal(await state.generation.bindFirstFrame(id,{id:9001,assetType:"IMAGE",url:"/first.png"}),true);
+    if(frameVersion===1){state.document.value.shots[0].firstFrameSignature=await legacySignature(state.document.value,id);delete state.document.value.shots[0].firstFrameSignatureVersion;}
+    else state.document.value.shots=state.document.value.shots.map(shot=>Object.fromEntries(Object.entries(shot).reverse()));
+    await flush();assert.equal(await state.generation.verifyFirstFrames(),true);
+    state.document.value.settings.video={referenceMode:"first"};
+    assert.equal(await state.generation.start({stage:"video",shotIds:[id],skipExisting:false}),true,state.generation.error.value);
+    assert.equal(state.calls.prepare[0].input.firstFrameAssetId,9001);assert.equal(state.calls.confirm.length,1);
+    const saved=JSON.parse(state.storage.get(journalKey()));assert.equal(saved.runs[0].semanticVersion,2);
+    assert.equal(state.document.value.shots[0].firstFrameSignatureVersion,frameVersion===1?undefined:2);
+    assert.doesNotThrow(()=>readStudio(JSON.parse(JSON.stringify(state.document.value))));
+  }
+});
+
+test("损坏的镜头记录暴露存储不可读状态且保留原记录，不把空projection当完整结果",async context=>{
+  const raw="{损坏但需要保留的原收据";
+  const state=await setup(context,{initialStorage:[[journalKey(),raw]]});
+  assert.equal(state.generation.storageBlocked.value,true);
+  assert.equal(await state.generation.start({stage:"video",shotIds:[state.document.value.shots[0].id],skipExisting:false}),false);
+  assert.equal(state.storage.get(journalKey()),raw);assert.equal(state.calls.prepare.length,0);assert.equal(state.calls.confirm.length,0);
+});
+
+test("停止批量发送只调用原任务停止未提交接口，已受理结果仍收取且不新建授权",async context=>{
+  let deliver=false;
+  const state=await setup(context,{prepareBatch:async(id,input)=>batchPlan(input,id),quote:(id,stage,state)=>batchQuote(state.plans.get(id),stage),
+    messages:(_,state)=>[...state.confirmed].map(id=>message(state.plans.get(id),deliver?"SUCCEEDED":"RUNNING")),
+    history:(_,__,state)=>deliver?batchHistory(state):{candidates:[],total:0,page:1,pageSize:12},stopSubmissions:async()=>{}});
+  const operation=state.generation.start({stage:"video",shotIds:state.document.value.shots.map(shot=>shot.id),skipExisting:false});
+  await waitFor(()=>JSON.parse(state.storage.get(journalKey())??"{}").queue?.batchTaskId===1500);
+  await state.generation.stop();assert.deepEqual(state.calls.stopSubmissions,[{id:8,taskId:1500}]);
+  deliver=true;assert.equal(await operation,false);
+  await state.generation.refreshResults();assert.equal(Object.keys(state.generation.generatedVideos.value).length,2);
+  assert.equal(state.calls.confirm.length,1);assert.equal(state.calls.prepareBatch.length,1);
+});
+
+test("历史journal达到500项后，新镜头生成不能裁掉当前另一镜唯一视频备份引用",async context=>{
+  const state=await setup(context),[firstId,secondId]=state.document.value.shots.map(shot=>shot.id);
+  assert.equal(await state.generation.start({stage:"video",shotIds:[firstId],skipExisting:false}),true,state.generation.error.value);
+  const original=JSON.parse(state.storage.get(journalKey())).runs[0],actual=state.generation.generatedVideos.value[firstId];assert.ok(actual);assert.equal(state.document.value.shots[0].videoCandidateId,undefined);
+  state.scope.stop();state.storage.set(journalKey(),JSON.stringify({version:1,queue:null,runs:[original,...Array.from({length:499},(_,index)=>({...original,shotId:`past-removed-shot-${index}`,signature:"0".repeat(64)+":0",planId:20000+index,backendShotId:30000+index,phase:"DONE"}))]}));
+  const restarted=state.mount();await flush();await restarted.generation.refreshResults();await flush();assert.equal(restarted.generation.generatedVideos.value[firstId]?.candidateId,actual.candidateId);
+  assert.equal(await restarted.generation.start({stage:"video",shotIds:[secondId],skipExisting:false}),true,restarted.generation.error.value);
+  assert.equal(restarted.generation.generatedVideos.value[firstId]?.candidateId,actual.candidateId,"a live shot's only video reference must survive retention of unrelated old runs");
+});
+
+test("300镜各有图片和视频的600条当前映射可读取并继续生成，不裁掉其他镜头媒体",async context=>{
+  const document=documentFixture(),first=structuredClone(document.shots[0]);
+  document.shots=Array.from({length:300},(_,index)=>({...structuredClone(first),id:`live-${index+1}`,order:index+1,transition:"rebuild"}));
+  const runs=[];
+  for(const [index,shot] of document.shots.entries())for(const stage of ["image","video"]){
+    const base=await legacySignature(document,shot.id,2),planId=10000+index*2+(stage==="video"?1:0);
+    runs.push({shotId:shot.id,stage,semanticVersion:2,signature:base+(stage==="video"?":0":""),planId,backendShotId:planId*1000+1,phase:"DONE",createdAt:Date.now()});
+  }
+  const oldCandidates=runs.map(run=>({candidateId:run.planId*100+1,kind:run.stage.toUpperCase(),status:"AVAILABLE",taskStatus:"SUCCEEDED",planVersionId:run.planId,shotId:run.backendShotId,
+    previewUrl:`/old-${run.planId}.${run.stage==="video"?"mp4":"png"}`,expiresAt:"2099-01-01T00:00:00Z",isDev:false}));
+  const state=await setup(context,{document,initialStorage:[[journalKey(),JSON.stringify({version:1,queue:null,runs})]],history:(_,page,state)=>{
+    const candidates=[...oldCandidates,...batchHistory(state).candidates];return {candidates,total:candidates.length,page,pageSize:1000};
+  }});
+  assert.equal(state.generation.storageBlocked.value,false);await state.generation.refreshResults();await flush();
+  assert.equal(Object.keys(state.generation.generatedImages.value).length,300);assert.equal(Object.keys(state.generation.generatedVideos.value).length,300);
+  assert.equal(await state.generation.start({stage:"image",shotIds:[document.shots[0].id],skipExisting:false}),true,state.generation.error.value);
+  assert.equal(Object.keys(state.generation.generatedVideos.value).length,299,"只有更换了首帧的当前镜头视频失效，其他299镜仍可见");assert.equal(Object.keys(state.generation.generatedImages.value).length,300);
+  const saved=JSON.parse(state.storage.get(journalKey()));assert.equal(saved.runs.length,601);assert.equal(saved.queue,null);
+  for(const shot of document.shots)assert.ok(saved.runs.some(run=>run.shotId===shot.id&&run.stage==="video"&&run.phase==="DONE"));
+});
+
+test("当前镜头有效视频落到历史第101页且任务不在最近消息，重启仍保留精确媒体备份映射",async context=>{
+  let buried=false,actual;
+  const state=await setup(context,{resolveLinks:(_,items)=>items.map(item=>({...item,candidate:actual??null,unavailableReason:actual?null:"未找到"})),messages:(_,state)=>buried?[]:[...state.confirmed].map(id=>message(state.plans.get(id))),history:(_,page,state)=>{
+    if(!buried)return batchHistory(state);
+    const candidates=page===101?[actual]:Array.from({length:12},(_,index)=>({...actual,candidateId:800000+page*12+index,planVersionId:900000+page*12+index,shotId:900000+page*12+index}));
+    return {candidates,total:1201,page,pageSize:12};
+  }});
+  const id=state.document.value.shots[0].id;
+  assert.equal(await state.generation.start({stage:"video",shotIds:[id],skipExisting:false}),true,state.generation.error.value);
+  actual=JSON.parse(JSON.stringify(state.generation.generatedVideos.value[id]));assert.ok(actual);assert.equal(state.document.value.shots[0].videoCandidateId,undefined);
+  const original=structuredClone(JSON.parse(state.storage.get(journalKey())));state.scope.stop();buried=true;
+  const restarted=state.mount();await flush();await restarted.generation.refreshResults();await flush();
+  assert.equal(state.calls.confirm.length,1);assert.equal(state.calls.prepare.length,1);
+  assert.equal(JSON.parse(state.storage.get(journalKey())).runs[0].planId,original.runs[0].planId);
+  assert.equal(restarted.generation.generatedVideos.value[id]?.candidateId,actual.candidateId,"完整备份不能因历史扫描上限把仍有效的在用视频当成不存在");
+  assert.equal(JSON.parse(state.storage.get(journalKey())).runs[0].candidateId,actual.candidateId);
+  assert.ok(state.calls.resolveLinks.at(-1).items.every(link=>link.candidateId===actual.candidateId));
+  assert.ok(state.calls.history.every(call=>call.page===1));
+  assert.equal((await restarted.generation.resolveBackupMedia()).find(item=>item.shotId===id).videoCandidateId,actual.candidateId);
+});
+
+test("历史第101页的在用视频若仍在最近任务消息内，可按真实candidate ID补回",async context=>{
+  let buried=false,actual;
+  const state=await setup(context,{messages:(_,state)=>[...state.confirmed].map(id=>{
+    const row=message(state.plans.get(id));if(buried)row.task.candidates=[{id:actual.candidateId,kind:actual.kind,title:actual.title,status:actual.status,planVersionId:actual.planVersionId,shotId:actual.shotId,
+      shotNo:actual.shotNo,url:actual.previewUrl,expiresAt:actual.expiresAt,isDev:false}];return row;
+  }),history:(_,page,state)=>{
+    if(!buried)return batchHistory(state);
+    const candidates=page===101?[actual]:Array.from({length:12},(_,index)=>({...actual,candidateId:800000+page*12+index,planVersionId:900000+page*12+index,shotId:900000+page*12+index}));
+    return {candidates,total:1201,page,pageSize:12};
+  }});
+  const id=state.document.value.shots[0].id;assert.equal(await state.generation.start({stage:"video",shotIds:[id],skipExisting:false}),true,state.generation.error.value);
+  actual=JSON.parse(JSON.stringify(state.generation.generatedVideos.value[id]));state.scope.stop();buried=true;
+  const restarted=state.mount();await flush();await restarted.generation.refreshResults();await flush();
+  assert.equal(restarted.generation.generatedVideos.value[id]?.candidateId,actual.candidateId);assert.equal(state.calls.confirm.length,1);
+});
+
+test("旧DONE记录没有candidate ID时按精确绑定解析，无法使用或越界响应阻止完整备份",async context=>{
+  let actual,available=true,wrong=false;
+  const state=await setup(context,{messages:()=>[],history:(_,__,state)=>actual?{candidates:[],total:1201,page:1,pageSize:12}:batchHistory(state),resolveLinks:(_,items)=>items.map(item=>({...item,candidate:actual?{...actual,...(!available?{status:"EXPIRED",previewUrl:null}:{}),...(wrong?{shotId:999999}:{} )}:null,unavailableReason:available?null:"结果已过期"}))});
+  const id=state.document.value.shots[0].id;assert.equal(await state.generation.start({stage:"video",shotIds:[id],skipExisting:false}),true,state.generation.error.value);
+  actual=JSON.parse(JSON.stringify(state.generation.generatedVideos.value[id]));state.scope.stop();
+  const legacy=JSON.parse(state.storage.get(journalKey()));delete legacy.runs[0].candidateId;state.storage.set(journalKey(),JSON.stringify(legacy));
+  const restarted=state.mount();await flush();
+  const selections=await restarted.generation.resolveBackupMedia();assert.equal(selections.find(item=>item.shotId===id).videoCandidateId,actual.candidateId);
+  assert.ok(state.calls.resolveLinks.some(call=>call.items.some(item=>item.planVersionId===actual.planVersionId&&item.shotId===actual.shotId&&item.candidateId===undefined)));
+  assert.equal(JSON.parse(state.storage.get(journalKey())).runs[0].candidateId,actual.candidateId);
+  available=false;await assert.rejects(()=>restarted.generation.resolveBackupMedia(),/无法核实|不可用/);
+  wrong=true;await assert.rejects(()=>restarted.generation.resolveBackupMedia(),/关联响应/);
+  assert.equal(state.calls.confirm.length,1);assert.equal(state.calls.prepare.length,1);assert.equal(state.calls.quote.length,1);
+});
+
+test("未知确认已产生实际候选时精确查询原绑定，只消费结果不再次POST确认",async context=>{
+  let accepted;
+  const state=await setup(context,{confirm:async(args,state)=>{accepted=candidate(state.plans.get(args[0]));throw Error("确认响应丢失");},messages:()=>[],history:()=>({candidates:[],total:0,page:1,pageSize:12}),
+    resolveLinks:(_,items)=>items.map(item=>({...item,candidate:accepted??null,unavailableReason:null}))});
+  const id=state.document.value.shots[0].id;assert.equal(await state.generation.start({stage:"video",shotIds:[id],skipExisting:false}),false);
+  state.scope.stop();const restarted=state.mount();await flush();assert.equal(await restarted.generation.resume(),true,restarted.generation.error.value);
+  assert.equal(state.calls.confirm.length,1);assert.equal(state.calls.prepare.length,1);assert.equal(state.calls.quote.length,1);
+  assert.equal(restarted.generation.generatedVideos.value[id].candidateId,accepted.candidateId);
+});
+
+test("原native只改标题或可见时长仍保留已交付视频供完整备份，普通生成预览继续按当前语义",async context=>{
+  for(const field of ["title","duration"]){
+    const document=documentFixture(),raw=document.shots.map(shot=>{
+      const source=rawShot(shot.dialogue,{sceneName:shot.sceneName,durationSeconds:5});source.timeline[0].endSeconds=5;source.structuredPrompt.scenes=[shot.sceneName];return source;
+    });
+    document.shots=projectOriginalShots(document,raw,["native-backup-1","native-backup-2"]);
+    document.originalStoryboard={version:1,sourceScript:document.script,sourceRevision:3,template:"标准分镜",responseText:"原模型响应",
+      rawShots:structuredClone(raw),packed:{version:1,durationSeconds:15,rawShots:structuredClone(raw),shots:structuredClone(raw)},
+      shotIds:document.shots.map(shot=>shot.id),editorFingerprint:originalEditorFingerprint(document.shots)};
+    let actual;
+    const state=await setup(context,{document,resolveLinks:(_,items)=>items.map(item=>({...item,candidate:actual??null,unavailableReason:null}))});
+    const id=document.shots[0].id;assert.equal(await state.generation.start({stage:"video",shotIds:[id],skipExisting:false}),true,state.generation.error.value);
+    actual=JSON.parse(JSON.stringify(state.generation.generatedVideos.value[id]));assert.ok(actual);assert.equal(state.document.value.shots[0].videoCandidateId,undefined);
+    const edited=field==="title"?patchOriginalStudioShot(state.document.value,id,{title:"供核查的新标题"}):resizeOriginalStudioShot(state.document.value,id,6);
+    state.document.value={...state.document.value,shots:edited.shots,originalStoryboard:edited.originalState};await flush();
+    if(field==="duration")assert.equal(state.generation.generatedVideos.value[id],undefined,"旧视频不冒充新时长的当前生成结果");
+    const selected=await state.generation.resolveBackupMedia();
+    assert.equal(selected.find(item=>item.shotId===id)?.videoCandidateId,actual.candidateId,`${field}编辑保留旧真实结果供核查，不得备份为0媒体`);
+    assert.equal(state.calls.confirm.length,1);assert.equal(state.calls.prepare.length,1);assert.equal(state.calls.quote.length,1);
+  }
+});
+
+test("备份保留的旧媒体也必须是实际可用文件，父批RUNNING可取已交付候选但PENDING不能冒充成片",async context=>{
+  let actual,pending=false;
+  const state=await setup(context,{resolveLinks:(_,items)=>items.map(item=>({...item,candidate:actual?{...actual,taskStatus:"RUNNING",...(pending?{status:"PENDING",previewUrl:null}:{})}:null,unavailableReason:null}))});
+  const id=state.document.value.shots[0].id;assert.equal(await state.generation.start({stage:"video",shotIds:[id],skipExisting:false}),true,state.generation.error.value);
+  actual=JSON.parse(JSON.stringify(state.generation.generatedVideos.value[id]));state.document.value.shots[0].durationSeconds=6;await flush();
+  assert.equal((await state.generation.resolveBackupMedia()).find(item=>item.shotId===id).videoCandidateId,actual.candidateId);
+  pending=true;await assert.rejects(()=>state.generation.resolveBackupMedia(),/无法核实|不可用/);assert.equal(state.calls.confirm.length,1);
+});

@@ -27,6 +27,9 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class GenerationPlanner {
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    @org.springframework.context.annotation.Lazy
+    private PlanService studioPlans;
 
     /** 视频参考图上限（与 openai-video 的 reference_images 一致）。 */
     static final int MAX_REFERENCES = 7;
@@ -99,7 +102,7 @@ public class GenerationPlanner {
 
     public static String stage(String value) {
         if (value == null || value.isBlank()) return "IMAGES";
-        if (!List.of("IMAGES", "VIDEOS", "AUTO", "CONTINUOUS", "SMART").contains(value)) {
+        if (!List.of("IMAGES", "VIDEOS", "AUTO", "CONTINUOUS", "SMART", "DIRECT_VIDEO").contains(value)) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "生成阶段无效");
         }
         return value;
@@ -139,6 +142,9 @@ public class GenerationPlanner {
         String stage = stage(requestedStage);
         List<String> blockers = new ArrayList<>();
         if ("VIDEO".equals(plan.plan().outputKind())) blockers.addAll(VideoContinuity.blockers(shots));
+        if ("DIRECT_VIDEO".equals(stage)) return directVideoQuote(userId,plan,shots,videoModelId);
+        if (!automatic(stage) && (!plan.firstFrameAssets().isEmpty() || shots.stream().anyMatch(shot->"REFERENCE_TO_VIDEO".equals(shot.generationMethod()))))
+            throw new BusinessException(ErrorCode.BAD_REQUEST,"首帧与参考图独立输入的方案请使用独立视频生成，不能改走首帧重建流程");
         if (automatic(stage)) return automaticQuote(userId, plan, shots, imageModelId, videoModelId, stage);
         if ("VIDEOS".equals(stage) && !"VIDEO".equals(plan.plan().outputKind())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "海报和商品宣传图只生成静态图片，不能提交视频阶段");
@@ -155,6 +161,7 @@ public class GenerationPlanner {
         Map<Long, AssetListRow> assetMap = assets.byIds(userId, List.copyOf(assetIds)).stream()
                 .collect(Collectors.toMap(AssetListRow::id, a -> a));
         List<UnitPlan> units = new ArrayList<>();
+        Map<Long,Integer> settingSteps=new java.util.HashMap<>();
         int step = 1;
         for (ShotRow shot : shots) {
             List<AssetListRow> inputs = plan.shotAssets().getOrDefault(shot.id(), List.of()).stream()
@@ -163,14 +170,21 @@ public class GenerationPlanner {
             Long image = images.isEmpty() ? null : images.get(0);
             List<Long> references = references(images, profileImages, assetMap);
             if ("IMAGES".equals(stage)) {
-                if ("IMAGE_EDIT".equals(shot.generationMethod()) && image == null) {
+                var setting=plan.studioAssetItems().get(shot.id());
+                Long identity=setting==null ? null : setting.identitySourceShotId();
+                Integer identityStep=identity==null ? null : settingSteps.get(identity);
+                if (identity!=null && identityStep==null) blockers.add("镜头 "+shot.shotNo()+" 的主角色必须位于本批较早步骤");
+                if ("IMAGE_EDIT".equals(shot.generationMethod()) && image == null && identity==null) {
                     blockers.add("镜头 " + shot.shotNo() + " 为图像编辑，需要先选择一张图片素材");
                 }
-                String prompt = "VIDEO".equals(plan.plan().outputKind()) ? VideoPromptCompiler.image(shot,!references.isEmpty(),false)
-                        : image == null ? shot.prompt() : ("VIDEO".equals(plan.plan().outputKind()) ? EDIT_PROMPT_PREFIX
+                String prompt = setting!=null ? shot.prompt() : "VIDEO".equals(plan.plan().outputKind()) ? VideoPromptCompiler.image(shot,!references.isEmpty(),false)
+                        : image == null ? shot.prompt() : ("IMAGE".equals(plan.plan().outputKind())
+                        ? "以输入参考图片为视觉依据，按下列要求创作一张完整图片，保持明确指定的主体身份、外观与构图约束："
                         : "以输入图片里的真实商品、人物外观为准，按照以下独立图片设计生成完整宣传图，不生成视频或分镜：") + shot.prompt();
-                units.add(new UnitPlan(step++, "IMAGE", shot.id(), shot.shotNo(), image == null ? "TEXT_TO_IMAGE" : "IMAGE_EDIT",
-                        image, false, prompt, shot.durationMs(), without(references, image), null,null,"DIRECT",shot.executionJson()));
+                settingSteps.put(shot.id(),step);
+                units.add(new UnitPlan(step++, "IMAGE", shot.id(), shot.shotNo(), image == null && identity==null ? "TEXT_TO_IMAGE" : "IMAGE_EDIT",
+                        identity==null ? image : null, false, prompt, shot.durationMs(), identity==null ? without(references, image) : references,
+                        null,identityStep,identity==null ? "DIRECT" : "IDENTITY_IMAGE",shot.executionJson()));
             } else {
                 if ("VIDEO_TO_VIDEO".equals(shot.generationMethod())) {
                     blockers.add("镜头 " + shot.shotNo() + " 的视频转换暂不支持同时使用审核图片，请先将方案改为图生视频");
@@ -204,6 +218,37 @@ public class GenerationPlanner {
         return new Quote(plan.plan().id(), lines, total, available, Math.max(0, total - available), blockers, units, stage);
     }
 
+    /** 影像工坊单镜：首帧与外观参考分别冻结，仅调用视频模型。 */
+    private Quote directVideoQuote(long userId, PlanDetail plan, List<ShotRow> shots, Long videoModelId) {
+        if (!"VIDEO".equals(plan.plan().outputKind()) || shots.isEmpty() || shots.size()>300
+                || shots.size()!=plan.shots().size() || (shots.size()>1&&(studioPlans==null||!studioPlans.isStudio(plan.plan().id()))))
+            throw new BusinessException(ErrorCode.BAD_REQUEST,"直接视频生成需要创作空间的完整视频镜头集合");
+        var blockers=new ArrayList<String>();List<UnitPlan> units=new ArrayList<>();
+        Map<Long,AssetListRow> assetMap=new java.util.HashMap<>();
+        for(var shot:shots) {
+            var references=plan.shotAssets().getOrDefault(shot.id(),List.of());
+            Long firstFrame=plan.firstFrameAssets().get(shot.id());
+            if(firstFrame==null && "IMAGE_TO_VIDEO".equals(shot.generationMethod()) && references.size()==1) {
+                firstFrame=references.getFirst();references=List.of();
+            }
+            var ids=new LinkedHashSet<>(references);if(firstFrame!=null)ids.add(firstFrame);
+            var owned=assets.byIds(userId,List.copyOf(ids)).stream().collect(Collectors.toMap(AssetListRow::id,item->item));
+            assetMap.putAll(owned);
+            if(!Set.of("TEXT_TO_VIDEO","IMAGE_TO_VIDEO","REFERENCE_TO_VIDEO").contains(shot.generationMethod()))blockers.add("该方案不支持独立视频生成");
+            if("IMAGE_TO_VIDEO".equals(shot.generationMethod()) && firstFrame==null)blockers.add("首帧图已缺失，请重新选择");
+            if(ids.stream().anyMatch(id->!owned.containsKey(id)||!"IMAGE".equals(owned.get(id).assetType())))blockers.add("首帧或参考图已失效，请重新选择本人可用图片");
+            if(firstFrame!=null&&references.contains(firstFrame))blockers.add("首帧图无需重复加入参考图");
+            // DIRECT_VIDEO is the explicit client prompt. Never append workbench
+            // direction, acceptance or a hidden image-generation requirement.
+            units.add(new UnitPlan(units.size()+1,"VIDEO",shot.id(),shot.shotNo(),firstFrame!=null?"IMAGE_TO_VIDEO":references.isEmpty()?"TEXT_TO_VIDEO":"REFERENCE_TO_VIDEO",firstFrame,
+                    false,shot.prompt(),shot.durationMs(),references,null,null,"DIRECT",shot.executionJson()));
+        }
+        List<QuoteLine> lines=new ArrayList<>();
+        line(userId,Kind.VIDEO,videoModelId,units.size(),lines,blockers,units,assetMap);
+        long total=lines.stream().mapToLong(QuoteLine::subtotalMicro).sum(), available=credits.summary(userId).availableMicro();
+        return new Quote(plan.plan().id(),lines,total,available,Math.max(0,total-available),blockers,units,"DIRECT_VIDEO");
+    }
+
     private Quote automaticQuote(long userId, PlanDetail plan, List<ShotRow> shots, Long imageModelId,
             Long videoModelId, String stage) {
         if (!"VIDEO".equals(plan.plan().outputKind())) {
@@ -217,6 +262,7 @@ public class GenerationPlanner {
         plan.shotAssets().values().forEach(values -> values.forEach(id -> {
             ids.add(id); ids.addAll(groups.getOrDefault(id, List.of()));
         }));
+        ids.addAll(plan.firstFrameAssets().values());
         Map<Long, AssetListRow> assetMap = assets.byIds(userId, List.copyOf(ids)).stream()
                 .collect(Collectors.toMap(AssetListRow::id, a -> a));
         Integer previousVideo = null;
@@ -224,17 +270,30 @@ public class GenerationPlanner {
         VideoExecution previousExecution = null;
         for (ShotRow shot : shots.stream().sorted(java.util.Comparator.comparingInt(ShotRow::shotNo)).toList()) {
             appendSpeechUnits(shot,units,blockers);
+            for(Long reference:plan.shotAssets().getOrDefault(shot.id(),List.of()))if(!assetMap.containsKey(reference)||!"IMAGE".equals(assetMap.get(reference).assetType()))
+                blockers.add("镜头 "+shot.shotNo()+" 的参考图片已不可用，请重新选择");
             List<Long> images = plan.shotAssets().getOrDefault(shot.id(), List.of()).stream()
                     .filter(id -> assetMap.containsKey(id) && "IMAGE".equals(assetMap.get(id).assetType())).toList();
             List<Long> refs = references(images, groups, assetMap);
             VideoExecution execution = VideoExecution.read(shot.executionJson());
+            Long suppliedFrame=plan.firstFrameAssets().get(shot.id());
+            if(suppliedFrame!=null) {
+                AssetListRow frame=assetMap.get(suppliedFrame);
+                if(frame==null||!"IMAGE".equals(frame.assetType()))blockers.add("镜头 "+shot.shotNo()+" 的首帧图片已不可用");
+                int number=units.size()+1;
+                units.add(new UnitPlan(number,"VIDEO",shot.id(),shot.shotNo(),"IMAGE_TO_VIDEO",suppliedFrame,false,
+                        VideoPromptCompiler.video(shot,false),shot.durationMs(),without(refs,suppliedFrame),null,null,"DIRECT",shot.executionJson()));
+                previousVideo=number;previousReferences=refs;previousExecution=execution;continue;
+            }
             boolean declaredContinuation = previousExecution!=null && execution!=null && execution.continuity()!=null
                     && "CONTINUE".equals(execution.transition()) && !"CUT".equals(execution.continuity().type())
                     && java.util.Objects.equals(previousExecution.endScene(),execution.startScene());
             boolean declaredCut = execution!=null && execution.continuity()!=null && "CUT".equals(execution.continuity().type());
             boolean sceneChanged = previousExecution!=null && execution!=null && !declaredContinuation
                     && (!java.util.Objects.equals(previousExecution.endScene(),execution.startScene())
-                        || !java.util.Objects.equals(previousExecution.camera(),execution.camera()));
+                        || !java.util.Objects.equals(previousExecution.camera(),execution.camera())
+                        || !java.util.Objects.equals(previousExecution.cameraPosition(),execution.cameraPosition())
+                        || !java.util.Objects.equals(previousExecution.shotSize(),execution.shotSize()));
             boolean rebuild = "AUTO".equals(stage) || previousVideo==null || !previousReferences.containsAll(refs) || sceneChanged || declaredCut
                     || execution!=null && !"CONTINUE".equals(execution.transition())
                     || "SMART".equals(stage) && execution==null;
@@ -343,9 +402,8 @@ public class GenerationPlanner {
             if (protocolLimit != null) maxDuration = maxDuration == null ? protocolLimit : Math.min(maxDuration, protocolLimit);
             if (yuanAi) {
                 maxDuration = maxDuration == null ? 6 : Math.min(maxDuration, 6);
-                // 此协议的已验证输入为一张审核首帧；商品多角度图已在图片阶段合入首帧。
-                // 不把自动附加的本地资料图发送成未经验证的 reference_images 形状。
-                units.replaceAll(u -> "VIDEO".equals(u.stepType()) ? new UnitPlan(u.stepNo(), u.stepType(), u.shotId(),
+                // 旧审核首帧与自动分镜已在图片阶段合入资料图；仅保留独立视频中用户明确选的辅助参考。
+                units.replaceAll(u -> "VIDEO".equals(u.stepType()) && (u.inputCandidateId()!=null || !"DIRECT".equals(u.inputMode())) ? new UnitPlan(u.stepNo(), u.stepType(), u.shotId(),
                         u.shotNo(), u.method(), u.inputAssetId(), u.fromPreviousImage(), u.prompt(), u.durationMs(),
                         List.of(), u.inputCandidateId(), u.dependencyStepNo(), u.inputMode(),u.executionJson()) : u);
             }
@@ -358,14 +416,26 @@ public class GenerationPlanner {
             units.stream().filter(unit -> "VIDEO".equals(unit.stepType()) && unit.referenceAssetIds().size() > referenceLimit)
                     .forEach(unit -> blockers.add("镜头 " + unit.shotNo() + " 的额外参考图超过协议支持的 " + referenceLimit
                             + " 张；请在图片阶段合成主体，或更换支持这些参考图的视频模型"));
+            var videoInputs=MediaReferencePolicy.videoInputs(resolved.model());
+            if (units.stream().anyMatch(unit->"VIDEO".equals(unit.stepType()) && !unit.referenceAssetIds().isEmpty())
+                    && videoInputs!=null && !videoInputs.referenceImagesReady()) blockers.add(videoInputs.unavailableReason());
+            if (videoInputs!=null && !videoInputs.referenceImagesWithFirstFrame()
+                    && units.stream().anyMatch(unit->"VIDEO".equals(unit.stepType()) && unit.inputAssetId()!=null && !unit.referenceAssetIds().isEmpty()))
+                blockers.add("当前视频型号未接入首帧与辅助参考图同时提交，请分别使用");
             boolean needsImage = units.stream().anyMatch(u -> "VIDEO".equals(u.stepType())
-                    && (u.inputCandidateId() != null || u.fromPreviousImage() || !"DIRECT".equals(u.inputMode())
+                    && ("IMAGE_TO_VIDEO".equals(u.method()) || !u.referenceAssetIds().isEmpty() || u.inputCandidateId() != null || u.fromPreviousImage() || !"DIRECT".equals(u.inputMode())
                     || (u.inputAssetId() != null && assetMap.get(u.inputAssetId()) != null
                     && "IMAGE".equals(assetMap.get(u.inputAssetId()).assetType()))));
             boolean needsVideo = units.stream().anyMatch(u -> "VIDEO_TO_VIDEO".equals(u.method()));
+            if (videoInputs!=null && !videoInputs.firstFrame() && units.stream().anyMatch(u->"VIDEO".equals(u.stepType())
+                    && ("IMAGE_TO_VIDEO".equals(u.method()) || u.inputCandidateId()!=null || u.inputAssetId()!=null || !"DIRECT".equals(u.inputMode()))))
+                blockers.add("当前视频适配器不支持首帧图输入");
             if (needsImage && !inputs.contains("image")) {
                 blockers.add("所选视频模型不支持图生视频，请更换支持图片输入的视频模型");
             }
+            if (!inputs.contains("text") && units.stream().anyMatch(u->"VIDEO".equals(u.stepType()) && "TEXT_TO_VIDEO".equals(u.method())
+                    && u.inputAssetId()==null && u.inputCandidateId()==null && u.referenceAssetIds().isEmpty() && "DIRECT".equals(u.inputMode())))
+                blockers.add("所选视频模型不支持纯文字创作，请选择图片输入或更换模型");
             if (needsVideo && !inputs.contains("video")) {
                 blockers.add("所选视频模型不支持视频生视频");
             }

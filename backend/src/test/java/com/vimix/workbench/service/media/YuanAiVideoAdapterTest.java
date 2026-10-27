@@ -56,6 +56,7 @@ class YuanAiVideoAdapterTest {
     private boolean browserHeadersRequired;
     private String contentRedirect;
     private boolean invalidContent;
+    private boolean disconnectContent;
     private final AtomicInteger submits = new AtomicInteger();
     private final AtomicInteger mediaReads = new AtomicInteger();
     private final List<String> paths = new CopyOnWriteArrayList<>();
@@ -150,6 +151,49 @@ class YuanAiVideoAdapterTest {
         assertEquals("task_original",result.providerTaskId());assertEquals(1,submits.get());
     }
 
+    @Test void referenceDataUrisPreserveOrderAndBytesSeparatelyFromOptionalFirstFrame() throws Exception {
+        Path first=dir.resolve("first.png"),reference=dir.resolve("reference.png"),second=dir.resolve("second.png");
+        Files.write(first,png);
+        BufferedImage colored=new BufferedImage(8,8,BufferedImage.TYPE_INT_RGB);colored.setRGB(0,0,0x00ff00);
+        var encoded=new ByteArrayOutputStream();ImageIO.write(colored,"png",encoded);
+        byte[] referenceBytes=encoded.toByteArray();Files.write(reference,referenceBytes);
+        colored.setRGB(0,0,0xff0000);encoded.reset();ImageIO.write(colored,"png",encoded);
+        byte[] secondBytes=encoded.toByteArray();Files.write(second,secondBytes);
+        var baseInput=input(5000,first);
+        var request=new Input(baseInput.model(),Kind.VIDEO,"首帧人物转身，参考服装材质",5000,first,null,
+                List.of(reference,second),"16:9",dir);
+        adapter().submit(request);
+        var body=JsonMapper.builder().build().readTree(submitted);
+        assertDataUri(png,body.path("input_reference").asString());
+        assertEquals(2,body.path("reference_images").size());
+        assertDataUri(referenceBytes,body.path("reference_images").path(0).path("url").asString());
+        assertDataUri(secondBytes,body.path("reference_images").path(1).path("url").asString());
+        adapter().submit(new Input(baseInput.model(),Kind.VIDEO,"只参考服装，不固定首帧",5000,null,null,List.of(reference),"9:16",dir));
+        body=JsonMapper.builder().build().readTree(submitted);
+        assertTrue(body.path("input_reference").isMissingNode());assertEquals(1,body.path("reference_images").size());
+        assertDataUri(referenceBytes,body.path("reference_images").path(0).path("url").asString());
+        assertEquals(2,submits.get());
+    }
+
+    @Test void sevenReferencesAreInAdditionToFirstFrameAndEightAreRejectedBeforeHttp() throws Exception {
+        Path first=dir.resolve("first.png");Files.write(first,png);
+        var eight=java.util.stream.IntStream.range(0,8).mapToObj(n->dir.resolve("ref-"+n+".png")).toList();
+        for(Path reference:eight)Files.write(reference,png);
+        var model=input(5000,first).model();
+        adapter().submit(new Input(model,Kind.VIDEO,"独立首帧和七张参考图",5000,first,null,eight.subList(0,7),"16:9",dir));
+        var body=JsonMapper.builder().build().readTree(submitted);
+        assertDataUri(png,body.path("input_reference").asString());assertEquals(7,body.path("reference_images").size());
+        for(int n=0;n<7;n++)assertDataUri(png,body.path("reference_images").path(n).path("url").asString());
+        assertThrows(MediaAdapter.RejectedException.class,()->adapter().submit(new Input(model,Kind.VIDEO,"八张参考图",5000,null,null,
+                eight,"16:9",dir)));
+        assertEquals(1,submits.get(),"超限参考图在HTTP请求前拒绝");
+    }
+
+    private static void assertDataUri(byte[] expected,String value) {
+        assertTrue(value.startsWith("data:image/png;base64,"),"应随请求发送图片内容");
+        org.junit.jupiter.api.Assertions.assertArrayEquals(expected,java.util.Base64.getDecoder().decode(value.substring(value.indexOf(',')+1)));
+    }
+
     @Test void originAndVersionedBaseBothUseOneV1Segment() {
         adapter().submit(withModel(input(3000, null), model("grok-imagine-video-6s", "yuanai-video", "", 6)));
         adapter().submit(withModel(input(3000, null), model("grok-imagine-video-6s", "yuanai-video", "/v1/", 6)));
@@ -229,6 +273,26 @@ class YuanAiVideoAdapterTest {
         assertEquals(List.of("null"), mediaAuth, "独立结果地址不携带API Key");
         assertTrue(paths.contains("GET /v1/videos/task_original/content"));
         assertFalse(paths.stream().anyMatch(path -> path.contains("video_changed")));
+        assertEquals(0, submits.get());
+    }
+
+    @Test void contentNetworkFailureUsesOriginalResultUrlWithoutCredentialsOrResubmission() {
+        disconnectContent = true;
+        var result = adapter().poll(input(3000, null), "task_original");
+        assertEquals("SUCCEEDED", result.status(), result.error());
+        assertNotNull(result.resultFile());
+        assertEquals(1, mediaReads.get());
+        assertEquals(List.of("null"), mediaAuth, "API入口网络失败后的独立结果下载不携带密钥");
+        assertTrue(paths.stream().allMatch(path -> path.startsWith("GET ")));
+        assertEquals(0, submits.get());
+    }
+
+    @Test void networkFailureWithoutAnyReadableResultRemainsADownloadState() {
+        disconnectContent = true; mediaStatus = 503;
+        var result = adapter().poll(input(3000, null), "task_original");
+        assertEquals("RUNNING", result.status());
+        assertEquals("RESULT_DOWNLOAD_FAILED", result.errorCode());
+        assertTrue(result.error().contains("上游已完成视频"));
         assertEquals(0, submits.get());
     }
 
@@ -400,6 +464,7 @@ class YuanAiVideoAdapterTest {
             json(ex, submitStatus, submitReply);
         } else if (path.equals("/v1/videos/task_original/content")) {
             contentAuth.add(String.valueOf(ex.getRequestHeaders().getFirst("Authorization")));
+            if (disconnectContent) { ex.close(); return; }
             if (contentRedirect != null) {
                 ex.getResponseHeaders().add("Location", contentRedirect);
                 json(ex, 302, "{}");

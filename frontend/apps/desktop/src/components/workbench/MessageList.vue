@@ -112,9 +112,9 @@ function designFor(planId: number): ImageDesign | undefined { return props.desig
           <div v-if="m.kind === 'TEXT' && m.chatTask?.isDev && m.status !== 'RUNNING'" class="dev-note"><span class="tag dev">开发模拟模型</span>非真实模型回复</div>
           <button v-if="m.kind === 'TEXT' && m.status !== 'RUNNING' && m.status !== 'FAILED' && m.content" type="button" class="message-reference link-btn" @click="emit('referenceText', m)"><VIcon name="message" :size="14" />引用这段文案</button>
           <ImageDesignCard v-if="m.kind === 'PLAN' && m.plan && designFor(m.plan.id)" :design="designFor(m.plan.id)!" @edit="emit('editDesign', designFor(m.plan.id)!)" @generate="emit('confirmPlan', m.plan.id)" @reference="emit('referenceDesign', designFor(m.plan.id)!)" />
-          <PlanCard v-else-if="m.kind === 'PLAN' && m.plan" :plan="m.plan" :latest="m.plan.id === latestPlanId || m.plan.outputKind === 'POSTER' || m.plan.outputKind === 'PRODUCT_IMAGE'"
+          <PlanCard v-else-if="m.kind === 'PLAN' && m.plan" :plan="m.plan" :latest="m.plan.id === latestPlanId || ['IMAGE', 'POSTER', 'PRODUCT_IMAGE'].includes(m.plan.outputKind ?? '')"
                     :generation-task="generationTask(m.plan.id)" @view-task="id => emit('viewTask', id)"
-                    @open="m.plan.outputKind === 'POSTER' || m.plan.outputKind === 'PRODUCT_IMAGE' ? emit('confirmPlan', m.plan.id) : emit('openPlan', m.plan.id)" @confirm="emit('confirmPlan', m.plan.id)" />
+                    @open="['IMAGE', 'POSTER', 'PRODUCT_IMAGE'].includes(m.plan.outputKind ?? '') ? emit('confirmPlan', m.plan.id) : emit('openPlan', m.plan.id)" @confirm="emit('confirmPlan', m.plan.id)" />
           <TaskCard v-if="m.task" :task="m.task" :candidate-busy-ids="candidateBusyIds" @cancel="emit('cancelTask', m.task)"
                     :recovery-busy="recoveryBusyIds?.includes(m.task.id)" :recovery-feedback="recoveryFeedback?.[m.task.id]" @recover="emit('recoverResults', m.task)"
                     @resume="emit('resumeGeneration', m.task)" @open-plan="id => emit('openPlan', id)" @view-task="id => emit('viewTask', id)"

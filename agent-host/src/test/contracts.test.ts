@@ -71,3 +71,11 @@ test("超出大小上限或数量上限时拒绝", () => {
   const many = ["creator-1-1", "creator-1-2", "creator-1-3"].map((name) => ({ name, source: skill(name) }));
   assert.throws(() => parseUnitRequest({ ...base, inlineSkills: many }), ContractError);
 });
+
+
+test("创作工坊 STUDIO 使用独立用途并仍受原模型与预算宿主契约校验", () => {
+  const req = parseUnitRequest({ ...base, purpose: "STUDIO", tools: [], text: "{\"operation\":\"ASSETS\"}" });
+  assert.equal(req.purpose, "STUDIO");
+  assert.deepEqual(req.tools, []);
+  assert.throws(() => parseUnitRequest({ ...base, purpose: "STUDIO", route: { ...base.route, maxOutputTokens: 0 } }), ContractError);
+});

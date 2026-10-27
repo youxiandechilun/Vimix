@@ -59,7 +59,8 @@ public class GenerationInputService {
 
     public void freeze(long userId, long stepId, String stage, long modelId, UnitPlan unit, Long sourceStepId, String aspectRatio) {
         String mode=unit.inputMode()==null ? "DIRECT" : unit.inputMode();
-        if (!List.of("DIRECT","GENERATED_IMAGE","PREVIOUS_VIDEO_LAST_FRAME").contains(mode)
+        if (!List.of("DIRECT","GENERATED_IMAGE","PREVIOUS_VIDEO_LAST_FRAME","IDENTITY_IMAGE").contains(mode)
+                || "IDENTITY_IMAGE".equals(mode) && (!"IMAGES".equals(stage) || !"IMAGE".equals(unit.stepType()))
                 || ("DIRECT".equals(mode) != (sourceStepId==null))
                 || (sourceStepId!=null && (unit.inputAssetId()!=null || unit.inputCandidateId()!=null))) {
             throw new BusinessException(ErrorCode.BAD_REQUEST,"自动生成的输入依赖不完整");
@@ -72,7 +73,7 @@ public class GenerationInputService {
         mapper.insert(new InputRow(stepId, stage, modelId, unit.prompt(), unit.durationMs(), unit.shotNo(),
                 input == null ? null : input.id(), input == null ? null : input.kind().name(),
                 unit.inputCandidateId(), json.writeValueAsString(refs), clock.instant(), sourceStepId,mode,
-                aspectRatio==null || aspectRatio.isBlank() ? "9:16" : aspectRatio,unit.executionJson()));
+                mapper.designAspectRatio(stepId).orElse(aspectRatio==null || aspectRatio.isBlank() ? "9:16" : aspectRatio),unit.executionJson()));
     }
 
     public boolean hasDependencies(long taskId) { return mapper.hasDependencies(taskId); }
@@ -116,11 +117,16 @@ public class GenerationInputService {
     private InputRow prepareDependency(long userId, InputRow row, Path workDir) {
         var source=mapper.dependency(userId,row.stepId()).orElseThrow(BusinessException::notFound);
         if (!"SUCCEEDED".equals(source.status()) || source.candidateId()==null || source.objectId()==null
-                || !expectedSource(row).equals(source.kind()) || frames==null) {
+                || !expectedSource(row).equals(source.kind()) || frames==null && !"IDENTITY_IMAGE".equals(row.inputMode())) {
             throw new BusinessException(ErrorCode.VERSION_CONFLICT,"前一生成步骤尚未成功交付");
         }
         ObjectRow object=ownedObject(userId,source.objectId());
         if (!source.kind().equals(object.kind().name())) throw new BusinessException(ErrorCode.BAD_REQUEST,"依赖文件类型不一致");
+        if ("IDENTITY_IMAGE".equals(row.inputMode())) {
+            // 造型第一参考是本次主身份步骤的真实原图；不裁成视频首帧，不选择其他轮次候选。
+            mapper.bindDependency(row.stepId(),row.sourceStepId(),source.candidateId(),object.id());
+            return mapper.find(row.stepId()).filter(current -> current.inputObjectId()!=null).orElseThrow();
+        }
         Path prepared="PREVIOUS_VIDEO_LAST_FRAME".equals(row.inputMode())
                 ? frames.lastFrame(storage.path(object),workDir,"last-frame-"+row.stepId(),row.aspectRatio())
                 : frames.image(storage.path(object),workDir,"first-frame-"+row.stepId(),row.aspectRatio());
@@ -135,7 +141,7 @@ public class GenerationInputService {
     }
 
     private static String expectedSource(InputRow row) {
-        return "GENERATED_IMAGE".equals(row.inputMode()) ? "IMAGE" : "PREVIOUS_VIDEO_LAST_FRAME".equals(row.inputMode()) ? "VIDEO" : "INVALID";
+        return List.of("GENERATED_IMAGE","IDENTITY_IMAGE").contains(row.inputMode()) ? "IMAGE" : "PREVIOUS_VIDEO_LAST_FRAME".equals(row.inputMode()) ? "VIDEO" : "INVALID";
     }
 
     /** 活动任务引用解除后，补清理执行期间已过期或丢弃的输入；仍被作品/候选使用的对象会保留。 */

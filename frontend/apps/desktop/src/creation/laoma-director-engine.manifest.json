@@ -1,0 +1,1199 @@
+{
+  "sourceSha256": "188a9d2d3ac0ee2367e20b63e51b84c6c6d4a07d0c558c315b41e29bd8a510a0",
+  "api": {
+    "buildDirector15Prompt": "x2",
+    "parseDirector15": "_0",
+    "parseLegacy": "O2",
+    "normalizeStagedShots": "D2",
+    "buildReorderPrompt": "R5",
+    "parseReorderReply": "bC",
+    "repairLocal": "hC",
+    "buildVideoBindings": "t0",
+    "runReorder": "yC"
+  },
+  "sharedImports": {
+    "Tn": "ca",
+    "Sr": "wr",
+    "dr": "Er",
+    "fl": "ft",
+    "ho": "wt",
+    "wr": "mn",
+    "Ar": "uc",
+    "_r": "Dl",
+    "yo": "Ql",
+    "Cs": "mo",
+    "os": "gl",
+    "tr": "ct",
+    "gl": "Tn",
+    "I1": "xr",
+    "T1": "Bs",
+    "rs": "Xe",
+    "Nm": "Fs",
+    "Wn": "go",
+    "h1": "za",
+    "Sm": "Qa",
+    "Im": "Vr",
+    "as": "Ni",
+    "lS": "ql",
+    "oS": "on",
+    "cS": "Wl",
+    "Xg": "Ai",
+    "dS": "$t",
+    "fS": "Xl",
+    "mS": "zl",
+    "uS": "Kl",
+    "Fg": "Yl",
+    "Rs": "Ea",
+    "po": "X",
+    "fo": "Es",
+    "f1": "or",
+    "bo": "Nl",
+    "Ca": "Pl",
+    "ru": "Ga",
+    "jg": "ja",
+    "Vg": "Ba",
+    "ss": "wn",
+    "As": "Ja",
+    "vm": "Jn",
+    "au": "qt",
+    "nS": "fa",
+    "sS": "Ml",
+    "tS": "Lr",
+    "C1": "Ne",
+    "x1": "Ms",
+    "M1": "Cc",
+    "p1": "Ha",
+    "R1": "It",
+    "ym": "Sn",
+    "ta": "nn",
+    "gi": "Mr",
+    "Zr": "Kt",
+    "Wr": "en",
+    "qt": "Zt",
+    "Dm": "Nd"
+  },
+  "bindings": [
+    {
+      "name": "Yt",
+      "readableLine": 19722,
+      "originalUtf8Offset": 453852,
+      "bytes": 38
+    },
+    {
+      "name": "e0",
+      "readableLine": 19723,
+      "originalUtf8Offset": 453884,
+      "bytes": 52
+    },
+    {
+      "name": "bp",
+      "readableLine": 19724,
+      "originalUtf8Offset": 453930,
+      "bytes": 4692
+    },
+    {
+      "name": "CM",
+      "readableLine": 19872,
+      "originalUtf8Offset": 457842,
+      "bytes": 407
+    },
+    {
+      "name": "sA",
+      "readableLine": 19886,
+      "originalUtf8Offset": 458154,
+      "bytes": 733
+    },
+    {
+      "name": "iA",
+      "readableLine": 19913,
+      "originalUtf8Offset": 458618,
+      "bytes": 399
+    },
+    {
+      "name": "Wy",
+      "readableLine": 19926,
+      "originalUtf8Offset": 458893,
+      "bytes": 1380
+    },
+    {
+      "name": "IM",
+      "readableLine": 19965,
+      "originalUtf8Offset": 460179,
+      "bytes": 880
+    },
+    {
+      "name": "t0",
+      "readableLine": 19996,
+      "originalUtf8Offset": 460796,
+      "bytes": 5133
+    },
+    {
+      "name": "a0",
+      "readableLine": 20357,
+      "originalUtf8Offset": 475585,
+      "bytes": 59
+    },
+    {
+      "name": "fA",
+      "readableLine": 20358,
+      "originalUtf8Offset": 475638,
+      "bytes": 1650
+    },
+    {
+      "name": "vc",
+      "readableLine": 20405,
+      "originalUtf8Offset": 476737,
+      "bytes": 52
+    },
+    {
+      "name": "s0",
+      "readableLine": 20406,
+      "originalUtf8Offset": 476783,
+      "bytes": 257
+    },
+    {
+      "name": "i0",
+      "readableLine": 20408,
+      "originalUtf8Offset": 477035,
+      "bytes": 82
+    },
+    {
+      "name": "o0",
+      "readableLine": 20409,
+      "originalUtf8Offset": 477111,
+      "bytes": 103
+    },
+    {
+      "name": "pA",
+      "readableLine": 20411,
+      "originalUtf8Offset": 477269,
+      "bytes": 55
+    },
+    {
+      "name": "l0",
+      "readableLine": 20412,
+      "originalUtf8Offset": 477319,
+      "bytes": 409
+    },
+    {
+      "name": "yp",
+      "readableLine": 20429,
+      "originalUtf8Offset": 477574,
+      "bytes": 89
+    },
+    {
+      "name": "vd",
+      "readableLine": 20432,
+      "originalUtf8Offset": 477651,
+      "bytes": 182
+    },
+    {
+      "name": "c0",
+      "readableLine": 20437,
+      "originalUtf8Offset": 477817,
+      "bytes": 1302
+    },
+    {
+      "name": "u0",
+      "readableLine": 20483,
+      "originalUtf8Offset": 478875,
+      "bytes": 799
+    },
+    {
+      "name": "d0",
+      "readableLine": 20509,
+      "originalUtf8Offset": 479318,
+      "bytes": 881
+    },
+    {
+      "name": "gA",
+      "readableLine": 20542,
+      "originalUtf8Offset": 479878,
+      "bytes": 287
+    },
+    {
+      "name": "hA",
+      "readableLine": 20555,
+      "originalUtf8Offset": 480087,
+      "bytes": 535
+    },
+    {
+      "name": "f0",
+      "readableLine": 20571,
+      "originalUtf8Offset": 480520,
+      "bytes": 52
+    },
+    {
+      "name": "vp",
+      "readableLine": 20572,
+      "originalUtf8Offset": 480566,
+      "bytes": 45
+    },
+    {
+      "name": "TM",
+      "readableLine": 20573,
+      "originalUtf8Offset": 480605,
+      "bytes": 413
+    },
+    {
+      "name": "m0",
+      "readableLine": 20597,
+      "originalUtf8Offset": 480863,
+      "bytes": 1736
+    },
+    {
+      "name": "bA",
+      "readableLine": 20626,
+      "originalUtf8Offset": 482437,
+      "bytes": 2119
+    },
+    {
+      "name": "yA",
+      "readableLine": 20688,
+      "originalUtf8Offset": 483963,
+      "bytes": 33
+    },
+    {
+      "name": "p0",
+      "readableLine": 20689,
+      "originalUtf8Offset": 483990,
+      "bytes": 202
+    },
+    {
+      "name": "vA",
+      "readableLine": 20694,
+      "originalUtf8Offset": 484161,
+      "bytes": 83
+    },
+    {
+      "name": "MM",
+      "readableLine": 20696,
+      "originalUtf8Offset": 484224,
+      "bytes": 317
+    },
+    {
+      "name": "wA",
+      "readableLine": 20702,
+      "originalUtf8Offset": 484499,
+      "bytes": 293
+    },
+    {
+      "name": "SA",
+      "readableLine": 20707,
+      "originalUtf8Offset": 484762,
+      "bytes": 2249
+    },
+    {
+      "name": "wp",
+      "readableLine": 20779,
+      "originalUtf8Offset": 486311,
+      "bytes": 167
+    },
+    {
+      "name": "wd",
+      "readableLine": 20785,
+      "originalUtf8Offset": 486437,
+      "bytes": 1153
+    },
+    {
+      "name": "y0",
+      "readableLine": 20825,
+      "originalUtf8Offset": 487253,
+      "bytes": 228
+    },
+    {
+      "name": "PM",
+      "readableLine": 20837,
+      "originalUtf8Offset": 487400,
+      "bytes": 92
+    },
+    {
+      "name": "xA",
+      "readableLine": 20839,
+      "originalUtf8Offset": 487478,
+      "bytes": 43
+    },
+    {
+      "name": "kA",
+      "readableLine": 20840,
+      "originalUtf8Offset": 487516,
+      "bytes": 114
+    },
+    {
+      "name": "v0",
+      "readableLine": 20844,
+      "originalUtf8Offset": 487603,
+      "bytes": 1646
+    },
+    {
+      "name": "w0",
+      "readableLine": 20887,
+      "originalUtf8Offset": 488814,
+      "bytes": 1921
+    },
+    {
+      "name": "S0",
+      "readableLine": 20942,
+      "originalUtf8Offset": 490168,
+      "bytes": 1351
+    },
+    {
+      "name": "OM",
+      "readableLine": 20983,
+      "originalUtf8Offset": 491153,
+      "bytes": 1022
+    },
+    {
+      "name": "$M",
+      "readableLine": 21015,
+      "originalUtf8Offset": 491815,
+      "bytes": 1167
+    },
+    {
+      "name": "g0",
+      "readableLine": 21039,
+      "originalUtf8Offset": 493055,
+      "bytes": 40
+    },
+    {
+      "name": "NA",
+      "readableLine": 21042,
+      "originalUtf8Offset": 493087,
+      "bytes": 618
+    },
+    {
+      "name": "h0",
+      "readableLine": 21059,
+      "originalUtf8Offset": 493672,
+      "bytes": 472
+    },
+    {
+      "name": "UM",
+      "readableLine": 21072,
+      "originalUtf8Offset": 494001,
+      "bytes": 924
+    },
+    {
+      "name": "_M",
+      "readableLine": 21099,
+      "originalUtf8Offset": 494743,
+      "bytes": 543
+    },
+    {
+      "name": "zM",
+      "readableLine": 21117,
+      "originalUtf8Offset": 495124,
+      "bytes": 5154
+    },
+    {
+      "name": "LM",
+      "readableLine": 21280,
+      "originalUtf8Offset": 499282,
+      "bytes": 831
+    },
+    {
+      "name": "b0",
+      "readableLine": 21302,
+      "originalUtf8Offset": 499971,
+      "bytes": 5097
+    },
+    {
+      "name": "DA",
+      "readableLine": 21473,
+      "originalUtf8Offset": 502746,
+      "bytes": 983
+    },
+    {
+      "name": "EA",
+      "readableLine": 21510,
+      "originalUtf8Offset": 503485,
+      "bytes": 1280
+    },
+    {
+      "name": "BM",
+      "readableLine": 21564,
+      "originalUtf8Offset": 504324,
+      "bytes": 267
+    },
+    {
+      "name": "qM",
+      "readableLine": 21566,
+      "originalUtf8Offset": 504586,
+      "bytes": 243
+    },
+    {
+      "name": "VM",
+      "readableLine": 21568,
+      "originalUtf8Offset": 504824,
+      "bytes": 413
+    },
+    {
+      "name": "AA",
+      "readableLine": 21592,
+      "originalUtf8Offset": 505082,
+      "bytes": 2195
+    },
+    {
+      "name": "Gi",
+      "readableLine": 21652,
+      "originalUtf8Offset": 506587,
+      "bytes": 39
+    },
+    {
+      "name": "Sp",
+      "readableLine": 21653,
+      "originalUtf8Offset": 506620,
+      "bytes": 52
+    },
+    {
+      "name": "jM",
+      "readableLine": 21654,
+      "originalUtf8Offset": 506666,
+      "bytes": 258
+    },
+    {
+      "name": "CA",
+      "readableLine": 21656,
+      "originalUtf8Offset": 506919,
+      "bytes": 1901
+    },
+    {
+      "name": "xp",
+      "readableLine": 21726,
+      "originalUtf8Offset": 508259,
+      "bytes": 2283
+    },
+    {
+      "name": "IA",
+      "readableLine": 21810,
+      "originalUtf8Offset": 509861,
+      "bytes": 1718
+    },
+    {
+      "name": "RA",
+      "readableLine": 21863,
+      "originalUtf8Offset": 511009,
+      "bytes": 605
+    },
+    {
+      "name": "TA",
+      "readableLine": 21884,
+      "originalUtf8Offset": 511455,
+      "bytes": 712
+    },
+    {
+      "name": "MA",
+      "readableLine": 21909,
+      "originalUtf8Offset": 511949,
+      "bytes": 1131
+    },
+    {
+      "name": "PA",
+      "readableLine": 21950,
+      "originalUtf8Offset": 512597,
+      "bytes": 1041
+    },
+    {
+      "name": "OA",
+      "readableLine": 21982,
+      "originalUtf8Offset": 513416,
+      "bytes": 1127
+    },
+    {
+      "name": "JM",
+      "readableLine": 22018,
+      "originalUtf8Offset": 514217,
+      "bytes": 1306
+    },
+    {
+      "name": "$A",
+      "readableLine": 22049,
+      "originalUtf8Offset": 515394,
+      "bytes": 7910
+    },
+    {
+      "name": "UA",
+      "readableLine": 22276,
+      "originalUtf8Offset": 520423,
+      "bytes": 1649
+    },
+    {
+      "name": "_A",
+      "readableLine": 22326,
+      "originalUtf8Offset": 521539,
+      "bytes": 784
+    },
+    {
+      "name": "Np",
+      "readableLine": 22344,
+      "originalUtf8Offset": 522194,
+      "bytes": 1144
+    },
+    {
+      "name": "zA",
+      "readableLine": 22386,
+      "originalUtf8Offset": 523006,
+      "bytes": 4561
+    },
+    {
+      "name": "LA",
+      "readableLine": 22535,
+      "originalUtf8Offset": 526083,
+      "bytes": 4949
+    },
+    {
+      "name": "BA",
+      "readableLine": 22692,
+      "originalUtf8Offset": 529646,
+      "bytes": 40
+    },
+    {
+      "name": "x0",
+      "readableLine": 22695,
+      "originalUtf8Offset": 529682,
+      "bytes": 12
+    },
+    {
+      "name": "qA",
+      "readableLine": 22696,
+      "originalUtf8Offset": 529693,
+      "bytes": 60
+    },
+    {
+      "name": "Kn",
+      "readableLine": 22697,
+      "originalUtf8Offset": 529742,
+      "bytes": 124
+    },
+    {
+      "name": "Ba",
+      "readableLine": 22702,
+      "originalUtf8Offset": 529908,
+      "bytes": 81
+    },
+    {
+      "name": "Yi",
+      "readableLine": 22704,
+      "originalUtf8Offset": 529979,
+      "bytes": 62
+    },
+    {
+      "name": "wc",
+      "readableLine": 22705,
+      "originalUtf8Offset": 530043,
+      "bytes": 43
+    },
+    {
+      "name": "N0",
+      "readableLine": 22706,
+      "originalUtf8Offset": 530081,
+      "bytes": 812
+    },
+    {
+      "name": "VA",
+      "readableLine": 22737,
+      "originalUtf8Offset": 530623,
+      "bytes": 6265
+    },
+    {
+      "name": "k0",
+      "readableLine": 22932,
+      "originalUtf8Offset": 534877,
+      "bytes": 4959
+    },
+    {
+      "name": "jA",
+      "readableLine": 22943,
+      "originalUtf8Offset": 543931,
+      "bytes": 52
+    },
+    {
+      "name": "HM",
+      "readableLine": 22944,
+      "originalUtf8Offset": 543977,
+      "bytes": 303
+    },
+    {
+      "name": "KM",
+      "readableLine": 22951,
+      "originalUtf8Offset": 544247,
+      "bytes": 610
+    },
+    {
+      "name": "JA",
+      "readableLine": 22970,
+      "originalUtf8Offset": 544784,
+      "bytes": 4126
+    },
+    {
+      "name": "ni",
+      "readableLine": 23101,
+      "originalUtf8Offset": 547371,
+      "bytes": 38
+    },
+    {
+      "name": "Za",
+      "readableLine": 23102,
+      "originalUtf8Offset": 547403,
+      "bytes": 52
+    },
+    {
+      "name": "D0",
+      "readableLine": 23103,
+      "originalUtf8Offset": 547449,
+      "bytes": 89
+    },
+    {
+      "name": "E0",
+      "readableLine": 23104,
+      "originalUtf8Offset": 547532,
+      "bytes": 482
+    },
+    {
+      "name": "HA",
+      "readableLine": 23106,
+      "originalUtf8Offset": 548009,
+      "bytes": 81
+    },
+    {
+      "name": "kp",
+      "readableLine": 23107,
+      "originalUtf8Offset": 548089,
+      "bytes": 272
+    },
+    {
+      "name": "GM",
+      "readableLine": 23109,
+      "originalUtf8Offset": 548551,
+      "bytes": 305
+    },
+    {
+      "name": "YM",
+      "readableLine": 23111,
+      "originalUtf8Offset": 549082,
+      "bytes": 256
+    },
+    {
+      "name": "QM",
+      "readableLine": 23113,
+      "originalUtf8Offset": 549534,
+      "bytes": 182
+    },
+    {
+      "name": "XM",
+      "readableLine": 23115,
+      "originalUtf8Offset": 549837,
+      "bytes": 675
+    },
+    {
+      "name": "FM",
+      "readableLine": 23133,
+      "originalUtf8Offset": 550375,
+      "bytes": 667
+    },
+    {
+      "name": "KA",
+      "readableLine": 23157,
+      "originalUtf8Offset": 550824,
+      "bytes": 3509
+    },
+    {
+      "name": "Dp",
+      "readableLine": 23251,
+      "originalUtf8Offset": 553844,
+      "bytes": 2253
+    },
+    {
+      "name": "ri",
+      "readableLine": 23315,
+      "originalUtf8Offset": 555629,
+      "bytes": 39
+    },
+    {
+      "name": "A0",
+      "readableLine": 23316,
+      "originalUtf8Offset": 555662,
+      "bytes": 94
+    },
+    {
+      "name": "GA",
+      "readableLine": 23318,
+      "originalUtf8Offset": 555746,
+      "bytes": 214
+    },
+    {
+      "name": "YA",
+      "readableLine": 23320,
+      "originalUtf8Offset": 555955,
+      "bytes": 252
+    },
+    {
+      "name": "QA",
+      "readableLine": 23322,
+      "originalUtf8Offset": 556202,
+      "bytes": 204
+    },
+    {
+      "name": "XA",
+      "readableLine": 23324,
+      "originalUtf8Offset": 556401,
+      "bytes": 860
+    },
+    {
+      "name": "Sd",
+      "readableLine": 23354,
+      "originalUtf8Offset": 556956,
+      "bytes": 2755
+    },
+    {
+      "name": "ZA",
+      "readableLine": 23443,
+      "originalUtf8Offset": 558667,
+      "bytes": 530
+    },
+    {
+      "name": "FA",
+      "readableLine": 23471,
+      "originalUtf8Offset": 559052,
+      "bytes": 568
+    },
+    {
+      "name": "WA",
+      "readableLine": 23493,
+      "originalUtf8Offset": 559487,
+      "bytes": 3660
+    },
+    {
+      "name": "e2",
+      "readableLine": 23605,
+      "originalUtf8Offset": 561949,
+      "bytes": 94
+    },
+    {
+      "name": "t2",
+      "readableLine": 23607,
+      "originalUtf8Offset": 562033,
+      "bytes": 59
+    },
+    {
+      "name": "n2",
+      "readableLine": 23608,
+      "originalUtf8Offset": 562086,
+      "bytes": 197
+    },
+    {
+      "name": "r2",
+      "readableLine": 23610,
+      "originalUtf8Offset": 562278,
+      "bytes": 2497
+    },
+    {
+      "name": "a2",
+      "readableLine": 23693,
+      "originalUtf8Offset": 564007,
+      "bytes": 731
+    },
+    {
+      "name": "s2",
+      "readableLine": 23717,
+      "originalUtf8Offset": 564550,
+      "bytes": 339
+    },
+    {
+      "name": "i2",
+      "readableLine": 23726,
+      "originalUtf8Offset": 564817,
+      "bytes": 615
+    },
+    {
+      "name": "o2",
+      "readableLine": 23747,
+      "originalUtf8Offset": 565267,
+      "bytes": 2811
+    },
+    {
+      "name": "Qi",
+      "readableLine": 23834,
+      "originalUtf8Offset": 567716,
+      "bytes": 52
+    },
+    {
+      "name": "qa",
+      "readableLine": 23835,
+      "originalUtf8Offset": 567762,
+      "bytes": 82
+    },
+    {
+      "name": "Xi",
+      "readableLine": 23836,
+      "originalUtf8Offset": 567838,
+      "bytes": 176
+    },
+    {
+      "name": "C0",
+      "readableLine": 23838,
+      "originalUtf8Offset": 568009,
+      "bytes": 60
+    },
+    {
+      "name": "Go",
+      "readableLine": 23839,
+      "originalUtf8Offset": 568058,
+      "bytes": 136
+    },
+    {
+      "name": "xd",
+      "readableLine": 23843,
+      "originalUtf8Offset": 568160,
+      "bytes": 101
+    },
+    {
+      "name": "ZM",
+      "readableLine": 23848,
+      "originalUtf8Offset": 568227,
+      "bytes": 70
+    },
+    {
+      "name": "Hr",
+      "readableLine": 23849,
+      "originalUtf8Offset": 568284,
+      "bytes": 76
+    },
+    {
+      "name": "WM",
+      "readableLine": 23850,
+      "originalUtf8Offset": 568345,
+      "bytes": 519
+    },
+    {
+      "name": "l2",
+      "readableLine": 23876,
+      "originalUtf8Offset": 568697,
+      "bytes": 252
+    },
+    {
+      "name": "c2",
+      "readableLine": 23878,
+      "originalUtf8Offset": 568946,
+      "bytes": 883
+    },
+    {
+      "name": "e5",
+      "readableLine": 23900,
+      "originalUtf8Offset": 569639,
+      "bytes": 244
+    },
+    {
+      "name": "t5",
+      "readableLine": 23909,
+      "originalUtf8Offset": 569844,
+      "bytes": 491
+    },
+    {
+      "name": "n5",
+      "readableLine": 23927,
+      "originalUtf8Offset": 570156,
+      "bytes": 4160
+    },
+    {
+      "name": "u2",
+      "readableLine": 24057,
+      "originalUtf8Offset": 572743,
+      "bytes": 5047
+    },
+    {
+      "name": "d2",
+      "readableLine": 24236,
+      "originalUtf8Offset": 575740,
+      "bytes": 2274
+    },
+    {
+      "name": "Ap",
+      "readableLine": 24309,
+      "originalUtf8Offset": 577386,
+      "bytes": 52
+    },
+    {
+      "name": "I0",
+      "readableLine": 24310,
+      "originalUtf8Offset": 577432,
+      "bytes": 60
+    },
+    {
+      "name": "M0",
+      "readableLine": 24311,
+      "originalUtf8Offset": 577481,
+      "bytes": 134
+    },
+    {
+      "name": "P0",
+      "readableLine": 24313,
+      "originalUtf8Offset": 577610,
+      "bytes": 129
+    },
+    {
+      "name": "m2",
+      "readableLine": 24318,
+      "originalUtf8Offset": 577710,
+      "bytes": 57
+    },
+    {
+      "name": "R0",
+      "readableLine": 24319,
+      "originalUtf8Offset": 577761,
+      "bytes": 717
+    },
+    {
+      "name": "r5",
+      "readableLine": 24355,
+      "originalUtf8Offset": 578211,
+      "bytes": 1584
+    },
+    {
+      "name": "T0",
+      "readableLine": 24417,
+      "originalUtf8Offset": 579168,
+      "bytes": 1388
+    },
+    {
+      "name": "Sc",
+      "readableLine": 24458,
+      "originalUtf8Offset": 580291,
+      "bytes": 392
+    },
+    {
+      "name": "Ep",
+      "readableLine": 24475,
+      "originalUtf8Offset": 580500,
+      "bytes": 78
+    },
+    {
+      "name": "f2",
+      "readableLine": 24477,
+      "originalUtf8Offset": 580561,
+      "bytes": 4364
+    },
+    {
+      "name": "a5",
+      "readableLine": 24621,
+      "originalUtf8Offset": 583400,
+      "bytes": 52
+    },
+    {
+      "name": "O0",
+      "readableLine": 24622,
+      "originalUtf8Offset": 583446,
+      "bytes": 82
+    },
+    {
+      "name": "h2",
+      "readableLine": 24623,
+      "originalUtf8Offset": 583522,
+      "bytes": 134
+    },
+    {
+      "name": "p2",
+      "readableLine": 24625,
+      "originalUtf8Offset": 583651,
+      "bytes": 849
+    },
+    {
+      "name": "g2",
+      "readableLine": 24655,
+      "originalUtf8Offset": 584308,
+      "bytes": 116
+    },
+    {
+      "name": "Cp",
+      "readableLine": 24659,
+      "originalUtf8Offset": 584394,
+      "bytes": 210
+    },
+    {
+      "name": "b2",
+      "readableLine": 24668,
+      "originalUtf8Offset": 584617,
+      "bytes": 4077
+    },
+    {
+      "name": "y2",
+      "readableLine": 24798,
+      "originalUtf8Offset": 587285,
+      "bytes": 45
+    },
+    {
+      "name": "$0",
+      "readableLine": 24799,
+      "originalUtf8Offset": 587324,
+      "bytes": 71
+    },
+    {
+      "name": "U0",
+      "readableLine": 24800,
+      "originalUtf8Offset": 587394,
+      "bytes": 53
+    },
+    {
+      "name": "Ip",
+      "readableLine": 24801,
+      "originalUtf8Offset": 587446,
+      "bytes": 52
+    },
+    {
+      "name": "v2",
+      "readableLine": 24802,
+      "originalUtf8Offset": 587492,
+      "bytes": 8986
+    },
+    {
+      "name": "w2",
+      "readableLine": 25106,
+      "originalUtf8Offset": 593285,
+      "bytes": 3356
+    },
+    {
+      "name": "S2",
+      "readableLine": 25216,
+      "originalUtf8Offset": 595518,
+      "bytes": 60
+    },
+    {
+      "name": "x2",
+      "readableLine": 25217,
+      "originalUtf8Offset": 595567,
+      "bytes": 9631
+    },
+    {
+      "name": "Rp",
+      "readableLine": 25274,
+      "originalUtf8Offset": 612961,
+      "bytes": 956
+    },
+    {
+      "name": "_0",
+      "readableLine": 25313,
+      "originalUtf8Offset": 613859,
+      "bytes": 11205
+    },
+    {
+      "name": "z0",
+      "readableLine": 25644,
+      "originalUtf8Offset": 632984,
+      "bytes": 1147
+    },
+    {
+      "name": "N2",
+      "readableLine": 25692,
+      "originalUtf8Offset": 637532,
+      "bytes": 941
+    },
+    {
+      "name": "L0",
+      "readableLine": 25720,
+      "originalUtf8Offset": 638236,
+      "bytes": 133
+    },
+    {
+      "name": "i5",
+      "readableLine": 25725,
+      "originalUtf8Offset": 638359,
+      "bytes": 913
+    },
+    {
+      "name": "B0",
+      "readableLine": 25754,
+      "originalUtf8Offset": 638994,
+      "bytes": 52
+    },
+    {
+      "name": "k2",
+      "readableLine": 25755,
+      "originalUtf8Offset": 639040,
+      "bytes": 3872
+    },
+    {
+      "name": "D2",
+      "readableLine": 26015,
+      "originalUtf8Offset": 643857,
+      "bytes": 288
+    },
+    {
+      "name": "j0",
+      "readableLine": 26025,
+      "originalUtf8Offset": 644073,
+      "bytes": 1217
+    },
+    {
+      "name": "d5",
+      "readableLine": 26623,
+      "originalUtf8Offset": 656530,
+      "bytes": 133
+    },
+    {
+      "name": "m5",
+      "readableLine": 26649,
+      "originalUtf8Offset": 656947,
+      "bytes": 1204
+    },
+    {
+      "name": "p5",
+      "readableLine": 26707,
+      "originalUtf8Offset": 658406,
+      "bytes": 1303
+    },
+    {
+      "name": "O2",
+      "readableLine": 26770,
+      "originalUtf8Offset": 659651,
+      "bytes": 10602
+    },
+    {
+      "name": "fC",
+      "readableLine": 29501,
+      "originalUtf8Offset": 719751,
+      "bytes": 21
+    },
+    {
+      "name": "jp",
+      "readableLine": 29502,
+      "originalUtf8Offset": 719771,
+      "bytes": 518
+    },
+    {
+      "name": "W0",
+      "readableLine": 29504,
+      "originalUtf8Offset": 720671,
+      "bytes": 1072
+    },
+    {
+      "name": "Dc",
+      "readableLine": 29537,
+      "originalUtf8Offset": 721373,
+      "bytes": 1460
+    },
+    {
+      "name": "hC",
+      "readableLine": 30101,
+      "originalUtf8Offset": 746658,
+      "bytes": 1868
+    },
+    {
+      "name": "R5",
+      "readableLine": 30158,
+      "originalUtf8Offset": 748264,
+      "bytes": 6684
+    },
+    {
+      "name": "bC",
+      "readableLine": 30293,
+      "originalUtf8Offset": 756594,
+      "bytes": 7773
+    },
+    {
+      "name": "yC",
+      "readableLine": 30529,
+      "originalUtf8Offset": 762135,
+      "bytes": 2635
+    }
+  ]
+}

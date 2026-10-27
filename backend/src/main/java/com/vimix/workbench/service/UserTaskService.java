@@ -22,7 +22,7 @@ import org.springframework.stereotype.Service;
 public class UserTaskService {
     private static final Set<String> STATUSES = Set.of("QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "UNKNOWN",
             "CANCEL_REQUESTED", "CANCELLED", "PARTIAL");
-    private static final Set<String> TYPES = Set.of("ANALYSIS", "DISTILL", "CHAT", "GENERATE", "REDO_SHOT", "COMPOSE", "SPEECH", "VIDEO_REVIEW");
+    private static final Set<String> TYPES = Set.of("ANALYSIS", "DISTILL", "CHAT", "GENERATE", "REDO_SHOT", "COMPOSE", "SPEECH", "VIDEO_REVIEW", "STUDIO");
     private static final Pattern RECOVERING = Pattern.compile("模型连接暂时中断，正在自动重连（第 ([1-9]|1[0-9]|20)/([1-9]|1[0-9]|20) 次）");
     private static final Pattern RECOVERED = Pattern.compile("模型连接已恢复，继续执行（已自动重连 ([1-9]|1[0-9]|20) 次）");
     private final UserTaskMapper mapper;
@@ -97,13 +97,16 @@ public class UserTaskService {
     private UserTaskView view(UserTaskRow row) {
         String name = typeName(row.taskType());
         String title = row.title() == null || row.title().isBlank() ? name + " #" + row.id() : row.title();
+        String delivery=MediaDeliveryProgress.message(row.stepType(),row.status(),row.errorCode());
         return new UserTaskView(row.id(), row.taskType(), row.status(), title, progress(row), row.progressDone(),
-                row.progressTotal(), error(row.taskType(), row.status(), row.errorCode(), row.internalErrorMessage()),
+                row.progressTotal(), delivery==null ? error(row.taskType(), row.status(), row.errorCode(), row.internalErrorMessage()) : delivery,
                 row.referenceVideoId(), row.projectId(), row.createdAt(), row.updatedAt(), row.creatorId(),
-                row.creatorName(), row.inputTokens(), row.outputTokens(), row.canCancel(), row.analysisId());
+                row.creatorName(), row.inputTokens(), row.outputTokens(), row.canCancel(), row.analysisId(), row.hasConversation());
     }
 
     private static String progress(UserTaskRow row) {
+        String delivery=MediaDeliveryProgress.progress(row.stepType(),row.status(),row.errorCode());
+        if (delivery!=null) return delivery;
         if ("RUNNING".equals(row.status())) {
             String controlled = recoveryProgress(row.unitProgressText());
             if (controlled != null) return controlled;
@@ -118,6 +121,7 @@ public class UserTaskService {
             case "PARTIAL" -> "部分完成";
             default -> row.stepType() == null ? switch (row.taskType()) {
                 case "CHAT" -> "正在准备资料或生成回复";
+                case "STUDIO" -> "正在识别剧本或生成分镜";
                 case "ANALYSIS" -> "正在分析视频";
                 case "DISTILL" -> "正在提炼规则";
                 default -> "正在执行";
@@ -134,6 +138,8 @@ public class UserTaskService {
     }
 
     private static String stepError(String taskType, UserTaskStepRow step) {
+        String delivery=MediaDeliveryProgress.message(step.stepType(),step.status(),step.errorCode());
+        if (delivery!=null) return delivery;
         if ("UNKNOWN".equals(step.status()) && Set.of("IMAGE", "VIDEO", "SPEECH").contains(step.stepType())
                 && !step.providerTaskRecorded()) {
             return "未取得上游任务号，正在核实；超过期限未交付将自动结束并释放积分";
@@ -162,6 +168,7 @@ public class UserTaskService {
         String execution = AnalysisExecutionError.taskMessage(taskType, code, internalDetail);
         if (execution != null) return execution;
         return switch (code) {
+            case "RESULT_DOWNLOAD_PENDING", "RESULT_DOWNLOAD_FAILED" -> MediaDeliveryProgress.message("VIDEO",status,code);
             case "VIDEO_QUALITY_BLOCKED" -> "内容验收未通过或证据不足，后续生成已暂停；已交付文件保留，请在原会话查看验收意见";
             case "AUDIO_TIMING_BLOCKED" -> "配音时长不适合当前镜头，已保留完整音频并暂停后续生成；请调整镜头时长或配音语速后保存新方案";
             case "CONTENT_REJECTED" -> "上游内容审核未通过，本次未交付，未扣积分；请调整素材或描述后重试";
@@ -178,7 +185,7 @@ public class UserTaskService {
     private static String safeErrorCode(String code) {
         if (code == null) return null;
         if (Set.of("PREPARATION_INTERRUPTED", "PREPARATION_CANCELLED", "UNIT_STALE", "RUNNER_ERROR", "GENERATION_FAILED",
-                "COMPOSE_FAILED", "PLAN_CHANGED", "ADAPTER_MISSING", "RESULT_UNKNOWN", "CONTENT_REJECTED",
+                "COMPOSE_FAILED", "PLAN_CHANGED", "ADAPTER_MISSING", "RESULT_UNKNOWN", "RESULT_DOWNLOAD_PENDING", "RESULT_DOWNLOAD_FAILED", "CONTENT_REJECTED",
                 "PROVIDER_REJECTED", "PROVIDER_UNAVAILABLE", "MEDIA_RECONCILIATION_EXPIRED", "MEDIA_NOT_SUBMITTED", "VIDEO_QUALITY_BLOCKED", "AUDIO_TIMING_BLOCKED").contains(code)) return code;
         if (AnalysisPreparationError.messageForCode(code) != null) return code;
         try { return AnalysisExecutionError.valueOf(code).name(); }
@@ -199,6 +206,7 @@ public class UserTaskService {
             case "ANALYSIS" -> "视频分析";
             case "DISTILL" -> "规则提炼";
             case "CHAT" -> "文字对话";
+            case "STUDIO" -> "创作工坊文字任务";
             case "GENERATE" -> "生成素材";
             case "REDO_SHOT" -> "重新生成镜头";
             case "COMPOSE" -> "视频合成";

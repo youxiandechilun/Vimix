@@ -149,9 +149,9 @@ test('原任务免费核实入口贯通页面并刷新找回视频，核实期�
   assert.equal(state.view.nodes().filter(node => node.props.role === 'dialog').length, 0);
   updated = true; pending.resolve({ taskId: 7, items: [{ stepNo: 2, status: 'RECOVERED', candidateId: 88, message: '已取回', retrievedAt: null, expiresAt: null }] });
   await settle(); await settle(); await settle();
-  assert.match(textOf(state.view.host), /已找回原视频，未扣费/); assert.match(textOf(state.view.host), /已交付 1 段视频/);
+  assert.doesNotMatch(textOf(state.view.host), /已找回原视频，未扣费/); assert.match(textOf(state.view.host), /已交付 1 段视频/);
   assert.ok(state.view.nodes().some(node => node.tag === 'video' && node.props.src === '/isolated-late-video.mp4#t=0.5'));
-  assert.match(textOf(state.view.host), /原截止记录：原核实截止未交付/); assert.deepEqual(state.calls.send, []);
+  assert.doesNotMatch(textOf(state.view.host), /原截止记录|原核实截止未交付/); assert.deepEqual(state.calls.send, []);
 });
 
 test('待核实任务不提供继续生成，已续跑的旧任务只引导后续任务，普通通知不猜测任务ID', async context => {

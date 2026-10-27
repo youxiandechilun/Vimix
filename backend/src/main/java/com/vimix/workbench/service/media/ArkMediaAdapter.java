@@ -139,6 +139,7 @@ public class ArkMediaAdapter implements MediaAdapter {
 
     private static String imageSize(ModelRow model, String aspect) {
         boolean legacy = model.modelId() != null && model.modelId().contains("3-0");
+        if ("2:1".equals(aspect)) return legacy ? "1440x720" : "2880x1440";
         if ("16:9".equals(aspect)) {
             return legacy ? "1280x720" : "2560x1440";
         }

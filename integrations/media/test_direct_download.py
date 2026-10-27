@@ -15,6 +15,32 @@ CONTENT = bytes(range(256)) * 1050
 
 
 class DirectDownloadTest(unittest.TestCase):
+    def test_native_get_retries_same_range_with_tls12_after_network_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder); native=root/'native.py'; calls=root/'calls.jsonl'
+            native.write_text('''import json,re,threading
+from pathlib import Path
+lock=threading.Lock()
+def exchange(spec):
+    with lock:
+        with Path(spec['trace']).open('a') as stream:stream.write(json.dumps({'method':spec['method'],'range':spec['requestHeaders']['Range'][0],'tls':spec.get('tlsMax',''),'auth':spec['requestHeaders'].get('Authorization')})+'\\n')
+    if spec.get('tlsMax')!='TLSv1.2':raise TimeoutError('response stalled')
+    start,end=map(int,re.fullmatch(r'bytes=(\\d+)-(\\d+)',spec['requestHeaders']['Range'][0]).groups())
+    data=b'abc'[start:end+1]
+    Path(spec['output']).write_bytes(data)
+    Path(spec['headers']).write_text(f'HTTP/1.1 206 Partial Content\\r\\nContent-Range: bytes {start}-{end}/3\\r\\nContent-Length: {len(data)}\\r\\nETag: "fixture"\\r\\n\\r\\n')
+''',encoding='utf-8')
+            spec=dict(url='https://download.test/original-result',requestHeaders={'Authorization':['Bearer fixture']},
+                      bind='127.0.0.1',resolve='download.test:443:127.0.0.1',output=str(root/'out'),headers=str(root/'headers'),
+                      cache=str(root/'cache'),timeoutSec=10,nativeScript=str(native),trace=str(calls),interfaceIndex=1)
+            module.retrieve(spec)
+            self.assertEqual(b'abc',(root/'out').read_bytes())
+            requests=[json.loads(line) for line in calls.read_text().splitlines()]
+            self.assertEqual(['','TLSv1.2'],[item['tls'] for item in requests[:2]])
+            self.assertEqual(requests[0]['range'],requests[1]['range'])
+            self.assertTrue(all(item['method']=='GET' and item['auth']==['Bearer fixture'] for item in requests))
+            self.assertTrue(all(item['tls']=='TLSv1.2' for item in requests[2:]))
+
     def perform(self, mode, native=False):
         requests = []
         interrupted = set()

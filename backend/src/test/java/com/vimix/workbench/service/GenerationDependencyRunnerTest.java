@@ -90,22 +90,47 @@ class GenerationDependencyRunnerTest {
         verify(f.adapter,times(2)).submit(any());
     }
 
+    @Test void directVideoUnknownOnlyPollsOriginalRequestAndNeverResubmits() throws Exception {
+        var f=new Fixture(false); f.directVideo();
+        when(f.adapter.submit(any())).thenThrow(new MediaAdapter.UnknownResultException("待核","video-original"));
+        when(f.adapter.poll(any(),eq("video-original"))).thenReturn(new MediaAdapter.Poll("SUCCEEDED",f.video,null));
+        f.runner.start(2);
+        assertEquals("UNKNOWN",f.steps.get(102L).status());
+        f.runner.recoverUnknown();
+        assertEquals("SUCCEEDED",f.steps.get(102L).status());
+        verify(f.adapter,times(1)).submit(any()); verify(f.adapter,times(1)).poll(any(),eq("video-original"));
+        verify(f.completion,atLeastOnce()).complete(2);
+    }
+
+    @Test void directVideoRestartsUnsubmittedOriginalStepOnlyOnce() throws Exception {
+        var f=new Fixture(false); f.directVideo(); f.taskState.set("RUNNING");
+        when(f.mapper.resumableDirectVideos(50)).thenReturn(List.of(2L));
+        when(f.adapter.submit(any())).thenReturn(new MediaAdapter.Submission("original",f.video));
+        f.runner.recoverUnknown();
+        assertEquals("SUCCEEDED",f.steps.get(102L).status());
+        f.runner.recoverUnknown();
+        verify(f.adapter,times(1)).submit(any());
+    }
+
     private final class Fixture {
         final Map<Long,StepRow> steps=new LinkedHashMap<>();
         final AtomicReference<String> taskState=new AtomicReference<>("QUEUED");
         final MediaAdapter adapter=mock(MediaAdapter.class);
         final MediaTaskCompletionService completion=mock(MediaTaskCompletionService.class);
         final GenerationRunner runner;
+        final TaskMapper tasks;
+        final GenerationInputMapper mapper;
+        final TaskRow task;
         final Path image,video;
 
         Fixture(boolean twoShots) throws Exception {
             image=Files.write(dir.resolve("image.png"),new byte[]{'i'});
             video=Files.write(dir.resolve("video.mp4"),new byte[]{'v'});
-            var tasks=mock(TaskMapper.class); var mapper=mock(GenerationInputMapper.class);
+            tasks=mock(TaskMapper.class); mapper=mock(GenerationInputMapper.class);
             var inputs=mock(GenerationInputService.class); var billing=mock(BillingService.class);
             var catalog=mock(ModelCatalogService.class); var storage=mock(StorageService.class);
             var properties=mock(VimixProperties.class); var model=mock(ModelRow.class); var auth=mock(AuthorizationRow.class);
-            var task=mock(TaskRow.class);
+            task=mock(TaskRow.class);
             when(task.id()).thenReturn(2L); when(task.userId()).thenReturn(7L); when(task.projectId()).thenReturn(9L);
             when(task.status()).thenAnswer(call -> taskState.get()); when(tasks.find(2)).thenReturn(Optional.of(task));
             when(tasks.claimQueued(eq(2L),any())).thenAnswer(call -> taskState.compareAndSet("QUEUED","RUNNING") ? 1 : 0);
@@ -159,6 +184,15 @@ class GenerationDependencyRunnerTest {
             });
             runner=new GenerationRunner(tasks,mock(ProjectMapper.class),mock(PlanService.class),mapper,catalog,List.of(adapter),
                     inputs,storage,billing,properties,Runnable::run,Clock.systemUTC(),completion);
+        }
+
+        void directVideo() {
+            steps.remove(101L);
+            when(mapper.hasDependencies(2)).thenReturn(false);
+            when(task.planVersionId()).thenReturn(100L);
+            when(task.idempotencyKey()).thenReturn("generate:100:direct-video:original");
+            var row=new InputRow(102,"VIDEOS",99,"shot-1",3000,1,55L,"IMAGE",null,"[]",Instant.now(),null,"DIRECT");
+            when(mapper.find(102)).thenReturn(Optional.of(row));
         }
 
         void status(long id,String state,String providerId) {

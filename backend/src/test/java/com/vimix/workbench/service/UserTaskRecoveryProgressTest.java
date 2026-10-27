@@ -33,6 +33,22 @@ class UserTaskRecoveryProgressTest {
         assertEquals("结果待确认，请勿重复提交", progress("UNKNOWN", text));
     }
 
+    @Test void completedProviderWithMissingFileUsesControlledDeliveryProgressAndError() {
+        var mapper=mock(UserTaskMapper.class);
+        var row=mock(UserTaskRow.class);
+        when(row.id()).thenReturn(4L); when(row.taskType()).thenReturn("GENERATE");
+        when(row.status()).thenReturn("UNKNOWN"); when(row.stepType()).thenReturn("VIDEO");
+        when(row.errorCode()).thenReturn("RESULT_DOWNLOAD_FAILED");
+        when(row.internalErrorMessage()).thenReturn("private upstream url");
+        when(mapper.findOwned(2,4)).thenReturn(Optional.of(row)); when(mapper.stepsOwned(2,4)).thenReturn(List.of());
+        var result=new UserTaskService(mapper).activity(2,4);
+        assertEquals("上游已完成，正在取回视频文件",result.task().progressText());
+        assertTrue(result.task().errorMessage().contains("按原任务重试"));
+        assertEquals("RESULT_DOWNLOAD_FAILED",result.errorCode());
+        when(row.status()).thenReturn("FAILED");
+        assertEquals("上游已完成，视频文件尚未取回",new UserTaskService(mapper).activity(2,4).task().progressText());
+    }
+
     private String progress(String status, String text) {
         var mapper = mock(UserTaskMapper.class);
         var row = mock(UserTaskRow.class);

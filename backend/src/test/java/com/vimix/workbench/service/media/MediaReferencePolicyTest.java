@@ -24,4 +24,18 @@ class MediaReferencePolicyTest {
         assertEquals("INPUT_INVALID", assertThrows(MediaAdapter.RejectedException.class,
                 () -> MediaReferencePolicy.validateImage(input)).errorCode());
     }
+
+    @Test void yuanAiInputsHaveIndependentFirstFrameAndSevenLocalReferences() {
+        var model=mock(ModelRow.class);when(model.kind()).thenReturn("VIDEO");when(model.protocol()).thenReturn("yuanai-video");
+        when(model.modelId()).thenReturn("grok-imagine-video-1.5-6s");when(model.inputs()).thenReturn(List.of("text","image"));
+        var local=MediaReferencePolicy.videoInputs(model);
+        assertTrue(local.firstFrame());assertEquals(7,local.maxReferenceImages());
+        assertTrue(local.referenceImagesWithFirstFrame());assertTrue(local.referenceImagesWithoutFirstFrame());
+        assertTrue(local.referenceImagesReady());assertNull(local.unavailableReason());
+        when(model.modelId()).thenReturn("grok-imagine-video-6s");
+        assertFalse(MediaReferencePolicy.videoInputs(model).referenceImagesWithFirstFrame());
+        when(model.protocol()).thenReturn("ark-video");
+        assertEquals(0,MediaReferencePolicy.videoInputs(model).maxReferenceImages());
+        assertNotNull(MediaReferencePolicy.videoInputs(model).unavailableReason());
+    }
 }

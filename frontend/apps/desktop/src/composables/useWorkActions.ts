@@ -93,7 +93,7 @@ export function useWorkActions() {
   async function move(work: Work): Promise<boolean> {
     try {
       await workApi.move(work.id);
-      toast.success("已移入素材库，永久保留");
+      toast.success("已添加到素材库，作品仍保留在作品库");
       return true;
     } catch (e) {
       toast.error(errorMessage(e));

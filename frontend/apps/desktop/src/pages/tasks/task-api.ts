@@ -18,6 +18,7 @@ export interface UserTaskView {
   inputTokens: number | null;
   outputTokens: number | null;
   canCancel: boolean;
+  hasConversation: boolean;
   createdAt: IsoTime;
   updatedAt: IsoTime;
 }
@@ -67,6 +68,7 @@ function isTask(value: unknown): value is UserTaskView {
     && "creatorName" in value && (value.creatorName === null || typeof value.creatorName === "string")
     && "inputTokens" in value && nullableInteger(value.inputTokens) && "outputTokens" in value && nullableInteger(value.outputTokens)
     && "canCancel" in value && typeof value.canCancel === "boolean"
+    && "hasConversation" in value && typeof value.hasConversation === "boolean"
     && "createdAt" in value && isoTime(value.createdAt) && "updatedAt" in value && isoTime(value.updatedAt);
 }
 

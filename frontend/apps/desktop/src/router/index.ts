@@ -22,6 +22,8 @@ const routes: RouteRecordRaw[] = [
     component: () => import("@/layouts/AppShell.vue"),
     children: [
       { path: "", redirect: "/workbench/new" },
+      { path: "studio/projects", component: () => import("@/pages/studio/StudioProjectsPage.vue"), meta: { nav: "studio", sub: "projects" } },
+      { path: "studio/:projectId(\\d+)?", component: () => import("@/pages/studio/StudioPage.vue"), meta: { nav: "studio", viewKey: "studio" } },
       { path: "tasks", component: () => import("@/pages/tasks/TasksPage.vue"), meta: { nav: "tasks" } },
       { path: "workbench/new", component: () => import("@/pages/workbench/WorkbenchPage.vue"), meta: { nav: "workbench" } },
       { path: "workbench/:projectId(\\d+)", component: () => import("@/pages/workbench/WorkbenchPage.vue"), meta: { nav: "workbench" } },
@@ -38,6 +40,7 @@ const routes: RouteRecordRaw[] = [
       { path: "assets/profiles/:profileId(\\d+)?", component: () => import("@/pages/assets/ProfilesPage.vue"), meta: { nav: "assets", sub: "profiles" } },
       { path: "assets/:assetId(\\d+)", component: () => import("@/pages/assets/AssetDetailPage.vue"), meta: { nav: "assets" } },
       { path: "works", component: () => import("@/pages/works/WorksPage.vue"), meta: { nav: "works" } },
+      { path: "works/pending", component: () => import("@/pages/works/PendingWorkResults.vue"), meta: { nav: "works", sub: "pending" } },
       { path: "works/recovery", component: () => import("@/pages/works/RecoveryPage.vue"), meta: { nav: "works", sub: "recovery" } },
       { path: "works/:workId(\\d+)", component: () => import("@/pages/works/WorkDetailPage.vue"), meta: { nav: "works" } },
       { path: "membership", component: () => import("@/pages/billing/MembershipPage.vue"), meta: { nav: "billing", sub: "membership" } },

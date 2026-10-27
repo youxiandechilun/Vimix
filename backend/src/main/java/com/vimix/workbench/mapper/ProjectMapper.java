@@ -20,7 +20,7 @@ import org.apache.ibatis.annotations.Update;
 public interface ProjectMapper {
 
     String COLUMNS = "id, user_id, creator_id, mode, replace_mode, title, status, reference_video_id, rule_version_id,"
-            + " draft_text, text_model_id, reasoning_effort, created_at, updated_at";
+            + " draft_text, text_model_id, reasoning_effort, created_at, updated_at, workspace";
     String MESSAGE_COLUMNS = "id, project_id, role, kind, content, payload_json, client_message_id, status, created_at";
 
     @Select("SELECT " + COLUMNS + " FROM project WHERE id = #{id} AND user_id = #{userId}")
@@ -29,14 +29,34 @@ public interface ProjectMapper {
     @Select("SELECT " + COLUMNS + " FROM project WHERE id = #{id} FOR UPDATE")
     Optional<ProjectRow> lock(@Param("id") long id);
 
-    @Select("SELECT " + COLUMNS + " FROM project WHERE user_id = #{userId}"
+    default List<ProjectRow> list(long userId) { return listScoped(userId, "WORKBENCH"); }
+
+    @Select("SELECT " + COLUMNS + " FROM project WHERE user_id = #{userId} AND workspace=#{workspace}"
             + " AND NOT EXISTS(SELECT 1 FROM project_archive a WHERE a.project_id = project.id)"
             + " ORDER BY updated_at DESC, id DESC LIMIT 200")
-    List<ProjectRow> list(@Param("userId") long userId);
+    List<ProjectRow> listScoped(@Param("userId") long userId, @Param("workspace") String workspace);
+
+    String MANAGE_FILTER = " WHERE user_id = #{userId} AND workspace='STUDIO'"
+            + " AND <choose><when test='archived'>EXISTS</when><otherwise>NOT EXISTS</otherwise></choose>"
+            + " (SELECT 1 FROM project_archive a WHERE a.project_id=project.id AND a.user_id=project.user_id)"
+            + "<if test='keyword != null'> AND LOCATE(#{keyword}, title) &gt; 0</if>";
+
+    @Select("<script>SELECT " + COLUMNS + " FROM project" + MANAGE_FILTER
+            + " ORDER BY updated_at DESC, id DESC LIMIT #{limit} OFFSET #{offset}</script>")
+    List<ProjectRow> manage(@Param("userId") long userId, @Param("archived") boolean archived,
+            @Param("keyword") String keyword, @Param("limit") int limit, @Param("offset") long offset);
+
+    @Select("<script>SELECT COUNT(*) FROM project" + MANAGE_FILTER + "</script>")
+    long manageCount(@Param("userId") long userId, @Param("archived") boolean archived,
+            @Param("keyword") String keyword);
+
+    @Update("UPDATE project SET title=#{title}, updated_at=#{now} WHERE id=#{id} AND user_id=#{userId}")
+    int rename(@Param("userId") long userId, @Param("id") long id, @Param("title") String title,
+            @Param("now") Instant now);
 
     @Insert("INSERT INTO project (user_id, creator_id, mode, replace_mode, title, status, reference_video_id,"
-            + " rule_version_id, created_at, updated_at) VALUES (#{p.userId}, #{p.creatorId}, #{p.mode}, #{p.replaceMode},"
-            + " #{p.title}, 'DRAFT', #{p.referenceVideoId}, #{p.ruleVersionId}, #{now}, #{now})")
+            + " rule_version_id, created_at, updated_at, workspace) VALUES (#{p.userId}, #{p.creatorId}, #{p.mode}, #{p.replaceMode},"
+            + " #{p.title}, 'DRAFT', #{p.referenceVideoId}, #{p.ruleVersionId}, #{now}, #{now}, #{p.workspace})")
     @Options(useGeneratedKeys = true, keyProperty = "key.id")
     int insert(@Param("key") GeneratedId key, @Param("p") ProjectRow project, @Param("now") Instant now);
 
@@ -125,8 +145,13 @@ public interface ProjectMapper {
     @Select("SELECT id FROM asset_profile WHERE id = #{profileId} AND user_id = #{userId} FOR SHARE")
     Optional<Long> profileSelectionTarget(@Param("userId") long userId, @Param("profileId") long profileId);
 
-    @Select("SELECT " + MESSAGE_COLUMNS + " FROM project_message WHERE project_id = #{projectId} ORDER BY id DESC LIMIT #{limit}")
+    @Select("SELECT " + MESSAGE_COLUMNS + " FROM project_message WHERE project_id = #{projectId}"
+            + " AND NOT EXISTS(SELECT 1 FROM business_task t JOIN project_studio_plan sp ON sp.plan_id=t.plan_version_id WHERE t.message_id=project_message.id OR project_message.client_message_id=CONCAT('automatic-video-paused:',t.id) OR project_message.client_message_id=CONCAT('video-quality-paused:',t.id))"
+            + " ORDER BY id DESC LIMIT #{limit}")
     List<MessageRow> recentMessages(@Param("projectId") long projectId, @Param("limit") int limit);
+
+    @Select("SELECT " + MESSAGE_COLUMNS + " FROM project_message WHERE project_id = #{projectId} ORDER BY id DESC LIMIT #{limit}")
+    List<MessageRow> recentStudioMessages(@Param("projectId") long projectId, @Param("limit") int limit);
 
     @Select("SELECT " + MESSAGE_COLUMNS + " FROM project_message WHERE id = #{id}")
     Optional<MessageRow> message(@Param("id") long id);

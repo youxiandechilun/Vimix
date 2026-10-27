@@ -78,6 +78,22 @@ class GenerationDependencyInputTest {
         assertEquals(GenerationInputService.DependencyState.FAILED,service.dependencyState(8,row));
     }
 
+    @Test void identityImageUsesOnlyItsParentStepOriginalImageWithoutVideoCropOrHistoricalCandidateLookup() throws Exception {
+        var mapper=mock(GenerationInputMapper.class);var assets=mock(AssetService.class);var storage=mock(StorageService.class);
+        var media=mock(CandidateMediaAccess.class);var frames=mock(VideoFramePreparation.class);var model=mock(ModelRow.class);
+        var service=new GenerationInputService(mapper,assets,storage,media,JsonMapper.builder().build(),Clock.systemUTC(),frames);
+        var original=new InputRow(22,"IMAGES",99,"雨衣造型",1000,2,null,null,null,"[420]",Instant.now(),21L,"IDENTITY_IMAGE","2:1");
+        var frozen=new InputRow(22,"IMAGES",99,"雨衣造型",1000,2,410L,"IMAGE",310L,"[420]",original.createdAt(),21L,"IDENTITY_IMAGE","2:1");
+        var parent=object(410,"image/png");var auxiliary=object(420,"image/png");
+        Path parentPath=Files.write(dir.resolve("parent.png"),new byte[]{1}),auxPath=Files.write(dir.resolve("auxiliary.png"),new byte[]{2});
+        when(mapper.dependency(7,22)).thenReturn(Optional.of(new DependencyRow(21,"SUCCEEDED",310L,410L,"IMAGE")));
+        when(mapper.find(22)).thenReturn(Optional.of(frozen));when(storage.object(410)).thenReturn(parent);when(storage.object(420)).thenReturn(auxiliary);
+        when(storage.exists(any())).thenReturn(true);when(storage.path(parent)).thenReturn(parentPath);when(storage.path(auxiliary)).thenReturn(auxPath);when(model.id()).thenReturn(99L);
+        var input=service.input(7,original,model,Kind.IMAGE,dir);
+        assertEquals(parentPath,input.inputImage());assertEquals(java.util.List.of(auxPath),input.referenceImages());assertEquals("2:1",input.aspectRatio());
+        verify(mapper).bindDependency(22,21,310,410);verifyNoInteractions(frames,assets,media);verify(storage,never()).stage(any(),anyLong());
+    }
+
     private static ObjectRow object(long id,String mime) {
         return new ObjectRow(id,7,"TEMPORARY","hash",1,mime,"temporary/"+id,720,1280,6000L,Instant.now());
     }

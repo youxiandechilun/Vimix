@@ -1,6 +1,6 @@
 import type { PlanDetail } from "./content";
 
-export type CreationOutputKind = "VIDEO" | "POSTER" | "PRODUCT_IMAGE";
+export type CreationOutputKind = "VIDEO" | "IMAGE" | "POSTER" | "PRODUCT_IMAGE";
 export interface ChatReference { type: "CANDIDATE" | "ASSET" | "SHOT"; id: number }
 export interface ComposerReference extends ChatReference { label: string; previewUrl: string | null }
 export interface ImageDesignReanalysis { sourceAssetIds: number[]; text: string }

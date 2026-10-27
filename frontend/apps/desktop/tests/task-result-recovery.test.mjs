@@ -41,6 +41,15 @@ for (const [status, pattern, failed] of [['RUNNING', /原请求仍在处理/, fa
   });
 }
 
+for (const status of ['RUNNING', 'UNKNOWN']) test(`核实${status}的下载等待显示上游已完成，且不回显原始详情`, async context => {
+  const app=setup(context,async()=>result(status,'上游已完成，但视频文件尚未取回；private https://example.invalid/?token=secret'));
+  await app.state.recover(task);
+  const feedback=app.state.feedback.value[7].text;
+  assert.match(feedback,/上游已完成，文件尚未取回/); assert.match(feedback,/按原请求重试下载/);
+  assert.doesNotMatch(feedback,/仍在处理|暂时无法核实|private|token=secret/);
+  assert.match(feedback,/未扣费/); assert.equal(app.api.mock.calls.length,1);
+});
+
 test('账号或项目变化后迟到核实结果不刷新新会话，不恢复旧反馈', async context => {
   const pending = deferred(); const app = setup(context, () => pending.promise);
   const running = app.state.recover(task); app.identity.value = 'user2:token2:project9';
@@ -54,15 +63,28 @@ test('断线显示未完成并允许再次核实原请求，不声称上游失�
   assert.equal(app.refresh.mock.calls.length, 0); await app.state.recover(task); assert.equal(app.api.mock.calls.length, 2);
 });
 
-test('任务卡使用明确免费入口，核实忙态阻止同时续跑，找回步骤保留原截止记录', async context => {
+test('任务卡核实忙态阻止同时续跑，找回后仅显示结果与简短步骤状态', async context => {
   const recovery = context.mock.fn(); const resume = context.mock.fn(); const view = await mountComponent(context, TaskCard, { task, onRecover: recovery, onResume: resume });
-  assert.match(textOf(view.host), /只查询原请求.*不发起新生成、不扣费/);
+  assert.doesNotMatch(textOf(view.host), /只查询原请求.*不发起新生成、不扣费/);
   await click(button(view, '核实并找回结果')); assert.equal(recovery.mock.calls.length, 1); assert.equal(resume.mock.calls.length, 0);
   view.props.value = { ...view.props.value, recoveryBusy: true }; await settle();
   assert.equal(button(view, '正在核实并取回…').props.disabled, true); assert.equal(button(view, '继续生成').props.disabled, true);
   view.props.value = { ...view.props.value, recoveryBusy: false, task: { ...task, canRecoverResult: false, recoveredResultCount: 1, recoveryNote: '已找回 1 个原视频结果，未新增扣费', steps: task.steps.map(s => s.stepNo === 2 ? { ...s, resultRecovered: true } : s) } }; await settle();
   await click(button(view, '展开步骤'));
-  assert.match(textOf(view.host), /已找回 · 未扣费/); assert.match(textOf(view.host), /原截止原因：五分钟内未能核实，已免扣费/);
-  assert.match(textOf(view.host), /原截止记录：视频超过原核实期限/);
+  assert.match(textOf(view.host), /已找回/);
+  assert.doesNotMatch(textOf(view.host), /未新增扣费|未扣费|原截止原因|原截止记录|五分钟内未能核实|视频超过原核实期限/);
   assert.doesNotMatch(textOf(view.host), /1 个步骤未交付/); assert.equal(button(view, '核实并找回结果'), undefined);
+});
+
+test('任务卡隐藏恢复成功反馈，真实未恢复步骤错误和恢复失败仍可见', async context => {
+  const view = await mountComponent(context, TaskCard, { task: { ...task, recoveredResultCount: 1,
+    recoveryNote: '已找回 1 项结果，原截止记录保持不变，未新增扣费',
+    steps: [...task.steps.slice(0, 2).map(step => ({ ...step, resultRecovered: step.stepNo === 2 })),
+      { stepNo: 3, stepType: 'VIDEO', shotNo: 2, status: 'FAILED', errorMessage: '当前视频模型不可用' }] },
+    recoveryFeedback: { text: '已找回 1 个结果，本次未扣费', failed: false } });
+  await click(button(view, '展开步骤'));
+  assert.doesNotMatch(textOf(view.host), /原截止记录|未新增扣费|本次未扣费|五分钟内未能核实/);
+  assert.match(textOf(view.host), /当前视频模型不可用/);
+  view.props.value = { ...view.props.value, recoveryFeedback: { text: '网络连接失败，请重试', failed: true } }; await settle();
+  assert.ok(view.nodes().find(node => node.props.role === 'alert' && textOf(node).includes('网络连接失败')));
 });

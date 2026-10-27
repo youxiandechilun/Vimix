@@ -59,6 +59,11 @@ public interface BillingMapper {
             + " WHERE a.authorization_id = #{authId} ORDER BY b.credited_at, b.id FOR UPDATE")
     List<AllocationRow> lockAllocations(@Param("authId") long authorizationId);
 
+    /** Closed authorization evidence. Caller holds the authorization lock; avoid taking old batch locks before a new account reservation. */
+    @Select("SELECT id, authorization_id, batch_id, reserved_micro, settled_micro, released_micro"
+            + " FROM reservation_allocation WHERE authorization_id = #{authId} ORDER BY id")
+    List<AllocationRow> allocations(@Param("authId") long authorizationId);
+
     @Insert("INSERT INTO reservation_allocation (authorization_id, batch_id, reserved_micro)"
             + " VALUES (#{authId}, #{batchId}, #{amount})")
     int insertAllocation(@Param("authId") long authorizationId, @Param("batchId") long batchId,

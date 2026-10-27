@@ -164,7 +164,7 @@ public class WorkService {
         });
     }
 
-    /** 移入永久素材库：先核容量并建立素材记录，再标记作品已移出；失败保持原状态与期限。 */
+    /** 添加到永久素材库：复用已有素材，不改变作品状态或保留期限。 */
     public AssetRow moveToAssets(long userId, long id) {
         return transactions.execute(status -> {
             WorkRow work = lockOwned(userId, id);
@@ -172,13 +172,18 @@ public class WorkService {
                 throw new BusinessException(work.status().equals("PURGED") ? ErrorCode.WORK_PURGED
                         : ErrorCode.WORK_RECOVERY_ENDED);
             }
+            if ("RECOVERABLE".equals(work.status()) && work.purgeAt() != null && !clock.instant().isBefore(work.purgeAt())) {
+                throw new BusinessException(ErrorCode.WORK_RECOVERY_ENDED);
+            }
+            var existing = assets.findFromWork(userId, id);
+            if (existing.isPresent()) return existing.get();
             ObjectRow object = work.objectId() == null ? null : storage.object(work.objectId());
             AssetType type = AssetType.valueOf(work.workType());
             AssetRow asset = assets.createFromWork(userId, type, work.title(), object, work.textContent(), id);
-            if (mapper.updateStatus(id, work.version(), "MOVED", asset.id()) != 1) {
+            if (mapper.updateStatus(id, work.version(), work.status(), asset.id()) != 1) {
                 throw new BusinessException(ErrorCode.CONFLICT);
             }
-            mapper.insertEvent(id, "MOVE", work.expiresAt(), null, work.purgeAt(), null, "user:" + userId, clock.instant());
+            mapper.insertEvent(id, "MOVE", work.expiresAt(), work.expiresAt(), work.purgeAt(), work.purgeAt(), "user:" + userId, clock.instant());
             return asset;
         });
     }

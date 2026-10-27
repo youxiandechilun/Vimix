@@ -41,7 +41,7 @@ export function usePlanEditorMedia(detail: Readonly<Ref<PlanDetail | null>>, own
     resultsState.value = "LOADING";
     loading.value = Boolean(plan);
     if (!plan) return;
-    const ids = [...new Set(Object.values(plan.shotAssets).flat())];
+    const ids = [...new Set([...Object.values(plan.shotAssets).flat(), ...Object.values(plan.firstFrameAssets ?? {})])];
     const readResults = workbenchApi.messages(plan.plan.projectId, signal).then(messages => {
       if (!current()) return;
       resultsState.value = "READY";
@@ -64,15 +64,18 @@ export function usePlanEditorMedia(detail: Readonly<Ref<PlanDetail | null>>, own
     if (current()) loading.value = false;
   }
 
-  function media(shotId: number | null, assetIds: number[]): PlanShotMedia {
+  function media(shotId: number | null, assetIds: number[], firstFrameAssetId: number | null = null): PlanShotMedia {
     const results = candidates.value.filter(candidate => shotId !== null && candidate.shotId === shotId)
       .sort((a, b) => Number(b.kind === "VIDEO") - Number(a.kind === "VIDEO")
         || Number(b.selectedForCompose || b.selectedForVideo) - Number(a.selectedForCompose || a.selectedForVideo) || b.id - a.id);
     const result = results[0];
     if (result) return { kind: result.kind as "IMAGE" | "VIDEO", origin: "GENERATED", url: result.url,
       label: result.kind === "VIDEO" ? "已生成片段" : "已生成首帧", name: result.title };
+    const firstFrame = firstFrameAssetId === null ? null : assets.value[firstFrameAssetId];
     const reference = assetIds.map(id => assets.value[id]).find(asset => asset?.assetType === "IMAGE" && asset.url);
     const stateLabel = resultsState.value === "LOADING" ? "结果读取中" : resultsState.value === "FAILED" ? "结果读取失败" : "非生成结果";
+    if (firstFrame?.assetType === "IMAGE" && firstFrame.url) return { kind: "IMAGE", origin: "REFERENCE", url: firstFrame.url,
+      label: `指定首帧 · ${stateLabel}`, name: firstFrame.name };
     if (reference) return { kind: "IMAGE", origin: "REFERENCE", url: reference.url, label: `参考素材 · ${stateLabel}`, name: reference.name };
     return { kind: "EMPTY", origin: "NONE", url: null, label: stateLabel === "非生成结果" ? "暂无可用生成结果" : stateLabel, name: "" };
   }

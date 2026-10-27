@@ -4,8 +4,10 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.vimix.asset.mapper.StorageMapper;
+import com.vimix.asset.mapper.AssetMapper;
 import com.vimix.asset.model.StorageRows.ObjectRow;
 import com.vimix.asset.service.AssetService;
+import com.vimix.asset.service.CapacityService;
 import com.vimix.asset.service.MediaProbe;
 import com.vimix.asset.service.StorageService;
 import com.vimix.common.config.VimixProperties;
@@ -153,6 +155,26 @@ class WorkLibraryMysqlTest extends ProjectConversationMysqlFixture {
         var result = service().list(owner, false, null, null, p.title(), "ALL", "SAVED", 1, 1);
         assertEquals(2, result.total()); assertEquals(1, result.list().size());
         assertEquals(1, service().list(owner, true, null, "VIDEO", p.title(), "ALL", "SAVED", 1, 10).total());
+    }
+
+    @Test void addingWorkToAssetsPreservesWorkAndItsFileWhenAssetIsDeleted() throws Exception {
+        long owner = user(); var project = project(owner); var object = object(owner, "PERSISTENT", "image/png");
+        long candidateTask = task(owner, project.id(), "GENERATE", "SUCCEEDED");
+        var candidate = candidate(owner, project.id(), candidateTask, "IMAGE", "SAVED", null, true);
+        long workId = work(owner, project.id(), candidate.id(), object.id(), "ACTIVE", "IMAGE");
+        var assetService = new AssetService(mapper(AssetMapper.class), storage(), mock(CapacityService.class), transaction(), clock);
+        var workService = new WorkService(works(), mock(MembershipService.class), assetService, storage(), transaction(), clock);
+        var before = workService.get(owner, workId);
+        var asset = workService.moveToAssets(owner, workId);
+        assertEquals(asset.id(), workService.moveToAssets(owner, workId).id());
+        var after = workService.get(owner, workId);
+        assertEquals("ACTIVE", after.status()); assertEquals(before.expiresAt(), after.expiresAt());
+        assertEquals(1, workService.list(owner, false, null, "IMAGE", null, "ALL", "SAVED", 1, 20).total());
+        assertEquals(object.id(), new CandidateMediaAccess(tasks, storage(), workService, clock).resolve(owner, candidate.id()).id());
+        assetService.delete(owner, asset.id());
+        assertTrue(objects().find(object.id()).isPresent()); assertTrue(Files.exists(storage().path(object)));
+        assertNotNull(workService.downloadUrl(owner, workId));
+        assertNotEquals(asset.id(), workService.moveToAssets(owner, workId).id());
     }
 
     @Test void discardRejectsOtherTasksUsingSharedFileAndThenRemainsRecoverableWithoutExtendingExpiry() throws Exception {

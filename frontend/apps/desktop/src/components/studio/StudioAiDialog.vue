@@ -1,0 +1,111 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from "vue";
+import ModalDialog from "@/components/common/ModalDialog.vue";
+import VIcon from "@/components/common/VIcon.vue";
+import { EFFORT_LABELS } from "@/composables/useShortfall";
+import type { StudioAiController } from "@/composables/use-studio-ai";
+import { originalCalibrationRecord } from "@/creation/native-storyboard-export";
+import type { FrozenOriginalCalibrationRequest } from "@/creation/studio-original-calibration";
+const props = defineProps<{ controller: StudioAiController }>();
+const ai = props.controller;
+type ContinuationState="idle"|"paused"|"waiting"|"quoting"|"building"|"submitting"|"submitted"|"stopped"|"blocked";
+const continuation=ai as StudioAiController & {
+  continuationState?:Readonly<{value:ContinuationState}>;continuationMessage?:Readonly<{value:string}>;
+  canResumeContinuation?:Readonly<{value:boolean}>;canStopContinuation?:Readonly<{value:boolean}>;
+  resumeContinuation?:()=>Promise<void>;stopContinuation?:()=>void;
+};
+const continuationState=computed(()=>continuation.continuationState?.value??"idle");
+const canResumeContinuation=computed(()=>!!continuation.canResumeContinuation?.value&&typeof continuation.resumeContinuation==="function");
+const canStopContinuation=computed(()=>!!continuation.canStopContinuation?.value&&typeof continuation.stopContinuation==="function");
+const originalCorrection=computed(()=>["ORIGINAL_STORYBOARD_REORDER","ORIGINAL_STORYBOARD_CALIBRATION"].includes(ai.operation.value));
+const continuationBusy=computed(()=>originalCorrection.value&&["waiting","quoting","building","submitting"].includes(continuationState.value));
+const showContinuation=computed(()=>originalCorrection.value&&(continuationState.value!=="idle"||canResumeContinuation.value||canStopContinuation.value));
+const continuationText=computed(()=>continuation.continuationMessage?.value||({idle:"",paused:"后续修正已暂停",waiting:"等待首轮用量结清",quoting:"正在修正剩余镜头",building:"正在修正剩余镜头",submitting:"正在修正剩余镜头",submitted:"正在修正剩余镜头",stopped:"后续修正已停止",blocked:"后续修正暂不可继续"} satisfies Record<ContinuationState,string>)[continuationState.value]);
+const labels: Record<string,string> = { ASSETS:"AI识别角色、场景与物品", ASSET_DESCRIPTION:"AI优化描述", ORIGINAL_ASSET_DESCRIPTION:"优化描述", ASSET_AUDIT:"AI校对并补全设定", ORIGINAL_ASSETS:"识别角色、场景与物品", ORIGINAL_ASSET_COVERAGE:"核对素材完整性", ORIGINAL_STORYBOARD:"推理分镜", ORIGINAL_STORYBOARD_REORDER:"重排问题镜头", ORIGINAL_STORYBOARD_CALIBRATION:"校准全片素材与场景", STORYBOARD:"AI编排分镜", STORYBOARD_SPLIT:"AI结构拆镜", STORYBOARD_DETAIL:"AI逐镜细化", STORYBOARD_REFINE:"AI优化所选分镜", STORYBOARD_REGENERATE:"AI重新编排" };
+const title = computed(() => ai.operation.value==="ORIGINAL_STORYBOARD_CALIBRATION"?"校准全片素材与场景":ai.operation.value==="ORIGINAL_ASSET_COVERAGE"?"核对素材完整性":ai.operation.value==="ORIGINAL_ASSETS"?"识别角色、场景与物品":ai.operation.value.startsWith("ORIGINAL_STORYBOARD") ? ai.operation.value.endsWith("REORDER") ? "重排问题镜头" : "推理分镜" : labels[ai.operation.value] || "AI创作");
+const assetResult = computed(() => ["ASSETS","ORIGINAL_ASSETS","ASSET_AUDIT","ORIGINAL_ASSET_COVERAGE"].includes(ai.operation.value));
+const descriptionResult=computed(()=>["ASSET_DESCRIPTION","ORIGINAL_ASSET_DESCRIPTION"].includes(ai.operation.value));
+const originalDescription=computed(()=>ai.operation.value==="ORIGINAL_ASSET_DESCRIPTION");
+const descriptionPreview=computed(()=>ai.descriptionPreview?.value??ai.application.value?.assetDescription?.description??"");
+const descriptionPreviewAvailable=computed(()=>ai.descriptionPreviewAvailable?.value??!!ai.application.value?.assetDescription);
+const descriptionEditable=computed(()=>typeof ai.setDescriptionPreview==="function");
+function editDescriptionPreview(event:Event){ai.setDescriptionPreview?.((event.target as HTMLTextAreaElement).value);}
+const canDiscardDescription=computed(()=>originalDescription.value&&ai.activeJob.value?.status==="SUCCEEDED"&&descriptionPreviewAvailable.value&&!ai.appliedTaskIds.value.has(ai.activeJob.value.taskId));
+function closeResult(){if(canDiscardDescription.value&&typeof ai.discardDescriptionPreview==="function")ai.discardDescriptionPreview();else ai.close();}
+const closeLabel=computed(()=>canDiscardDescription.value?"保留原描述":ai.activeJob.value?"稍后查看":"取消");
+const startLabel = computed(() => ["ASSETS","ORIGINAL_ASSETS"].includes(ai.operation.value) ? "开始识别"
+  : ai.operation.value === "ASSET_AUDIT" ? "开始补全" : ai.operation.value === "ORIGINAL_ASSET_COVERAGE" ? "核对素材完整性"
+  : descriptionResult.value ? "优化描述" :ai.operation.value==="ORIGINAL_STORYBOARD_CALIBRATION"?"开始校准":"生成分镜");
+const calibrationResult=computed(()=>ai.application.value?.calibration);
+const rawResponse=computed(()=>ai.activeJob.value?.result?.originalResponse??ai.activeJob.value?.result?.modelResponse??"");
+const exportingCalibration=ref(false),calibrationExportError=ref("");
+async function exportCalibration(){
+  const job=ai.activeJob.value;
+  if(exportingCalibration.value||job?.operation!=="ORIGINAL_STORYBOARD_CALIBRATION"||!job.originalRequest||!job.result?.originalResponse)return;
+  exportingCalibration.value=true;calibrationExportError.value="";
+  try{
+    const record=await originalCalibrationRecord(job.originalRequest as FrozenOriginalCalibrationRequest,job.result.originalResponse,job.projectId);
+    if(ai.activeJob.value?.taskId!==job.taskId)return;
+    const url=URL.createObjectURL(new Blob([JSON.stringify(record.payload,null,2)],{type:"application/json;charset=utf-8"}));
+    const link=document.createElement("a");link.href=url;link.download=record.filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }catch(cause){if(ai.activeJob.value?.taskId===job.taskId)calibrationExportError.value=cause instanceof Error?cause.message:"校准记录导出失败";}
+  finally{exportingCalibration.value=false;}
+}
+const shotResult = computed(() => ai.operation.value.startsWith("STORYBOARD") || ai.operation.value.startsWith("ORIGINAL_STORYBOARD"));
+const statusLabels: Record<string, string> = { RUNNING: "正在处理", UNKNOWN: "结果待核实", CANCEL_REQUESTED: "正在取消", SUCCEEDED: "已完成 · 待应用", FAILED: "任务失败", CANCELLED: "已取消" };
+const jobStatus=computed(()=>{
+  const job=ai.activeJob.value;if(!job)return "";
+  return showContinuation.value&&job.status==="SUCCEEDED"&&!ai.application.value&&!ai.appliedTaskIds.value.has(job.taskId)?continuationText.value:statusLabels[job.status]||job.status;
+});
+const now = ref(Date.now());
+let elapsedTimer: ReturnType<typeof setInterval> | undefined;
+watch(() => [ai.open.value, ai.activeJob.value?.status] as const, ([open, status]) => {
+  if (elapsedTimer) clearInterval(elapsedTimer);
+  elapsedTimer = undefined;
+  if (open && status && ["RUNNING", "UNKNOWN", "CANCEL_REQUESTED"].includes(status)) {
+    now.value = Date.now();
+    elapsedTimer = setInterval(() => { now.value = Date.now(); }, 1000);
+  }
+}, { immediate: true });
+onBeforeUnmount(() => { if (elapsedTimer) clearInterval(elapsedTimer); });
+const elapsed = computed(() => {
+  const created = Date.parse(ai.activeJob.value?.createdAt || "");
+  if (!Number.isFinite(created)) return "";
+  const seconds = Math.max(0, Math.floor((now.value - created) / 1000));
+  return seconds >= 60 ? `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒` : `${seconds} 秒`;
+});
+</script>
+
+<template>
+  <ModalDialog :open="ai.open.value" :title="title" :width="820" @close="ai.close">
+    <p v-if="ai.loading.value" class="status-note" role="status">正在加载…</p>
+    <div v-if="!ai.activeJob.value" class="request-form"><strong v-if="ai.descriptionTarget.value">{{ ai.descriptionTarget.value.name }}</strong>
+      <div class="model-row"><label class="field"><span>文字模型</span><select class="input" :value="ai.modelId.value || ''" :disabled="ai.loading.value || ai.locked.value" aria-label="AI创作文字模型" @change="ai.selectModel(Number(($event.target as HTMLSelectElement).value) || null)"><option value="">请选择可用文字模型</option><option v-for="model in ai.models.value" :key="model.id" :value="model.id">{{ model.displayName }}</option></select></label><label v-if="ai.selectedModel.value?.reasoningEfforts.length" class="field"><span>思考强度</span><select class="input" :value="ai.reasoningEffort.value || ''" :disabled="ai.locked.value" aria-label="AI创作思考强度" @change="ai.selectEffort(($event.target as HTMLSelectElement).value || null)"><option value="">模型默认</option><option v-for="effort in ai.selectedModel.value.reasoningEfforts" :key="effort" :value="effort">{{ EFFORT_LABELS[effort] || effort }}</option></select></label></div>
+      <p v-if="!ai.loading.value && !ai.models.value.length" class="status-note">暂无可用文字模型。</p>
+      <label class="field budget-field"><span>积分上限 <small>1—500</small></span><div><input type="number" class="input" :value="ai.maxPoints.value" min="1" max="500" step="1" :disabled="ai.locked.value" aria-label="AI创作授权上限" @input="ai.setMaxPoints(Number(($event.target as HTMLInputElement).value))" /><span>积分</span></div></label>
+      <p v-if="!ai.validBudget.value" class="error" role="alert">授权上限应为 1—500 的整数。</p>
+    </div>
+    <div v-if="ai.uncertain.value" class="uncertain-note" role="status"><VIcon name="info" :size="18" /><div><strong>本次提交结果待核实</strong><button class="btn sm" :disabled="ai.starting.value" @click="ai.recover">{{ ai.starting.value ? '正在核实…' : '核实原请求' }}</button></div></div>
+    <section v-if="ai.activeJob.value" class="job-panel"><div class="job-heading"><div><span class="eyebrow">任务 #{{ ai.activeJob.value.taskId }}</span><h3>{{ jobStatus }}</h3></div><button class="btn ghost sm" :disabled="ai.polling.value" @click="ai.resume(ai.activeJob.value.taskId)"><VIcon name="refresh" :size="14" />刷新任务</button></div>
+      <p v-if="['RUNNING','UNKNOWN','CANCEL_REQUESTED'].includes(ai.activeJob.value.status)" class="status-note" role="status"><template v-if="elapsed">已等待 {{ elapsed }}。 </template>{{ ai.activeJob.value.status === 'UNKNOWN' ? '正在核实结果' : ai.activeJob.value.status === 'CANCEL_REQUESTED' ? '正在取消' : '正在处理' }}</p>
+      <template v-if="ai.activeJob.value.status==='SUCCEEDED'"><p v-if="ai.appliedTaskIds.value.has(ai.activeJob.value.taskId)" class="applied-note"><VIcon name="check-circle" :size="16" />已应用</p><template v-else-if="ai.application.value"><div class="result-summary"><strong>结果已就绪，等待应用</strong><span v-if="assetResult">新增 {{ ai.application.value.addedAssets }} 个设定，补充 {{ ai.application.value.updatedAssets }} 个已有设定。</span><span v-else-if="shotResult">共 {{ ai.application.value.shots?.length || 0 }} 镜，原文覆盖校验通过。</span><span v-else>{{ ai.application.value.assetDescription?.name }}</span><p v-if="shotResult">应用将替换当前分镜。</p></div><div v-if="assetResult" class="result-assets"><article v-for="asset in ai.application.value.assets" :key="asset.id"><span>{{ asset.kind==='character' ? '角色' : asset.kind==='scene' ? '场景' : '物品' }}</span><div><strong>{{ asset.name }}</strong><p>{{ asset.description || '暂无描述' }}</p></div></article></div><div v-else-if="shotResult" class="result-shots"><article v-for="shot in ai.application.value.shots" :key="shot.id"><span>{{ String(shot.order).padStart(2,'0') }}</span><div><strong>{{ shot.title }}</strong><p>{{ shot.visual }}</p><small>{{ shot.durationSeconds }} 秒 · {{ shot.sourceBeatIds.length }} 段原文</small></div></article></div><ul v-if="ai.application.value.warnings.length" class="warnings"><li v-for="warning in ai.application.value.warnings" :key="warning">{{ warning }}</li></ul></template><p v-if="ai.resultError.value" class="error" role="alert">{{ ai.resultError.value }}</p><details v-if="!descriptionResult&&!ai.sourceMatches.value" class="source-script"><summary>查看任务使用的原文</summary><textarea class="input" readonly rows="7" :value="ai.activeJob.value.sourceScript" aria-label="AI任务原文快照" /></details></template>
+      <div v-if="descriptionResult&&ai.activeJob.value.status==='SUCCEEDED'&&descriptionPreviewAvailable&&!ai.appliedTaskIds.value.has(ai.activeJob.value.taskId)" class="description-result"><textarea class="input description-preview" rows="9" maxlength="2000" :value="descriptionPreview" :readonly="!descriptionEditable" :disabled="ai.applying.value" :aria-label="originalDescription?'优化后的素材描述':'优化后的描述'" @input="editDescriptionPreview" /><p v-if="!descriptionPreview.trim()||descriptionPreview.length>2000" class="error" role="alert">描述不能为空或超过2000字符。</p></div>
+      <button v-if="['SUCCEEDED','FAILED','CANCELLED'].includes(ai.activeJob.value.status)" class="btn ghost sm" :disabled="ai.applying.value || ai.receiptBlocked.value || continuationBusy" @click="ai.newRequest">新建请求</button>
+    </section>
+    <section v-if="calibrationResult&&!ai.appliedTaskIds.value.has(ai.activeJob.value?.taskId||0)" class="calibration-preview" aria-label="原全片校准结果"><p>已校准 {{ calibrationResult.changes.length }} 镜<span v-if="calibrationResult.unresolved.length">，{{ calibrationResult.unresolved.length }} 项仍需人工核对</span>。</p><ul v-if="calibrationResult.changes.length"><li v-for="change in calibrationResult.changes" :key="change.shot">第 {{ change.shot }} 镜：{{ change.reason }}<blockquote v-for="quote in change.sourceQuotes" :key="quote">{{ quote }}</blockquote></li></ul><div v-if="calibrationResult.reviews.length" class="calibration-reviews"><table><thead><tr><th>镜头</th><th>核对结果</th><th>依据</th></tr></thead><tbody><tr v-for="review in calibrationResult.reviews" :key="review.id"><td>{{ review.shot }}</td><td>{{ review.status==='unresolved'?'需人工核对':review.status==='corrected'?'已修正':'已核对' }}</td><td>{{ review.reason }}</td></tr></tbody></table></div></section>
+    <section v-if="showContinuation" class="continuation-panel" aria-label="后续镜头修正"><p class="status-note" role="status" aria-live="polite"><VIcon v-if="continuationBusy" name="refresh" :size="14" class="continuation-spinner" aria-hidden="true" />{{ continuationText }}</p><div class="continuation-actions"><button v-if="canResumeContinuation" class="btn sm" @click="continuation.resumeContinuation?.()">继续修正</button><button v-if="canStopContinuation" class="btn ghost sm" @click="continuation.stopContinuation?.()">停止后续修正</button></div></section>
+    <p v-if="ai.error.value" class="error" role="alert">{{ ai.error.value }}</p>
+    <details class="recent-jobs"><summary>最近任务 <small>{{ ai.recentJobs.value.length }}</small></summary><div class="history-head"><button class="link-btn" @click="ai.refreshRecent">刷新列表</button></div><p v-if="ai.historyError.value" class="error">{{ ai.historyError.value }}</p><p v-if="!ai.recentJobs.value.length" class="status-note">暂无任务。</p><button v-for="job in ai.recentJobs.value" :key="job.taskId" class="history-row" :disabled="ai.starting.value || ai.applying.value || ai.locked.value && job.taskId!==ai.activeJob.value?.taskId" @click="ai.resume(job.taskId)"><span>#{{ job.taskId }} · {{ labels[job.operation] }}</span><strong>{{ statusLabels[job.status] || job.status }}</strong><VIcon name="chevron-right" :size="14" /></button></details>
+    <button v-if="ai.activeJob.value?.operation==='ORIGINAL_STORYBOARD_CALIBRATION'&&ai.activeJob.value.originalRequest&&ai.activeJob.value.result?.originalResponse" class="btn ghost sm" :disabled="exportingCalibration" @click="exportCalibration">导出全片校准记录</button><p v-if="calibrationExportError" class="error" role="alert">{{ calibrationExportError }}</p>
+    <details v-if="rawResponse" class="source-script"><summary>{{ ai.activeJob.value?.result?.modelResponseTruncated&&!ai.activeJob.value?.result?.originalResponse?'原始回复（部分）':'原始回复' }}</summary><textarea class="input" rows="8" readonly :value="rawResponse" aria-label="原始模型回复" /></details>
+    <template #footer><button class="btn" :disabled="ai.launching.value || ai.starting.value || ai.applying.value" @click="closeResult">{{ closeLabel }}</button><button v-if="ai.activeJob.value?.status==='SUCCEEDED'" class="btn primary" :disabled="!ai.canApply.value" @click="ai.applyResult">{{ ai.applying.value ? '正在应用…' : ai.appliedTaskIds.value.has(ai.activeJob.value.taskId) ? '已应用' : originalDescription ? '应用描述' : '应用到当前草稿' }}</button><button v-else-if="!ai.activeJob.value && !ai.uncertain.value" class="btn primary" :disabled="!ai.canStart.value" @click="ai.start">{{ ai.launching.value || ai.starting.value ? '正在提交…' : startLabel }}</button></template>
+  </ModalDialog>
+</template>
+
+<style scoped>
+.continuation-panel{margin:14px 0}.continuation-panel>.status-note{display:flex;align-items:center;gap:8px;margin:0 0 10px}.continuation-actions{display:flex;flex-wrap:wrap;gap:8px}.continuation-spinner{animation:continuation-spin 1s linear infinite;flex:none}@keyframes continuation-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.continuation-spinner{animation:none}}
+.calibration-preview{font-size:12px;line-height:1.8;margin:16px 0}.calibration-preview ul{padding-left:20px}.calibration-preview blockquote{margin:6px 0;color:var(--muted)}.calibration-reviews{max-height:280px;overflow:auto;scrollbar-width:none}.calibration-reviews table{width:100%;border-collapse:collapse;font-size:11px;text-align:left}.calibration-reviews th,.calibration-reviews td{border-bottom:1px solid var(--border);padding:8px;vertical-align:top}.calibration-reviews th{font-weight:500;color:var(--muted)}
+.description-preview{width:100%;line-height:1.9;resize:vertical}.request-form>strong{font-size:14px;font-weight:500}
+.intro{font-size:12px;line-height:1.9;color:var(--muted);margin:2px 0 20px}.request-form{display:flex;flex-direction:column;align-items:flex-start;gap:17px}.model-row{display:flex;gap:15px;width:100%}.model-row>.field{flex:1}.field{font-size:12px;color:var(--muted);gap:8px;min-width:0}.field .input{font-size:12px}.field small{font-size:10px;line-height:1.9;color:var(--faint)}.budget-field{width:100%}.budget-field>span{display:flex;justify-content:space-between;gap:15px}.budget-field>div{display:flex;align-items:center;gap:10px}.budget-field input{width:140px}.budget-field>div>span{font-size:11px;color:var(--faint)}.quote-card{width:100%;border:1px solid var(--border);border-radius:10px;background:var(--primary-soft);padding:15px}.quote-title{display:flex;justify-content:space-between;align-items:center;gap:15px}.quote-title strong{font-size:13px;font-weight:500}.quote-title>span{font-size:10px;color:var(--faint)}.rate-table{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:18px 0 12px}.rate-table>div{display:flex;flex-direction:column;gap:8px;font-size:11px}.rate-table span{color:var(--faint)}.rate-table strong{font-size:13px;font-weight:500;font-variant-numeric:tabular-nums}.quote-card>p{font-size:10px;color:var(--faint);margin:0;line-height:1.8}.status-note,.source-note{font-size:11px;color:var(--faint);line-height:1.9}.error{font-size:12px;line-height:1.9;color:var(--danger);margin:15px 0}.uncertain-note{display:flex;align-items:flex-start;gap:10px;border:1px solid var(--border);background:var(--primary-soft);border-radius:10px;padding:17px;margin:16px 0}.uncertain-note>svg{flex:none;margin-top:1px;color:var(--muted)}.uncertain-note strong{font-size:12px;font-weight:500}.uncertain-note p{font-size:11px;color:var(--muted);line-height:1.9}.uncertain-note .btn{font-size:11px}.job-panel{padding-top:2px}.job-heading{display:flex;align-items:center;justify-content:space-between;gap:15px}.eyebrow{font-size:10px;color:var(--faint)}h3{font-size:16px;font-weight:550;margin:7px 0 0}.job-heading .btn{font-size:11px}.source-note{padding-bottom:15px;border-bottom:1px solid var(--border);font-size:10px}.result-summary{display:flex;flex-direction:column;gap:10px;padding:10px 0 17px}.result-summary strong{font-size:13px;font-weight:500}.result-summary>span{font-size:12px;color:var(--muted)}.result-summary p{font-size:11px;color:var(--faint);line-height:1.9;margin:0}.result-assets,.result-shots{display:flex;flex-direction:column;border:1px solid var(--border);border-radius:9px;overflow:hidden}.result-assets article,.result-shots article{display:flex;align-items:flex-start;gap:13px;padding:13px 14px;border-bottom:1px solid var(--border);font-size:11px}.result-assets article:last-child,.result-shots article:last-child{border-bottom:0}.result-assets article>span,.result-shots article>span{color:var(--faint);flex:none;font-size:10px;padding-top:2px}.result-assets article>div,.result-shots article>div{min-width:0;flex:1}.result-assets strong,.result-shots strong{font-size:12px;font-weight:500}.result-assets p,.result-shots p{font-size:11px;color:var(--muted);line-height:1.9;white-space:pre-wrap;margin:7px 0 0}.result-assets small,.result-shots small{font-size:10px;color:var(--faint)}.warnings{padding-left:19px;color:var(--warning);font-size:11px;line-height:1.9}.source-script{font-size:12px;color:var(--muted);margin:15px 0}.source-script .input{font-size:11px;line-height:1.9;margin-top:12px}.applied-note{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px;padding:18px 0}.recent-jobs{margin-top:23px;border-top:1px solid var(--border);padding-top:16px}.recent-jobs>summary{font-size:12px;cursor:pointer;color:var(--muted)}.recent-jobs>summary>small{font-size:10px;color:var(--faint);margin-left:8px}.history-head{display:flex;align-items:center;justify-content:space-between;gap:15px;font-size:10px;color:var(--faint);margin:17px 0 7px}.history-head .link-btn{font-size:10px}.history-row{width:100%;display:flex;align-items:center;gap:15px;padding:12px 0;border:0;border-bottom:1px solid var(--border);background:none;text-align:left;font-size:11px}.history-row>span{flex:1}.history-row small{font-size:10px;color:var(--faint)}.history-row strong{font-size:10px;font-weight:400;color:var(--muted)}.history-row:disabled{cursor:default}.history-row:disabled>span{color:var(--faint)}.job-panel>.btn{margin-top:17px;font-size:11px}
+@media(max-width:650px){.model-row{flex-direction:column}.rate-table{grid-template-columns:1fr 1fr}.history-row{gap:8px}.history-row small{display:none}.quote-title{align-items:flex-start;flex-direction:column;gap:8px}}
+</style>

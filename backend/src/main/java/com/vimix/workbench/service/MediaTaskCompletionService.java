@@ -33,6 +33,8 @@ public class MediaTaskCompletionService {
     private final MediaRecoveryProperties policy;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.vimix.workbench.mapper.GenerationQualityMapper quality;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private PlanService studioPlans;
 
     public MediaTaskCompletionService(TaskMapper tasks, ProjectMapper projects, BillingService billing,
             GenerationInputService inputs, AdminAuthService audit, TransactionTemplate transactions, Clock clock,
@@ -94,7 +96,8 @@ public class MediaTaskCompletionService {
             } else tasks.updateStep(stepId,status,providerTaskId,code,shortText(message),clock.instant());
             billing.recordMediaUnit(state.authorization.id(),key(state.step),stepId,status);
             if ("FAILED".equals(status)) {
-                if (Set.of("CONTENT_REJECTED","PROVIDER_REJECTED","PROVIDER_UNAVAILABLE","PROVIDER_FAILED").contains(code==null ? "" : code)) stopQueued(state);
+                if (!studioImageBatch(state.task) && !(providerTaskId!=null && studioVideoBatch(state.task))
+                        && Set.of("CONTENT_REJECTED","PROVIDER_REJECTED","PROVIDER_UNAVAILABLE","PROVIDER_FAILED").contains(code==null ? "" : code)) stopQueued(state);
                 billing.releaseConfirmedMediaFailures(state.authorization.id());
                 finishPhase(state);
             }
@@ -133,7 +136,8 @@ public class MediaTaskCompletionService {
         if (!billing.waiveMediaUnit(state.authorization.id(),key(state.step),state.step.id())) return false;
         tasks.updateStep(state.step.id(),"FAILED",null,"MEDIA_RECONCILIATION_EXPIRED",message,clock.instant());
         // 当前执行单位超时后停止本阶段尚未发送的单位，避免继续排队使用同一故障模型。
-        if ("RUNNING".equals(state.step.status())) {
+        if ("RUNNING".equals(state.step.status()) && !studioImageBatch(state.task)
+                && !(state.step.providerTaskId()!=null && studioVideoBatch(state.task))) {
             stopQueued(state);
             billing.releaseConfirmedMediaFailures(state.authorization.id());
         }
@@ -149,6 +153,31 @@ public class MediaTaskCompletionService {
             tasks.updateStep(queued.id(),"FAILED",null,"MEDIA_NOT_SUBMITTED","该阶段已停止，本单位未提交，未扣积分",clock.instant());
             billing.recordMediaUnit(state.authorization.id(),key(queued),queued.id(),"FAILED");
         }
+    }
+
+    public void stopStudioVideoSubmissions(long taskId) {
+        var queued=tasks.steps(taskId).stream().filter(step->"VIDEO".equals(step.stepType())&&"QUEUED".equals(step.status())).findFirst().orElse(null);
+        if(queued==null)return;
+        var context=context(taskId,queued.id());
+        transactions.executeWithoutResult(ignored->{
+            var state=lock(context);
+            if(state==null||!studioVideoBatch(state.task))return;
+            stopQueued(state);
+            billing.releaseConfirmedMediaFailures(state.authorization.id());
+            finishPhase(state);
+        });
+        releaseInputs(taskId);
+    }
+
+    /** 独立设定图批量逐项失败后继续；工作台和有依赖的自动链保留原有停止规则。 */
+    private boolean studioImageBatch(TaskRow task) {
+        return studioPlans!=null && task.planVersionId()!=null && studioPlans.isStudio(task.planVersionId())
+                && tasks.lockSteps(task.id()).stream().allMatch(step -> "IMAGE".equals(step.stepType()));
+    }
+    private boolean studioVideoBatch(TaskRow task) {
+        return studioPlans!=null && task.planVersionId()!=null && studioPlans.isStudio(task.planVersionId())
+                && task.idempotencyKey()!=null && task.idempotencyKey().startsWith("generate:"+task.planVersionId()+":direct-video:")
+                && !inputs.hasDependencies(task.id()) && tasks.lockSteps(task.id()).stream().allMatch(step->"VIDEO".equals(step.stepType()));
     }
 
     /** 管理员已结束对账的任务不依赖供应商和目录仍然存在。 */
@@ -168,7 +197,7 @@ public class MediaTaskCompletionService {
     public void interrupted(long taskId) {
         var task=tasks.find(taskId).orElse(null);
         if (task==null || !ACTIVE.contains(task.status())) return;
-        boolean pipeline=inputs.hasDependencies(taskId);
+        boolean pipeline=inputs.hasDependencies(taskId) || studioImageBatch(task);
         for (var source:tasks.steps(taskId)) {
             if (!Set.of("IMAGE","VIDEO","SPEECH").contains(source.stepType()) || !ACTIVE.contains(source.status())) continue;
             var context=context(taskId,source.id());
@@ -221,7 +250,15 @@ public class MediaTaskCompletionService {
     }
 
     private void aggregate(long taskId,List<StepRow> steps) {
-        if (steps.isEmpty() || steps.stream().anyMatch(s -> Set.of("QUEUED","RUNNING").contains(s.status()))) return;
+        if (steps.isEmpty()) return;
+        if (steps.stream().anyMatch(s -> Set.of("QUEUED","RUNNING").contains(s.status()))) {
+            // 父身份待核实仅阻塞它的造型；独立项已完成后，批次明确保留 UNKNOWN 等原请求取回。
+            var task=tasks.find(taskId).orElse(null);
+            if (task!=null && steps.stream().noneMatch(s->"RUNNING".equals(s.status()))
+                    && steps.stream().anyMatch(s->"UNKNOWN".equals(s.status())) && studioImageBatch(task))
+                tasks.updateStatus(taskId,"UNKNOWN","RESULT_UNKNOWN","正在核实主角色原请求",clock.instant());
+            return;
+        }
         long ok=steps.stream().filter(s -> "SUCCEEDED".equals(s.status())).count();
         if (quality!=null && quality.byTask(taskId).stream().anyMatch(r->Set.of("REWORK","NEEDS_REVIEW").contains(r.state()))) {
             tasks.updateProgress(taskId,steps.size(),steps.size(),clock.instant());

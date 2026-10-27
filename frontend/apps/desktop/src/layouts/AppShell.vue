@@ -6,7 +6,7 @@ import PageTransition from "@/components/common/PageTransition.vue";
 import CreditShortfallDialog from "@/components/billing/CreditShortfallDialog.vue";
 import { useSession } from "@/stores/session";
 import { useLibrary } from "@/stores/library";
-import { errorMessage } from "@/api/http";
+import { errorMessage, getToken } from "@/api/http";
 import { useToast } from "@/stores/toast";
 import { useUi } from "@/stores/ui";
 import { clearDeletedProjectCaches } from "@/utils/deleted-project-cache";
@@ -39,6 +39,9 @@ function prefetchPages(): void {
     void import("@/pages/billing/CreditLedgerPage.vue");
     void import("@/pages/workbench/WorkbenchPage.vue");
     void import("@/pages/workbench/PlanEditorPage.vue");
+    void import("@/pages/studio/StudioPage.vue");
+    void import("@/pages/studio/StudioProjectsPage.vue");
+    void import("@/pages/works/PendingWorkResults.vue");
   };
   const idle = (window as Window & { requestIdleCallback?: (cb: () => void) => void }).requestIdleCallback;
   if (idle) idle(load);
@@ -54,8 +57,12 @@ onMounted(async () => {
   prefetchPages();
   try {
     await Promise.all([session.profile ? Promise.resolve() : session.load(), library.refresh()]);
-    if (session.profile) void clearDeletedProjectCaches(session.profile.id).then(ids => {
-      if (ids.includes(Number(route.params.projectId))) void router.replace('/workbench/new');
+    const owner = session.profile?.id, token = getToken();
+    if (owner) void clearDeletedProjectCaches(owner).then(ids => {
+      if (session.profile?.id !== owner || token !== getToken()) return;
+      library.projects = library.projects.filter(project => !ids.includes(project.id));
+      library.studioProjects = library.studioProjects.filter(project => !ids.includes(project.id));
+      if (ids.includes(Number(route.params.projectId))) void router.replace(route.path.startsWith('/studio') ? '/studio' : '/workbench/new');
     });
   } catch (error) {
     toast.error(errorMessage(error));

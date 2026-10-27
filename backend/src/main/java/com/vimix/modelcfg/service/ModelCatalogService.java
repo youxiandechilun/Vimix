@@ -32,7 +32,17 @@ public class ModelCatalogService {
             List<String> reasoningEfforts, Integer contextWindow, Integer maxOutputTokens, List<String> inputTypes,
             Integer maxDurationSeconds, boolean supportsCancel, boolean isDev, Long priceVersionId,
             BigDecimal rateUncachedInput, BigDecimal rateOutput, BigDecimal rateCacheRead, BigDecimal rateCacheWrite,
-            Long unitPriceMicro, boolean priceReady) {
+            Long unitPriceMicro, boolean priceReady,
+            com.vimix.workbench.service.media.MediaReferencePolicy.VideoInputCapabilities videoInputCapabilities) {
+        public ModelOption(long id,String code,String displayName,String kind,boolean acceptsImages,
+                List<String> reasoningEfforts,Integer contextWindow,Integer maxOutputTokens,List<String> inputTypes,
+                Integer maxDurationSeconds,boolean supportsCancel,boolean isDev,Long priceVersionId,
+                BigDecimal rateUncachedInput,BigDecimal rateOutput,BigDecimal rateCacheRead,BigDecimal rateCacheWrite,
+                Long unitPriceMicro,boolean priceReady) {
+            this(id,code,displayName,kind,acceptsImages,reasoningEfforts,contextWindow,maxOutputTokens,inputTypes,
+                    maxDurationSeconds,supportsCancel,isDev,priceVersionId,rateUncachedInput,rateOutput,rateCacheRead,
+                    rateCacheWrite,unitPriceMicro,priceReady,null);
+        }
     }
 
     /** source: PREFERENCE / EXPLICIT */
@@ -132,7 +142,8 @@ public class ModelCatalogService {
                 price.map(PriceRow::id).orElse(null),
                 price.map(PriceRow::rateUncachedInput).orElse(null), price.map(PriceRow::rateOutput).orElse(null),
                 price.map(PriceRow::rateCacheRead).orElse(null), price.map(PriceRow::rateCacheWrite).orElse(null),
-                price.map(PriceRow::unitPriceMicro).orElse(null), ready);
+                price.map(PriceRow::unitPriceMicro).orElse(null), ready,
+                com.vimix.workbench.service.media.MediaReferencePolicy.videoInputs(model));
     }
 
     /** 开发模拟模型只在 local 环境可见。 */

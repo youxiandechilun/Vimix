@@ -19,7 +19,7 @@ const { ApiError } = await server.ssrLoadModule("/src/api/http.ts");
 const settle = async () => { await nextTick(); await new Promise(resolve => setImmediate(resolve)); };
 const task = overrides => ({ id: 2, taskType: "ANALYSIS", status: "RUNNING", title: "测试视频", progressText: "获取媒体",
   progressDone: null, progressTotal: null, errorMessage: null, referenceVideoId: 4, projectId: null,
-  creatorId: null, creatorName: null, inputTokens: null, outputTokens: null, canCancel: false, analysisId: null,
+  creatorId: null, creatorName: null, inputTokens: null, outputTokens: null, canCancel: false, analysisId: null, hasConversation: false,
   createdAt: "2026-10-24T10:00:00Z", updatedAt: "2026-10-24T10:01:00Z", ...overrides });
 const page = list => ({ list, total: list.length, page: 1, pageSize: 20 });
 const response = list => Response.json({ code: "OK", message: "", traceId: "", data: page(list) });
@@ -46,7 +46,7 @@ test("只有真实有效计数显示进度，分析与创作结果指向已存�
   assert.equal(taskProgressCount(task({ progressDone: 1, progressTotal: 3 })), "已完成 1 / 3");
   assert.equal(taskResultLink(task({})), null);
   assert.deepEqual(taskResultLink(task({ status: "SUCCEEDED", analysisId: 91 })), { to: "/references/4/analysis?version=91", label: "查看分析" });
-  assert.deepEqual(taskResultLink(task({ taskType: "GENERATE", referenceVideoId: null, projectId: 7 })), { to: "/workbench/7", label: "查看会话" });
+  assert.deepEqual(taskResultLink(task({ taskType: "GENERATE", referenceVideoId: null, projectId: 7, hasConversation: true })), { to: "/workbench/7", label: "查看会话" });
   assert.equal(isActiveTask(task({ status: "SUCCEEDED" })), false);
   assert.equal(isActiveTask(task({})), true);
 });

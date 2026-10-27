@@ -33,7 +33,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * 媒体供应商共用的 HTTP 细节：密钥解析、提交语义（4xx 明确失败、5xx／网络中断默认结果未知）、受限下载与按方案时长截取。
+ * 媒体供应商共用的 HTTP 细节：密钥解析、提交语义（明确拒绝与受理未知分开）、受限下载与按方案时长截取。
  * 各适配只负责自己的请求／响应形状。
  */
 final class MediaHttp {
@@ -88,7 +88,7 @@ final class MediaHttp {
         }
     }
 
-    /** 提交：4xx（参数、额度、审核拒绝）明确失败不扣费；网络中断或 5xx 结果未知，不重试以免重复扣费。 */
+    /** 提交：参数/额度/审核明确拒绝不自动重交；未证明受理状态的429、网络中断与5xx保留待核实。 */
     JsonNode post(ModelRow model, String path, Object body) {
         HttpRequest request;
         try {
@@ -151,7 +151,14 @@ final class MediaHttp {
             throw new UnknownResultException("提交被中断，无法确认供应商是否已受理", null);
         }
         JsonNode parsed = parse(response.body());
-        MediaResponses.checkSubmission(protocol, response.statusCode(), parsed);
+        var evidence=new MediaAdapter.SubmissionEvidence(response.statusCode(),response.body(),response.headers().firstValue("Retry-After").orElse(null));
+        try { MediaResponses.checkSubmission(protocol, response.statusCode(), parsed); }
+        catch (UnknownResultException unknown) {
+            // 保留原429/Retry-After/正文供核实；不能按“兼容协议”推断中转站允许重POST。
+            throw new MediaSubmissionException(response.statusCode(),parsed,evidence,unknown);
+        } catch (MediaAdapter.RejectedException rejected) {
+            throw new MediaAdapter.RejectedException(rejected.errorCode(),rejected.getMessage(),rejected.retryable(),evidence);
+        }
         return parsed;
     }
 
@@ -177,6 +184,10 @@ final class MediaHttp {
     /** 下载结果；authModel 非空时附带该模型密钥（供应商结果需鉴权下载时）。 */
     void download(String url, Path target, ModelRow authModel) throws IOException {
         downloads.download(url, target, authModel, 1);
+    }
+
+    void download(String url, Path target, ModelRow authModel, Duration budget) throws IOException {
+        downloads.download(url, target, authModel, 1, budget);
     }
 
     /** 同步图片只能重读已返回的 URL；三个 GET 尝试共用三分钟整体预算。 */

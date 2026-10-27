@@ -96,6 +96,7 @@ export function worksChildren(groups: { sourceGroupKey: string; sourceGroupName:
     ...named.map((g) => ({ key: g.sourceGroupKey, label: g.sourceGroupName, icon: "creator", to: `/works?group=${encodeURIComponent(g.sourceGroupKey)}`,
       avatar: { src: avatarOf(g.sourceCreatorId), name: g.sourceGroupName }, match: inGroup(g.sourceGroupKey) })),
     { key: "unassigned", label: "未归属博主", icon: "user", to: "/works?group=unassigned", match: inGroup("unassigned") },
+    { key: "pending", label: "待保存结果", icon: "history", to: "/works/pending", match: (p) => p === "/works/pending" },
     { key: "recovery", label: "恢复区", icon: "restore", to: "/works/recovery", match: (p) => p === "/works/recovery" },
   ];
 }

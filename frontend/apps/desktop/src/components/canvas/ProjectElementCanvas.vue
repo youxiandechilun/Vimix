@@ -66,7 +66,7 @@ const editorLibrary = computed<CanvasElementAsset[]>(() => {
 });
 const currentPlan = computed(() => {
   const plan = canvas.value?.creativeState?.latestPlan;
-  return plan && plan.plan.outputKind !== "POSTER" && plan.plan.outputKind !== "PRODUCT_IMAGE" ? plan : null;
+  return plan && !["IMAGE", "POSTER", "PRODUCT_IMAGE"].includes(plan.plan.outputKind ?? "") ? plan : null;
 });
 const planDuration = computed(() => planTimeline(currentPlan.value?.shots ?? []).at(-1)?.endMs ?? 0);
 const historyDialog = ref<InstanceType<typeof CreativeHistoryDialog> | null>(null);

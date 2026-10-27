@@ -4,6 +4,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCapturePlan } from "./capture.js";
 import { registerSourceAccountIpc } from "./sourceAccounts.js";
+import { registerProjectExportIpc } from "./projectExport.js";
+import { localProjectRendererAllowed, registerLocalProjectIpc } from "./localProjectIpc.js";
 
 /**
  * Electron 主进程：无边框窗口、窗口控制、文件下载与抖音原站登录会话交接。
@@ -116,9 +118,26 @@ ipcMain.handle("file:reveal", (_event, target: unknown) => {
 });
 
 registerSourceAccountIpc(apiBase);
+registerProjectExportIpc(ipcMain, apiBase, () => app.getPath("downloads"));
 
 app.whenReady().then(async () => {
+  const localProjects=registerLocalProjectIpc(ipcMain,{apiBase,defaultDirectory:path.join(app.getPath("documents"),"Vimix","项目"),
+    trustedRenderer:url=>localProjectRendererAllowed(url,devServer,new URL("../dist/index.html",import.meta.url).href),
+    openPath:file=>shell.openPath(file)});
   mainWindow = createWindow();
+  // Finish the same queued writes before closing, as the source client's quit controller does.
+  let flushing=false,closeAfterFlush=false;
+  mainWindow.on("close",event=>{
+    if(closeAfterFlush||(!localProjects.hasPending()&&!localProjects.canFlush(mainWindow!.webContents)))return;
+    event.preventDefault();if(flushing)return;flushing=true;
+    void (async()=>{try{
+      let timeout:ReturnType<typeof setTimeout>|undefined;
+      try{await Promise.race([(async()=>{if(mainWindow)await localProjects.beforeQuit(mainWindow.webContents);await localProjects.waitForWrites();})(),new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error("本地项目仍在保存，请稍后再退出")),15_000);})]);}
+      finally{clearTimeout(timeout);}
+      closeAfterFlush=true;mainWindow?.close();
+    }catch(error){if(mainWindow&&!mainWindow.isDestroyed())await dialog.showMessageBox(mainWindow,{type:"error",title:"项目尚未保存完成",message:error instanceof Error?error.message:"本地项目保存失败，请重试后退出",buttons:["返回项目"]});}
+    finally{flushing=false;}})();
+  });
   const plan = process.env.VIMIX_CAPTURE_PLAN;
   if (plan) {
     await runCapturePlan(mainWindow, plan);

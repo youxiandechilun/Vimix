@@ -155,6 +155,11 @@ class ArkMediaAdapterTest {
                 null, null, "text,image", maxSeconds == 0 ? null : maxSeconds, true, null, true, false, false, null, null);
     }
 
+    @Test void characterSheetUsesTwoToOneDimensionsWithoutFallingBackToPortrait() throws Exception {
+        adapter().submit(new Input(model("ark-image",0),Kind.IMAGE,"人物三视图",0,null,null,"2:1",dir));
+        assertTrue(lastBodies.get("/api/v3/images/generations").contains("\"size\":\"2880x1440\""));
+    }
+
     private Input input(ModelRow model, Kind kind, int durationMs, Path image) {
         return new Input(model, kind, "测试提示词", durationMs, image, null, "9:16", dir);
     }

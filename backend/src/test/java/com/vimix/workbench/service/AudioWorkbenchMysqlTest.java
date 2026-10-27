@@ -69,7 +69,7 @@ class AudioWorkbenchMysqlTest extends ProjectConversationMysqlFixture {
         var source=jdbc.getDataSource();
         try (Connection c=source.getConnection()) {
             var runner=new ScriptRunner(c); runner.setLogWriter(null); runner.setStopOnError(true);
-            for (String name:List.of("004_comment_avatar.sql","011_model_connections.sql","012_sdk_billing.sql",
+            for (String name:List.of("004_comment_avatar.sql","011_model_connections.sql",
                     "013_model_catalog_deletion.sql","014_audio_transcription.sql","018_user_model_defaults.sql")) {
                 try (Reader in=Files.newBufferedReader(Path.of("..","database","upgrade",name))) { runner.runScript(in); }
             }

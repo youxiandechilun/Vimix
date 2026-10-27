@@ -124,8 +124,8 @@ public class GenerationLateRecoveryService {
             var poll=adapter.poll(input,step.providerTaskId());
             log.info("媒体主动找回查询完成 task={} step={} status={} elapsedMs={}",task.id(),step.stepNo(),poll.status(),elapsed(started));
             if (!"SUCCEEDED".equals(poll.status()) || poll.resultFile()==null) {
-                if ("RESULT_DOWNLOAD_FAILED".equals(poll.errorCode())) {
-                    return finish(task,claim,"UNKNOWN",poll.error()+"；按原请求稍后重试下载，不重新生成，未新增扣费");
+                if (MediaDeliveryProgress.downloading(poll.errorCode())) {
+                    return finish(task,claim,"UNKNOWN",downloadPendingMessage(step.stepType()));
                 }
                 String status=Set.of("RUNNING","FAILED").contains(poll.status()) ? poll.status() : "UNKNOWN";
                 String message=switch(status) {
@@ -164,12 +164,18 @@ public class GenerationLateRecoveryService {
             return result;
         } catch (Exception failure) {
             log.warn("媒体主动找回未完成 task={} step={} failureType={} elapsedMs={}",task.id(),step.stepNo(),failure.getClass().getSimpleName(),elapsed(started));
+            if (failure instanceof MediaAdapter.UnknownResultException unknown && MediaDeliveryProgress.downloading(unknown.errorCode()))
+                return finish(task,claim,"UNKNOWN",downloadPendingMessage(step.stepType()));
             return finish(task,claim,"UNKNOWN","核实或下载暂未完成，可稍后重试原请求；未新增扣费");
         } finally {
             if (staged!=null) storage.discard(staged.path());
             try (var paths=Files.walk(dir)) { paths.sorted(Comparator.reverseOrder()).forEach(storage::discard); }
             catch (java.io.IOException ignored) { }
         }
+    }
+
+    private static String downloadPendingMessage(String type) {
+        return "上游已完成，但"+("IMAGE".equals(type) ? "图片" : "视频")+"文件尚未取回；可按原请求稍后重试下载，不重新生成，未新增扣费";
     }
 
     private Item finish(TaskRow task,Claim claim,String state,String message) {

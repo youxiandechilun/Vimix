@@ -28,6 +28,9 @@ public interface AssetMapper {
     @Select("SELECT " + COLUMNS + " FROM asset WHERE id = #{id} AND user_id = #{userId}")
     Optional<AssetRow> find(@Param("userId") long userId, @Param("id") long id);
 
+    @Select("SELECT " + COLUMNS + " FROM asset WHERE user_id = #{userId} AND source_work_id = #{workId} ORDER BY id LIMIT 1")
+    Optional<AssetRow> findFromWork(@Param("userId") long userId, @Param("workId") long workId);
+
     @Select("<script>SELECT " + LIST_COLUMNS + " FROM asset a LEFT JOIN storage_object o ON o.id = a.object_id"
             + " WHERE a.user_id = #{userId}<if test='type != null'> AND a.asset_type = #{type}</if>"
             + "<if test='keyword != null'> AND a.name LIKE CONCAT('%', #{keyword}, '%')</if>"

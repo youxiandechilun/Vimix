@@ -112,7 +112,9 @@ public class ImageDesignService {
         if (prompt.length() > 4000) throw new BusinessException(ErrorCode.BAD_REQUEST, "设计提示词合计超过 4000 字，请精简");
         plans.insertShot(shotId, new ShotRow(0, planId.value(), 1, 1000, draft.composition(), draft.headline(), null, null,
                 draft.sourceAssetIds().isEmpty() ? "TEXT_TO_IMAGE" : "IMAGE_EDIT", prompt, null, false));
-        draft.sourceAssetIds().forEach(assetId -> plans.insertShotAsset(shotId.value(), assetId, "INPUT"));
+        for(int referenceOrder=0;referenceOrder<draft.sourceAssetIds().size();referenceOrder++) {
+            plans.insertShotAssetOrdered(shotId.value(),draft.sourceAssetIds().get(referenceOrder),"INPUT",referenceOrder);
+        }
         GeneratedId designId = new GeneratedId();
         designs.insert(designId, projectId, planId.value(), json.writeValueAsString(draft), now);
         projectService.touch(projectId);

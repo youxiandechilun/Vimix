@@ -5,6 +5,8 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import com.vimix.asset.service.AssetService;
+import com.vimix.asset.model.AssetRows.AssetRow;
+import com.vimix.asset.model.AssetRows.AssetListRow;
 import com.vimix.asset.service.MediaProbe;
 import com.vimix.asset.service.ProfileService;
 import com.vimix.asset.service.StorageService;
@@ -73,6 +75,7 @@ class GenerationStageMysqlTest extends SdkBillingMysqlFixture {
     private final Clock clock = Clock.systemUTC();
     private final JsonMapper json = JsonMapper.builder().build();
     private StorageService storage;
+    private AssetService assets;
     private CandidateMediaAccess media;
     private GenerationInputService inputs;
     private GenerationReviewService review;
@@ -90,19 +93,20 @@ class GenerationStageMysqlTest extends SdkBillingMysqlFixture {
         storage = new StorageService(storageObjects, mock(MediaProbe.class), properties, clock);
         media = new CandidateMediaAccess(tasks, storage, new WorkService(workRows, null, null, storage,
                 new TransactionTemplate(manager), clock), clock);
-        var assets = mock(AssetService.class); var profiles = mock(ProfileService.class);
+        assets = mock(AssetService.class); var profiles = mock(ProfileService.class);
         var creditsView = mock(CreditAccountService.class);
         when(creditsView.summary(anyLong())).thenReturn(new CreditAccountService.CreditSummary(0, 0, 0, 1_000_000, 0, 0, List.of()));
         when(assets.byIds(anyLong(), anyList())).thenReturn(List.of());
         when(profiles.imageGroups(anyLong())).thenReturn(Map.of());
         for (Kind kind : List.of(Kind.IMAGE, Kind.VIDEO)) {
             long id = kind == Kind.IMAGE ? 199 : 299, price = kind == Kind.IMAGE ? 1000 : 3000;
+            String protocol=kind==Kind.VIDEO ? "openai-video" : "local-test";
             sql("INSERT INTO model_config(id,code,display_name,kind,protocol,provider,model_id,enabled,input_types,created_at,updated_at)"
                     + " VALUES (" + id + ",'media-" + id + "','本机测试','" + kind.name()
-                    + "','local-test','test','test-model',1,'text,image',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
+                    + "','"+protocol+"','test','test-model',1,'text,image',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
             sql("INSERT INTO model_price_version(id,model_config_id,version_no,unit_price_micro,effective_at,created_at)"
                     + " VALUES (" + id + "," + id + ",1," + price + ",UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
-            ModelRow model = new ModelRow(id, "media-" + id, "本机测试", kind.name(), "local-test", "test", null, null,
+            ModelRow model = new ModelRow(id, "media-" + id, "本机测试", kind.name(), protocol, "test", null, null,
                     "test-model", true, null, null, null, "text,image", 60, false, null, true, false, false, null, null);
             PriceRow rate = new PriceRow(id, id, 1, null, null, null, null, price, null, Instant.EPOCH, true, Instant.EPOCH);
             when(catalog.resolve(anyLong(), eq(kind), any())).thenReturn(new Resolved(model, rate, "USER"));
@@ -142,6 +146,68 @@ class GenerationStageMysqlTest extends SdkBillingMysqlFixture {
         assertEquals("DEPENDENCY_FAILED",tasks.steps(task.id()).getLast().errorCode());
         assertEquals(0,credits.account(f.user()).orElseThrow().reservedMicro());
         assertEquals(1_000_000,credits.account(f.user()).orElseThrow().balanceMicro());
+    }
+
+    @Test
+    void directVideoFreezesOwnedFirstFrameAndChargesOnlyVideoWithIdempotentConfirmation() throws Exception {
+        var f = fixture(false);
+        long assetId = f.object() + 10_000_000;
+        var asset = new AssetRow(assetId, f.user(), "IMAGE", "已选首帧", null, f.object(), null, "UPLOAD", null, Instant.EPOCH, Instant.EPOCH);
+        var listed = new AssetListRow(assetId, "IMAGE", "已选首帧", null, f.object(), null, "UPLOAD", 1L, "image/png", null, null, null, Instant.EPOCH);
+        when(assets.get(f.user(), assetId)).thenReturn(asset);
+        when(assets.byIds(eq(f.user()), anyList())).thenReturn(List.of(listed));
+        sql("UPDATE plan_version SET aspect_ratio='16:9' WHERE id=" + f.plan());
+        sql("UPDATE plan_shot SET generation_method='IMAGE_TO_VIDEO' WHERE id=" + f.shot());
+        when(plans.detail(f.user(), f.plan())).thenAnswer(invocation -> {
+            boolean confirmed = scalar("SELECT COUNT(*) FROM plan_version WHERE id=" + f.plan() + " AND status='CONFIRMED'") == 1;
+            var plan = new PlanRow(f.plan(), f.plan(), 1, confirmed ? "CONFIRMED" : "DRAFT", "方案", null, "文案", null,
+                    null, null, null, "USER", false, Instant.EPOCH, confirmed ? Instant.EPOCH : null, "VIDEO", "16:9");
+            var shot = new ShotRow(f.shot(), f.plan(), 1, 1000, "起身跳舞", null, null, null,
+                    "IMAGE_TO_VIDEO", "起身跳舞", null, false);
+            return new PlanDetail(plan, List.of(shot), Map.of(f.shot(), List.of(assetId)));
+        });
+        var quote = generation.quote(f.user(), f.plan(), null, null, "DIRECT_VIDEO");
+        assertTrue(quote.blockers().isEmpty(), quote.blockers().toString());
+        assertEquals(List.of("VIDEO"), quote.lines().stream().map(GenerationPlanner.QuoteLine::kind).toList());
+        assertEquals(3000, quote.totalMicro()); assertNull(quote.review());
+        var request = new ConfirmRequest("direct-video-test", null, null, quote.totalMicro(), "DIRECT_VIDEO", null);
+        var task = generation.confirm(f.user(), f.plan(), request);
+        var steps = tasks.steps(task.id());
+        assertEquals(List.of("VIDEO"), steps.stream().map(step -> step.stepType()).toList());
+        var frozen = generationInputs.find(steps.getFirst().id()).orElseThrow();
+        assertEquals("VIDEOS", frozen.stage()); assertEquals(299, frozen.modelId());
+        assertEquals(f.object(), frozen.inputObjectId()); assertEquals("IMAGE", frozen.inputKind());
+        assertEquals("DIRECT", frozen.inputMode()); assertNull(frozen.sourceStepId()); assertEquals("16:9", frozen.aspectRatio());
+        assertTrue(frozen.prompt().contains("起身跳舞")); assertEquals("[]", frozen.referenceObjectIds());
+        assertTrue(tasks.taskAuthorization(task.id(), "IMAGE").isEmpty());
+        assertEquals(3000, authorizations.find(tasks.taskAuthorization(task.id(), "VIDEO").orElseThrow()).orElseThrow().maxMicro());
+        assertEquals(0, scalar("SELECT COUNT(*) FROM generation_quality_review WHERE task_id=" + task.id()));
+        assertEquals(0, scalar("SELECT COUNT(*) FROM automatic_video_run WHERE task_id=" + task.id()));
+        assertEquals(0, scalar("SELECT COUNT(*) FROM business_task WHERE project_id=" + f.plan() + " AND task_type='COMPOSE'"));
+        var input = inputs.input(f.user(), frozen, catalog.model(299), MediaAdapter.Kind.VIDEO, root);
+        assertEquals(storage.path(storage.object(f.object())), input.inputImage()); assertEquals("16:9", input.aspectRatio());
+        assertEquals(task.id(), generation.confirm(f.user(), f.plan(), request).id());
+        var duplicate = assertThrows(BusinessException.class, () -> generation.confirm(f.user(), f.plan(),
+                new ConfirmRequest("different-key", null, null, quote.totalMicro(), "DIRECT_VIDEO", null)));
+        assertEquals(ErrorCode.TASK_ALREADY_SUBMITTED, duplicate.code());
+        assertEquals(1, scalar("SELECT COUNT(*) FROM business_task WHERE user_id=" + f.user() + " AND task_type='GENERATE'"));
+        assertEquals(1, scalar("SELECT COUNT(*) FROM task_authorization WHERE task_id=" + task.id()));
+
+        var adapter = mock(MediaAdapter.class); when(adapter.supports(any())).thenReturn(true);
+        when(adapter.submit(any())).thenAnswer(call -> {
+            MediaAdapter.Input supplied = call.getArgument(0);
+            assertEquals(MediaAdapter.Kind.VIDEO, supplied.kind());
+            assertEquals(storage.path(storage.object(f.object())), supplied.inputImage());
+            assertEquals("16:9", supplied.aspectRatio());
+            throw new MediaAdapter.UnknownResultException("本机模拟结果未知", "direct-original-task");
+        });
+        var actual = new GenerationRunner(tasks, projects, plans, generationInputs, catalog, List.of(adapter), inputs,
+                storage, billing, properties, Runnable::run, clock, completion());
+        actual.start(task.id()); actual.start(task.id());
+        assertEquals("UNKNOWN", tasks.find(task.id()).orElseThrow().status());
+        assertEquals("direct-original-task", tasks.steps(task.id()).getFirst().providerTaskId());
+        assertEquals("RECONCILING", billing.authorization(tasks.taskAuthorization(task.id(), "VIDEO").orElseThrow()).status());
+        verify(adapter, times(1)).submit(any()); verify(adapter, never()).poll(any(), any());
     }
 
     @Test

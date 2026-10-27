@@ -1,7 +1,7 @@
 import type { UserTaskView } from "./task-api";
 
 export const TASK_TYPES: Record<string, string> = {
-  ANALYSIS: "视频分析", DISTILL: "规则提炼", CHAT: "创作对话", GENERATE: "生成镜头", REDO_SHOT: "重做镜头", COMPOSE: "合成成片", SPEECH: "口播配音", VIDEO_REVIEW: "视频内容验收",
+  ANALYSIS: "视频分析", DISTILL: "规则提炼", CHAT: "创作对话", GENERATE: "生成镜头", REDO_SHOT: "重做镜头", COMPOSE: "合成成片", SPEECH: "口播配音", VIDEO_REVIEW: "视频内容验收", STUDIO: "创作工坊文字任务",
 };
 export const TASK_STATUSES: Record<string, string> = {
   QUEUED: "排队中", RUNNING: "进行中", SUCCEEDED: "已完成", FAILED: "失败", PARTIAL: "部分完成",
@@ -51,10 +51,11 @@ export function tokenCount(value: number | null): string {
 }
 
 export function taskResultLink(task: UserTaskView): { to: string; label: string } | null {
+  if (task.taskType === "STUDIO" && task.projectId !== null) return { to: `/studio/${task.projectId}?section=creative&tab=cast&aiTask=${task.id}`, label: "查看创作工坊" };
   if (task.taskType === "ANALYSIS" && task.referenceVideoId !== null && task.analysisId !== null) {
     return { to: `/references/${task.referenceVideoId}/analysis?version=${task.analysisId}`, label: "查看分析" };
   }
   if (task.taskType === "DISTILL" && ["SUCCEEDED", "PARTIAL"].includes(task.status)) return { to: "/rules", label: "查看规则" };
-  if (task.projectId !== null) return { to: `/workbench/${task.projectId}`, label: "查看会话" };
+  if (task.hasConversation && task.projectId !== null) return { to: `/workbench/${task.projectId}`, label: "查看会话" };
   return null;
 }

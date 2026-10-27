@@ -34,6 +34,21 @@ export function getToken(): string | null {
   }
 }
 
+/** Authenticated binary exports keep tokens out of URLs and download file names. */
+export async function downloadBinary(path:string,signal?:AbortSignal):Promise<Blob>{
+  const token=getToken();let response:Response;
+  try{response=await fetch(apiBase+path,{headers:token?{Authorization:`Bearer ${token}`}:{},signal});}
+  catch{throw new ApiError(signal?.aborted?"ABORTED":"NETWORK",signal?.aborted?"导出已取消":"无法连接 Vimix 服务",0,null,"");}
+  if(!response.ok){
+    let detail:{code?:string;message?:string}={};try{detail=await response.json();}catch{/* HTTP status remains authoritative. */}
+    if(response.status===401&&token===getToken())unauthorizedHandler?.();
+    throw new ApiError(detail.code||"EXPORT_FAILED",detail.message||`导出失败（HTTP ${response.status}）`,response.status,null,"");
+  }
+  if(!response.headers.get("content-type")?.toLowerCase().includes("application/zip"))throw new ApiError("BAD_RESPONSE","导出文件格式不正确",response.status,null,"");
+  if(Number(response.headers.get("content-length"))>512*1024*1024){await response.body?.cancel();throw new ApiError("EXPORT_TOO_LARGE","该项目较大，请使用最新版桌面客户端流式导出",response.status,null,"");}
+  return response.blob();
+}
+
 export function setToken(token: string | null): void {
   try {
     if (token) localStorage.setItem(TOKEN_KEY, token);

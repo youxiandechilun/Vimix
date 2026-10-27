@@ -347,6 +347,7 @@ export interface PendingWorkCandidate {
   generatedAt: IsoTime;
   expiresAt: IsoTime;
   isDev: boolean;
+  studio: boolean;
   canSave: boolean;
   unavailableReason: string | null;
   canDiscard: boolean;
@@ -406,6 +407,7 @@ export interface Notification {
 }
 
 export type ProjectMode = "SAME_STYLE" | "REFERENCE";
+export type ProjectWorkspace = "WORKBENCH" | "STUDIO";
 export type ReplaceMode = "NONE" | "PERSON" | "PRODUCT" | "BOTH";
 
 export interface ArchivedChat {
@@ -425,6 +427,7 @@ export interface ChatArchiveResult {
 
 export interface Project {
   id: number;
+  workspace?: ProjectWorkspace;
   creatorId: number | null;
   mode: ProjectMode;
   replaceMode: ReplaceMode;
@@ -546,18 +549,21 @@ export interface Shot {
   copyText: string | null;
   subtitle: string | null;
   audioNote: string | null;
-  generationMethod: "TEXT_TO_IMAGE" | "IMAGE_EDIT" | "IMAGE_TO_VIDEO" | "VIDEO_TO_VIDEO" | "TEXT_TO_VIDEO";
+  generationMethod: "TEXT_TO_IMAGE" | "IMAGE_EDIT" | "IMAGE_TO_VIDEO" | "VIDEO_TO_VIDEO" | "TEXT_TO_VIDEO" | "REFERENCE_TO_VIDEO";
   prompt: string;
   sourceRange: string | null;
   needsUpdate: boolean;
 }
 
 export interface PlanDetail {
-  plan: { id: number; projectId: number; outputKind?: CreationOutputKind; aspectRatio?: VideoAspectRatio; versionNo: number; status: "DRAFT" | "CONFIRMED" | "SUPERSEDED"; title: string;
+  plan: { id: number; projectId: number; outputKind?: CreationOutputKind; aspectRatio?: VideoAspectRatio | "1:1" | "2:1"; versionNo: number; status: "DRAFT" | "CONFIRMED" | "SUPERSEDED"; title: string;
     topic: string | null; scriptText: string; voicePlan: string | null; subtitlePlan: string | null; keepNotes: string | null;
     changeNotes: string | null; author: string; isDev: boolean; createdAt: IsoTime; confirmedAt: IsoTime | null };
   shots: Shot[];
   shotAssets: Record<string, number[]>;
+  /** Explicit first-frame bindings; shotAssets contains auxiliary reference images. */
+  firstFrameAssets?: Record<string, number>;
+  studioAssetItems?: Record<string, { shotId: number; assetKey: string; identitySourceShotId: number | null; aspectRatio: string }>;
 }
 
 export interface QuoteLine {
@@ -572,7 +578,7 @@ export interface QuoteLine {
   source: string;
 }
 
-export type GenerationStage = "IMAGES" | "VIDEOS" | "AUTO" | "CONTINUOUS" | "SMART";
+export type GenerationStage = "IMAGES" | "VIDEOS" | "AUTO" | "CONTINUOUS" | "SMART" | "DIRECT_VIDEO";
 export interface ImageSelection { shotId: number; candidateId: number }
 
 export interface Quote {
@@ -584,7 +590,8 @@ export interface Quote {
   availableMicro: MicroString;
   shortfallMicro: MicroString;
   blockers: string[];
-  units: { stepNo: number; stepType: string; shotNo: number; shotId: number; method: string; inputCandidateId: number | null }[];
+  units: { stepNo: number; stepType: string; shotNo: number; shotId: number; method: string; inputCandidateId: number | null;
+    inputAssetId?: number | null; referenceAssetIds?: number[] }[];
 }
 
 export interface VideoReviewQuote {
@@ -593,6 +600,7 @@ export interface VideoReviewQuote {
 }
 export interface VideoExecution {
   transition: "REBUILD" | "CONTINUE"; scene: string; camera: string; firstFramePrompt: string;
+  shotSize?: string; cameraPosition?: string;
   startState: string; endState: string; motionRequired: boolean;
   continuity?: { type: "DIRECT" | "TRAVEL" | "CUT"; fromScene: string; toScene: string;
     route?: string; cause?: string; result?: string; cutReason?: string } | null;

@@ -1,0 +1,1915 @@
+{
+  "sourceSha256": "188a9d2d3ac0ee2367e20b63e51b84c6c6d4a07d0c558c315b41e29bd8a510a0",
+  "requests": {
+    "短剧15秒分镜专用": "6ba236f0c6e575d9cb33970ba8b049e8e1ddc5254d2175a569bafd72a14f056e",
+    "老马AI短剧": "77f9b581f3615645931c40cce4dcec9615cee7a99264b1631faeb1a098397a20",
+    "短剧专用": "9c4d1ffa88626a09f71e811fa5a41158f54e2b7477a09632d2c8b16468823d7e",
+    "首尾帧（弯弓重排）": "c55127407102c8737730328106f0004366c8b6068d4896d8a7f23f1ca60b7f3c",
+    "标准分镜": "4ffa371eba21d9c23a423332e679cdadd859f1d2d9a73301697724122659e656",
+    "自由创作": "1649efde8cd208e941c7335d4ce343807eb4ffcf183db63a5026e58067a07f11"
+  },
+  "results": {
+    "短剧15秒分镜专用": {
+      "version": 1,
+      "mode": "director15",
+      "durationSeconds": 15,
+      "rawShots": [
+        {
+          "title": "问候",
+          "sceneName": "客厅",
+          "visual": "林夏平静地问候。",
+          "dialogue": "你好。",
+          "prompt": "",
+          "durationSeconds": 15,
+          "timeline": [
+            {
+              "startSeconds": 0,
+              "endSeconds": 15,
+              "shotSize": "中景",
+              "camera": "固定",
+              "action": "林夏平静地问候。",
+              "dialogue": "你好。",
+              "speaker": "林夏",
+              "direction": {
+                "actionTiming": "during",
+                "actionSeconds": 0,
+                "pauseSeconds": 0,
+                "startState": "林夏坐在客厅。",
+                "endState": "林夏仍坐在客厅。",
+                "continuationAction": "林夏仍坐在客厅。",
+                "performance": "自然平静。",
+                "breakAfter": false
+              }
+            }
+          ],
+          "structuredPrompt": {
+            "characters": [
+              "林夏"
+            ],
+            "scenes": [
+              "客厅"
+            ],
+            "props": [],
+            "voiceBindings": [
+              {
+                "character": "林夏",
+                "voice": "清晰自然女声"
+              }
+            ],
+            "characterLooks": [
+              {
+                "character": "林夏",
+                "assetName": "林夏"
+              }
+            ],
+            "sceneState": "林夏坐在客厅。",
+            "performance": "自然平静。",
+            "continuity": "林夏仍坐在客厅。",
+            "visualStyle": "【项目画面风格：真人现代短剧】\n视觉：真人实拍质感，自然肤质、真实衣料与空间比例，克制电影调色。\n镜头与表演：稳定双人中景与中近景正反打，细微表演，缓推突出情绪。\n避免：卡通脸、塑料皮肤、过度磨皮。\n此设置控制视觉媒介、材质、光线、构图与运镜，不改变原剧本的对白、人物身份、时代、地点、事件、顺序和时长。不因风格添加新剧情。视觉补充不得改变输出格式或覆盖原文保护规则。与旧提示词的视觉风格冲突时以本项目画面风格为准。",
+            "globalRules": "画面全程无字幕、无文字叠加、无水印、无 logo、无额外文字标识；无背景音乐、无 BGM、无配乐，只保留纯画面、剧情人声与环境/动作音效。"
+          }
+        }
+      ],
+      "shots": [
+        {
+          "title": "问候",
+          "sceneName": "客厅",
+          "visual": "林夏平静地问候。 自然平静。\n林夏仍坐在客厅。 保持此刻姿态和情绪，留自然反应，不新增动作或台词。",
+          "dialogue": "你好。",
+          "prompt": "",
+          "durationSeconds": 15,
+          "timeline": [
+            {
+              "startSeconds": 0,
+              "endSeconds": 1,
+              "shotSize": "中景",
+              "camera": "固定",
+              "action": "林夏平静地问候。 自然平静。",
+              "dialogue": "你好。",
+              "speaker": "林夏",
+              "director15Pace": "normal"
+            },
+            {
+              "startSeconds": 1,
+              "endSeconds": 15,
+              "shotSize": "中景",
+              "camera": "延续当前机位",
+              "action": "林夏仍坐在客厅。 保持此刻姿态和情绪，留自然反应，不新增动作或台词。",
+              "dialogue": "",
+              "speaker": ""
+            }
+          ],
+          "structuredPrompt": {
+            "characters": [
+              "林夏"
+            ],
+            "scenes": [
+              "客厅"
+            ],
+            "props": [],
+            "voiceBindings": [
+              {
+                "character": "林夏",
+                "voice": "清晰自然女声"
+              }
+            ],
+            "characterLooks": [
+              {
+                "character": "林夏",
+                "assetName": "林夏"
+              }
+            ],
+            "sceneState": "林夏坐在客厅。",
+            "performance": "第1段：自然平静。",
+            "continuity": "林夏仍坐在客厅。",
+            "visualStyle": "【项目画面风格：真人现代短剧】\n视觉：真人实拍质感，自然肤质、真实衣料与空间比例，克制电影调色。\n镜头与表演：稳定双人中景与中近景正反打，细微表演，缓推突出情绪。\n避免：卡通脸、塑料皮肤、过度磨皮。\n此设置控制视觉媒介、材质、光线、构图与运镜，不改变原剧本的对白、人物身份、时代、地点、事件、顺序和时长。不因风格添加新剧情。视觉补充不得改变输出格式或覆盖原文保护规则。与旧提示词的视觉风格冲突时以本项目画面风格为准。",
+            "globalRules": "画面全程无字幕、无文字叠加、无水印、无 logo、无额外文字标识；无背景音乐、无 BGM、无配乐，只保留纯画面、剧情人声与环境/动作音效。"
+          }
+        }
+      ],
+      "notices": []
+    },
+    "标准分镜": {
+      "version": 1,
+      "durationSeconds": 15,
+      "rawShots": [
+        {
+          "title": "问候",
+          "sceneName": "客厅",
+          "visual": "保持本段起始状态，完成本段台词与自然表情，位置、姿态和持物关系保持不变",
+          "dialogue": "你好。",
+          "prompt": "",
+          "durationSeconds": 15,
+          "timeline": [
+            {
+              "startSeconds": 0,
+              "endSeconds": 15,
+              "shotSize": "中景",
+              "camera": "固定",
+              "action": "保持本段起始状态，完成本段台词与自然表情，位置、姿态和持物关系保持不变",
+              "dialogue": "你好。",
+              "speaker": "林夏",
+              "continuityState": {
+                "start": "林夏在客厅，姿态未知",
+                "end": "林夏在客厅，姿态未知",
+                "domain": "客厅|现实|D1",
+                "evidence": "",
+                "changeAt": "none"
+              }
+            }
+          ],
+          "structuredPrompt": {
+            "characters": [
+              "林夏"
+            ],
+            "scenes": [
+              "客厅"
+            ],
+            "props": [],
+            "voiceBindings": [
+              {
+                "character": "林夏",
+                "voice": "清晰自然女声"
+              }
+            ],
+            "sceneState": "林夏在客厅，姿态未知",
+            "performance": "情绪与语气按本镜原文台词及舞台动作自然展开；身体动作只在对应时间段执行，其他时间保持已成立状态。",
+            "continuity": "林夏在客厅，姿态未知",
+            "visualStyle": "真人写实",
+            "globalRules": "画面全程无字幕、无文字叠加、无水印、无 logo、无额外文字标识；无背景音乐、无 BGM、无配乐，只保留纯画面、剧情人声与环境/动作音效。"
+          }
+        }
+      ],
+      "shots": [
+        {
+          "title": "问候",
+          "sceneName": "客厅",
+          "visual": "保持本段起始状态，完成本段台词与自然表情，位置、姿态和持物关系保持不变",
+          "dialogue": "你好。",
+          "prompt": "",
+          "durationSeconds": 15,
+          "timeline": [
+            {
+              "startSeconds": 0,
+              "endSeconds": 15,
+              "shotSize": "中景",
+              "camera": "固定",
+              "action": "保持本段起始状态，完成本段台词与自然表情，位置、姿态和持物关系保持不变",
+              "dialogue": "你好。",
+              "speaker": "林夏",
+              "continuityState": {
+                "start": "林夏在客厅，姿态未知",
+                "end": "林夏在客厅，姿态未知",
+                "domain": "客厅|现实|D1",
+                "evidence": "",
+                "changeAt": "none"
+              },
+              "actionContinuation": false
+            }
+          ],
+          "structuredPrompt": {
+            "characters": [
+              "林夏"
+            ],
+            "scenes": [
+              "客厅"
+            ],
+            "props": [],
+            "voiceBindings": [
+              {
+                "character": "林夏",
+                "voice": "清晰自然女声"
+              }
+            ],
+            "sceneState": "林夏在客厅，姿态未知",
+            "performance": "情绪与语气按本镜原文台词及舞台动作自然展开；身体动作只在对应时间段执行，其他时间保持已成立状态。",
+            "continuity": "林夏在客厅，姿态未知",
+            "visualStyle": "真人写实",
+            "globalRules": "画面全程无字幕、无文字叠加、无水印、无 logo、无额外文字标识；无背景音乐、无 BGM、无配乐，只保留纯画面、剧情人声与环境/动作音效。"
+          }
+        }
+      ]
+    }
+  },
+  "packs": [
+    {
+      "duration": 6,
+      "intelligent": false,
+      "shots": [
+        {
+          "title": "问候",
+          "sceneName": "客厅",
+          "durationSeconds": 15,
+          "visual": "林夏说话。",
+          "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+          "prompt": "",
+          "timeline": [
+            {
+              "startSeconds": 0,
+              "endSeconds": 15,
+              "shotSize": "中景",
+              "camera": "固定",
+              "action": "林夏说话。",
+              "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+              "speaker": "林夏",
+              "continuityState": {
+                "start": "林夏坐在沙发。",
+                "end": "林夏坐在沙发。",
+                "domain": "客厅|现实|D1",
+                "changeAt": "none",
+                "evidence": ""
+              }
+            }
+          ],
+          "structuredPrompt": {
+            "characters": [
+              "林夏"
+            ],
+            "scenes": [
+              "客厅"
+            ],
+            "props": [],
+            "voiceBindings": [
+              {
+                "character": "林夏",
+                "voice": "清晰自然女声"
+              }
+            ],
+            "sceneState": "林夏坐在沙发。",
+            "performance": "自然平静",
+            "continuity": "林夏坐在沙发。",
+            "visualStyle": "真人写实",
+            "globalRules": ""
+          }
+        },
+        {
+          "title": "问候",
+          "sceneName": "客厅",
+          "durationSeconds": 15,
+          "visual": "林夏说话。",
+          "dialogue": "我知道了，现在就去安排。",
+          "prompt": "",
+          "timeline": [
+            {
+              "startSeconds": 0,
+              "endSeconds": 15,
+              "shotSize": "中景",
+              "camera": "固定",
+              "action": "林夏说话。",
+              "dialogue": "我知道了，现在就去安排。",
+              "speaker": "林夏",
+              "continuityState": {
+                "start": "林夏坐在沙发。",
+                "end": "林夏坐在沙发。",
+                "domain": "客厅|现实|D1",
+                "changeAt": "none",
+                "evidence": ""
+              }
+            }
+          ],
+          "structuredPrompt": {
+            "characters": [
+              "林夏"
+            ],
+            "scenes": [
+              "客厅"
+            ],
+            "props": [],
+            "voiceBindings": [
+              {
+                "character": "林夏",
+                "voice": "清晰自然女声"
+              }
+            ],
+            "sceneState": "林夏坐在沙发。",
+            "performance": "自然平静",
+            "continuity": "林夏坐在沙发。",
+            "visualStyle": "真人写实",
+            "globalRules": ""
+          }
+        }
+      ],
+      "result": {
+        "version": 1,
+        "durationSeconds": 6,
+        "rawShots": [
+          {
+            "title": "问候",
+            "sceneName": "客厅",
+            "durationSeconds": 15,
+            "visual": "林夏说话。",
+            "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+            "prompt": "",
+            "timeline": [
+              {
+                "startSeconds": 0,
+                "endSeconds": 15,
+                "shotSize": "中景",
+                "camera": "固定",
+                "action": "林夏说话。",
+                "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+                "speaker": "林夏",
+                "continuityState": {
+                  "start": "林夏坐在沙发。",
+                  "end": "林夏坐在沙发。",
+                  "domain": "客厅|现实|D1",
+                  "changeAt": "none",
+                  "evidence": ""
+                }
+              }
+            ],
+            "structuredPrompt": {
+              "characters": [
+                "林夏"
+              ],
+              "scenes": [
+                "客厅"
+              ],
+              "props": [],
+              "voiceBindings": [
+                {
+                  "character": "林夏",
+                  "voice": "清晰自然女声"
+                }
+              ],
+              "sceneState": "林夏坐在沙发。",
+              "performance": "自然平静",
+              "continuity": "林夏坐在沙发。",
+              "visualStyle": "真人写实",
+              "globalRules": ""
+            }
+          },
+          {
+            "title": "问候",
+            "sceneName": "客厅",
+            "durationSeconds": 15,
+            "visual": "林夏说话。",
+            "dialogue": "我知道了，现在就去安排。",
+            "prompt": "",
+            "timeline": [
+              {
+                "startSeconds": 0,
+                "endSeconds": 15,
+                "shotSize": "中景",
+                "camera": "固定",
+                "action": "林夏说话。",
+                "dialogue": "我知道了，现在就去安排。",
+                "speaker": "林夏",
+                "continuityState": {
+                  "start": "林夏坐在沙发。",
+                  "end": "林夏坐在沙发。",
+                  "domain": "客厅|现实|D1",
+                  "changeAt": "none",
+                  "evidence": ""
+                }
+              }
+            ],
+            "structuredPrompt": {
+              "characters": [
+                "林夏"
+              ],
+              "scenes": [
+                "客厅"
+              ],
+              "props": [],
+              "voiceBindings": [
+                {
+                  "character": "林夏",
+                  "voice": "清晰自然女声"
+                }
+              ],
+              "sceneState": "林夏坐在沙发。",
+              "performance": "自然平静",
+              "continuity": "林夏坐在沙发。",
+              "visualStyle": "真人写实",
+              "globalRules": ""
+            }
+          }
+        ],
+        "shots": [
+          {
+            "title": "客厅 · 连续分镜",
+            "sceneName": "客厅",
+            "durationSeconds": 6,
+            "visual": "林夏说话。",
+            "dialogue": "今天的价格是123,456.78元，",
+            "prompt": "",
+            "timeline": [
+              {
+                "startSeconds": 0,
+                "endSeconds": 6,
+                "shotSize": "中景",
+                "camera": "固定",
+                "action": "林夏说话。",
+                "dialogue": "今天的价格是123,456.78元，",
+                "speaker": "林夏",
+                "continuityState": {
+                  "start": "林夏坐在沙发。",
+                  "end": "林夏坐在沙发。",
+                  "domain": "客厅|现实|D1",
+                  "changeAt": "none",
+                  "evidence": ""
+                },
+                "actionContinuation": false
+              }
+            ],
+            "structuredPrompt": {
+              "characters": [
+                "林夏"
+              ],
+              "scenes": [
+                "客厅"
+              ],
+              "props": [],
+              "voiceBindings": [
+                {
+                  "character": "林夏",
+                  "voice": "清晰自然女声"
+                }
+              ],
+              "sceneState": "林夏坐在沙发。",
+              "performance": "按本镜时间轴顺序表演，各段动作、情绪和说话内容仅限本段；后续动作不得提前发生。第 1 段为跨镜拆分的讲话。原动作描述以某句台词为触发时，仅在触发句出现在本段实际台词、且说到该句的时间执行；本段未说出的触发句所对应动作不得提前执行，前镜已经完成的动作不得重复执行。",
+              "continuity": "林夏坐在沙发。",
+              "visualStyle": "真人写实",
+              "globalRules": "画面全程无字幕、无文字叠加、无水印、无 logo、无额外文字标识；无背景音乐、无 BGM、无配乐，只保留纯画面、剧情人声与环境/动作音效。"
+            }
+          },
+          {
+            "title": "客厅 · 连续分镜",
+            "sceneName": "客厅",
+            "durationSeconds": 6,
+            "visual": "林夏说话。",
+            "dialogue": "请在明天下午三点之前完成付款，谢谢。",
+            "prompt": "",
+            "timeline": [
+              {
+                "startSeconds": 0,
+                "endSeconds": 6,
+                "shotSize": "中景",
+                "camera": "固定",
+                "action": "林夏说话。",
+                "dialogue": "请在明天下午三点之前完成付款，谢谢。",
+                "speaker": "林夏",
+                "continuityState": {
+                  "start": "林夏坐在沙发。",
+                  "end": "林夏坐在沙发。",
+                  "domain": "客厅|现实|D1",
+                  "changeAt": "none",
+                  "evidence": ""
+                },
+                "actionContinuation": true
+              }
+            ],
+            "structuredPrompt": {
+              "characters": [
+                "林夏"
+              ],
+              "scenes": [
+                "客厅"
+              ],
+              "props": [],
+              "voiceBindings": [
+                {
+                  "character": "林夏",
+                  "voice": "清晰自然女声"
+                }
+              ],
+              "sceneState": "林夏坐在沙发。",
+              "performance": "按本镜时间轴顺序表演，各段动作、情绪和说话内容仅限本段；后续动作不得提前发生。第 1 段延续前镜同一个动作和讲话，动作不得重新开始或重复执行。第 1 段为跨镜拆分的讲话。原动作描述以某句台词为触发时，仅在触发句出现在本段实际台词、且说到该句的时间执行；本段未说出的触发句所对应动作不得提前执行，前镜已经完成的动作不得重复执行。",
+              "continuity": "林夏坐在沙发。",
+              "visualStyle": "真人写实",
+              "globalRules": "画面全程无字幕、无文字叠加、无水印、无 logo、无额外文字标识；无背景音乐、无 BGM、无配乐，只保留纯画面、剧情人声与环境/动作音效。"
+            }
+          },
+          {
+            "title": "问候",
+            "sceneName": "客厅",
+            "durationSeconds": 6,
+            "visual": "林夏说话。",
+            "dialogue": "我知道了，现在就去安排。",
+            "prompt": "",
+            "timeline": [
+              {
+                "startSeconds": 0,
+                "endSeconds": 6,
+                "shotSize": "中景",
+                "camera": "固定",
+                "action": "林夏说话。",
+                "dialogue": "我知道了，现在就去安排。",
+                "speaker": "林夏",
+                "continuityState": {
+                  "start": "林夏坐在沙发。",
+                  "end": "林夏坐在沙发。",
+                  "domain": "客厅|现实|D1",
+                  "changeAt": "none",
+                  "evidence": ""
+                },
+                "actionContinuation": false
+              }
+            ],
+            "structuredPrompt": {
+              "characters": [
+                "林夏"
+              ],
+              "scenes": [
+                "客厅"
+              ],
+              "props": [],
+              "voiceBindings": [
+                {
+                  "character": "林夏",
+                  "voice": "清晰自然女声"
+                }
+              ],
+              "sceneState": "林夏坐在沙发。",
+              "performance": "自然平静",
+              "continuity": "林夏坐在沙发。",
+              "visualStyle": "真人写实",
+              "globalRules": "画面全程无字幕、无文字叠加、无水印、无 logo、无额外文字标识；无背景音乐、无 BGM、无配乐，只保留纯画面、剧情人声与环境/动作音效。"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "duration": 6,
+      "intelligent": true,
+      "shots": [
+        {
+          "title": "问候",
+          "sceneName": "客厅",
+          "durationSeconds": 15,
+          "visual": "林夏说话。",
+          "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+          "prompt": "",
+          "timeline": [
+            {
+              "startSeconds": 0,
+              "endSeconds": 15,
+              "shotSize": "中景",
+              "camera": "固定",
+              "action": "林夏说话。",
+              "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+              "speaker": "林夏",
+              "continuityState": {
+                "start": "林夏坐在沙发。",
+                "end": "林夏坐在沙发。",
+                "domain": "客厅|现实|D1",
+                "changeAt": "none",
+                "evidence": ""
+              }
+            }
+          ],
+          "structuredPrompt": {
+            "characters": [
+              "林夏"
+            ],
+            "scenes": [
+              "客厅"
+            ],
+            "props": [],
+            "voiceBindings": [
+              {
+                "character": "林夏",
+                "voice": "清晰自然女声"
+              }
+            ],
+            "sceneState": "林夏坐在沙发。",
+            "performance": "自然平静",
+            "continuity": "林夏坐在沙发。",
+            "visualStyle": "真人写实",
+            "globalRules": ""
+          }
+        },
+        {
+          "title": "问候",
+          "sceneName": "客厅",
+          "durationSeconds": 15,
+          "visual": "林夏说话。",
+          "dialogue": "我知道了，现在就去安排。",
+          "prompt": "",
+          "timeline": [
+            {
+              "startSeconds": 0,
+              "endSeconds": 15,
+              "shotSize": "中景",
+              "camera": "固定",
+              "action": "林夏说话。",
+              "dialogue": "我知道了，现在就去安排。",
+              "speaker": "林夏",
+              "continuityState": {
+                "start": "林夏坐在沙发。",
+                "end": "林夏坐在沙发。",
+                "domain": "客厅|现实|D1",
+                "changeAt": "none",
+                "evidence": ""
+              }
+            }
+          ],
+          "structuredPrompt": {
+            "characters": [
+              "林夏"
+            ],
+            "scenes": [
+              "客厅"
+            ],
+            "props": [],
+            "voiceBindings": [
+              {
+                "character": "林夏",
+                "voice": "清晰自然女声"
+              }
+            ],
+            "sceneState": "林夏坐在沙发。",
+            "performance": "自然平静",
+            "continuity": "林夏坐在沙发。",
+            "visualStyle": "真人写实",
+            "globalRules": ""
+          }
+        }
+      ],
+      "result": {
+        "version": 1,
+        "durationSeconds": 6,
+        "rawShots": [
+          {
+            "title": "问候",
+            "sceneName": "客厅",
+            "durationSeconds": 15,
+            "visual": "林夏说话。",
+            "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+            "prompt": "",
+            "timeline": [
+              {
+                "startSeconds": 0,
+                "endSeconds": 15,
+                "shotSize": "中景",
+                "camera": "固定",
+                "action": "林夏说话。",
+                "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+                "speaker": "林夏",
+                "continuityState": {
+                  "start": "林夏坐在沙发。",
+                  "end": "林夏坐在沙发。",
+                  "domain": "客厅|现实|D1",
+                  "changeAt": "none",
+                  "evidence": ""
+                }
+              }
+            ],
+            "structuredPrompt": {
+              "characters": [
+                "林夏"
+              ],
+              "scenes": [
+                "客厅"
+              ],
+              "props": [],
+              "voiceBindings": [
+                {
+                  "character": "林夏",
+                  "voice": "清晰自然女声"
+                }
+              ],
+              "sceneState": "林夏坐在沙发。",
+              "performance": "自然平静",
+              "continuity": "林夏坐在沙发。",
+              "visualStyle": "真人写实",
+              "globalRules": ""
+            }
+          },
+          {
+            "title": "问候",
+            "sceneName": "客厅",
+            "durationSeconds": 15,
+            "visual": "林夏说话。",
+            "dialogue": "我知道了，现在就去安排。",
+            "prompt": "",
+            "timeline": [
+              {
+                "startSeconds": 0,
+                "endSeconds": 15,
+                "shotSize": "中景",
+                "camera": "固定",
+                "action": "林夏说话。",
+                "dialogue": "我知道了，现在就去安排。",
+                "speaker": "林夏",
+                "continuityState": {
+                  "start": "林夏坐在沙发。",
+                  "end": "林夏坐在沙发。",
+                  "domain": "客厅|现实|D1",
+                  "changeAt": "none",
+                  "evidence": ""
+                }
+              }
+            ],
+            "structuredPrompt": {
+              "characters": [
+                "林夏"
+              ],
+              "scenes": [
+                "客厅"
+              ],
+              "props": [],
+              "voiceBindings": [
+                {
+                  "character": "林夏",
+                  "voice": "清晰自然女声"
+                }
+              ],
+              "sceneState": "林夏坐在沙发。",
+              "performance": "自然平静",
+              "continuity": "林夏坐在沙发。",
+              "visualStyle": "真人写实",
+              "globalRules": ""
+            }
+          }
+        ],
+        "shots": [
+          {
+            "title": "问候",
+            "sceneName": "客厅",
+            "durationSeconds": 8,
+            "visual": "林夏说话。",
+            "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+            "prompt": "",
+            "timeline": [
+              {
+                "startSeconds": 0,
+                "endSeconds": 8,
+                "shotSize": "中景",
+                "camera": "固定",
+                "action": "林夏说话。",
+                "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+                "speaker": "林夏",
+                "continuityState": {
+                  "start": "林夏坐在沙发。",
+                  "end": "林夏坐在沙发。",
+                  "domain": "客厅|现实|D1",
+                  "changeAt": "none",
+                  "evidence": ""
+                },
+                "actionContinuation": false
+              }
+            ],
+            "structuredPrompt": {
+              "characters": [
+                "林夏"
+              ],
+              "scenes": [
+                "客厅"
+              ],
+              "props": [],
+              "voiceBindings": [
+                {
+                  "character": "林夏",
+                  "voice": "清晰自然女声"
+                }
+              ],
+              "sceneState": "林夏坐在沙发。",
+              "performance": "自然平静",
+              "continuity": "林夏坐在沙发。",
+              "visualStyle": "真人写实",
+              "globalRules": "画面全程无字幕、无文字叠加、无水印、无 logo、无额外文字标识；无背景音乐、无 BGM、无配乐，只保留纯画面、剧情人声与环境/动作音效。"
+            }
+          },
+          {
+            "title": "问候",
+            "sceneName": "客厅",
+            "durationSeconds": 4,
+            "visual": "林夏说话。",
+            "dialogue": "我知道了，现在就去安排。",
+            "prompt": "",
+            "timeline": [
+              {
+                "startSeconds": 0,
+                "endSeconds": 4,
+                "shotSize": "中景",
+                "camera": "固定",
+                "action": "林夏说话。",
+                "dialogue": "我知道了，现在就去安排。",
+                "speaker": "林夏",
+                "continuityState": {
+                  "start": "林夏坐在沙发。",
+                  "end": "林夏坐在沙发。",
+                  "domain": "客厅|现实|D1",
+                  "changeAt": "none",
+                  "evidence": ""
+                },
+                "actionContinuation": false
+              }
+            ],
+            "structuredPrompt": {
+              "characters": [
+                "林夏"
+              ],
+              "scenes": [
+                "客厅"
+              ],
+              "props": [],
+              "voiceBindings": [
+                {
+                  "character": "林夏",
+                  "voice": "清晰自然女声"
+                }
+              ],
+              "sceneState": "林夏坐在沙发。",
+              "performance": "自然平静",
+              "continuity": "林夏坐在沙发。",
+              "visualStyle": "真人写实",
+              "globalRules": "画面全程无字幕、无文字叠加、无水印、无 logo、无额外文字标识；无背景音乐、无 BGM、无配乐，只保留纯画面、剧情人声与环境/动作音效。"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "duration": 15,
+      "intelligent": false,
+      "shots": [
+        {
+          "title": "问候",
+          "sceneName": "客厅",
+          "durationSeconds": 15,
+          "visual": "林夏说话。",
+          "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+          "prompt": "",
+          "timeline": [
+            {
+              "startSeconds": 0,
+              "endSeconds": 15,
+              "shotSize": "中景",
+              "camera": "固定",
+              "action": "林夏说话。",
+              "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+              "speaker": "林夏",
+              "continuityState": {
+                "start": "林夏坐在沙发。",
+                "end": "林夏坐在沙发。",
+                "domain": "客厅|现实|D1",
+                "changeAt": "none",
+                "evidence": ""
+              }
+            }
+          ],
+          "structuredPrompt": {
+            "characters": [
+              "林夏"
+            ],
+            "scenes": [
+              "客厅"
+            ],
+            "props": [],
+            "voiceBindings": [
+              {
+                "character": "林夏",
+                "voice": "清晰自然女声"
+              }
+            ],
+            "sceneState": "林夏坐在沙发。",
+            "performance": "自然平静",
+            "continuity": "林夏坐在沙发。",
+            "visualStyle": "真人写实",
+            "globalRules": ""
+          }
+        },
+        {
+          "title": "问候",
+          "sceneName": "客厅",
+          "durationSeconds": 15,
+          "visual": "林夏说话。",
+          "dialogue": "我知道了，现在就去安排。",
+          "prompt": "",
+          "timeline": [
+            {
+              "startSeconds": 0,
+              "endSeconds": 15,
+              "shotSize": "中景",
+              "camera": "固定",
+              "action": "林夏说话。",
+              "dialogue": "我知道了，现在就去安排。",
+              "speaker": "林夏",
+              "continuityState": {
+                "start": "林夏坐在沙发。",
+                "end": "林夏坐在沙发。",
+                "domain": "客厅|现实|D1",
+                "changeAt": "none",
+                "evidence": ""
+              }
+            }
+          ],
+          "structuredPrompt": {
+            "characters": [
+              "林夏"
+            ],
+            "scenes": [
+              "客厅"
+            ],
+            "props": [],
+            "voiceBindings": [
+              {
+                "character": "林夏",
+                "voice": "清晰自然女声"
+              }
+            ],
+            "sceneState": "林夏坐在沙发。",
+            "performance": "自然平静",
+            "continuity": "林夏坐在沙发。",
+            "visualStyle": "真人写实",
+            "globalRules": ""
+          }
+        }
+      ],
+      "result": {
+        "version": 1,
+        "durationSeconds": 15,
+        "rawShots": [
+          {
+            "title": "问候",
+            "sceneName": "客厅",
+            "durationSeconds": 15,
+            "visual": "林夏说话。",
+            "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+            "prompt": "",
+            "timeline": [
+              {
+                "startSeconds": 0,
+                "endSeconds": 15,
+                "shotSize": "中景",
+                "camera": "固定",
+                "action": "林夏说话。",
+                "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+                "speaker": "林夏",
+                "continuityState": {
+                  "start": "林夏坐在沙发。",
+                  "end": "林夏坐在沙发。",
+                  "domain": "客厅|现实|D1",
+                  "changeAt": "none",
+                  "evidence": ""
+                }
+              }
+            ],
+            "structuredPrompt": {
+              "characters": [
+                "林夏"
+              ],
+              "scenes": [
+                "客厅"
+              ],
+              "props": [],
+              "voiceBindings": [
+                {
+                  "character": "林夏",
+                  "voice": "清晰自然女声"
+                }
+              ],
+              "sceneState": "林夏坐在沙发。",
+              "performance": "自然平静",
+              "continuity": "林夏坐在沙发。",
+              "visualStyle": "真人写实",
+              "globalRules": ""
+            }
+          },
+          {
+            "title": "问候",
+            "sceneName": "客厅",
+            "durationSeconds": 15,
+            "visual": "林夏说话。",
+            "dialogue": "我知道了，现在就去安排。",
+            "prompt": "",
+            "timeline": [
+              {
+                "startSeconds": 0,
+                "endSeconds": 15,
+                "shotSize": "中景",
+                "camera": "固定",
+                "action": "林夏说话。",
+                "dialogue": "我知道了，现在就去安排。",
+                "speaker": "林夏",
+                "continuityState": {
+                  "start": "林夏坐在沙发。",
+                  "end": "林夏坐在沙发。",
+                  "domain": "客厅|现实|D1",
+                  "changeAt": "none",
+                  "evidence": ""
+                }
+              }
+            ],
+            "structuredPrompt": {
+              "characters": [
+                "林夏"
+              ],
+              "scenes": [
+                "客厅"
+              ],
+              "props": [],
+              "voiceBindings": [
+                {
+                  "character": "林夏",
+                  "voice": "清晰自然女声"
+                }
+              ],
+              "sceneState": "林夏坐在沙发。",
+              "performance": "自然平静",
+              "continuity": "林夏坐在沙发。",
+              "visualStyle": "真人写实",
+              "globalRules": ""
+            }
+          }
+        ],
+        "shots": [
+          {
+            "title": "客厅 · 连续分镜",
+            "sceneName": "客厅",
+            "durationSeconds": 15,
+            "visual": "林夏说话。\n林夏说话。",
+            "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。\n我知道了，现在就去安排。",
+            "prompt": "",
+            "timeline": [
+              {
+                "startSeconds": 0,
+                "endSeconds": 9.4,
+                "shotSize": "中景",
+                "camera": "固定",
+                "action": "林夏说话。",
+                "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+                "speaker": "林夏",
+                "continuityState": {
+                  "start": "林夏坐在沙发。",
+                  "end": "林夏坐在沙发。",
+                  "domain": "客厅|现实|D1",
+                  "changeAt": "none",
+                  "evidence": ""
+                },
+                "actionContinuation": false
+              },
+              {
+                "startSeconds": 9.4,
+                "endSeconds": 15,
+                "shotSize": "中景",
+                "camera": "固定",
+                "action": "林夏说话。",
+                "dialogue": "我知道了，现在就去安排。",
+                "speaker": "林夏",
+                "continuityState": {
+                  "start": "林夏坐在沙发。",
+                  "end": "林夏坐在沙发。",
+                  "domain": "客厅|现实|D1",
+                  "changeAt": "none",
+                  "evidence": ""
+                },
+                "actionContinuation": false
+              }
+            ],
+            "structuredPrompt": {
+              "characters": [
+                "林夏"
+              ],
+              "scenes": [
+                "客厅"
+              ],
+              "props": [],
+              "voiceBindings": [
+                {
+                  "character": "林夏",
+                  "voice": "清晰自然女声"
+                }
+              ],
+              "sceneState": "林夏坐在沙发。",
+              "performance": "按本镜时间轴顺序表演，各段动作、情绪和说话内容仅限本段；后续动作不得提前发生。",
+              "continuity": "林夏坐在沙发。",
+              "visualStyle": "真人写实",
+              "globalRules": "画面全程无字幕、无文字叠加、无水印、无 logo、无额外文字标识；无背景音乐、无 BGM、无配乐，只保留纯画面、剧情人声与环境/动作音效。"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "duration": 15,
+      "intelligent": true,
+      "shots": [
+        {
+          "title": "问候",
+          "sceneName": "客厅",
+          "durationSeconds": 15,
+          "visual": "林夏说话。",
+          "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+          "prompt": "",
+          "timeline": [
+            {
+              "startSeconds": 0,
+              "endSeconds": 15,
+              "shotSize": "中景",
+              "camera": "固定",
+              "action": "林夏说话。",
+              "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+              "speaker": "林夏",
+              "continuityState": {
+                "start": "林夏坐在沙发。",
+                "end": "林夏坐在沙发。",
+                "domain": "客厅|现实|D1",
+                "changeAt": "none",
+                "evidence": ""
+              }
+            }
+          ],
+          "structuredPrompt": {
+            "characters": [
+              "林夏"
+            ],
+            "scenes": [
+              "客厅"
+            ],
+            "props": [],
+            "voiceBindings": [
+              {
+                "character": "林夏",
+                "voice": "清晰自然女声"
+              }
+            ],
+            "sceneState": "林夏坐在沙发。",
+            "performance": "自然平静",
+            "continuity": "林夏坐在沙发。",
+            "visualStyle": "真人写实",
+            "globalRules": ""
+          }
+        },
+        {
+          "title": "问候",
+          "sceneName": "客厅",
+          "durationSeconds": 15,
+          "visual": "林夏说话。",
+          "dialogue": "我知道了，现在就去安排。",
+          "prompt": "",
+          "timeline": [
+            {
+              "startSeconds": 0,
+              "endSeconds": 15,
+              "shotSize": "中景",
+              "camera": "固定",
+              "action": "林夏说话。",
+              "dialogue": "我知道了，现在就去安排。",
+              "speaker": "林夏",
+              "continuityState": {
+                "start": "林夏坐在沙发。",
+                "end": "林夏坐在沙发。",
+                "domain": "客厅|现实|D1",
+                "changeAt": "none",
+                "evidence": ""
+              }
+            }
+          ],
+          "structuredPrompt": {
+            "characters": [
+              "林夏"
+            ],
+            "scenes": [
+              "客厅"
+            ],
+            "props": [],
+            "voiceBindings": [
+              {
+                "character": "林夏",
+                "voice": "清晰自然女声"
+              }
+            ],
+            "sceneState": "林夏坐在沙发。",
+            "performance": "自然平静",
+            "continuity": "林夏坐在沙发。",
+            "visualStyle": "真人写实",
+            "globalRules": ""
+          }
+        }
+      ],
+      "result": {
+        "version": 1,
+        "durationSeconds": 15,
+        "rawShots": [
+          {
+            "title": "问候",
+            "sceneName": "客厅",
+            "durationSeconds": 15,
+            "visual": "林夏说话。",
+            "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+            "prompt": "",
+            "timeline": [
+              {
+                "startSeconds": 0,
+                "endSeconds": 15,
+                "shotSize": "中景",
+                "camera": "固定",
+                "action": "林夏说话。",
+                "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+                "speaker": "林夏",
+                "continuityState": {
+                  "start": "林夏坐在沙发。",
+                  "end": "林夏坐在沙发。",
+                  "domain": "客厅|现实|D1",
+                  "changeAt": "none",
+                  "evidence": ""
+                }
+              }
+            ],
+            "structuredPrompt": {
+              "characters": [
+                "林夏"
+              ],
+              "scenes": [
+                "客厅"
+              ],
+              "props": [],
+              "voiceBindings": [
+                {
+                  "character": "林夏",
+                  "voice": "清晰自然女声"
+                }
+              ],
+              "sceneState": "林夏坐在沙发。",
+              "performance": "自然平静",
+              "continuity": "林夏坐在沙发。",
+              "visualStyle": "真人写实",
+              "globalRules": ""
+            }
+          },
+          {
+            "title": "问候",
+            "sceneName": "客厅",
+            "durationSeconds": 15,
+            "visual": "林夏说话。",
+            "dialogue": "我知道了，现在就去安排。",
+            "prompt": "",
+            "timeline": [
+              {
+                "startSeconds": 0,
+                "endSeconds": 15,
+                "shotSize": "中景",
+                "camera": "固定",
+                "action": "林夏说话。",
+                "dialogue": "我知道了，现在就去安排。",
+                "speaker": "林夏",
+                "continuityState": {
+                  "start": "林夏坐在沙发。",
+                  "end": "林夏坐在沙发。",
+                  "domain": "客厅|现实|D1",
+                  "changeAt": "none",
+                  "evidence": ""
+                }
+              }
+            ],
+            "structuredPrompt": {
+              "characters": [
+                "林夏"
+              ],
+              "scenes": [
+                "客厅"
+              ],
+              "props": [],
+              "voiceBindings": [
+                {
+                  "character": "林夏",
+                  "voice": "清晰自然女声"
+                }
+              ],
+              "sceneState": "林夏坐在沙发。",
+              "performance": "自然平静",
+              "continuity": "林夏坐在沙发。",
+              "visualStyle": "真人写实",
+              "globalRules": ""
+            }
+          }
+        ],
+        "shots": [
+          {
+            "title": "客厅 · 连续分镜",
+            "sceneName": "客厅",
+            "durationSeconds": 11,
+            "visual": "林夏说话。\n林夏说话。",
+            "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。\n我知道了，现在就去安排。",
+            "prompt": "",
+            "timeline": [
+              {
+                "startSeconds": 0,
+                "endSeconds": 7.8,
+                "shotSize": "中景",
+                "camera": "固定",
+                "action": "林夏说话。",
+                "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+                "speaker": "林夏",
+                "continuityState": {
+                  "start": "林夏坐在沙发。",
+                  "end": "林夏坐在沙发。",
+                  "domain": "客厅|现实|D1",
+                  "changeAt": "none",
+                  "evidence": ""
+                },
+                "actionContinuation": false
+              },
+              {
+                "startSeconds": 7.8,
+                "endSeconds": 11,
+                "shotSize": "中景",
+                "camera": "固定",
+                "action": "林夏说话。",
+                "dialogue": "我知道了，现在就去安排。",
+                "speaker": "林夏",
+                "continuityState": {
+                  "start": "林夏坐在沙发。",
+                  "end": "林夏坐在沙发。",
+                  "domain": "客厅|现实|D1",
+                  "changeAt": "none",
+                  "evidence": ""
+                },
+                "actionContinuation": false
+              }
+            ],
+            "structuredPrompt": {
+              "characters": [
+                "林夏"
+              ],
+              "scenes": [
+                "客厅"
+              ],
+              "props": [],
+              "voiceBindings": [
+                {
+                  "character": "林夏",
+                  "voice": "清晰自然女声"
+                }
+              ],
+              "sceneState": "林夏坐在沙发。",
+              "performance": "按本镜时间轴顺序表演，各段动作、情绪和说话内容仅限本段；后续动作不得提前发生。",
+              "continuity": "林夏坐在沙发。",
+              "visualStyle": "真人写实",
+              "globalRules": "画面全程无字幕、无文字叠加、无水印、无 logo、无额外文字标识；无背景音乐、无 BGM、无配乐，只保留纯画面、剧情人声与环境/动作音效。"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "duration": 30,
+      "intelligent": false,
+      "shots": [
+        {
+          "title": "问候",
+          "sceneName": "客厅",
+          "durationSeconds": 15,
+          "visual": "林夏说话。",
+          "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+          "prompt": "",
+          "timeline": [
+            {
+              "startSeconds": 0,
+              "endSeconds": 15,
+              "shotSize": "中景",
+              "camera": "固定",
+              "action": "林夏说话。",
+              "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+              "speaker": "林夏",
+              "continuityState": {
+                "start": "林夏坐在沙发。",
+                "end": "林夏坐在沙发。",
+                "domain": "客厅|现实|D1",
+                "changeAt": "none",
+                "evidence": ""
+              }
+            }
+          ],
+          "structuredPrompt": {
+            "characters": [
+              "林夏"
+            ],
+            "scenes": [
+              "客厅"
+            ],
+            "props": [],
+            "voiceBindings": [
+              {
+                "character": "林夏",
+                "voice": "清晰自然女声"
+              }
+            ],
+            "sceneState": "林夏坐在沙发。",
+            "performance": "自然平静",
+            "continuity": "林夏坐在沙发。",
+            "visualStyle": "真人写实",
+            "globalRules": ""
+          }
+        },
+        {
+          "title": "问候",
+          "sceneName": "客厅",
+          "durationSeconds": 15,
+          "visual": "林夏说话。",
+          "dialogue": "我知道了，现在就去安排。",
+          "prompt": "",
+          "timeline": [
+            {
+              "startSeconds": 0,
+              "endSeconds": 15,
+              "shotSize": "中景",
+              "camera": "固定",
+              "action": "林夏说话。",
+              "dialogue": "我知道了，现在就去安排。",
+              "speaker": "林夏",
+              "continuityState": {
+                "start": "林夏坐在沙发。",
+                "end": "林夏坐在沙发。",
+                "domain": "客厅|现实|D1",
+                "changeAt": "none",
+                "evidence": ""
+              }
+            }
+          ],
+          "structuredPrompt": {
+            "characters": [
+              "林夏"
+            ],
+            "scenes": [
+              "客厅"
+            ],
+            "props": [],
+            "voiceBindings": [
+              {
+                "character": "林夏",
+                "voice": "清晰自然女声"
+              }
+            ],
+            "sceneState": "林夏坐在沙发。",
+            "performance": "自然平静",
+            "continuity": "林夏坐在沙发。",
+            "visualStyle": "真人写实",
+            "globalRules": ""
+          }
+        }
+      ],
+      "result": {
+        "version": 1,
+        "durationSeconds": 30,
+        "rawShots": [
+          {
+            "title": "问候",
+            "sceneName": "客厅",
+            "durationSeconds": 15,
+            "visual": "林夏说话。",
+            "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+            "prompt": "",
+            "timeline": [
+              {
+                "startSeconds": 0,
+                "endSeconds": 15,
+                "shotSize": "中景",
+                "camera": "固定",
+                "action": "林夏说话。",
+                "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+                "speaker": "林夏",
+                "continuityState": {
+                  "start": "林夏坐在沙发。",
+                  "end": "林夏坐在沙发。",
+                  "domain": "客厅|现实|D1",
+                  "changeAt": "none",
+                  "evidence": ""
+                }
+              }
+            ],
+            "structuredPrompt": {
+              "characters": [
+                "林夏"
+              ],
+              "scenes": [
+                "客厅"
+              ],
+              "props": [],
+              "voiceBindings": [
+                {
+                  "character": "林夏",
+                  "voice": "清晰自然女声"
+                }
+              ],
+              "sceneState": "林夏坐在沙发。",
+              "performance": "自然平静",
+              "continuity": "林夏坐在沙发。",
+              "visualStyle": "真人写实",
+              "globalRules": ""
+            }
+          },
+          {
+            "title": "问候",
+            "sceneName": "客厅",
+            "durationSeconds": 15,
+            "visual": "林夏说话。",
+            "dialogue": "我知道了，现在就去安排。",
+            "prompt": "",
+            "timeline": [
+              {
+                "startSeconds": 0,
+                "endSeconds": 15,
+                "shotSize": "中景",
+                "camera": "固定",
+                "action": "林夏说话。",
+                "dialogue": "我知道了，现在就去安排。",
+                "speaker": "林夏",
+                "continuityState": {
+                  "start": "林夏坐在沙发。",
+                  "end": "林夏坐在沙发。",
+                  "domain": "客厅|现实|D1",
+                  "changeAt": "none",
+                  "evidence": ""
+                }
+              }
+            ],
+            "structuredPrompt": {
+              "characters": [
+                "林夏"
+              ],
+              "scenes": [
+                "客厅"
+              ],
+              "props": [],
+              "voiceBindings": [
+                {
+                  "character": "林夏",
+                  "voice": "清晰自然女声"
+                }
+              ],
+              "sceneState": "林夏坐在沙发。",
+              "performance": "自然平静",
+              "continuity": "林夏坐在沙发。",
+              "visualStyle": "真人写实",
+              "globalRules": ""
+            }
+          }
+        ],
+        "shots": [
+          {
+            "title": "客厅 · 连续分镜",
+            "sceneName": "客厅",
+            "durationSeconds": 30,
+            "visual": "林夏说话。\n林夏说话。",
+            "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。\n我知道了，现在就去安排。",
+            "prompt": "",
+            "timeline": [
+              {
+                "startSeconds": 0,
+                "endSeconds": 15,
+                "shotSize": "中景",
+                "camera": "固定",
+                "action": "林夏说话。",
+                "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+                "speaker": "林夏",
+                "continuityState": {
+                  "start": "林夏坐在沙发。",
+                  "end": "林夏坐在沙发。",
+                  "domain": "客厅|现实|D1",
+                  "changeAt": "none",
+                  "evidence": ""
+                },
+                "actionContinuation": false
+              },
+              {
+                "startSeconds": 15,
+                "endSeconds": 30,
+                "shotSize": "中景",
+                "camera": "固定",
+                "action": "林夏说话。",
+                "dialogue": "我知道了，现在就去安排。",
+                "speaker": "林夏",
+                "continuityState": {
+                  "start": "林夏坐在沙发。",
+                  "end": "林夏坐在沙发。",
+                  "domain": "客厅|现实|D1",
+                  "changeAt": "none",
+                  "evidence": ""
+                },
+                "actionContinuation": false
+              }
+            ],
+            "structuredPrompt": {
+              "characters": [
+                "林夏"
+              ],
+              "scenes": [
+                "客厅"
+              ],
+              "props": [],
+              "voiceBindings": [
+                {
+                  "character": "林夏",
+                  "voice": "清晰自然女声"
+                }
+              ],
+              "sceneState": "林夏坐在沙发。",
+              "performance": "按本镜时间轴顺序表演，各段动作、情绪和说话内容仅限本段；后续动作不得提前发生。",
+              "continuity": "林夏坐在沙发。",
+              "visualStyle": "真人写实",
+              "globalRules": "画面全程无字幕、无文字叠加、无水印、无 logo、无额外文字标识；无背景音乐、无 BGM、无配乐，只保留纯画面、剧情人声与环境/动作音效。"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "duration": 30,
+      "intelligent": true,
+      "shots": [
+        {
+          "title": "问候",
+          "sceneName": "客厅",
+          "durationSeconds": 15,
+          "visual": "林夏说话。",
+          "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+          "prompt": "",
+          "timeline": [
+            {
+              "startSeconds": 0,
+              "endSeconds": 15,
+              "shotSize": "中景",
+              "camera": "固定",
+              "action": "林夏说话。",
+              "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+              "speaker": "林夏",
+              "continuityState": {
+                "start": "林夏坐在沙发。",
+                "end": "林夏坐在沙发。",
+                "domain": "客厅|现实|D1",
+                "changeAt": "none",
+                "evidence": ""
+              }
+            }
+          ],
+          "structuredPrompt": {
+            "characters": [
+              "林夏"
+            ],
+            "scenes": [
+              "客厅"
+            ],
+            "props": [],
+            "voiceBindings": [
+              {
+                "character": "林夏",
+                "voice": "清晰自然女声"
+              }
+            ],
+            "sceneState": "林夏坐在沙发。",
+            "performance": "自然平静",
+            "continuity": "林夏坐在沙发。",
+            "visualStyle": "真人写实",
+            "globalRules": ""
+          }
+        },
+        {
+          "title": "问候",
+          "sceneName": "客厅",
+          "durationSeconds": 15,
+          "visual": "林夏说话。",
+          "dialogue": "我知道了，现在就去安排。",
+          "prompt": "",
+          "timeline": [
+            {
+              "startSeconds": 0,
+              "endSeconds": 15,
+              "shotSize": "中景",
+              "camera": "固定",
+              "action": "林夏说话。",
+              "dialogue": "我知道了，现在就去安排。",
+              "speaker": "林夏",
+              "continuityState": {
+                "start": "林夏坐在沙发。",
+                "end": "林夏坐在沙发。",
+                "domain": "客厅|现实|D1",
+                "changeAt": "none",
+                "evidence": ""
+              }
+            }
+          ],
+          "structuredPrompt": {
+            "characters": [
+              "林夏"
+            ],
+            "scenes": [
+              "客厅"
+            ],
+            "props": [],
+            "voiceBindings": [
+              {
+                "character": "林夏",
+                "voice": "清晰自然女声"
+              }
+            ],
+            "sceneState": "林夏坐在沙发。",
+            "performance": "自然平静",
+            "continuity": "林夏坐在沙发。",
+            "visualStyle": "真人写实",
+            "globalRules": ""
+          }
+        }
+      ],
+      "result": {
+        "version": 1,
+        "durationSeconds": 30,
+        "rawShots": [
+          {
+            "title": "问候",
+            "sceneName": "客厅",
+            "durationSeconds": 15,
+            "visual": "林夏说话。",
+            "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+            "prompt": "",
+            "timeline": [
+              {
+                "startSeconds": 0,
+                "endSeconds": 15,
+                "shotSize": "中景",
+                "camera": "固定",
+                "action": "林夏说话。",
+                "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+                "speaker": "林夏",
+                "continuityState": {
+                  "start": "林夏坐在沙发。",
+                  "end": "林夏坐在沙发。",
+                  "domain": "客厅|现实|D1",
+                  "changeAt": "none",
+                  "evidence": ""
+                }
+              }
+            ],
+            "structuredPrompt": {
+              "characters": [
+                "林夏"
+              ],
+              "scenes": [
+                "客厅"
+              ],
+              "props": [],
+              "voiceBindings": [
+                {
+                  "character": "林夏",
+                  "voice": "清晰自然女声"
+                }
+              ],
+              "sceneState": "林夏坐在沙发。",
+              "performance": "自然平静",
+              "continuity": "林夏坐在沙发。",
+              "visualStyle": "真人写实",
+              "globalRules": ""
+            }
+          },
+          {
+            "title": "问候",
+            "sceneName": "客厅",
+            "durationSeconds": 15,
+            "visual": "林夏说话。",
+            "dialogue": "我知道了，现在就去安排。",
+            "prompt": "",
+            "timeline": [
+              {
+                "startSeconds": 0,
+                "endSeconds": 15,
+                "shotSize": "中景",
+                "camera": "固定",
+                "action": "林夏说话。",
+                "dialogue": "我知道了，现在就去安排。",
+                "speaker": "林夏",
+                "continuityState": {
+                  "start": "林夏坐在沙发。",
+                  "end": "林夏坐在沙发。",
+                  "domain": "客厅|现实|D1",
+                  "changeAt": "none",
+                  "evidence": ""
+                }
+              }
+            ],
+            "structuredPrompt": {
+              "characters": [
+                "林夏"
+              ],
+              "scenes": [
+                "客厅"
+              ],
+              "props": [],
+              "voiceBindings": [
+                {
+                  "character": "林夏",
+                  "voice": "清晰自然女声"
+                }
+              ],
+              "sceneState": "林夏坐在沙发。",
+              "performance": "自然平静",
+              "continuity": "林夏坐在沙发。",
+              "visualStyle": "真人写实",
+              "globalRules": ""
+            }
+          }
+        ],
+        "shots": [
+          {
+            "title": "客厅 · 连续分镜",
+            "sceneName": "客厅",
+            "durationSeconds": 11,
+            "visual": "林夏说话。\n林夏说话。",
+            "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。\n我知道了，现在就去安排。",
+            "prompt": "",
+            "timeline": [
+              {
+                "startSeconds": 0,
+                "endSeconds": 7.8,
+                "shotSize": "中景",
+                "camera": "固定",
+                "action": "林夏说话。",
+                "dialogue": "今天的价格是123,456.78元，请在明天下午三点之前完成付款，谢谢。",
+                "speaker": "林夏",
+                "continuityState": {
+                  "start": "林夏坐在沙发。",
+                  "end": "林夏坐在沙发。",
+                  "domain": "客厅|现实|D1",
+                  "changeAt": "none",
+                  "evidence": ""
+                },
+                "actionContinuation": false
+              },
+              {
+                "startSeconds": 7.8,
+                "endSeconds": 11,
+                "shotSize": "中景",
+                "camera": "固定",
+                "action": "林夏说话。",
+                "dialogue": "我知道了，现在就去安排。",
+                "speaker": "林夏",
+                "continuityState": {
+                  "start": "林夏坐在沙发。",
+                  "end": "林夏坐在沙发。",
+                  "domain": "客厅|现实|D1",
+                  "changeAt": "none",
+                  "evidence": ""
+                },
+                "actionContinuation": false
+              }
+            ],
+            "structuredPrompt": {
+              "characters": [
+                "林夏"
+              ],
+              "scenes": [
+                "客厅"
+              ],
+              "props": [],
+              "voiceBindings": [
+                {
+                  "character": "林夏",
+                  "voice": "清晰自然女声"
+                }
+              ],
+              "sceneState": "林夏坐在沙发。",
+              "performance": "按本镜时间轴顺序表演，各段动作、情绪和说话内容仅限本段；后续动作不得提前发生。",
+              "continuity": "林夏坐在沙发。",
+              "visualStyle": "真人写实",
+              "globalRules": "画面全程无字幕、无文字叠加、无水印、无 logo、无额外文字标识；无背景音乐、无 BGM、无配乐，只保留纯画面、剧情人声与环境/动作音效。"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

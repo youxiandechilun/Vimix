@@ -27,7 +27,7 @@ let loadSequence = 0;
 const scriptOpen = ref(false);
 const TYPE_LABEL = { IMAGE: "图片", VIDEO: "视频", AUDIO: "音频", TEXT: "文案" } as const;
 const EVENT_LABEL: Record<string, string> = { SAVE: "保存到作品库", EXTEND: "延长保留", RECOVER: "从恢复区恢复", RECOVERABLE: "到期进入恢复区",
-  EXPIRE: "到期进入恢复区", MOVE: "移入素材库", PURGE: "已清理", DELETE: "用户删除" };
+  EXPIRE: "到期进入恢复区", MOVE: "添加到素材库", PURGE: "已清理", DELETE: "用户删除" };
 
 async function load(): Promise<void> {
   const id = Number(route.params.workId), version = ++loadSequence, token = getToken();
@@ -116,14 +116,14 @@ async function remove(): Promise<void> {
           </dl>
           <div class="acts">
             <button type="button" class="btn primary lg" :disabled="!work.previewUrl && work.workType !== 'TEXT'" @click="actions.download(work)"><VIcon name="upload" />导出作品</button>
-            <button v-if="work.workType !== 'TEXT'" type="button" class="btn lg" :disabled="work.status === 'MOVED'" @click="move"><VIcon name="folder" />移入素材库</button>
+            <button v-if="work.workType !== 'TEXT'" type="button" class="btn lg" :disabled="work.status === 'MOVED'" @click="move"><VIcon name="folder" />添加到素材库</button>
             <button v-if="!work.permanent" type="button" class="btn lg" :disabled="work.status === 'MOVED'" @click="extend"><VIcon name="clock" />{{ work.status === "RECOVERABLE" ? "恢复" : "延长保留" }}</button>
           </div>
           <div class="acts2">
             <button type="button" class="btn lg" @click="router.push(backTo)"><VIcon name="arrow-left" />返回该博主作品</button>
             <button type="button" class="btn danger lg" :disabled="deleting" @click="actions.requestDeletion(work)"><VIcon name="trash" />删除作品</button>
           </div>
-          <div class="tip"><VIcon name="info" />移入素材库后永久保留，先检查容量；移动失败保留原期限。</div>
+          <div class="tip"><VIcon name="info" />添加到素材库后素材永久保留，作品仍按原期限保存；添加前检查容量。</div>
         </section>
         <section v-if="work.workType === 'TEXT' || events.length" class="card box">
           <template v-if="work.workType === 'TEXT'">

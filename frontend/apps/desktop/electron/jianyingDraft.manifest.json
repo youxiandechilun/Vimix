@@ -1,0 +1,43 @@
+{
+  "version": "0.1.219",
+  "scope": "Original pure buildJianyingDraft only; native import/registry lifecycle is separate and not wired by this module.",
+  "archive": {
+    "path": "D:/老马/laoma-desktop/resources/app.asar",
+    "sha256": "263e3fb91b6f3eb5d8e865033efdfa5705e37c62e3aa369412e192580001894a"
+  },
+  "source": {
+    "member": "jianying-draft.mjs",
+    "asarOffset": 85202,
+    "bytes": 2703,
+    "sha256": "6c511e11f3d053a614a337b005f71b16951e54083f7d71a0bfcbd0da3670ce1a",
+    "archiveDeclaredIntegrityVerified": true
+  },
+  "binding": {
+    "name": "buildJianyingDraft",
+    "sourceUtf8Offset": 173,
+    "sourceBytes": 2529,
+    "sourceSha256": "bdceaacb3c4792647074b05dad5aa5904b55ac54e62fdc95f89d5067305b110a",
+    "readableLines": [
+      3,
+      30
+    ]
+  },
+  "fixture": "tests/fixtures/laoma-jianying-draft.original.mjs",
+  "port": "electron/jianyingDraft.mts",
+  "runtimeChanges": [],
+  "typeOnlyChanges": [
+    "JianyingClip interface",
+    "name/readonly clips/uuid parameter annotations"
+  ],
+  "rea": {
+    "applicationEvidenceId": "ev_008d1b861bd4000207c39d3e23693a309c3e659eac8a459941435d920d779f75",
+    "exportEvidenceId": "ev_535c8afa90c3235fa9bbf4cd3b649f88a0e6c6864426a72952c0145c071510fa",
+    "moduleEvidenceId": "ev_90666ab965104291eaaae629bd72dfef695c04d3b417839516e5e67ba05eb9ab",
+    "ipcTraceEvidenceId": "ev_886fb4d42666a4143f9e3d1092846a6d99c52ef85b0bdea88a6149f5a931c52b",
+    "limitations": [
+      "Static syntax only; original application not executed.",
+      "Application graph partial; generator module and export complete within their selected views.",
+      "No claim of current Jianying installation compatibility or successful native import."
+    ]
+  }
+}

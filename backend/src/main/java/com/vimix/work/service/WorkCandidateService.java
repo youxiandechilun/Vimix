@@ -18,7 +18,7 @@ import org.springframework.stereotype.Service;
 public class WorkCandidateService {
     public record PendingView(long id, long projectId, String projectTitle, String kind, String title,
             Integer shotNo, String previewUrl, String textContent, Instant generatedAt, Instant expiresAt,
-            boolean isDev, boolean canSave, String unavailableReason, boolean canDiscard, String discardUnavailableReason) { }
+            boolean isDev, boolean studio, boolean canSave, String unavailableReason, boolean canDiscard, String discardUnavailableReason) { }
 
     private final WorkCandidateMapper mapper;
     private final CandidateMediaAccess media;
@@ -53,7 +53,7 @@ public class WorkCandidateService {
         }
         boolean inUse = row.objectId() != null && usage.inUse(row.userId(), row.objectId());
         return new PendingView(row.id(), row.projectId(), row.projectTitle(), row.kind(), row.title(), row.shotNo(),
-                url, row.textContent(), row.generatedAt(), row.expiresAt(), row.isDev(), reason == null, reason,
+                url, row.textContent(), row.generatedAt(), row.expiresAt(), row.isDev(), row.studio(), reason == null, reason,
                 !inUse, inUse ? CandidateService.IN_USE_MESSAGE : null);
     }
 

@@ -8,6 +8,7 @@ import type { Creator, Project, WorkGroup } from "@/types/content";
 export const useLibrary = defineStore("library", () => {
   const creators = ref<Creator[]>([]);
   const projects = ref<Project[]>([]);
+  const studioProjects = ref<Project[]>([]);
   const loaded = ref(false);
   const workGroups = ref<WorkGroup[]>([]);
   let refreshVersion = 0;
@@ -16,10 +17,11 @@ export const useLibrary = defineStore("library", () => {
   async function refresh(): Promise<void> {
     const version = ++refreshVersion;
     const token = getToken();
-    const [c, p] = await Promise.all([creatorApi.list(), workbenchApi.projects()]);
+    const [c, p, s] = await Promise.all([creatorApi.list(), workbenchApi.projects(), workbenchApi.projects("STUDIO")]);
     if (version !== refreshVersion || token !== getToken()) return;
     creators.value = c;
-    projects.value = p;
+    projects.value = p.filter(project => project.workspace !== "STUDIO");
+    studioProjects.value = s.filter(project => project.workspace !== "WORKBENCH");
     loaded.value = true;
   }
 
@@ -30,12 +32,12 @@ export const useLibrary = defineStore("library", () => {
   }
 
   function projectsOf(creatorId: number | null): Project[] {
-    return projects.value.filter((p) => p.creatorId === creatorId);
+    return projects.value.filter((p) => p.creatorId === creatorId && p.workspace !== "STUDIO");
   }
 
   function creator(id: number | null | undefined): Creator | undefined {
     return creators.value.find((c) => c.id === id);
   }
 
-  return { creators, projects, loaded, workGroups, refresh, refreshWorkGroups, projectsOf, creator };
+  return { creators, projects, studioProjects, loaded, workGroups, refresh, refreshWorkGroups, projectsOf, creator };
 });

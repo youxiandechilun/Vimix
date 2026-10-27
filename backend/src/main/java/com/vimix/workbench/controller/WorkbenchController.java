@@ -3,6 +3,7 @@ package com.vimix.workbench.controller;
 import com.vimix.agent.service.AgentUnitService;
 import com.vimix.common.auth.CurrentUser;
 import com.vimix.common.web.ApiResponse;
+import com.vimix.common.web.PageResult;
 import com.vimix.work.model.WorkRows.WorkRow;
 import com.vimix.workbench.model.WorkbenchRows.ProjectRow;
 import com.vimix.workbench.model.WorkbenchRows.RepeatConfigRow;
@@ -16,6 +17,7 @@ import com.vimix.workbench.service.ContextEstimateService;
 import com.vimix.workbench.service.ContextEstimateService.ContextEstimate;
 import com.vimix.workbench.service.ProjectService;
 import com.vimix.workbench.service.ProjectService.Setup;
+import com.vimix.workbench.service.ProjectService.Workspace;
 import com.vimix.workbench.service.RepeatConfigService;
 import com.vimix.workbench.service.WorkbenchViewService;
 import com.vimix.workbench.service.WorkbenchViewService.CandidateView;
@@ -34,6 +36,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /** 工作台：项目（会话）、选用资料、对话消息、候选与合成。 */
@@ -43,6 +46,8 @@ public class WorkbenchController {
 
     public record DraftRequest(@Size(max = 20000) String draft) {
     }
+
+    public record ProjectTitleRequest(String title) { }
 
     public record SelectionRequest(@NotBlank String itemType, @NotNull Long itemId, boolean selected) {
     }
@@ -98,8 +103,22 @@ public class WorkbenchController {
     }
 
     @GetMapping("/projects")
-    public ApiResponse<List<ProjectRow>> list(CurrentUser user) {
-        return ApiResponse.ok(projects.list(user.userId()));
+    public ApiResponse<List<ProjectRow>> list(CurrentUser user,
+            @RequestParam(defaultValue = "WORKBENCH") Workspace workspace) {
+        return ApiResponse.ok(projects.list(user.userId(), workspace));
+    }
+
+    @GetMapping("/projects/manage")
+    public ApiResponse<PageResult<ProjectRow>> manage(CurrentUser user,
+            @RequestParam(defaultValue = "false") boolean archived,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int pageSize) {
+        return ApiResponse.ok(projects.manage(user.userId(), archived, keyword, page, pageSize));
+    }
+
+    @PutMapping("/projects/{id}/title")
+    public ApiResponse<ProjectRow> rename(CurrentUser user, @PathVariable long id, @RequestBody ProjectTitleRequest request) {
+        return ApiResponse.ok(projects.rename(user.userId(), id, request.title()));
     }
 
     @PostMapping("/projects")
@@ -138,9 +157,10 @@ public class WorkbenchController {
     }
 
     @GetMapping("/projects/{id}/messages")
-    public ApiResponse<List<MessageView>> messages(CurrentUser user, @PathVariable long id) {
+    public ApiResponse<List<MessageView>> messages(CurrentUser user, @PathVariable long id,
+            @RequestParam(defaultValue = "false") boolean studio) {
         projects.get(user.userId(), id);
-        return ApiResponse.ok(views.messages(id));
+        return ApiResponse.ok(views.messages(id, studio));
     }
 
     @PostMapping("/projects/{id}/messages")

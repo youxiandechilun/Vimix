@@ -13,6 +13,20 @@ class VideoExecutionTest {
     private VideoExecution execution(List<Speech> speech,List<Effect> effects) {
         return new VideoExecution("CONTINUE","工作室","平视中景","人物甲站在桌前，双手自然垂下","右手靠近桌上的杯子","展示杯子后放回桌面",true,speech,effects,List.of("拿起、展示、放回三个阶段按顺序发生"));
     }
+    @Test void photographicDirectionIsFrozenAndSentToBothModelsWithoutChangingLegacyJsonShape() {
+        var legacy=execution(List.of(),List.of());
+        assertFalse(legacy.json().contains("shotSize"));
+        assertFalse(legacy.json().contains("cameraPosition"));
+        var directed=new VideoExecution("REBUILD","工作室","缓慢推近","人物站在窗边","站定","转头",true,
+                List.of(),List.of(),List.of("人物保持一致"),null,"近景","窗外侧平视");
+        assertEquals(directed,VideoExecution.read(directed.validate(5000,"").json()));
+        var shot=new ShotRow(1,1,1,5000,"人物自然转头","",null,null,"IMAGE_TO_VIDEO","镜头描述",null,false,directed.json());
+        for(String prompt:List.of(VideoPromptCompiler.image(shot,false,false),VideoPromptCompiler.video(shot,false))) {
+            assertTrue(prompt.contains("景别：近景"));
+            assertTrue(prompt.contains("机位：窗外侧平视"));
+            assertTrue(prompt.contains("缓慢推近"));
+        }
+    }
     @Test void validatesExactSpokenTextAndLocalTimelineWithoutSilentlyClipping() {
         var speech=new Speech("人物甲","ash","欢迎。",500,1700,"SYNTHESIZED","DIALOGUE",1.1);
         var e=execution(List.of(speech),List.of(new Effect("MONOCHROME",500,3000)));

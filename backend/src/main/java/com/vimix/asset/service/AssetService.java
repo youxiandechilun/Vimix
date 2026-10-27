@@ -59,6 +59,10 @@ public class AssetService {
         return mapper.find(userId, id).orElseThrow(BusinessException::notFound);
     }
 
+    public java.util.Optional<AssetRow> findFromWork(long userId, long workId) {
+        return mapper.findFromWork(userId, workId);
+    }
+
     public List<AssetListRow> byIds(long userId, List<Long> ids) {
         return ids.isEmpty() ? List.of() : mapper.listByIds(userId, ids);
     }
@@ -143,7 +147,7 @@ public class AssetService {
         capacity.requireStorageWithinLimit(userId);
         GeneratedId key = new GeneratedId();
         Instant now = clock.instant();
-        mapper.insert(key, new AssetRow(0, userId, type.name(), displayName(name, "作品"), "由作品库移入",
+        mapper.insert(key, new AssetRow(0, userId, type.name(), displayName(name, "作品"), "由作品库添加",
                 object == null ? null : object.id(), text, "WORK_MOVE", workId, now, now), now);
         return get(userId, key.value());
     }

@@ -7,7 +7,9 @@ import com.vimix.common.config.SecretResolver;
 import com.vimix.common.config.VimixProperties;
 import com.vimix.modelcfg.model.ModelRows.ModelRow;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -48,13 +50,17 @@ public class YuanAiVideoAdapter implements MediaAdapter {
         fields.put("resolution", "720p");
         String path = apiPath(input.model(), "/videos");
         JsonNode result;
-        if(input.inputImage()==null) result=http.post(input.model(),path,fields);
-        else if("grok-imagine-video-1.5-6s".equals(input.model().modelId())) {
-            // 用户提供的YuanAI实测：此型号支持Data URI；普通-6s型号不能套用这一结论。
+        if(input.inputImage()==null && input.referenceImages().isEmpty()) result=http.post(input.model(),path,fields);
+        else if(input.inputImage()==null || "grok-imagine-video-1.5-6s".equals(input.model().modelId())) {
             Map<String,Object> body=new LinkedHashMap<>(fields);
-            body.put("input_reference",MediaHttp.dataUri(input.inputImage()));
+            if (input.inputImage()!=null) body.put("input_reference",MediaHttp.dataUri(input.inputImage()));
+            // 按中转接口字段形状发送本地图片内容，不依赖本机素材 URL；最终上游组合需单独联调。
+            if (!input.referenceImages().isEmpty()) body.put("reference_images",input.referenceImages().stream()
+                    .filter(reference->!reference.equals(input.inputImage())).distinct()
+                    .map(reference->Map.of("url",MediaHttp.dataUri(reference))).toList());
             result=http.post(input.model(),path,body);
-        } else result=http.postMultipart(input.model(),path,fields,List.of(Map.entry("input_reference",input.inputImage())));
+        }
+        else result=http.postMultipart(input.model(),path,fields,List.of(Map.entry("input_reference",input.inputImage())));
         String taskId = MediaResponses.taskId(result);
         if (!validTaskId(taskId)) {
             throw new UnknownResultException("视频服务已响应但没有有效原始任务 ID，需核对上游记录，不能重新提交", null);
@@ -87,15 +93,21 @@ public class YuanAiVideoAdapter implements MediaAdapter {
         Path file = input.workDir().resolve("yuanai-" + originalTaskId + ".mp4");
         String content = http.baseUrl(input.model()).replaceAll("/+$", "")
                 + apiPath(input.model(), "/videos/" + originalTaskId + "/content");
+        String mediaUrl = resultUrl(result);
+        long deadline = System.nanoTime() + Duration.ofMinutes(3).toNanos();
         try {
             try {
                 // /content 成功正文为 MP4 二进制；仍以创建时的 task_ ID 下载。
-                http.download(content, file, input.model());
-            } catch (MediaHttp.DownloadException ex) {
-                String mediaUrl = resultUrl(result);
-                if ((ex.statusCode() != 404 && ex.statusCode() != 405 && !MediaResponses.transientStatus(ex.statusCode())) || mediaUrl.isBlank()) throw ex;
+                // 已有独立结果地址时，给故障的鉴权入口有限尝试时间，余下预算留给原结果文件。
+                http.download(content, file, input.model(), mediaUrl.isBlank() ? Duration.ofMinutes(3) : Duration.ofSeconds(15));
+            } catch (IOException ex) {
+                boolean allowed = !(ex instanceof InterruptedIOException) && !Thread.currentThread().isInterrupted()
+                        && !(ex instanceof MediaDownload.InvalidDownloadException)
+                        && (!(ex instanceof MediaHttp.DownloadException endpointFailure) || endpointFailure.statusCode() == 404
+                        || endpointFailure.statusCode() == 405 || MediaResponses.transientStatus(endpointFailure.statusCode()));
+                if (!allowed || mediaUrl.isBlank()) throw ex;
                 // 文档允许独立媒体 URL；绝不携带 API 密钥。
-                http.download(mediaUrl, file, null);
+                http.download(mediaUrl, file, null, Duration.ofNanos(Math.max(0, deadline - System.nanoTime())));
             }
             MediaResultFiles.validateVideo(file);
             return new Poll("SUCCEEDED", http.trimToPlan(file, input.durationMs()), null);
@@ -104,7 +116,9 @@ public class YuanAiVideoAdapter implements MediaAdapter {
                 return new Poll(MediaResponses.transientStatus(downloadFailure.statusCode()) ? "RUNNING" : "UNKNOWN", null,
                         "上游已完成视频，但结果下载返回 HTTP " + downloadFailure.statusCode() + "，尚未取得可播放文件", "RESULT_DOWNLOAD_FAILED");
             }
-            return MediaResultFiles.downloadFailure(ex);
+            Poll downloadState = MediaResultFiles.downloadFailure(ex);
+            return new Poll(downloadState.status(), null, "上游已完成视频，结果文件尚未取回；将按原请求核实下载",
+                    "RUNNING".equals(downloadState.status()) ? "RESULT_DOWNLOAD_PENDING" : "RESULT_DOWNLOAD_FAILED");
         }
     }
 
@@ -122,9 +136,9 @@ public class YuanAiVideoAdapter implements MediaAdapter {
         if (input.aspectRatio() != null && !ASPECT_RATIOS.contains(input.aspectRatio())) {
             throw new IllegalStateException("该视频接口不支持该画面比例");
         }
-        if (!input.referenceImages().isEmpty()) {
-            throw new IllegalStateException("该视频接口仅支持一张首帧，请将其他外观参考合入审核图片");
-        }
+        MediaReferencePolicy.validateVideo(input);
+        if (input.inputImage()!=null && !input.referenceImages().isEmpty() && !"grok-imagine-video-1.5-6s".equals(input.model().modelId()))
+            throw new RejectedException("CAPABILITY_UNSUPPORTED","该型号尚未验证首帧与辅助参考图同时提交，请分别使用或选择1.5型号");
     }
 
     /** 同时接受站点 Origin 和含 /v1 的 Base URL，不生成 /v1/v1。 */
