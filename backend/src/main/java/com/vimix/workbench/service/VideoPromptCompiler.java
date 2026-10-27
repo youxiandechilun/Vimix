@@ -17,7 +17,7 @@ final class VideoPromptCompiler {
         VideoExecution execution = VideoExecution.read(shot.executionJson());
         StringBuilder text = new StringBuilder("生成本镜开始时的一张静态首帧，不是动作结束帧，不制作拼图、字幕或文字标签。\n");
         if (hasReferences) text.append("使用全部输入参考素材锁定各自人物/商品，不把不同角色合并，不复制参考图的文字。\n");
-        if (fromPrevious) text.append("第一张输入为前段最后实际画面，用于保持人物外观与空间方向；其他输入为本镜明确引用的素材。按本镜场景和机位重新构建起始画面，不照搬上一段的结束动作。\n");
+        if (fromPrevious) text.append("第一张输入为前段最后实际画面，保留已经发生的动作结果、实际地点、相对站位和持物手；其他输入为本镜明确引用的素材。切机位只改变观察角度，不能重置动作或把人物提前移到尚未抵达的地点，也不能提前画成本镜的结束动作。\n");
         if (execution != null) {
             append(text,"首帧所在场景",execution.startScene()); append(text,"机位",execution.camera());
             if (execution.continuity()!=null && execution.continuity().travel())

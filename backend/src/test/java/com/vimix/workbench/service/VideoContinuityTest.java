@@ -45,6 +45,7 @@ class VideoContinuityTest {
         String video=VideoPromptCompiler.video(shot(1,e),true);
         assertTrue(image.contains("首帧所在场景：剑坪"));
         assertFalse(image.contains("首帧所在场景：回廊"));
+        assertTrue(image.contains("保留已经发生的动作结果、实际地点"));
         assertTrue(video.contains("石台→石阶→门槛"));
         assertTrue(video.contains("实际终点：回廊"));
         assertTrue(video.contains("动作起因：前镜结束交锋"));
