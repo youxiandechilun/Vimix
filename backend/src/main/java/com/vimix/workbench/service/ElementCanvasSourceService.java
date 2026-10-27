@@ -97,7 +97,8 @@ public class ElementCanvasSourceService {
         }
         var detail = plans.detail(userId, latest.id());
         List<Long> assetIds = detail.shots().stream()
-                .flatMap(s -> detail.shotAssets().getOrDefault(s.id(), List.of()).stream()).distinct().toList();
+                .flatMap(s -> Stream.concat(Stream.ofNullable(detail.firstFrameAssets().get(s.id())),
+                        detail.shotAssets().getOrDefault(s.id(), List.of()).stream())).distinct().toList();
         Map<Long, String> previews = new HashMap<>();
         if (!assetIds.isEmpty()) {
             for (var asset : assets.byIds(userId, assetIds)) {
@@ -111,7 +112,8 @@ public class ElementCanvasSourceService {
         for (var shot : detail.shots()) {
             long startMs = durationMs;
             durationMs += shot.durationMs();
-            String preview = detail.shotAssets().getOrDefault(shot.id(), List.of()).stream().map(previews::get)
+            String preview = Stream.concat(Stream.ofNullable(detail.firstFrameAssets().get(shot.id())),
+                    detail.shotAssets().getOrDefault(shot.id(), List.of()).stream()).map(previews::get)
                     .filter(Objects::nonNull).findFirst().orElse(null);
             shots.add(new CanvasShot(shot.shotNo(), startMs / 1000.0, durationMs / 1000.0, shot.visual(), preview));
         }

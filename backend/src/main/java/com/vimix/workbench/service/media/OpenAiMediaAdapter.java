@@ -170,6 +170,9 @@ public class OpenAiMediaAdapter implements MediaAdapter {
 
     /** 2K 档：竖屏 1152x2048、横屏 2048x1152、方图 2048x2048。 */
     private static String imageSize(String aspect) {
+        if ("2:1".equals(aspect)) return "2048x1024";
+        if ("3:4".equals(aspect)) return "1536x2048";
+        if ("4:3".equals(aspect)) return "2048x1536";
         if ("16:9".equals(aspect)) {
             return "2048x1152";
         }

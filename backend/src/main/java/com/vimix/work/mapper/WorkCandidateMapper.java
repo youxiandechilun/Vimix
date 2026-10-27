@@ -10,7 +10,7 @@ import org.apache.ibatis.annotations.Select;
 @Mapper
 public interface WorkCandidateMapper {
     record PendingRow(long id, long userId, long projectId, String projectTitle, String kind, String title,
-            Integer shotNo, Long objectId, String textContent, Instant generatedAt, Instant expiresAt, boolean isDev) { }
+            Integer shotNo, Long objectId, String textContent, Instant generatedAt, Instant expiresAt, boolean isDev, boolean studio) { }
 
     String SOURCE = "CASE WHEN p.creator_id IS NOT NULL THEN CONCAT('creator:',p.creator_id)"
             + " WHEN r.creator_id IS NOT NULL THEN CONCAT('creator:',r.creator_id)"
@@ -25,7 +25,9 @@ public interface WorkCandidateMapper {
             + " OR p.title LIKE CONCAT('%',#{keyword},'%'))</if>";
 
     @Select("<script>SELECT c.id,c.user_id,c.project_id,p.title AS project_title,c.kind,c.title,c.shot_no,"
-            + "c.object_id,c.text_content,c.generated_at,c.expires_at,c.is_dev" + FROM
+            + "c.object_id,c.text_content,c.generated_at,c.expires_at,c.is_dev,"
+            + "EXISTS(SELECT 1 FROM business_task t JOIN project_studio_plan sp ON sp.plan_id=t.plan_version_id"
+            + " WHERE t.id=c.task_id AND t.user_id=c.user_id AND t.project_id=c.project_id) AS studio" + FROM
             + " ORDER BY c.generated_at DESC,c.id DESC LIMIT #{limit} OFFSET #{offset}</script>")
     List<PendingRow> list(@Param("userId") long userId, @Param("groupKey") String groupKey,
             @Param("type") String type, @Param("keyword") String keyword, @Param("now") Instant now,

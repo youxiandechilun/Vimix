@@ -41,7 +41,7 @@ class AnalysisTaskCompletionTest {
         var mapper = mock(UserTaskMapper.class);
         when(mapper.listFiltered(7, new TaskListQuery("FAILED", "ANALYSIS", null, null, null, null), 20, 0)).thenReturn(List.of(
                 new UserTaskRow(3, "ANALYSIS", "FAILED", "视频", null, null, 2, 3, "UNIT_FAILED", null, null, 2L, null,
-                        null, null, null, null, null, null, false, 20L)));
+                        null, null, null, null, null, null, false, 20L, false)));
         var view = new UserTaskService(mapper).list(7, "FAILED", "ANALYSIS", 1, 20).list().getFirst();
         assertEquals("模型执行未完成，已保存结果可从来源查看", view.errorMessage());
         assertEquals(2L, view.referenceVideoId());

@@ -1,8 +1,23 @@
 package com.vimix.workbench.service.media;
 
-/** 当前实际适配已验证的参考图数量；报价和执行使用同一限制，超限必须明确拒绝。 */
+/** 当前已接入协议的参考图能力；报价和执行使用同一限制，超限必须明确拒绝。 */
 public final class MediaReferencePolicy {
     private MediaReferencePolicy() {}
+    public record VideoInputCapabilities(boolean firstFrame,int maxReferenceImages,boolean referenceImagesWithFirstFrame,
+            boolean referenceImagesWithoutFirstFrame,boolean referenceImagesReady,String unavailableReason) { }
+
+    public static VideoInputCapabilities videoInputs(com.vimix.modelcfg.model.ModelRows.ModelRow model) {
+        if (!"VIDEO".equals(model.kind())) return null;
+        boolean images=model.inputs().contains("image");
+        int maximum=images ? videoReferences(model.protocol()) : 0;
+        boolean supported=java.util.Set.of("yuanai-video","openai-video","ark-video","dev").contains(model.protocol()) || model.isDev();
+        boolean ready=maximum>0;
+        String reason=!images ? "所选模型未声明图片输入能力" : maximum==0
+                ? "当前视频适配器尚未接入辅助参考图" : null;
+        boolean combination=maximum>0 && (!"yuanai-video".equals(model.protocol()) || "grok-imagine-video-1.5-6s".equals(model.modelId()));
+        return new VideoInputCapabilities(images&&supported,maximum,combination,maximum>0,ready,reason);
+    }
+
     public static int imageInputs(String protocol) {
         return switch (protocol) {
             case "openai-image" -> 4;
@@ -11,7 +26,7 @@ public final class MediaReferencePolicy {
         };
     }
     public static int videoReferences(String protocol) {
-        return "openai-video".equals(protocol) ? 7 : 0;
+        return java.util.Set.of("openai-video","yuanai-video").contains(protocol) ? 7 : 0;
     }
 
     public static void validateImage(MediaAdapter.Input input) {

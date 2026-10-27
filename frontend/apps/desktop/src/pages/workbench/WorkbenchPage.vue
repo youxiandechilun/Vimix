@@ -474,7 +474,7 @@ async function chooseReference(id: number): Promise<void> {
 function openConfirmation(planId: number, stage?: GenerationStage, shotId: number | null = null): void {
   resumeTaskId.value = null;
   const plan = wb.messages.value.find(message => message.plan?.id === planId)?.plan;
-  const isImage = plan?.outputKind === "POSTER" || plan?.outputKind === "PRODUCT_IMAGE" || wb.designs.value.some(design => design.planVersionId === planId);
+  const isImage = ["IMAGE", "POSTER", "PRODUCT_IMAGE"].includes(plan?.outputKind ?? "") || wb.designs.value.some(design => design.planVersionId === planId);
   confirmStage.value = stage ?? (isImage ? "IMAGES" : "SMART");
   confirmShotId.value = shotId;
   confirmPlanId.value = planId;

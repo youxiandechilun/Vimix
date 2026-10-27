@@ -69,8 +69,13 @@ public class ProjectCanvasElementStore {
                 } catch (BusinessException ex) { if(ex.code()!=ErrorCode.NOT_FOUND) throw ex; }
             }
         }
-        if(planId!=null) plans.detail(userId,planId).shotAssets().values().stream().flatMap(List::stream).distinct()
-                .forEach(id -> addAsset(materials,userId,id,classified));
+        if(planId!=null) {
+            var detail=plans.detail(userId,planId);
+            detail.shots().stream().flatMap(shot -> java.util.stream.Stream.concat(
+                    java.util.stream.Stream.ofNullable(detail.firstFrameAssets().get(shot.id())),
+                    detail.shotAssets().getOrDefault(shot.id(),List.of()).stream())).distinct()
+                    .forEach(id -> addAsset(materials,userId,id,classified));
+        }
         return List.copyOf(materials.values());
     }
 

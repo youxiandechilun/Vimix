@@ -304,6 +304,15 @@ class OpenAiMediaAdapterTest {
                 false, null, true, false, false, null, null);
     }
 
+    @Test void characterSheetTwoToOneReachesBothActualImageRequestFormats() throws Exception {
+        var model=model("openai-image",0);
+        adapter().submit(new Input(model,Kind.IMAGE,"人物三视图",0,null,null,"2:1",dir));
+        assertTrue(lastBodies.get("/v1/images/generations").contains("\"size\":\"2048x1024\""));
+        Path reference=dir.resolve("sheet-reference.png");Files.write(reference,png);
+        adapter().submit(new Input(model,Kind.IMAGE,"人物三视图",0,reference,null,"2:1",dir));
+        assertTrue(lastBodies.get("/v1/images/edits").contains("name=\"size\"\r\n\r\n2048x1024"));
+    }
+
     private Input input(ModelRow model, Kind kind, int durationMs, Path image) {
         return new Input(model, kind, "测试提示词", durationMs, image, null, "9:16", dir);
     }

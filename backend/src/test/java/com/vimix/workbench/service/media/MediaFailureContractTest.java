@@ -81,13 +81,15 @@ class MediaFailureContractTest {
 
     @ParameterizedTest @ValueSource(strings = {"openai-video", "ark-video", "yuanai-video"})
     void clientRejectionsHaveStableCodesAnd408RemainsUnknown(String protocol) {
-        for (int status : List.of(400, 401, 403, 422, 429)) {
+        for (int status : List.of(400, 401, 403, 422)) {
             submitStatus = status;
             submitReply = "{\"error\":{\"code\":\"invalid_request\"}}";
             RejectedException rejected = assertThrows(RejectedException.class, () -> adapter(protocol).submit(input(protocol, 1000)));
-            assertEquals(status == 429 ? "PROVIDER_UNAVAILABLE" : "PROVIDER_REJECTED", rejected.errorCode());
+            assertEquals("PROVIDER_REJECTED", rejected.errorCode());
             assertFalse(rejected.retryable());
         }
+        submitStatus=429;
+        assertThrows(UnknownResultException.class,()->adapter(protocol).submit(input(protocol,1000)));
         submitStatus = 408;
         assertThrows(UnknownResultException.class, () -> adapter(protocol).submit(input(protocol, 1000)));
         submitStatus = 503;
@@ -110,12 +112,12 @@ class MediaFailureContractTest {
     }
 
     @ParameterizedTest @ValueSource(strings = {"openai-video", "ark-video", "yuanai-video"})
-    void knownPreAdmissionRateLimitStopsWithoutRetry(String protocol) {
+    void unprovenPreAdmissionRateLimitStaysUnknownWithoutRetry(String protocol) {
         submitStatus = 429;
         submitReply = "{\"error\":{\"code\":\"rate_limit_exceeded\"}}";
-        RejectedException rejected = assertThrows(RejectedException.class, () -> adapter(protocol).submit(input(protocol, 1000)));
-        assertFalse(rejected.retryable());
-        assertEquals(1, posts.get(), "明确拒绝直接结束，不自动重 POST");
+        UnknownResultException limited = assertThrows(UnknownResultException.class, () -> adapter(protocol).submit(input(protocol, 1000)));
+        assertEquals(429,limited.submissionEvidence().statusCode());
+        assertEquals(1, posts.get(), "协议名不证明未受理，保留待核实，不自动重POST");
         submitReply = "{\"task_id\":\"task_known\",\"error\":{\"code\":\"rate_limit_exceeded\"}}";
         UnknownResultException unknown = assertThrows(UnknownResultException.class, () -> adapter(protocol).submit(input(protocol, 1000)));
         assertEquals("task_known", unknown.providerTaskId());

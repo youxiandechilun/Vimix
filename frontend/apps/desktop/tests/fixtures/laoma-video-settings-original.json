@@ -1,0 +1,37 @@
+{
+  "version": "0.1.219",
+  "member": "renderer-dist/main.js",
+  "sourceSha256": "188a9d2d3ac0ee2367e20b63e51b84c6c6d4a07d0c558c315b41e29bd8a510a0",
+  "slices": [
+    {
+      "name": "vC",
+      "start": 755351,
+      "end": 755529,
+      "source": "const vC={resolution:\"480P\",ratio:\"9:16\",duration:null,referenceMode:\"all\",audio:!0,watermark:!1,carryTail:!1,sendOrder:\"forward\",concurrency:50,voiceConsistency:!1,voiceReferences:[]};"
+    },
+    {
+      "name": "Kp",
+      "start": 755530,
+      "end": 756355,
+      "source": "function Kp(e){if(!e||typeof e!=\"object\")return{};let t=e,n={};for(let[r,a]of Object.entries({resolution:[\"480P\",\"720P\",\"1080P\"],ratio:[\"16:9\",\"9:16\",\"1:1\",\"4:3\"],referenceMode:[\"all\",\"first\",\"first_last\",\"text\"],sendOrder:[\"forward\",\"reverse\"]}))typeof t[r]==\"string\"&&a.includes(t[r])&&Object.assign(n,{[r]:t[r]});for(let r of[\"audio\",\"watermark\",\"carryTail\",\"voiceConsistency\"])typeof t[r]==\"boolean\"&&(n[r]=t[r]);return Array.isArray(t.voiceReferences)&&(n.voiceReferences=_1(t.voiceReferences)),(t.duration===null||Number.isInteger(t.duration)&&Number(t.duration)>=1&&Number(t.duration)<=30)&&(n.duration=t.duration),Number.isInteger(t.concurrency)&&Number(t.concurrency)>=1&&Number(t.concurrency)<=100&&(n.concurrency=Math.min(50,t.concurrency)),n.referenceMode===\"first_last\"&&(n.referenceMode=\"all\",n.carryTail=!1),n}"
+    },
+    {
+      "name": "Qp",
+      "start": 772236,
+      "end": 772267,
+      "source": "const Qp=e=>e.trim().replace(/^@/,\"\");"
+    },
+    {
+      "name": "IC",
+      "start": 772268,
+      "end": 772357,
+      "source": "const IC=(e,t)=>JSON.stringify([...new Set(e)].sort())===JSON.stringify([...new Set(t)].sort());"
+    },
+    {
+      "name": "Xp",
+      "start": 772358,
+      "end": 773019,
+      "source": "function Xp(e,t){if(!e||!e.sceneName.trim()||e.sceneName!==t.sceneName||(e.episodeId||\"\")!==(t.episodeId||\"\")||d1(e,t))return!1;let n=e.structuredPrompt?.characters,r=t.structuredPrompt?.characters;if(Array.isArray(n)&&Array.isArray(r)){if(!IC(n.map(Qp),r.map(Qp)))return!1;let c=l=>(l.structuredPrompt?.characterLooks??[]).map(u=>JSON.stringify([Qp(u.character),Qp(u.assetName)]));if(!IC(c(e),c(t)))return!1}let a=t.structuredPrompt?.sceneState??\"\";if(/次日|翌日|第二天|数日后|多年后|数小时后|回忆|闪回|转场|换装后/.test(a))return!1;let s=c=>/深夜|夜晚|夜里|夜间|晚上|午夜/.test(c)?\"night\":/白天|日间|上午|下午|中午|清晨|早晨/.test(c)?\"day\":\"\",i=s(e.structuredPrompt?.sceneState??\"\"),o=s(a);return!(i&&o&&i!==o)}"
+    }
+  ]
+}

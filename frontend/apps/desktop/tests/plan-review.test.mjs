@@ -68,7 +68,7 @@ test('原自动任务未完成时新草稿只提供查看原任务，浏览与�
 });
 
 test("编辑横竖、逐段时长和字幕保存同一方案的新版本，浏览与保存不报价或生成", async context => {
-  const original = detail(); let saved; const writes = [];
+  const original = { ...detail(), firstFrameAssets: { "51": 902 } }; let saved; const writes = [];
   context.mock.method(workbenchApi, "plan", async id => id === 7 ? saved : original);
   context.mock.method(assetApi, "list", async () => ({ list: [] }));
   context.mock.method(assetApi, "get", async id => ({ asset: { id, assetType: "IMAGE", name: "参考图", url: null } }));
@@ -97,9 +97,33 @@ test("编辑横竖、逐段时长和字幕保存同一方案的新版本，浏�
   assert.equal(writes[0][0], 6); assert.equal(writes[0][1].aspectRatio, "16:9");
   assert.equal(writes[0][1].shots[0].durationMs, 2000); assert.equal(writes[0][1].shots[0].subtitle, "调整后的字幕");
   assert.equal(writes[0][1].shots[0].copyText, "第1秒原定口播"); assert.deepEqual(writes[0][1].shots[0].assetIds, [901]);
+  assert.equal(writes[0][1].shots[0].firstFrameAssetId, 902);
+  assert.equal(writes[0][1].shots[1].firstFrameAssetId, null);
   assert.equal(router.currentRoute.value.query.plan, "7");
   assert.equal(workbenchApi.quote.mock.calls.length, 0); assert.equal(workbenchApi.confirm.mock.calls.length, 0);
   await click(button(view, "生成完整视频"));
   assert.equal(workbenchApi.quote.mock.calls[0].arguments[0], 7);
   assert.equal(workbenchApi.confirm.mock.calls.length, 0);
+});
+
+test("普通方案的单张 INPUT 重建参考打开并保存后仍保留原角色，不转为指定首帧", async context => {
+  const original = detail(); let savedBody;
+  context.mock.method(workbenchApi, "plan", async () => original);
+  context.mock.method(assetApi, "get", async id => ({ asset: { id, assetType: "IMAGE", name: "重建参考图", url: `/asset-${id}` } }));
+  context.mock.method(workbenchApi, "messages", async () => []);
+  context.mock.method(workbenchApi, "editPlan", async (_id, body) => { savedBody = body; return original; });
+  context.mock.method(workbenchApi, "quote", async () => assert.fail("编辑保存不应报价"));
+  context.mock.method(workbenchApi, "confirm", async () => assert.fail("编辑保存不应生成"));
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/workbench/:projectId/plan", component: { render: () => null } }] });
+  await router.push("/workbench/8/plan?plan=6&shot=51");
+  const pinia = createPinia(); setActivePinia(pinia);
+  const view = await mountComponent(context, PlanEditor, {}, { plugins: [pinia, router] });
+  assert.match(textOf(view.host), /参考素材/);
+  assert.doesNotMatch(textOf(view.host), /指定首帧/);
+  labeled(view, "本段字幕").props["onUpdate:modelValue"]("只调整字幕，不改变图片用途");
+  labeled(view, "本段字幕").props.onInput(); await settle();
+  await click(button(view, "保存修改"));
+  assert.equal(savedBody.shots[0].generationMethod, "IMAGE_TO_VIDEO");
+  assert.deepEqual(savedBody.shots[0].assetIds, [901]);
+  assert.equal(savedBody.shots[0].firstFrameAssetId, null);
 });

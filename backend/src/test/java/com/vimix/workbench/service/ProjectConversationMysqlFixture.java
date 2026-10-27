@@ -83,12 +83,15 @@ abstract class ProjectConversationMysqlFixture {
             ScriptRunner runner = new ScriptRunner(c); runner.setLogWriter(null); runner.setStopOnError(true);
             Path root = Files.isDirectory(Path.of("database")) ? Path.of("database") : Path.of("..", "database");
             for (String script : List.of("schema/001_account_billing.sql", "schema/002_content_workbench.sql", "upgrade/023_unified_creative_state.sql",
-                    "upgrade/010_element_canvas.sql", "upgrade/019_user_task_entries.sql",
+                    "upgrade/010_element_canvas.sql", "upgrade/012_sdk_billing.sql", "upgrade/019_user_task_entries.sql",
                     "upgrade/020_generation_review.sql", "upgrade/021_chat_organization.sql",
                     "upgrade/022_project_creation_canvas.sql", "upgrade/024_audio_timeline_speech.sql",
                     "upgrade/025_analysis_deletion.sql", "upgrade/026_generation_dependencies.sql", "upgrade/027_automatic_video.sql",
                     "upgrade/028_video_aspect_ratio.sql", "upgrade/029_generation_continuation.sql",
-                    "upgrade/030_canvas_creative_elements.sql", "upgrade/031_generation_late_recovery.sql", "upgrade/032_video_execution_quality.sql")) {
+                    "upgrade/030_canvas_creative_elements.sql", "upgrade/031_generation_late_recovery.sql", "upgrade/032_video_execution_quality.sql",
+                    "upgrade/033_creation_studio.sql", "upgrade/034_plan_reference_order.sql", "upgrade/035_creation_studio_ai.sql",
+                    "upgrade/036_studio_plan_origin.sql", "upgrade/038_project_workspace.sql", "upgrade/039_studio_asset_description.sql",
+                    "upgrade/040_studio_tail_frame.sql", "upgrade/041_studio_asset_identity_queue.sql", "upgrade/042_studio_original_prompt.sql")) {
                 try (Reader reader = Files.newBufferedReader(root.resolve(script))) { runner.runScript(reader); }
             }
         }

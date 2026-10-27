@@ -124,17 +124,21 @@ test("导航等待期间切换账号，成功操作不向新账号发送提示",
   assert.deepEqual(state.notices, []);
 });
 
-test("侧栏刷新只接受最新请求，且令牌切换后不写回旧账号聊天", async context => {
-  const state = setup(context); const resolvers = [];
+test("聊天与创作空间独立刷新，只接受最新请求且令牌切换后不写回旧账号两类项目", async context => {
+  const state = setup(context); const resolvers = { workbench: [], studio: [] };
   context.mock.method(creatorApi, "list", async () => []);
-  context.mock.method(workbenchApi, "projects", async () => new Promise(resolve => resolvers.push(resolve)));
+  context.mock.method(workbenchApi, "projects", async workspace => new Promise(resolve => resolvers[workspace === "STUDIO" ? "studio" : "workbench"].push(resolve)));
   const library = useLibrary(createPinia());
   const first = library.refresh(); const second = library.refresh();
-  resolvers[1]([{ id: 2 }]); await second;
-  resolvers[0]([{ id: 1 }]); await first;
+  resolvers.workbench[1]([{ id: 2, workspace: "WORKBENCH" }, { id: 20, workspace: "STUDIO" }]);
+  resolvers.studio[1]([{ id: 20, workspace: "STUDIO" }, { id: 2, workspace: "WORKBENCH" }]); await second;
+  resolvers.workbench[0]([{ id: 1 }]); resolvers.studio[0]([{ id: 10 }]); await first;
+  assert.deepEqual(library.projects.map(project => project.id), [2]);
+  assert.deepEqual(library.studioProjects.map(project => project.id), [20]);
   assert.equal(library.projects[0].id, 2);
   const third = library.refresh();
   state.saved.set("vimix.token", "new-account-token");
-  resolvers[2]([{ id: 3 }]); await third;
+  resolvers.workbench[2]([{ id: 3 }]); resolvers.studio[2]([{ id: 30 }]); await third;
   assert.equal(library.projects[0].id, 2);
+  assert.equal(library.studioProjects[0].id, 20);
 });

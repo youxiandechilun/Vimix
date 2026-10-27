@@ -27,10 +27,15 @@ import org.springframework.transaction.annotation.Transactional;
 public class PlanService {
 
     public static final Set<String> METHODS = Set.of("TEXT_TO_IMAGE", "IMAGE_EDIT", "IMAGE_TO_VIDEO", "VIDEO_TO_VIDEO",
-            "TEXT_TO_VIDEO");
+            "TEXT_TO_VIDEO", "REFERENCE_TO_VIDEO");
 
     public record ShotDraft(int durationMs, String visual, String copyText, String subtitle, String audioNote,
-            String generationMethod, String prompt, String sourceRange, List<Long> assetIds, VideoExecution execution) {
+            String generationMethod, String prompt, String sourceRange, List<Long> assetIds, VideoExecution execution,
+            Long firstFrameAssetId) {
+        public ShotDraft(int durationMs,String visual,String copyText,String subtitle,String audioNote,
+                String generationMethod,String prompt,String sourceRange,List<Long> assetIds,VideoExecution execution) {
+            this(durationMs,visual,copyText,subtitle,audioNote,generationMethod,prompt,sourceRange,assetIds,execution,null);
+        }
         public ShotDraft(int durationMs,String visual,String copyText,String subtitle,String audioNote,
                 String generationMethod,String prompt,String sourceRange,List<Long> assetIds) {
             this(durationMs,visual,copyText,subtitle,audioNote,generationMethod,prompt,sourceRange,assetIds,null);
@@ -45,7 +50,14 @@ public class PlanService {
         }
     }
 
-    public record PlanDetail(PlanRow plan, List<ShotRow> shots, Map<Long, List<Long>> shotAssets) {
+    public record PlanDetail(PlanRow plan, List<ShotRow> shots, Map<Long, List<Long>> shotAssets, Map<Long,Long> firstFrameAssets,
+            Map<Long,com.vimix.workbench.model.CreationStudioModels.AssetPlanRow> studioAssetItems) {
+        public PlanDetail(PlanRow plan,List<ShotRow> shots,Map<Long,List<Long>> shotAssets,Map<Long,Long> firstFrameAssets) {
+            this(plan,shots,shotAssets,firstFrameAssets,Map.of());
+        }
+        public PlanDetail(PlanRow plan,List<ShotRow> shots,Map<Long,List<Long>> shotAssets) {
+            this(plan,shots,shotAssets,Map.of());
+        }
 
         public int totalDurationMs() {
             return shots.stream().mapToInt(ShotRow::durationMs).sum();
@@ -79,11 +91,14 @@ public class PlanService {
 
     public PlanDetail detail(PlanRow plan) {
         List<ShotRow> shots = mapper.shots(plan.id());
-        Map<Long, List<Long>> links = shots.isEmpty() ? Map.of()
-                : mapper.shotAssets(shots.stream().map(ShotRow::id).toList()).stream()
+        var bound = shots.isEmpty() ? List.<ShotAssetRow>of() : mapper.shotAssets(shots.stream().map(ShotRow::id).toList());
+        Map<Long, List<Long>> links = bound.stream().filter(asset -> !"FIRST_FRAME".equals(asset.role()))
                         .collect(Collectors.groupingBy(ShotAssetRow::shotId,
                                 Collectors.mapping(ShotAssetRow::assetId, Collectors.toList())));
-        return new PlanDetail(plan, shots, links);
+        Map<Long,Long> firstFrames = bound.stream().filter(asset -> "FIRST_FRAME".equals(asset.role()))
+                .collect(Collectors.toMap(ShotAssetRow::shotId,ShotAssetRow::assetId));
+        var settingItems=mapper.studioAssetItems(plan.id()).stream().collect(Collectors.toMap(item->item.shotId(),item->item));
+        return new PlanDetail(plan, shots, links,firstFrames,settingItems);
     }
 
     /**
@@ -99,31 +114,50 @@ public class PlanService {
     @Transactional
     public PlanDetail save(long userId, long projectId, PlanDraft draft, String author, Long basedOnPlanId, boolean isDev,
             Long expectedLatestPlanId) {
+        return saveDraft(userId,projectId,draft,author,basedOnPlanId,isDev,expectedLatestPlanId,"VIDEO",8000,false);
+    }
+
+    /** 创作空间人工编辑入口；只保存新版本，不调用任何生成或账务服务。 */
+    @Transactional
+    public PlanDetail saveStudio(long userId,long projectId,PlanDraft draft,String outputKind) {
+        if(!Set.of("IMAGE","VIDEO").contains(outputKind)) throw new BusinessException(ErrorCode.BAD_REQUEST,"创作类型无效");
+        return saveDraft(userId,projectId,draft,"USER",null,false,null,outputKind,50000,true);
+    }
+
+    private PlanDetail saveDraft(long userId,long projectId,PlanDraft draft,String author,Long basedOnPlanId,boolean isDev,
+            Long expectedLatestPlanId,String outputKind,int maximumScriptLength,boolean studio) {
         projectMapper.lock(projectId).filter(p -> p.userId() == userId).orElseThrow(BusinessException::notFound);
         PlanRow latest = mapper.latestForUpdate(projectId).orElse(null);
         if (expectedLatestPlanId != null && (latest == null || latest.id() != expectedLatestPlanId)) {
             throw new BusinessException(ErrorCode.VERSION_CONFLICT, "方案已更新，请基于最新方案重新发起图片优化；本轮未保存旧方案");
         }
-        if (draft.shots() == null || draft.shots().isEmpty() || draft.shots().size() > 120) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "方案需包含 1—120 个镜头");
+        int maximumShots=studio ? 300 : 120;
+        if (draft.shots() == null || draft.shots().isEmpty() || draft.shots().size() > maximumShots) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "方案需包含1至"+maximumShots+"个镜头");
         }
         PlanRow basis = basedOnPlanId == null ? latest : mapper.find(basedOnPlanId)
                 .filter(p -> p.projectId() == projectId).orElse(latest);
         String aspectRatio = draft.aspectRatio() == null || draft.aspectRatio().isBlank()
                 ? basis == null ? "9:16" : basis.aspectRatio() : draft.aspectRatio();
-        if (!Set.of("9:16", "16:9").contains(aspectRatio)) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "视频画幅请选择竖屏9:16或横屏16:9");
+        if (!("IMAGE".equals(outputKind) ? Set.of("1:1","9:16","16:9","2:1","3:4","4:3") : Set.of("9:16", "16:9")).contains(aspectRatio)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "IMAGE".equals(outputKind) ? "图片画幅请选择1:1、9:16、16:9、2:1、3:4或4:3" : "视频画幅请选择竖屏9:16或横屏16:9");
         }
+        if (studio && draft.shots().stream().anyMatch(shot -> shot==null || shot.prompt()==null || shot.prompt().length()>20000))
+            throw new BusinessException(ErrorCode.BAD_REQUEST,"分镜提示词最多20000字符，不会截断后提交");
         List<ShotRow> previous = basedOnPlanId == null ? List.of() : mapper.shots(basedOnPlanId);
-        Map<Long,List<Long>> previousAssets=previous.isEmpty() ? Map.of() : mapper.shotAssets(previous.stream().map(ShotRow::id).toList()).stream()
+        var previousBindings=previous.isEmpty() ? List.<ShotAssetRow>of() : mapper.shotAssets(previous.stream().map(ShotRow::id).toList());
+        Map<Long,List<Long>> previousAssets=previousBindings.stream().filter(asset->!"FIRST_FRAME".equals(asset.role()))
                 .collect(Collectors.groupingBy(ShotAssetRow::shotId,Collectors.mapping(ShotAssetRow::assetId,Collectors.toList())));
+        Map<Long,Long> previousFirstFrames=previousBindings.stream().filter(asset->"FIRST_FRAME".equals(asset.role()))
+                .collect(Collectors.toMap(ShotAssetRow::shotId,ShotAssetRow::assetId));
         int version = mapper.maxVersion(projectId) + 1;
         GeneratedId key = new GeneratedId();
         Instant now = clock.instant();
         mapper.insert(key, new PlanRow(0, projectId, version, "DRAFT", clip(draft.title(), 100, "未命名方案"),
-                clip(draft.topic(), 300, null), clip(draft.scriptText(), 8000, ""), clip(draft.voicePlan(), 1000, null),
+                clip(draft.topic(), 300, null), clip(draft.scriptText(), maximumScriptLength, ""), clip(draft.voicePlan(), 1000, null),
                 clip(draft.subtitlePlan(), 1000, null), clip(draft.keepNotes(), 1000, null),
-                clip(draft.changeNotes(), 1000, null), author, isDev, now, null, "VIDEO", aspectRatio), now);
+                clip(draft.changeNotes(), 1000, null), author, isDev, now, null, outputKind, aspectRatio), now);
+        if (studio) mapper.markStudio(key.value());
         int shotNo = 1;
         for (ShotDraft s : draft.shots()) {
             String method = s.generationMethod() == null ? "TEXT_TO_VIDEO" : s.generationMethod();
@@ -137,25 +171,36 @@ public class PlanService {
                     || !java.util.Objects.equals(prior.prompt(),s.prompt()) || !java.util.Objects.equals(prior.subtitle(),s.subtitle())
                     || !java.util.Objects.equals(prior.audioNote(),s.audioNote())
                     || !java.util.Objects.equals(VideoExecution.read(prior.executionJson()),s.execution())
+                    || !java.util.Objects.equals(previousFirstFrames.get(prior.id()),s.firstFrameAssetId())
                     || !java.util.Objects.equals(previousAssets.getOrDefault(prior.id(),List.of()),
                             s.assetIds()==null ? List.of() : s.assetIds()));
             GeneratedId shotKey = new GeneratedId();
             mapper.insertShot(shotKey, new ShotRow(0, key.value(), shotNo, duration, clip(s.visual(), 1000, "（未描述）"),
                     clip(s.copyText(), 1000, null), clip(s.subtitle(), 500, null), clip(s.audioNote(), 500, null), method,
-                    clip(s.prompt(), 4000, ""), clip(s.sourceRange(), 40, null), changed,
+                    clip(s.prompt(), studio ? 20000 : 4000, ""), clip(s.sourceRange(), 40, null), changed,
                     s.execution()==null ? null : s.execution().validate(duration,s.copyText()).json()));
             if (s.assetIds() != null) {
-                for (Long assetId : s.assetIds().stream().distinct().limit(10).toList()) {
+                List<Long> orderedAssets=s.assetIds().stream().distinct().limit(10).toList();
+                for (int referenceOrder=0;referenceOrder<orderedAssets.size();referenceOrder++) {
+                    Long assetId=orderedAssets.get(referenceOrder);
                     assets.get(userId, assetId);
-                    mapper.insertShotAsset(shotKey.value(), assetId, "INPUT");
+                    mapper.insertShotAssetOrdered(shotKey.value(),assetId,"INPUT",referenceOrder);
                 }
+            }
+            if (s.firstFrameAssetId()!=null) {
+                var firstFrame=assets.get(userId,s.firstFrameAssetId());
+                if (!"IMAGE".equals(firstFrame.assetType()) || s.assetIds()!=null && s.assetIds().contains(s.firstFrameAssetId()))
+                    throw new BusinessException(ErrorCode.BAD_REQUEST,"首帧必须为图片，且无需重复加入参考图");
+                mapper.insertShotAssetOrdered(shotKey.value(),s.firstFrameAssetId(),"FIRST_FRAME",-1);
             }
             shotNo++;
         }
-        mapper.supersedeDrafts(projectId, key.value());
+        if(!studio && "VIDEO".equals(outputKind)) mapper.supersedeDrafts(projectId, key.value());
         projects.touch(projectId);
         return detail(mapper.find(key.value()).orElseThrow());
     }
+
+    public boolean isStudio(long planId) { return mapper.isStudio(planId); }
 
     /** 确认用于生成：同一版本只确认一次，防止重复启动原任务。 */
     @Transactional

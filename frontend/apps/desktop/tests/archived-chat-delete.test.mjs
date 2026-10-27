@@ -84,11 +84,11 @@ test('归档行提供删除，居中弹窗显示准确影响；取消、Escape�
 });
 
 test('后端拒绝删除时保留行与弹窗并显示原因，成功重试后刷新归档和侧栏', async context => {
-  let deleted = false; let fail = true; let calls = 0; let sidebarReads = 0;
+  let deleted = false; let fail = true; let calls = 0; let sidebarReads = 0; let studioReads = 0;
   context.mock.method(workbenchApi, 'archived', async () => result(deleted ? [] : [row()]));
   context.mock.method(workbenchApi, 'remove', async id => { calls++; assert.equal(id, 1); if (fail) throw new Error('聊天仍有结果待核实，请先处理相关任务'); deleted = true; return null; });
   context.mock.method(creatorApi, 'list', async () => []);
-  context.mock.method(workbenchApi, 'projects', async () => { sidebarReads++; return []; });
+  context.mock.method(workbenchApi, 'projects', async workspace => { if (workspace === 'STUDIO') studioReads++; else sidebarReads++; return []; });
   const { view } = await mount(context);
   await click(button(view, '删除'));
   await click(button(view, '确认删除'));
@@ -101,6 +101,7 @@ test('后端拒绝删除时保留行与弹窗并显示原因，成功重试后�
   await closeSettled(view);
   assert.equal(calls, 2);
   assert.equal(sidebarReads, 1);
+  assert.equal(studioReads, 1);
   assert.equal(dialogs(view).length, 0);
   assert.match(textOf(view.host), /暂无已归档聊天/);
 });

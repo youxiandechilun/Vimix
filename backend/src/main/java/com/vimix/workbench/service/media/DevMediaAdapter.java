@@ -84,6 +84,7 @@ public class DevMediaAdapter implements MediaAdapter {
         if (input.kind()==Kind.VIDEO) return VideoFrameSize.of(input.aspectRatio());
         return switch (input.aspectRatio()==null ? "9:16" : input.aspectRatio()) {
             case "1:1" -> new VideoFrameSize(1024,1024);
+            case "2:1" -> new VideoFrameSize(1440,720);
             case "4:3" -> new VideoFrameSize(1024,768);
             case "3:4" -> new VideoFrameSize(768,1024);
             case "3:2" -> new VideoFrameSize(1080,720);

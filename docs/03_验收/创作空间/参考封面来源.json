@@ -1,0 +1,70 @@
+{
+  "source": "用户要求参照的老马客户端本地随包封面，按原文件复制，保留原图",
+  "date": "2026-10-27",
+  "assets": [
+    {
+      "key": "cinema",
+      "label": "电影质感",
+      "source": "C:\\Users\\chilun\\Desktop\\老马\\analysis\\extracted\\renderer-dist\\home\\hero-journey-final.jpg",
+      "target": "E:\\Vimix\\frontend\\apps\\desktop\\public\\studio\\reference-styles\\cinema.jpg",
+      "sha256": "e256cdfdea313f585b3c1a284362a63e564dc1f177c9d135681158cb68743765",
+      "bytes": 530687
+    },
+    {
+      "key": "fantasy",
+      "label": "史诗奇幻",
+      "source": "C:\\Users\\chilun\\Desktop\\老马\\analysis\\extracted\\renderer-dist\\home\\console-bg.jpg",
+      "target": "E:\\Vimix\\frontend\\apps\\desktop\\public\\studio\\reference-styles\\fantasy.jpg",
+      "sha256": "c7fbc5d91e3ec229a8b740a699cefcd0cf0c1f27164d53d8d7f4b8a2004ef7b3",
+      "bytes": 456843
+    },
+    {
+      "key": "illustration",
+      "label": "梦幻插画",
+      "source": "C:\\Users\\chilun\\Desktop\\老马\\analysis\\extracted\\renderer-dist\\home\\card-paint-fs.jpg",
+      "target": "E:\\Vimix\\frontend\\apps\\desktop\\public\\studio\\reference-styles\\illustration.jpg",
+      "sha256": "4dda68c3208a8c1b64a76b751c72e76c153a7ae018ed8d9d9b1dde4e28e9fb47",
+      "bytes": 179551
+    },
+    {
+      "key": "chinese",
+      "label": "古风国漫",
+      "source": "C:\\Users\\chilun\\Desktop\\老马\\analysis\\extracted\\renderer-dist\\home\\card-drama-fs.jpg",
+      "target": "E:\\Vimix\\frontend\\apps\\desktop\\public\\studio\\reference-styles\\chinese.jpg",
+      "sha256": "97824142529b3946a1229c0c6bd56de78db8037191034d396b21f7d02f4f69b3",
+      "bytes": 120315
+    },
+    {
+      "key": "cyber",
+      "label": "赛博朋克",
+      "source": "C:\\Users\\chilun\\Desktop\\老马\\analysis\\extracted\\renderer-dist\\home\\card-video-fs.jpg",
+      "target": "E:\\Vimix\\frontend\\apps\\desktop\\public\\studio\\reference-styles\\cyber.jpg",
+      "sha256": "9a55ddc3f66851cb54686ab0ae3c675be3fbf0989976ea9c24f63c804042f08c",
+      "bytes": 166015
+    },
+    {
+      "key": "anime3d",
+      "label": "3D 动漫",
+      "source": "C:\\Users\\chilun\\Desktop\\老马\\analysis\\extracted\\renderer-dist\\backgrounds\\laoma-cyber-portrait.webp",
+      "target": "E:\\Vimix\\frontend\\apps\\desktop\\public\\studio\\reference-styles\\anime3d.webp",
+      "sha256": "6d097a6308dcaa31b5f4a10583ae47bee0d19946f876d08962e94e14ad112c09",
+      "bytes": 267164
+    },
+    {
+      "key": "portrait",
+      "label": "未来人像",
+      "source": "C:\\Users\\chilun\\Desktop\\老马\\analysis\\extracted\\renderer-dist\\home\\card-digital-fs.jpg",
+      "target": "E:\\Vimix\\frontend\\apps\\desktop\\public\\studio\\reference-styles\\portrait.jpg",
+      "sha256": "35142712923e9f58f20b84079df932852ceae685dcf5fa563a978e984a61e389",
+      "bytes": 111615
+    },
+    {
+      "key": "concept",
+      "label": "概念艺术",
+      "source": "C:\\Users\\chilun\\Desktop\\老马\\analysis\\extracted\\renderer-dist\\home\\card-write-fs.jpg",
+      "target": "E:\\Vimix\\frontend\\apps\\desktop\\public\\studio\\reference-styles\\concept.jpg",
+      "sha256": "c377d77de01778ea5f0cb7ed5c800014511a883437baf46cb8aac5041c872c09",
+      "bytes": 94426
+    }
+  ]
+}

@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import threading
 import time
 
 
@@ -25,15 +26,28 @@ def retrieve(spec: dict) -> None:
     if spec.get('nativeScript'):
         module=importlib.util.spec_from_file_location('vimix_direct_request',spec['nativeScript'])
         native=importlib.util.module_from_spec(module);module.loader.exec_module(native)
+    compatible_tls=threading.Event()
     def transfer(begin,end,target,head,seconds,etag=None):
         if native:
             values={k:vs for k,vs in spec['requestHeaders'].items() if k.lower() not in ('range','if-range')}
             values['Range']=[f'bytes={begin}-{end}']
             if etag:values['If-Range']=[etag]
+            # 只对同一范围的GET进行TLS兼容重试；不改出口、不关闭证书校验，也不重交生成。
+            transfer_deadline=min(deadline,time.monotonic()+seconds)
+            tls12=spec.get('tlsMax')=='TLSv1.2' or compatible_tls.is_set()
+            target.unlink(missing_ok=True);head.unlink(missing_ok=True)
             request=dict(spec,method='GET',bodyFile=None,requestHeaders=values,output=str(target),headers=str(head),
-                         timeoutSec=max(.1,min(seconds,deadline-time.monotonic())),connectTimeoutSec=5,stream=False)
+                         tlsMax='TLSv1.2' if tls12 else spec.get('tlsMax',''),
+                         timeoutSec=max(.1,min(transfer_deadline-time.monotonic(),8 if not tls12 else seconds)),connectTimeoutSec=5,stream=False)
             try:native.exchange(request);code=0
-            except (OSError,TimeoutError):code=28
+            except (OSError,TimeoutError):
+                code=28
+                # 有有效响应字节时交给下方Content-Range校验，保留已取得的分段；无字节时尝试TLS1.2。
+                if not tls12 and (not target.exists() or target.stat().st_size==0) and transfer_deadline>time.monotonic():
+                    compatible_tls.set();target.unlink(missing_ok=True);head.unlink(missing_ok=True)
+                    request.update(tlsMax='TLSv1.2',timeoutSec=max(.1,transfer_deadline-time.monotonic()))
+                    try:native.exchange(request);code=0
+                    except (OSError,TimeoutError):code=28
         else:
             command=base+['--max-time',str(max(1,min(seconds,deadline-time.monotonic()))),'--range',f'{begin}-{end}','--dump-header',str(head),'--output',str(target)]
             if etag:command+=['--header','If-Range: '+etag]

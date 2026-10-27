@@ -14,14 +14,15 @@ public final class UserTaskModels {
             String stepStatus, Integer progressDone, Integer progressTotal, String errorCode, String internalErrorMessage,
             String unitProgressText,
             Long referenceVideoId, Long projectId, Instant createdAt, Instant updatedAt,
-            Long creatorId, String creatorName, Long inputTokens, Long outputTokens, boolean canCancel, Long analysisId) {
+            Long creatorId, String creatorName, Long inputTokens, Long outputTokens, boolean canCancel, Long analysisId,
+            boolean hasConversation) {
         @Override public String toString() { return "UserTaskRow[id=" + id + ", errorCode=" + errorCode + "]"; }
     }
 
     public record UserTaskView(long id, String taskType, String status, String title, String progressText,
             Integer progressDone, Integer progressTotal, String errorMessage, Long referenceVideoId,
             Long projectId, Instant createdAt, Instant updatedAt, Long creatorId, String creatorName,
-            Long inputTokens, Long outputTokens, boolean canCancel, Long analysisId) { }
+            Long inputTokens, Long outputTokens, boolean canCancel, Long analysisId, boolean hasConversation) { }
 
     /** 内部步骤投影；原始异常只用于已知类别识别，不进入公开响应。 */
     public record UserTaskStepRow(long id, int stepNo, String stepType, String status, String errorCode,

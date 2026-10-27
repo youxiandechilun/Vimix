@@ -141,7 +141,8 @@ public class CandidateService {
             if (c.objectId() != null) {
                 storage.deleteIfUnreferenced(c.objectId());
             }
-            notice(project.id(), work);
+            var sourceTask = tasks.find(c.taskId()).orElse(null);
+            if (sourceTask == null || sourceTask.planVersionId() == null || !plans.isStudio(sourceTask.planVersionId())) notice(project.id(), work);
         }
         return work;
     }
@@ -153,7 +154,7 @@ public class CandidateService {
         Group group = group(userId, project);
         WorkRow work = works.save(new SaveCommand(userId, "TEXT", plan.title() + " · 文案", null, plan.scriptText(),
                 group.key(), group.name(), group.creatorId(), group.referenceVideoId(), project.id(), null, plan.isDev()));
-        notice(project.id(), work);
+        if (!plans.isStudio(planId)) notice(project.id(), work);
         return work;
     }
 

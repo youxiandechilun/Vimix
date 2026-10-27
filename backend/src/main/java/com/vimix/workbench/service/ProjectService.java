@@ -3,6 +3,7 @@ package com.vimix.workbench.service;
 import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
 import com.vimix.common.web.GeneratedId;
+import com.vimix.common.web.PageResult;
 import com.vimix.creator.service.CreatorService;
 import com.vimix.creator.service.ReferenceService;
 import com.vimix.workbench.mapper.ProjectMapper;
@@ -29,10 +30,16 @@ public class ProjectService {
 
     public enum ReplaceMode { NONE, PERSON, PRODUCT, BOTH }
 
+    public enum Workspace { WORKBENCH, STUDIO }
+
     public static final Set<String> SELECTION_TYPES = Set.of("REFERENCE", "ANALYSIS", "RULE", "ASSET", "PROFILE");
 
     public record Setup(Long creatorId, Mode mode, ReplaceMode replaceMode, String title, Long referenceVideoId,
-            Long ruleVersionId) {
+            Long ruleVersionId, Workspace workspace) {
+        public Setup(Long creatorId, Mode mode, ReplaceMode replaceMode, String title, Long referenceVideoId,
+                Long ruleVersionId) {
+            this(creatorId, mode, replaceMode, title, referenceVideoId, ruleVersionId, null);
+        }
     }
 
     private final ProjectMapper mapper;
@@ -54,6 +61,32 @@ public class ProjectService {
         return mapper.list(userId);
     }
 
+    public List<ProjectRow> list(long userId, Workspace workspace) {
+        return mapper.listScoped(userId, (workspace == null ? Workspace.WORKBENCH : workspace).name());
+    }
+
+    /** 项目管理独立分页，不受侧栏最近 200 个项目的限制。 */
+    public PageResult<ProjectRow> manage(long userId, boolean archived, String keyword, int page, int pageSize) {
+        int current = Math.max(1, page), size = PageResult.clampSize(pageSize);
+        String search = keyword == null || keyword.isBlank() ? null : keyword.strip();
+        long offset = (long) (current - 1) * size;
+        return new PageResult<>(mapper.manage(userId, archived, search, size, offset),
+                mapper.manageCount(userId, archived, search), current, size);
+    }
+
+    /** 只修改名称；不重建设置或触及项目选用关系。 */
+    @Transactional
+    public ProjectRow rename(long userId, long id, String title) {
+        ProjectRow current = lock(userId, id);
+        String value = title == null ? "" : title.strip();
+        if (value.isEmpty() || value.length() > 100) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "项目名称需为 1–100 个字符");
+        }
+        if (value.equals(current.title())) return current;
+        if (mapper.rename(userId, id, value, clock.instant()) != 1) throw BusinessException.notFound();
+        return get(userId, id);
+    }
+
     public ProjectRow get(long userId, long id) {
         return mapper.find(userId, id).orElseThrow(BusinessException::notFound);
     }
@@ -70,7 +103,8 @@ public class ProjectService {
         Instant now = clock.instant();
         mapper.insert(key, new ProjectRow(0, userId, setup.creatorId(), setup.mode().name(),
                 (setup.replaceMode() == null ? ReplaceMode.NONE : setup.replaceMode()).name(), title(setup),
-                "DRAFT", setup.referenceVideoId(), setup.ruleVersionId(), null, null, null, now, now), now);
+                "DRAFT", setup.referenceVideoId(), setup.ruleVersionId(), null, null, null, now, now,
+                (setup.workspace() == null ? Workspace.WORKBENCH : setup.workspace()).name()), now);
         if (setup.referenceVideoId() != null) {
             mapper.addSelection(key.value(), "REFERENCE", setup.referenceVideoId(), now);
         }
@@ -87,7 +121,7 @@ public class ProjectService {
                 (setup.replaceMode() == null ? ReplaceMode.NONE : setup.replaceMode()).name(),
                 setup.title() == null || setup.title().isBlank() ? current.title() : title(setup), current.status(),
                 setup.referenceVideoId(), setup.ruleVersionId(), current.draftText(), current.textModelId(),
-                current.reasoningEffort(), current.createdAt(), current.updatedAt()), clock.instant());
+                current.reasoningEffort(), current.createdAt(), current.updatedAt(), current.workspace()), clock.instant());
         replacePrimaryReference(id, current.referenceVideoId(), setup.referenceVideoId(), clock.instant());
         replaceRuleSelection(id, setup.ruleVersionId(), clock.instant());
         return get(userId, id);

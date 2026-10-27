@@ -62,6 +62,11 @@ public class GenerationRunner {
     private final Clock clock;
     private final MediaTaskCompletionService completion;
     private final VideoFramePreparation frames;
+    /** Spring supplies one account gate shared by all projects on this backend.
+     * The constructor fallback preserves direct runner construction in unit tests.
+     */
+    @Autowired
+    private StudioVideoCapacityGate videoCapacity;
     @Autowired(required=false) @org.springframework.context.annotation.Lazy
     private GenerationQualityService quality;
     private final Set<Long> runningTasks = ConcurrentHashMap.newKeySet();
@@ -103,6 +108,7 @@ public class GenerationRunner {
         this.clock = clock;
         this.completion = completion;
         this.frames=frames;
+        this.videoCapacity=new StudioVideoCapacityGate(tasks,completion);
     }
 
     public void start(long taskId) {
@@ -145,16 +151,25 @@ public class GenerationRunner {
     private void run(long taskId) {
         TaskRow task = tasks.find(taskId).orElseThrow();
         List<StepRow> steps = tasks.steps(taskId);
-        boolean pipeline=inputMapper.hasDependencies(taskId) || steps.stream().anyMatch(s->"SPEECH".equals(s.stepType()));
+        boolean pipeline=inputMapper.hasDependencies(taskId) || (task.idempotencyKey()!=null && task.planVersionId()!=null
+                && task.idempotencyKey().startsWith("generate:"+task.planVersionId()+":direct-video:"))
+                || steps.stream().anyMatch(s->"SPEECH".equals(s.stepType()));
+        boolean studioImages=task.planVersionId()!=null && plans.isStudio(task.planVersionId())
+                && !steps.isEmpty() && steps.stream().allMatch(step -> "IMAGE".equals(step.stepType()));
+        boolean studioVideos=task.planVersionId()!=null && plans.isStudio(task.planVersionId()) && task.idempotencyKey()!=null
+                && task.idempotencyKey().startsWith("generate:"+task.planVersionId()+":direct-video:")
+                && !steps.isEmpty() && steps.stream().allMatch(step -> "VIDEO".equals(step.stepType())) && !inputMapper.hasDependencies(taskId);
         if ("QUEUED".equals(task.status())) {
             if (tasks.claimQueued(taskId, clock.instant())!=1) return;
-        } else if (!pipeline || !Set.of("RUNNING","UNKNOWN").contains(task.status())) return;
+        } else if (!(pipeline || studioImages) || !Set.of("RUNNING","UNKNOWN").contains(task.status())) return;
         Path workDir = properties.dataPath().resolve("temporary").resolve("generation").resolve(String.valueOf(taskId));
         if (frames!=null) workDir=workDir.resolve(java.util.UUID.randomUUID().toString());
         boolean previousFailed=false;
         try {
             Files.createDirectories(workDir);
-            for (StepRow step : steps) {
+            if (studioImages) runStudioImages(task,steps,workDir);
+            else if (studioVideos) runStudioVideos(task,steps,workDir);
+            else for (StepRow step : steps) {
                 if (Thread.interrupted()) { completion.interrupted(taskId); break; }
                 if (pipeline && Set.of("RUNNING","UNKNOWN").contains(step.status())) break;
                 if (pipeline && Set.of("FAILED","CANCELLED").contains(step.status())) previousFailed=true;
@@ -198,6 +213,72 @@ public class GenerationRunner {
         completion.complete(taskId);
     }
 
+    private void runStudioVideos(TaskRow task,List<StepRow> steps,Path workDir) {
+        if(steps.stream().anyMatch(step->"UNKNOWN".equals(step.status())))return;
+        var queued=steps.stream().filter(step->"QUEUED".equals(step.status())).toList();
+        StudioVideoSubmissionPool.run(queued.size(),50,()->interruptedRuns.contains(task.id())
+                || tasks.find(task.id()).map(current->!Set.of("RUNNING","UNKNOWN").contains(current.status())).orElse(true),(index,accepted)->{
+            var step=queued.get(index);var handle=new ExecutionHandle();executingSteps.put(step.id(),handle);
+            try {
+                var directory=workDir.resolve("video-"+step.id());Files.createDirectories(directory);
+                execute(task,step,inputMapper.find(step.id()).orElse(null),directory,accepted);
+            } catch(IOException failure) {
+                completion.finish(task.id(),step.id(),"FAILED",null,"PROVIDER_FAILED","生成工作目录不可用，尚未提交");
+            } finally { handle.close();executingSteps.remove(step.id(),handle); }
+        });
+        for(var unsubmitted:tasks.steps(task.id()))if("QUEUED".equals(unsubmitted.status()))
+            completion.finish(task.id(),unsubmitted.id(),"FAILED",null,"MEDIA_NOT_SUBMITTED","本批提交已停止，本镜头未提交，未扣积分");
+    }
+
+    /** 设定批量图沿原客户端共享游标执行；每项独立失败/交付，不阻塞其他设定。 */
+    private void runStudioImages(TaskRow task,List<StepRow> steps,Path workDir) {
+        var progressLock=new Object();
+        var operations=new ConcurrentHashMap<Long,java.util.concurrent.CompletableFuture<String>>();
+        var byId=steps.stream().collect(java.util.stream.Collectors.toMap(StepRow::id,step->step));
+        StudioImageQueue.run(steps.stream().filter(step -> "QUEUED".equals(step.status())).toList(),step -> {
+            generateStudioIdentity(task,step,byId,operations,workDir);
+            synchronized (progressLock) {
+                int done=(int)tasks.steps(task.id()).stream()
+                        .filter(item -> !Set.of("QUEUED","RUNNING","UNKNOWN").contains(item.status())).count();
+                tasks.updateProgress(task.id(),done,steps.size(),clock.instant());
+            }
+        });
+    }
+
+    /** po 的操作 Promise 共享到同一 batch：造型只等待自己的父身份；父图未知时保留该后代。 */
+    private String generateStudioIdentity(TaskRow task,StepRow step,java.util.Map<Long,StepRow> byId,
+            ConcurrentHashMap<Long,java.util.concurrent.CompletableFuture<String>> operations,Path workDir) {
+        var operation=new java.util.concurrent.CompletableFuture<String>();
+        var prior=operations.putIfAbsent(step.id(),operation);
+        if (prior!=null) return prior.join();
+        try {
+            String outcome=step.status();
+            if (!"QUEUED".equals(outcome)) { operation.complete(outcome); return outcome; }
+            var input=inputMapper.find(step.id()).orElse(null);
+            if (input!=null && input.sourceStepId()!=null) {
+                var parent=byId.get(input.sourceStepId());
+                if (parent!=null) generateStudioIdentity(task,parent,byId,operations,workDir);
+                var dependency=inputs.dependencyState(task.userId(),input);
+                if (dependency==GenerationInputService.DependencyState.WAITING) {
+                    operation.complete("WAITING"); return "WAITING";
+                }
+                if (dependency==GenerationInputService.DependencyState.FAILED) {
+                    completion.finish(task.id(),step.id(),"FAILED",null,"DEPENDENCY_FAILED","主角色图片未成功交付，本造型未提交，未扣积分");
+                    operation.complete("FAILED"); return "FAILED";
+                }
+            }
+            Path unitDir=workDir.resolve("step-"+step.id());
+            try {
+                Files.createDirectories(unitDir);
+                var handle=new ExecutionHandle();
+                executingSteps.put(step.id(),handle);
+                try { outcome=execute(task,step,input,unitDir); }
+                finally { handle.close(); executingSteps.remove(step.id(),handle); Thread.interrupted(); }
+            } catch (IOException failure) { throw new IllegalStateException("设定图工作目录不可用",failure); }
+            operation.complete(outcome); return outcome;
+        } catch (RuntimeException failure) { operation.completeExceptionally(failure); throw failure; }
+    }
+
     private boolean speechFits(TaskRow task,StepRow step,InputRow input) {
         var result=tasks.candidatesByTask(task.id()).stream().filter(c->Objects.equals(c.stepId(),step.id()) && "AUDIO".equals(c.kind())).findFirst().orElse(null);
         var duration=result==null || result.objectId()==null ? null : storage.object(result.objectId()).durationMs();
@@ -212,6 +293,9 @@ public class GenerationRunner {
     }
 
     private String execute(TaskRow task, StepRow step, InputRow unit, Path workDir) {
+        return execute(task,step,unit,workDir,ignored->{});
+    }
+    private String execute(TaskRow task, StepRow step, InputRow unit, Path workDir,java.util.function.Consumer<Boolean> accepted) {
         Long authId = tasks.taskAuthorization(task.id(), step.stepType()).orElse(null);
         if (unit == null || authId == null) {
             completion.finish(task.id(),step.id(),"FAILED",null,"INPUT_SNAPSHOT_MISSING","该任务缺少已确认的媒体输入，请重新审核后单独重做");
@@ -223,7 +307,10 @@ public class GenerationRunner {
             completion.finish(task.id(),step.id(),"FAILED",null,"ADAPTER_MISSING","该模型尚未接入供应商适配");
             return "FAILED";
         }
-        if (!completion.begin(task.id(),step.id())) return "CANCELLED";
+        boolean began="VIDEO".equals(step.stepType())
+                ?videoCapacity.begin(task.userId(),task.id(),step.id(),()->interruptedRuns.contains(task.id()))
+                :completion.begin(task.id(),step.id());
+        if (!began) return "CANCELLED";
         log.info("媒体单位开始 task={} step={} kind={} model={}",task.id(),step.stepNo(),step.stepType(),model.id());
         String providerTaskId = null;
         boolean requestStarted = false;
@@ -233,12 +320,14 @@ public class GenerationRunner {
             MediaAdapter.Submission submission = adapter.submit(input);
             providerTaskId = submission.providerTaskId();
             if (!completion.submitted(task.id(),step.id(),providerTaskId)) return "CANCELLED";
+            accepted.accept(true);
             log.info("媒体单位受理 task={} step={} asynchronous={}",task.id(),step.stepNo(),submission.resultFile()==null);
             Path result = submission.resultFile();
             if (result == null) {
                 MediaAdapter.Poll poll = pollUntilDone(adapter, input, submission.providerTaskId(),task.id(),step.id());
                 if ("UNKNOWN".equals(poll.status())) {
-                    completion.finish(task.id(),step.id(),"UNKNOWN",providerTaskId,"RESULT_UNKNOWN",poll.error());
+                    completion.finish(task.id(),step.id(),"UNKNOWN",providerTaskId,
+                            poll.errorCode()==null ? "RESULT_UNKNOWN" : poll.errorCode(),poll.error());
                     return "UNKNOWN";
                 }
                 if (!"SUCCEEDED".equals(poll.status()) || poll.resultFile() == null) {
@@ -252,10 +341,10 @@ public class GenerationRunner {
         } catch (MediaAdapter.UnknownResultException ex) {
             log.warn("生成单位结果未知 task={} step={}：{}", task.id(), step.stepNo(), ex.getMessage());
             completion.finish(task.id(),step.id(),"UNKNOWN",ex.providerTaskId()==null ? providerTaskId : ex.providerTaskId(),
-                    "RESULT_UNKNOWN",ex.getMessage());
+                    ex.errorCode(),ex.getMessage());
             return "UNKNOWN";
         } catch (MediaAdapter.RejectedException ex) {
-            completion.finish(task.id(),step.id(),"FAILED",null,ex.errorCode(),ex.getMessage());
+            completion.finish(task.id(),step.id(),"FAILED",providerTaskId,ex.errorCode(),ex.getMessage());
             return "FAILED";
         } catch (RuntimeException ex) {
             log.warn("生成单位失败 task={} step={}：{}", task.id(), step.stepNo(), ex.getMessage());
@@ -265,6 +354,16 @@ public class GenerationRunner {
                     requestStarted ? "上游请求或本地交付暂未确认，将按原请求核实" : "生成输入或服务配置不可用");
             return status;
         }
+    }
+
+    public void stopStudioVideoSubmissions(long userId,long projectId,long taskId) {
+        var task=tasks.find(taskId).filter(row->row.userId()==userId && row.projectId()!=null && row.projectId()==projectId)
+                .orElseThrow(com.vimix.common.web.BusinessException::notFound);
+        if(task.planVersionId()==null || !plans.isStudio(task.planVersionId()) || task.idempotencyKey()==null
+                || !task.idempotencyKey().startsWith("generate:"+task.planVersionId()+":direct-video:")
+                || inputMapper.hasDependencies(taskId) || tasks.steps(taskId).stream().anyMatch(step->!"VIDEO".equals(step.stepType())))
+            throw new com.vimix.common.web.BusinessException(com.vimix.common.web.ErrorCode.BAD_REQUEST,"该任务不是独立分镜视频批次");
+        completion.stopStudioVideoSubmissions(taskId);
     }
 
     /** 结果入库为 24 小时候选，并按成功单位结算。 */
@@ -301,6 +400,8 @@ public class GenerationRunner {
             } catch (RuntimeException ex) { recovering.remove(step.id()); log.warn("媒体复查排队失败 step={}",step.id()); }
         }
         for (long taskId:inputMapper.resumableTasks(50)) resume(taskId);
+        for (long taskId:inputMapper.resumableDirectVideos(50)) resume(taskId);
+        for (long taskId:inputMapper.resumableStudioImages(50)) resume(taskId);
     }
 
     private void recoverSafely(StepRow step) {
@@ -311,6 +412,11 @@ public class GenerationRunner {
             var current=tasks.steps(step.taskId()).stream().filter(s -> s.id()==step.id()).findFirst().orElse(null);
             if (current==null || !"UNKNOWN".equals(current.status())) return;
             recover(current);
+        }
+        catch (MediaAdapter.UnknownResultException ex) {
+            completion.finish(step.taskId(),step.id(),"UNKNOWN",ex.providerTaskId()==null ? step.providerTaskId() : ex.providerTaskId(),
+                    ex.errorCode(),ex.getMessage());
+            log.warn("未知结果复查仍待完成 step={} code={}",step.id(),ex.errorCode());
         }
         catch (RuntimeException ex) { log.warn("未知结果复查失败 step={}：{}", step.id(), ex.getMessage()); }
         finally {
@@ -361,6 +467,8 @@ public class GenerationRunner {
                             poll.errorCode()==null ? "PROVIDER_FAILED" : poll.errorCode(),poll.error());
                 }
                 default -> {
+                    if (MediaDeliveryProgress.downloading(poll.errorCode()))
+                        completion.finish(task.id(),step.id(),"UNKNOWN",step.providerTaskId(),poll.errorCode(),poll.error());
                     return; // 仍在运行或仍不明：保留待核
                 }
             }

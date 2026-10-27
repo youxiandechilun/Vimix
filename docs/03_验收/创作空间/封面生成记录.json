@@ -1,0 +1,135 @@
+{
+  "mode": "built-in image_gen",
+  "date": "2026-10-27",
+  "purpose": "Vimix 风格参考与类别示例封面",
+  "sharedPrompt": "Composition: one complete full-bleed 1:1 square image; strong visual identity readable in a small thumbnail, refined professional quality. Constraints: no text, no lettering, no captions, no logos, no watermark, no grid, no contact sheet, no border, no UI controls.",
+  "assets": [
+    {
+      "key": "character",
+      "source": "C:\\Users\\chilun\\.codex\\generated_images\\01a17af4-4d28-7e91-a134-0eb3bafa6b10\\exec-e4e82172-e909-4693-8453-fddc0a1302f2.png",
+      "target": "E:\\Vimix\\frontend\\apps\\desktop\\public\\studio\\presets\\character.webp",
+      "subject": "A polished cinematic character design portrait, a young adult East Asian woman with shoulder-length dark hair wearing an ivory trench coat, calm thoughtful expression, shoulders and upper torso, neutral soft gray studio backdrop, realistic facial texture, soft warm key light, centered clear silhouette.",
+      "promptSpecification": "Asset type: a single square reference cover image for a visual creative studio, not a UI mockup. Primary request: A polished cinematic character design portrait, a young adult East Asian woman with shoulder-length dark hair wearing an ivory trench coat, calm thoughtful expression, shoulders and upper torso, neutral soft gray studio backdrop, realistic facial texture, soft warm key light, centered clear silhouette. Composition: one complete full-bleed 1:1 square image; strong visual identity readable in a small thumbnail, refined professional quality. Constraints: no text, no lettering, no captions, no logos, no watermark, no grid, no contact sheet, no border, no UI controls.",
+      "bytes": 75810
+    },
+    {
+      "key": "scene",
+      "source": "C:\\Users\\chilun\\.codex\\generated_images\\01a17af4-4d28-7e91-a134-0eb3bafa6b10\\exec-fdf61aad-8954-4389-8bab-9ff5ba180262.png",
+      "target": "E:\\Vimix\\frontend\\apps\\desktop\\public\\studio\\presets\\scene.webp",
+      "subject": "An atmospheric empty rainy-night coffee shop interior, warm amber pendant lights, wooden tables, tall window with blue rain streaks, cinematic depth and coherent space, no people, no signage.",
+      "promptSpecification": "Asset type: a single square reference cover image for a visual creative studio, not a UI mockup. Primary request: An atmospheric empty rainy-night coffee shop interior, warm amber pendant lights, wooden tables, tall window with blue rain streaks, cinematic depth and coherent space, no people, no signage. Composition: one complete full-bleed 1:1 square image; strong visual identity readable in a small thumbnail, refined professional quality. Constraints: no text, no lettering, no captions, no logos, no watermark, no grid, no contact sheet, no border, no UI controls.",
+      "bytes": 257900
+    },
+    {
+      "key": "prop",
+      "source": "C:\\Users\\chilun\\.codex\\generated_images\\01a17af4-4d28-7e91-a134-0eb3bafa6b10\\exec-d41e4d33-0ebb-4dbd-8534-3782bd763afb.png",
+      "target": "E:\\Vimix\\frontend\\apps\\desktop\\public\\studio\\presets\\prop.webp",
+      "subject": "A single cream-colored folded paper envelope sealed with a subtle red wax seal, resting on a clean warm gray surface, three-quarter product view, visible paper texture, gentle soft shadow, no writing.",
+      "promptSpecification": "Asset type: a single square reference cover image for a visual creative studio, not a UI mockup. Primary request: A single cream-colored folded paper envelope sealed with a subtle red wax seal, resting on a clean warm gray surface, three-quarter product view, visible paper texture, gentle soft shadow, no writing. Composition: one complete full-bleed 1:1 square image; strong visual identity readable in a small thumbnail, refined professional quality. Constraints: no text, no lettering, no captions, no logos, no watermark, no grid, no contact sheet, no border, no UI controls.",
+      "bytes": 103264
+    },
+    {
+      "key": "natural",
+      "source": "C:\\Users\\chilun\\.codex\\generated_images\\01a17af4-4d28-7e91-a134-0eb3bafa6b10\\exec-205a580a-d46b-40ae-8ca2-9f629430b336.png",
+      "target": "E:\\Vimix\\frontend\\apps\\desktop\\public\\studio\\presets\\natural.webp",
+      "subject": "Natural ungraded daylight image of a small wooden lakeside pavilion beside a red maple tree, distant green mountains and quiet water, warm inviting balanced landscape, restrained natural colors, crisp readable composition.",
+      "promptSpecification": "Asset type: a single square reference cover image for a visual creative studio, not a UI mockup. Primary request: Natural ungraded daylight image of a small wooden lakeside pavilion beside a red maple tree, distant green mountains and quiet water, warm inviting balanced landscape, restrained natural colors, crisp readable composition. Composition: one complete full-bleed 1:1 square image; strong visual identity readable in a small thumbnail, refined professional quality. Constraints: no text, no lettering, no captions, no logos, no watermark, no grid, no contact sheet, no border, no UI controls.",
+      "bytes": 386218
+    },
+    {
+      "key": "cinema",
+      "source": "C:\\Users\\chilun\\.codex\\generated_images\\01a17af4-4d28-7e91-a134-0eb3bafa6b10\\exec-150d02a6-f72b-4a14-981c-bdac4aa17c20.png",
+      "target": "E:\\Vimix\\frontend\\apps\\desktop\\public\\studio\\presets\\cinema.webp",
+      "subject": "Cinematic film still of a small wooden lakeside pavilion beside a red maple tree, distant misty mountains and quiet water, dramatic golden-hour side light, teal shadows and warm highlights, subtle film grain, atmospheric depth.",
+      "promptSpecification": "Asset type: a single square reference cover image for a visual creative studio, not a UI mockup. Primary request: Cinematic film still of a small wooden lakeside pavilion beside a red maple tree, distant misty mountains and quiet water, dramatic golden-hour side light, teal shadows and warm highlights, subtle film grain, atmospheric depth. Composition: one complete full-bleed 1:1 square image; strong visual identity readable in a small thumbnail, refined professional quality. Constraints: no text, no lettering, no captions, no logos, no watermark, no grid, no contact sheet, no border, no UI controls.",
+      "bytes": 277736
+    },
+    {
+      "key": "photo",
+      "source": "C:\\Users\\chilun\\.codex\\generated_images\\01a17af4-4d28-7e91-a134-0eb3bafa6b10\\exec-8c297f8b-ac89-4030-b8db-98afad2ab723.png",
+      "target": "E:\\Vimix\\frontend\\apps\\desktop\\public\\studio\\presets\\photo.webp",
+      "subject": "High-end realistic landscape photography of a small wooden lakeside pavilion beside a red maple tree, distant green mountains and quiet water, physically accurate reflections and textures, clean natural daylight, detailed leaves and wood.",
+      "promptSpecification": "Asset type: a single square reference cover image for a visual creative studio, not a UI mockup. Primary request: High-end realistic landscape photography of a small wooden lakeside pavilion beside a red maple tree, distant green mountains and quiet water, physically accurate reflections and textures, clean natural daylight, detailed leaves and wood. Composition: one complete full-bleed 1:1 square image; strong visual identity readable in a small thumbnail, refined professional quality. Constraints: no text, no lettering, no captions, no logos, no watermark, no grid, no contact sheet, no border, no UI controls.",
+      "bytes": 400136
+    },
+    {
+      "key": "render3d",
+      "source": "C:\\Users\\chilun\\.codex\\generated_images\\01a17af4-4d28-7e91-a134-0eb3bafa6b10\\exec-d4a1c7d5-2688-4dc5-bc0c-a4dffbef4de9.png",
+      "target": "E:\\Vimix\\frontend\\apps\\desktop\\public\\studio\\presets\\render3d.webp",
+      "subject": "Beautiful stylized 3D rendered miniature diorama of a wooden lakeside pavilion beside a red maple tree, distant miniature mountains and quiet water, rounded crafted forms, tactile materials, soft global illumination, polished art direction.",
+      "promptSpecification": "Asset type: a single square reference cover image for a visual creative studio, not a UI mockup. Primary request: Beautiful stylized 3D rendered miniature diorama of a wooden lakeside pavilion beside a red maple tree, distant miniature mountains and quiet water, rounded crafted forms, tactile materials, soft global illumination, polished art direction. Composition: one complete full-bleed 1:1 square image; strong visual identity readable in a small thumbnail, refined professional quality. Constraints: no text, no lettering, no captions, no logos, no watermark, no grid, no contact sheet, no border, no UI controls.",
+      "bytes": 254838
+    },
+    {
+      "key": "watercolor",
+      "source": "C:\\Users\\chilun\\.codex\\generated_images\\01a17af4-4d28-7e91-a134-0eb3bafa6b10\\exec-bcd9d661-1902-4186-9d78-1c72267df4e7.png",
+      "target": "E:\\Vimix\\frontend\\apps\\desktop\\public\\studio\\presets\\watercolor.webp",
+      "subject": "Luminous hand-painted watercolor illustration of a small lakeside pavilion beside a red maple tree, distant mountains reflected in still water, soft washes, expressive delicate pigment edges, visible ivory watercolor paper, restrained warm palette.",
+      "promptSpecification": "Asset type: a single square reference cover image for a visual creative studio, not a UI mockup. Primary request: Luminous hand-painted watercolor illustration of a small lakeside pavilion beside a red maple tree, distant mountains reflected in still water, soft washes, expressive delicate pigment edges, visible ivory watercolor paper, restrained warm palette. Composition: one complete full-bleed 1:1 square image; strong visual identity readable in a small thumbnail, refined professional quality. Constraints: no text, no lettering, no captions, no logos, no watermark, no grid, no contact sheet, no border, no UI controls.",
+      "bytes": 328068
+    },
+    {
+      "key": "minimal",
+      "source": "C:\\Users\\chilun\\.codex\\generated_images\\01a17af4-4d28-7e91-a134-0eb3bafa6b10\\exec-617fa681-3f90-43c6-b286-b111654bbee4.png",
+      "target": "E:\\Vimix\\frontend\\apps\\desktop\\public\\studio\\presets\\minimal.webp",
+      "subject": "Elegant minimal flat graphic illustration of a lakeside pavilion and a red maple tree, simplified geometric mountains and water, precise silhouettes, a few rich terracotta, sage and cream color blocks, generous negative space, no lettering.",
+      "promptSpecification": "Asset type: a single square reference cover image for a visual creative studio, not a UI mockup. Primary request: Elegant minimal flat graphic illustration of a lakeside pavilion and a red maple tree, simplified geometric mountains and water, precise silhouettes, a few rich terracotta, sage and cream color blocks, generous negative space, no lettering. Composition: one complete full-bleed 1:1 square image; strong visual identity readable in a small thumbnail, refined professional quality. Constraints: no text, no lettering, no captions, no logos, no watermark, no grid, no contact sheet, no border, no UI controls.",
+      "bytes": 196092
+    },
+    {
+      "key": "anime",
+      "source": "C:\\Users\\chilun\\.codex\\generated_images\\01a17af4-4d28-7e91-a134-0eb3bafa6b10\\exec-2847ce0e-58b5-4218-818c-58cb789e3a1d.png",
+      "target": "E:\\Vimix\\frontend\\apps\\desktop\\public\\studio\\presets\\anime.webp",
+      "subject": "Beautiful Japanese animation background painting of a small lakeside pavilion beside a red maple tree, luminous afternoon clouds, layered mountains and quiet water, expressive painterly foliage, clean shapes, nostalgic gentle mood.",
+      "promptSpecification": "Asset type: a single square reference cover image for a visual creative studio, not a UI mockup. Primary request: Beautiful Japanese animation background painting of a small lakeside pavilion beside a red maple tree, luminous afternoon clouds, layered mountains and quiet water, expressive painterly foliage, clean shapes, nostalgic gentle mood. Composition: one complete full-bleed 1:1 square image; strong visual identity readable in a small thumbnail, refined professional quality. Constraints: no text, no lettering, no captions, no logos, no watermark, no grid, no contact sheet, no border, no UI controls.",
+      "bytes": 369004
+    },
+    {
+      "key": "ink",
+      "source": "C:\\Users\\chilun\\.codex\\generated_images\\01a17af4-4d28-7e91-a134-0eb3bafa6b10\\exec-11530177-c95e-444e-a229-5f8abfc201ed.png",
+      "target": "E:\\Vimix\\frontend\\apps\\desktop\\public\\studio\\presets\\ink.webp",
+      "subject": "Traditional Chinese ink wash painting of a small lakeside pavilion and a red maple tree, ethereal mist mountains and water, expressive black ink strokes with restrained cinnabar red accents, textured rice paper, expansive poetic negative space, no calligraphy or seal.",
+      "promptSpecification": "Asset type: a single square reference cover image for a visual creative studio, not a UI mockup. Primary request: Traditional Chinese ink wash painting of a small lakeside pavilion and a red maple tree, ethereal mist mountains and water, expressive black ink strokes with restrained cinnabar red accents, textured rice paper, expansive poetic negative space, no calligraphy or seal. Composition: one complete full-bleed 1:1 square image; strong visual identity readable in a small thumbnail, refined professional quality. Constraints: no text, no lettering, no captions, no logos, no watermark, no grid, no contact sheet, no border, no UI controls.",
+      "bytes": 318590
+    },
+    {
+      "key": "clay",
+      "source": "C:\\Users\\chilun\\.codex\\generated_images\\01a17af4-4d28-7e91-a134-0eb3bafa6b10\\exec-2e882d2a-a8d5-4cbc-b761-accb8064c3da.png",
+      "target": "E:\\Vimix\\frontend\\apps\\desktop\\public\\studio\\presets\\clay.webp",
+      "subject": "Charming handcrafted stop-motion clay miniature of a lakeside pavilion and red maple tree, visible clay texture and carefully modeled leaves, small mountains and water, soft studio lighting, warm sophisticated colors, tangible diorama.",
+      "promptSpecification": "Asset type: a single square reference cover image for a visual creative studio, not a UI mockup. Primary request: Charming handcrafted stop-motion clay miniature of a lakeside pavilion and red maple tree, visible clay texture and carefully modeled leaves, small mountains and water, soft studio lighting, warm sophisticated colors, tangible diorama. Composition: one complete full-bleed 1:1 square image; strong visual identity readable in a small thumbnail, refined professional quality. Constraints: no text, no lettering, no captions, no logos, no watermark, no grid, no contact sheet, no border, no UI controls.",
+      "bytes": 238070
+    },
+    {
+      "key": "product",
+      "source": "C:\\Users\\chilun\\.codex\\generated_images\\01a17af4-4d28-7e91-a134-0eb3bafa6b10\\exec-980f9102-69bf-45ce-8214-0bbbc5051416.png",
+      "target": "E:\\Vimix\\frontend\\apps\\desktop\\public\\studio\\presets\\product.webp",
+      "subject": "Premium commercial advertising still life of a clear unbranded perfume bottle on a pale stone pedestal, a red maple branch and abstract lakeside mountain forms in background, controlled elegant reflections, soft cream and warm red palette, large readable product silhouette.",
+      "promptSpecification": "Asset type: a single square reference cover image for a visual creative studio, not a UI mockup. Primary request: Premium commercial advertising still life of a clear unbranded perfume bottle on a pale stone pedestal, a red maple branch and abstract lakeside mountain forms in background, controlled elegant reflections, soft cream and warm red palette, large readable product silhouette. Composition: one complete full-bleed 1:1 square image; strong visual identity readable in a small thumbnail, refined professional quality. Constraints: no text, no lettering, no captions, no logos, no watermark, no grid, no contact sheet, no border, no UI controls.",
+      "bytes": 164418
+    },
+    {
+      "key": "documentary",
+      "source": "C:\\Users\\chilun\\.codex\\generated_images\\01a17af4-4d28-7e91-a134-0eb3bafa6b10\\exec-a2ce0931-6055-439e-b509-8c1aacda9b01.png",
+      "target": "E:\\Vimix\\frontend\\apps\\desktop\\public\\studio\\presets\\documentary.webp",
+      "subject": "Authentic documentary photography at a quiet lakeside wooden pavilion, an elderly craftsperson's hands restoring a wooden railing in foreground, red maple and misty mountains beyond, available overcast light, candid tactile realism, unobtrusive composition.",
+      "promptSpecification": "Asset type: a single square reference cover image for a visual creative studio, not a UI mockup. Primary request: Authentic documentary photography at a quiet lakeside wooden pavilion, an elderly craftsperson's hands restoring a wooden railing in foreground, red maple and misty mountains beyond, available overcast light, candid tactile realism, unobtrusive composition. Composition: one complete full-bleed 1:1 square image; strong visual identity readable in a small thumbnail, refined professional quality. Constraints: no text, no lettering, no captions, no logos, no watermark, no grid, no contact sheet, no border, no UI controls.",
+      "bytes": 190228
+    },
+    {
+      "key": "character-sheet",
+      "source": "C:\\Users\\chilun\\.codex\\generated_images\\01a17af4-4d28-7e91-a134-0eb3bafa6b10\\exec-a488c802-cca7-47e8-b3fa-b9d4da12bc81.png",
+      "target": "E:\\Vimix\\frontend\\apps\\desktop\\public\\studio\\presets\\character-sheet.webp",
+      "referenceImage": "E:\\Vimix\\frontend\\apps\\desktop\\public\\studio\\presets\\character.webp",
+      "subject": "同一成年女性的头肩特写及正面、侧面、背面全身设定板，16:9横向，保留脸型、发型、米白风衣、黑裤与鞋履一致，纯净浅底、均匀柔光，无文字水印。",
+      "promptSpecification": "Use case: identity-preserve. Asset type: 16:9 landscape character reference sheet. Use the original portrait as identity reference. Left one third: head-and-shoulders portrait. Right two thirds: front, strict side, back full-body views of the same woman. Preserve face, hairstyle, ivory trench coat, dark trousers and shoes across all views. Natural standing pose, arms down, complete head and shoes, light neutral seamless background, even studio light. No story, text, watermark or crop.",
+      "bytes": 109708
+    }
+  ],
+  "notes": [
+    "通过内置 image_gen 逐张生成，原 PNG 保留在 source 路径；项目使用 WebP 格式副本。",
+    "参考封面只参与界面展示，不写入用户素材 ID，也不自动作为生成参考图。",
+    "11 张风格图覆盖图片创作与剧本输入的 12 个选项，其中电影质感与电影写实共享 cinema。",
+    "2026-10-27 用户指出人物应为三视图，新增character-sheet用于详情；character仅保留为类别与列表头像。后续8张原版风格图见参考封面来源.json，不将原图声称为AI新生成。"
+  ]
+}

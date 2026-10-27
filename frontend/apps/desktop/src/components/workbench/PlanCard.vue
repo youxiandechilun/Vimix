@@ -11,7 +11,7 @@ import { videoAspectLabel } from "@/utils/plan-timeline";
 /** 方案附件卡：查看／编辑由用户主动打开；已确认版本显示“已确认”，防止重复启动。 */
 const props = defineProps<{ plan: PlanSummary; latest: boolean; generationTask?: TaskView | null }>();
 const emit = defineEmits<{ open: []; confirm: []; viewTask: [taskId: number] }>();
-const imageDesign = computed(() => props.plan.outputKind === "POSTER" || props.plan.outputKind === "PRODUCT_IMAGE");
+const imageDesign = computed(() => ["IMAGE", "POSTER", "PRODUCT_IMAGE"].includes(props.plan.outputKind ?? ""));
 const detail = ref<PlanDetail | null>(null);
 const loading = ref(false);
 const failed = ref(false);
@@ -35,7 +35,7 @@ onBeforeUnmount(() => controller?.abort());
     <div class="plan-heading">
     <VIcon name="file" :size="26" />
     <div class="grow">
-      <div class="title">{{ plan.outputKind === 'POSTER' ? '海报设计' : plan.outputKind === 'PRODUCT_IMAGE' ? '商品宣传图设计' : `文案与分镜 · ${plan.shotCount} 个镜头` }} <span class="muted v">v{{ plan.versionNo }}</span>
+      <div class="title">{{ plan.outputKind === 'IMAGE' ? `图片方案 · ${plan.shotCount} 张` : plan.outputKind === 'POSTER' ? '海报设计' : plan.outputKind === 'PRODUCT_IMAGE' ? '商品宣传图设计' : `文案与分镜 · ${plan.shotCount} 个镜头` }} <span class="muted v">v{{ plan.versionNo }}</span>
         <span v-if="plan.isDev" class="tag dev">开发模拟</span></div>
       <div class="muted sub">{{ imageDesign ? plan.title : `${videoAspectLabel(plan.aspectRatio)} · 总时长 ${duration(plan.totalDurationMs)} · ${plan.title}` }}</div>
     </div>
@@ -49,7 +49,7 @@ onBeforeUnmount(() => controller?.abort());
       <button v-if="!imageDesign && generationTask" type="button" class="btn soft" @click="emit('viewTask', generationTask.continuationTaskId ?? generationTask.id)">查看原任务与结果</button>
       <span v-else-if="plan.status === 'CONFIRMED'" class="confirmed"><VIcon name="check-circle" :size="18" />已确认</span>
       <span v-else-if="plan.status === 'SUPERSEDED' || !latest" class="tag gray">已有新版本</span>
-      <button v-else type="button" class="btn primary lg" @click="emit('confirm')"><VIcon name="play-fill" :size="16" />{{ plan.outputKind === 'POSTER' || plan.outputKind === 'PRODUCT_IMAGE' ? '确认并生成图片' : '生成完整视频' }}</button>
+      <button v-else type="button" class="btn primary lg" @click="emit('confirm')"><VIcon name="play-fill" :size="16" />{{ ['IMAGE', 'POSTER', 'PRODUCT_IMAGE'].includes(plan.outputKind ?? '') ? '确认并生成图片' : '生成完整视频' }}</button>
     </div>
   </div>
 </template>

@@ -96,13 +96,13 @@ async function act(w: Work, kind: "recover" | "move"): Promise<void> {
 
 <template>
   <div class="page library-page">
-    <PageHeader title="作品恢复区" description="查看到期作品，在保留期内下载、恢复或移入素材库。"><button type="button" class="btn" @click="router.push({ path: '/works', query: group ? { group } : {} })"><VIcon name="arrow-left" :size="16" />返回作品库</button></PageHeader>
+    <PageHeader title="作品恢复区" description="查看到期作品，在保留期内下载、恢复或添加到素材库。"><button type="button" class="btn" @click="router.push({ path: '/works', query: group ? { group } : {} })"><VIcon name="arrow-left" :size="16" />返回作品库</button></PageHeader>
     <div ref="pageViewport" class="library-content" role="region" aria-label="恢复区内容" tabindex="0">
     <div class="head">
       <div class="tools"><label class="search"><VIcon name="search" /><input v-model="keyword" placeholder="搜索作品名称" aria-label="搜索作品" /></label>
         <select v-model="group" class="sel" aria-label="来源分组"><option value="">全部博主</option>
           <option v-for="g in library.workGroups" :key="g.sourceGroupKey" :value="g.sourceGroupKey">{{ g.sourceGroupKey === "unassigned" ? "未归属博主" : g.sourceGroupName }}</option></select></div></div>
-    <div class="info"><VIcon name="info" :size="22" /><div>到期作品保留30天，期间可下载、恢复或移入素材库。<br />会员到期不会缩短已有作品期限，素材仍永久保留。</div></div>
+    <div class="info"><VIcon name="info" :size="22" /><div>到期作品保留30天，期间可下载、恢复或添加到素材库。<br />会员到期不会缩短已有作品期限，素材仍永久保留。</div></div>
     <div class="tabs" role="tablist"><button v-for="t in TYPES" :key="t.key" type="button" role="tab" :aria-selected="type === t.key" :class="{ on: type === t.key }" @click="type = t.key">{{ t.label }}</button></div>
     <div class="table card" :aria-busy="loading">
       <div class="th"><span>作品</span>
@@ -121,7 +121,7 @@ async function act(w: Work, kind: "recover" | "move"): Promise<void> {
         <div class="acts">
           <button type="button" class="btn" @click="actions.download(w)"><VIcon name="download" />下载</button>
           <button type="button" class="btn" :disabled="busy === w.id" @click="act(w, 'recover')"><VIcon name="refresh" />恢复</button>
-          <button v-if="w.workType !== 'TEXT'" type="button" class="btn" :disabled="busy === w.id" @click="act(w, 'move')"><VIcon name="folder" />移入素材库</button>
+          <button v-if="w.workType !== 'TEXT'" type="button" class="btn" :disabled="busy === w.id" @click="act(w, 'move')"><VIcon name="folder" />添加到素材库</button>
         </div>
       </div>
       </ContentTransition>

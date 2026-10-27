@@ -208,6 +208,23 @@ class ElementCanvasServiceTest {
     }
 
     @Test
+    void creationTimelinePrefersExplicitFirstFrameWithoutTreatingReferencesAsFirstFrame() {
+        creationProject("SAME_STYLE",null);
+        var plan=new PlanRow(50,PROJECT,1,"DRAFT","单视频",null,"",null,null,null,null,"USER",false,Instant.EPOCH,null);
+        var shot=new ShotRow(61,50,1,5000,"转身",null,null,null,"IMAGE_TO_VIDEO","转身",null,false);
+        var detail=new PlanService.PlanDetail(plan,List.of(shot),Map.of(61L,List.of(100L)),Map.of(61L,200L));
+        when(plans.latest(PROJECT)).thenReturn(plan);when(plans.detail(USER,50)).thenReturn(detail);
+        when(assets.byIds(USER,List.of(200L,100L))).thenReturn(List.of(
+                new AssetListRow(200L,"IMAGE","首帧",null,2L,null,"UPLOAD",100L,"image/png",100,100,null,Instant.EPOCH),
+                new AssetListRow(100L,"IMAGE","参考图",null,1L,null,"UPLOAD",100L,"image/png",100,100,null,Instant.EPOCH)));
+        var storage=mock(StorageService.class);when(storage.signedUrl(2L)).thenReturn("/first-frame");
+        when(storage.signedUrl(1L)).thenReturn("/reference");
+        var source=new ElementCanvasSourceService(references,analyses,plans,assets,storage).load(USER,projects.get(USER,PROJECT));
+        assertEquals("/first-frame",source.shots().getFirst().previewUrl());
+        assertEquals(List.of(100L),detail.shotAssets().get(61L));assertEquals(200L,detail.firstFrameAssets().get(61L));
+    }
+
+    @Test
     void bindingsCannotLeakBetweenCreationAndReferenceOrElementTypes() {
         saved.add(new ElementBindingRow(PROJECT, "P1", 11L, "CHARACTER", "REPLACE", 100L, null, null, null));
         saved.add(new ElementBindingRow(PROJECT, "CP1", null, "CHARACTER", "REPLACE", 100L, null, null, null));

@@ -26,7 +26,8 @@ final class VideoPromptCompiler {
             } else text.append("第一张输入为前段最后实际画面，保留已经发生的动作结果、实际地点、相对站位和持物手；其他输入为本镜明确引用的素材。切机位只改变观察角度，不能重置动作或把人物提前移到尚未抵达的地点，也不能提前画成本镜的结束动作。\n");
         }
         if (execution != null) {
-            append(text,"首帧所在场景",execution.startScene()); append(text,"机位",execution.camera());
+            append(text,"首帧所在场景",execution.startScene()); append(text,"景别",execution.shotSize());
+            append(text,"机位",execution.cameraPosition()); append(text,"机位与运镜",execution.camera());
             if (execution.continuity()!=null && execution.continuity().travel())
                 text.append("这是行进镜头的起点：首帧必须仍在出发处，目的地只能在实际行进后抵达。目的地素材用于路径与环境衔接，不能把人物提前画到终点。\n");
             append(text,"起始状态",execution.startState());
@@ -44,7 +45,8 @@ final class VideoPromptCompiler {
         append(text,"画面与动作",shot.visual()); append(text,"声音安排",shot.audioNote());
         if (continuous) text.append("从输入末帧的姿态与运动阶段立即继续，不倒回上一阶段；保持动作轨迹、人物站位和镜头轴线。\n");
         if (execution != null) {
-            append(text,"场景",execution.scene()); append(text,"机位",execution.camera());
+            append(text,"场景",execution.scene()); append(text,"景别",execution.shotSize());
+            append(text,"机位",execution.cameraPosition()); append(text,"机位与运镜",execution.camera());
             append(text,"0秒起始状态",execution.startState()); append(text,"镜末必须到达的状态",execution.endState());
             if (execution.continuity()!=null) {
                 var link=execution.continuity();

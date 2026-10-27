@@ -35,14 +35,14 @@ async function mount(context) {
 }
 
 test("已归档聊天读取真实组件列表，恢复失败保留条目，重试成功刷新侧栏并留在设置", async context => {
-  let restored = false; let shouldFail = true; let archiveCalls = 0; let listRefreshes = 0;
+  let restored = false; let shouldFail = true; let archiveCalls = 0; let listRefreshes = 0; let studioRefreshes = 0;
   context.mock.method(workbenchApi, "archived", async () => result(restored ? [] : [row()]));
   context.mock.method(workbenchApi, "archive", async (id, archived) => {
     archiveCalls++; assert.equal(id, 1); assert.equal(archived, false);
     if (shouldFail) throw new Error("暂时无法恢复"); restored = true; return { id, archived: false, archivedAt: null };
   });
   context.mock.method(creatorApi, "list", async () => [{ id: 2, nickname: "示例博主" }]);
-  context.mock.method(workbenchApi, "projects", async () => { listRefreshes++; return [{ id: 1, title: "已恢复" }]; });
+  context.mock.method(workbenchApi, "projects", async workspace => { if (workspace === "STUDIO") { studioRefreshes++; return []; } listRefreshes++; return [{ id: 1, title: "已恢复", workspace: "WORKBENCH" }]; });
   const view = await mount(context);
   assert.match(textOf(view.host), /已归档对话1/);
   assert.match(textOf(view.host), /示例博主/);
@@ -53,6 +53,7 @@ test("已归档聊天读取真实组件列表，恢复失败保留条目，重�
   await click(button(view, "恢复"));
   assert.match(textOf(view.host), /暂无已归档聊天/);
   assert.equal(listRefreshes, 1);
+  assert.equal(studioRefreshes, 1);
   assert.equal(archiveCalls, 2);
   assert.ok(view.nodes().some(node => node.tag === "h2" && textOf(node) === "已归档聊天"));
 });

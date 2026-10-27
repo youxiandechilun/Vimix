@@ -26,6 +26,7 @@ async function mount(context, preferences) {
   context.after(() => { if (previous) Object.defineProperty(globalThis, "localStorage", previous); else delete globalThis.localStorage; });
   const router = createRouter({ history: createMemoryHistory(), routes: [
     ["/workbench/new", "workbench"], ["/workbench/:projectId(\\d+)", "workbench"],
+    ["/studio", "studio"], ["/studio/projects", "studio"], ["/studio/:projectId(\\d+)", "studio"],
     ["/tasks", "tasks"], ["/creators", "creators"], ["/references", "creators"], ["/rules", "creators"],
     ["/assets", "assets"], ["/assets/profiles", "assets"], ["/works", "works"], ["/works/recovery", "works"],
     ["/membership", "billing"], ["/credits", "billing"], ["/source-accounts", "source-accounts"], ["/settings/:section", "settings"],
@@ -46,7 +47,7 @@ test("博主与会话在工作台、任务、库、设置和账号页面常驻�
   const creators = labeled(view, "工作台博主");
   const chat = link(view, "原聊天");
   assert.ok(chat); assert.ok(classHas(chat.parent, "active"));
-  for (const path of ["/tasks", "/creators", "/assets", "/works", "/membership", "/settings/account", "/source-accounts"]) {
+  for (const path of ["/tasks", "/creators", "/assets", "/works", "/membership", "/settings/account", "/source-accounts", "/studio?section=overview"]) {
     await router.push(path); await settle();
     assert.equal(labeled(view, "工作台博主"), creators);
     assert.equal(link(view, "原聊天"), chat);
@@ -55,6 +56,57 @@ test("博主与会话在工作台、任务、库、设置和账号页面常驻�
   }
   await click(chat);
   assert.equal(router.currentRoute.value.path, "/workbench/10");
+});
+
+test("创作空间可独立展开，二级入口保留当前项目且原工作台不跳转或丢失聊天", async context => {
+  const { view, router } = await mount(context);
+  const chat = link(view, "原聊天"), studio = button(view, "创作空间");
+  assert.equal(studio.props["aria-expanded"], false);
+  assert.equal(link(view, "创作总览"), undefined);
+  await click(studio);
+  assert.equal(router.currentRoute.value.path, "/workbench/10");
+  assert.equal(link(view, "原聊天"), chat);
+  assert.equal(link(view, "创作总览").props.href, "/studio?section=overview");
+  assert.equal(link(view, "创作工坊").props.href, "/studio/10?section=creative&tab=script");
+  assert.equal(link(view, "影像工坊").props.href, "/studio/10?section=media&tab=image");
+  assert.equal(link(view, "项目管理").props.href, "/studio/projects");
+  await click(link(view, "影像工坊"));
+  assert.equal(router.currentRoute.value.path, "/studio/10");
+  assert.equal(router.currentRoute.value.query.section, "media");
+  assert.equal(router.currentRoute.value.query.tab, "image");
+  assert.ok(classHas(link(view, "影像工坊"), "active"));
+  await click(link(view, "创作工坊"));
+  assert.equal(router.currentRoute.value.path, "/studio/10");
+  assert.equal(router.currentRoute.value.query.tab, "script");
+  assert.ok(classHas(link(view, "创作工坊"), "active"));
+  await click(link(view, "创作总览"));
+  assert.equal(router.currentRoute.value.fullPath, "/studio?section=overview");
+  assert.ok(classHas(link(view, "创作总览"), "active"));
+  await click(link(view, "项目管理"));
+  assert.equal(router.currentRoute.value.path, "/studio/projects");
+  assert.ok(classHas(link(view, "项目管理"), "active"));
+  assert.equal(classHas(link(view, "创作总览"), "active"), false);
+  assert.ok(link(view, "工作台")); assert.equal(link(view, "原聊天"), chat);
+});
+
+test("创作空间兼容旧tab链接，显式section优先，进入studio自动展开正确二级", async context => {
+  const { view, router } = await mount(context);
+  for (const [path, selected] of [
+    ["/studio/22?tab=video", "影像工坊"], ["/studio/22?tab=cast", "创作工坊"],
+    ["/studio/22?tab=storyboard", "创作工坊"], ["/studio/22", "创作总览"],
+    ["/studio/22?section=media&tab=script", "影像工坊"], ["/studio/projects?section=media", "项目管理"],
+  ]) {
+    await router.push(path); await settle();
+    assert.equal(button(view, "创作空间").props["aria-expanded"], true);
+    assert.ok(classHas(link(view, selected), "active"));
+    const studioLinks = walk(labeled(view, "创作空间分区")).filter(node => node.tag === "a");
+    assert.equal(studioLinks.filter(node => classHas(node, "active")).length, 1);
+  }
+  await click(button(view, "创作空间"));
+  assert.equal(link(view, "创作工坊"), undefined);
+  await router.push("/studio/22?section=creative&tab=script"); await settle();
+  assert.ok(link(view, "创作工坊"));
+  assert.equal(link(view, "创作工坊").props.href, "/studio/22?section=creative&tab=script");
 });
 
 test("保留原一级分组展开交互、二级入口和设置导航结构", async context => {
@@ -105,7 +157,7 @@ test("常驻聊天的三点菜单在任务页仍可分叉，回到聊天后可�
   const { view, router, library } = await mount(context);
   const calls = [];
   context.mock.method(creatorApi, "list", async () => library.creators);
-  context.mock.method(workbenchApi, "projects", async () => library.projects);
+  context.mock.method(workbenchApi, "projects", async workspace => workspace === "STUDIO" ? library.studioProjects : library.projects);
   context.mock.method(workbenchApi, "fork", async id => { calls.push(["fork", id]); return { id: 11 }; });
   context.mock.method(workbenchApi, "archive", async (id, archived) => { calls.push(["archive", id, archived]); return { id, archived }; });
   await router.push("/tasks"); await settle();
@@ -117,4 +169,13 @@ test("常驻聊天的三点菜单在任务页仍可分叉，回到聊天后可�
   await click(button(view, "归档")); await settle(); await settle();
   assert.equal(router.currentRoute.value.path, "/workbench/new");
   assert.deepEqual(calls, [["fork", 10], ["archive", 10, true]]);
+});
+
+test("创作空间项目不作为工作台侧栏聊天展示", async context => {
+  const { view, library } = await mount(context);
+  library.studioProjects = [{ id: 20, title: "创作空间项目", creatorId: 2, workspace: "STUDIO" }];
+  // A stale cache containing an explicit studio row must not turn it into a chat.
+  library.projects.push(library.studioProjects[0]); await settle();
+  assert.ok(link(view, "原聊天"));
+  assert.equal(link(view, "创作空间项目"), undefined);
 });

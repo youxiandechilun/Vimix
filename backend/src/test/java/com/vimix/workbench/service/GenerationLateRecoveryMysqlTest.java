@@ -163,11 +163,20 @@ class GenerationLateRecoveryMysqlTest extends ProjectConversationMysqlFixture {
     @Test void runningAndDownloadFailuresRemainRetryableWithoutAnyGenerationOrBilling() throws Exception {
         var f=source();
         when(f.adapter.poll(any(),anyString())).thenReturn(new MediaAdapter.Poll("RUNNING",null,null),
-                new MediaAdapter.Poll("UNKNOWN",null,"原请求已完成，但下载结果失败（HTTP 502）","RESULT_DOWNLOAD_FAILED"));
+                new MediaAdapter.Poll("UNKNOWN",null,"原请求已完成，但下载结果失败（HTTP 502）","RESULT_DOWNLOAD_FAILED"),
+                new MediaAdapter.Poll("RUNNING",null,"原请求已完成，下载预算已用尽","RESULT_DOWNLOAD_PENDING"),
+                new MediaAdapter.Poll("UNKNOWN",null,"原请求已完成，文件尚未取得","RESULT_DOWNLOAD_PENDING"));
         assertEquals("RUNNING",f.service.recover(f.owner,f.source).items().getFirst().status());
-        var failure=f.service.recover(f.owner,f.source).items().getFirst();
-        assertEquals("UNKNOWN",failure.status()); assertTrue(failure.message().contains("已完成")); assertTrue(failure.message().contains("HTTP 502"));
-        assertFalse(failure.message().contains("仍在处理")); assertEquals(1,tasks.candidatesByTask(f.source).size());
+        for (int i=0;i<3;i++) {
+            var failure=f.service.recover(f.owner,f.source).items().getFirst();
+            assertEquals("UNKNOWN",failure.status()); assertTrue(failure.message().contains("上游已完成"));
+            assertTrue(failure.message().contains("文件尚未取回")); assertTrue(failure.message().contains("未新增扣费"));
+            assertFalse(failure.message().contains("仍在处理"));
+        }
+        when(f.adapter.poll(any(),anyString())).thenThrow(new MediaAdapter.UnknownResultException("private detail","fixture","RESULT_DOWNLOAD_PENDING"));
+        var thrown=f.service.recover(f.owner,f.source).items().getFirst();
+        assertEquals("UNKNOWN",thrown.status()); assertTrue(thrown.message().contains("上游已完成")); assertFalse(thrown.message().contains("private"));
+        assertEquals(1,tasks.candidatesByTask(f.source).size());
         assertEquals("WAIVED",jdbc.queryForObject("SELECT status FROM media_delivery_unit WHERE authorization_id=?",String.class,f.auth));
         verify(f.adapter,never()).submit(any()); verifyNoInteractions(f.billing,f.runner,f.frames);
     }

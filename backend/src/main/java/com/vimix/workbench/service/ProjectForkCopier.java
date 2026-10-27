@@ -72,11 +72,13 @@ public class ProjectForkCopier {
         Map<Long, Long> ids = new HashMap<>();
         int latestVersion = 0;
         for (PlanRow source : plans.allVersions(sourceId)) {
-            if ("VIDEO".equals(source.outputKind())) latestVersion = Math.max(latestVersion, source.versionNo());
+            boolean studio = plans.isStudio(source.id());
+            if (!studio && "VIDEO".equals(source.outputKind())) latestVersion = Math.max(latestVersion, source.versionNo());
             GeneratedId target = new GeneratedId();
             plans.insert(target, new PlanRow(0, targetId, source.versionNo(), "DRAFT", source.title(), source.topic(),
                     source.scriptText(), source.voicePlan(), source.subtitlePlan(), source.keepNotes(), source.changeNotes(),
                     source.author(), source.isDev(), now, null, source.outputKind(), source.aspectRatio()), now);
+            if (studio) plans.markStudio(target.value());
             ids.put(source.id(), target.value());
             copyShots(source.id(), target.value());
             if (!"VIDEO".equals(source.outputKind())) designs.copyForPlan(source.id(), target.value(), targetId, now);
@@ -97,8 +99,10 @@ public class ProjectForkCopier {
             plans.insertShot(target, new ShotRow(0, targetPlanId, shot.shotNo(), shot.durationMs(), shot.visual(),
                     shot.copyText(), shot.subtitle(), shot.audioNote(), shot.generationMethod(), shot.prompt(),
                     shot.sourceRange(), shot.needsUpdate(),shot.executionJson()));
-            for (var asset : assets.getOrDefault(shot.id(), List.of())) {
-                plans.insertShotAsset(target.value(), asset.assetId(), asset.role());
+            var orderedAssets=assets.getOrDefault(shot.id(), List.of());
+            for (int referenceOrder=0;referenceOrder<orderedAssets.size();referenceOrder++) {
+                var asset=orderedAssets.get(referenceOrder);
+                plans.insertShotAssetOrdered(target.value(),asset.assetId(),asset.role(),referenceOrder);
             }
         }
     }

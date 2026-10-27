@@ -11,14 +11,14 @@ const server = await createServer({ root, configFile: false, appType: "custom", 
 after(() => server.close());
 const { taskApi, parseTaskPage, parseTaskActivity } = await server.ssrLoadModule("/src/pages/tasks/task-api.ts");
 const { parseTaskFilters, taskFilterRoute, taskListQuery, emptyTaskFilters, validDate } = await server.ssrLoadModule("/src/pages/tasks/task-filter.ts");
-const { taskProgressPercent, canRetryTask, retryReferenceIds, tokenCount, taskResultLink, taskStepLabel } = await server.ssrLoadModule("/src/pages/tasks/task-display.ts");
+const { TASK_TYPES, taskProgressPercent, canRetryTask, retryReferenceIds, tokenCount, taskResultLink, taskStepLabel } = await server.ssrLoadModule("/src/pages/tasks/task-display.ts");
 const { useTaskList } = await server.ssrLoadModule("/src/pages/tasks/use-task-list.ts");
 const { useTaskActions } = await server.ssrLoadModule("/src/pages/tasks/use-task-actions.ts");
 const { useTaskCreators } = await server.ssrLoadModule("/src/pages/tasks/use-task-creators.ts");
 const { referenceApi, workbenchApi, creatorApi, modelApi } = await server.ssrLoadModule("/src/api/modules.ts");
 const task = (overrides = {}) => ({ id: 2, taskType: "ANALYSIS", status: "RUNNING", title: "测试视频", progressText: "获取媒体",
   progressDone: null, progressTotal: null, errorMessage: null, referenceVideoId: 4, analysisId: null, projectId: null,
-  creatorId: 7, creatorName: "测试博主", inputTokens: null, outputTokens: null, canCancel: false,
+  creatorId: 7, creatorName: "测试博主", inputTokens: null, outputTokens: null, canCancel: false, hasConversation: false,
   createdAt: "2026-10-24T10:00:00Z", updatedAt: "2026-10-24T10:01:00Z", ...overrides });
 const page = list => ({ list, total: list.length, page: 1, pageSize: 20 });
 const response = list => Response.json({ code: "OK", message: "", traceId: "", data: page(list) });
@@ -45,7 +45,7 @@ test("任务 API 传递全部筛选参数，严格检查 Token 与取消能力�
   assert.equal(url.searchParams.get("createdFrom"), "2026-10-23T16:00:00.000Z");
   assert.equal(url.searchParams.get("createdTo"), "2026-10-25T16:00:00.000Z");
   assert.equal(result.list[0].inputTokens, null);
-  for (const override of [{ inputTokens: -1 }, { outputTokens: "0" }, { canCancel: "true" }, { creatorId: -3 }, { creatorName: 2 }, { analysisId: "4" }]) {
+  for (const override of [{ inputTokens: -1 }, { outputTokens: "0" }, { canCancel: "true" }, { hasConversation: "true" }, { creatorId: -3 }, { creatorName: 2 }, { analysisId: "4" }]) {
     assert.throws(() => parseTaskPage(page([task(override)])), /格式不完整/);
   }
   const missing = task(); delete missing.canCancel;
@@ -60,6 +60,20 @@ test("分析结果链接指向当前任务保存的精确版本，已保存后�
   assert.equal(taskResultLink(task({ status: "PARTIAL" })), null);
   assert.deepEqual(taskResultLink(task({ status: "FAILED", analysisId: 37 })), { to: "/references/4/analysis?version=37", label: "查看分析" });
   assert.equal(taskResultLink(task({ status: "SUCCEEDED", analysisId: 37, referenceVideoId: null })), null);
+});
+
+test("创作工坊文字任务返回原项目并携带恢复任务ID，旧任务入口保持原行为", () => {
+  assert.equal(TASK_TYPES.STUDIO, "创作工坊文字任务");
+  for (const status of ["RUNNING", "UNKNOWN", "SUCCEEDED", "FAILED"]) assert.deepEqual(taskResultLink(task({ id: 81, taskType: "STUDIO", projectId: 7, status })),
+    { to: "/studio/7?section=creative&tab=cast&aiTask=81", label: "查看创作工坊" });
+  assert.equal(taskResultLink(task({ taskType: "STUDIO", projectId: null })), null);
+  for (const taskType of ["CHAT", "GENERATE", "REDO_SHOT", "COMPOSE", "SPEECH", "VIDEO_REVIEW"]) {
+    assert.deepEqual(taskResultLink(task({ taskType, projectId: 7, hasConversation: true })), { to: "/workbench/7", label: "查看会话" });
+    assert.equal(taskResultLink(task({ taskType, projectId: 7, hasConversation: false })), null);
+    assert.equal(taskResultLink(task({ taskType, projectId: null, hasConversation: true })), null);
+  }
+  assert.deepEqual(taskResultLink(task({ taskType: "DISTILL", projectId: 7, status: "SUCCEEDED" })), { to: "/rules", label: "查看规则" });
+  assert.equal(TASK_TYPES.ANALYSIS, "视频分析"); assert.equal(TASK_TYPES.GENERATE, "生成镜头");
 });
 
 test("任务步骤使用真实后端类型，未知类型保留已脱敏阶段说明", () => {

@@ -40,14 +40,20 @@ public class CreativeStateService {
 
     @Transactional(readOnly = true)
     public History history(long userId, long projectId, String kind, int page, int pageSize) {
+        return history(userId, projectId, kind, page, pageSize, false);
+    }
+
+    @Transactional(readOnly = true)
+    public History history(long userId, long projectId, String kind, int page, int pageSize, boolean studio) {
         projects.get(userId, projectId);
         if (!List.of("CANDIDATE", "COPY", "DESIGN").contains(kind)) throw new BusinessException(ErrorCode.BAD_REQUEST, "创作记录分类无效");
         int current = Math.max(1, page), size = PageResult.clampSize(pageSize);
         if ((long) (current - 1) * size > Integer.MAX_VALUE) throw new BusinessException(ErrorCode.BAD_REQUEST, "页码超出范围");
         int offset = PageResult.offset(current, size);
         return switch (kind) {
-            case "CANDIDATE" -> new History(kind, List.of(), candidates.candidates(userId, projectId, size, offset).stream()
-                    .map(this::candidate).toList(), List.of(), candidates.candidateCount(userId, projectId), current, size);
+            case "CANDIDATE" -> new History(kind, List.of(), (studio ? candidates.studioCandidates(userId, projectId, size, offset)
+                    : candidates.candidates(userId, projectId, size, offset)).stream().map(this::candidate).toList(), List.of(),
+                    studio ? candidates.studioCandidateCount(userId, projectId) : candidates.candidateCount(userId, projectId), current, size);
             case "COPY" -> new History(kind, copies(projectId, size, offset), List.of(), List.of(), candidates.copyCount(projectId), current, size);
             default -> new History(kind, List.of(), List.of(), designs.page(userId, projectId, size, offset), designs.count(userId, projectId), current, size);
         };

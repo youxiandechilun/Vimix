@@ -8,7 +8,6 @@ import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useRoute, useRouter } from "vue-router";
 import VIcon from "@/components/common/VIcon.vue";
 import ModalDialog from "@/components/common/ModalDialog.vue";
-import PendingWorkResults from "./PendingWorkResults.vue";
 import { billingApi, workApi } from "@/api/modules";
 import { errorMessage, getToken } from "@/api/http";
 import { useWorkActions } from "@/composables/useWorkActions";
@@ -122,11 +121,6 @@ async function remove(): Promise<void> {
   await load();
   void library.refreshWorkGroups().catch(() => undefined);
 }
-function saved(work: Work): void {
-  if (type.value !== work.workType) type.value = work.workType;
-  else resetPage();
-  void library.refreshWorkGroups().catch(() => undefined);
-}
 function recoveryLink(): void {
   void router.push({ path: "/works/recovery", query: group.value ? { group: group.value } : {} });
 }
@@ -136,7 +130,6 @@ function recoveryLink(): void {
   <div class="page library-page" @click="menuFor = null">
     <ContentTransition class="works-heading" :view-key="group ?? 'all'" preserve><PageHeader :title="title" description="保存选定的创作成果，随时预览、导出或再次使用。" /></ContentTransition>
     <div ref="pageViewport" class="library-content" role="region" aria-label="作品内容" tabindex="0">
-    <PendingWorkResults :group="group" :keyword="keyword" @saved="saved" />
     <h2 class="saved-heading">已保存作品</h2>
       <div class="tools">
         <label class="search"><VIcon name="search" /><input v-model="keyword" placeholder="搜索作品名称或关联项目" aria-label="搜索作品" /></label>
@@ -178,7 +171,7 @@ function recoveryLink(): void {
           <div class="acts">
             <button type="button" class="btn" @click="w.workType === 'TEXT' ? (preview = w) : router.push(`/works/${w.id}`)"><VIcon name="eye" />预览</button>
             <button type="button" class="btn" @click="actions.download(w)"><VIcon name="download" />导出</button>
-            <button v-if="w.workType !== 'TEXT'" type="button" class="btn" @click="move(w)"><VIcon name="folder" />移入素材库</button>
+            <button v-if="w.workType !== 'TEXT'" type="button" class="btn" @click="move(w)"><VIcon name="folder" />添加到素材库</button>
             <button type="button" class="btn danger delete-work" :disabled="deleting" :aria-label="`删除作品：${w.title}`" @click.stop="menuFor = null; actions.requestDeletion(w)"><VIcon name="trash" />删除</button>
           </div>
         </div>

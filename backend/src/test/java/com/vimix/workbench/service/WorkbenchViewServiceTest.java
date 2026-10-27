@@ -77,6 +77,18 @@ class WorkbenchViewServiceTest {
         verify(automatic).find(10);
     }
 
+    @Test void providerCompletedDownloadPendingIsNotReportedAsGenerating() {
+        var source=new TaskRow(10,1,3L,5L,"GENERATE","UNKNOWN","generate:9:direct-video:fixture",null,
+                null,null,null,null,0,1,"RESULT_UNKNOWN","private upstream detail",null,null,false,NOW,NOW);
+        when(tasks.steps(10)).thenReturn(List.of(new StepRow(20,10,1,"VIDEO",null,"UNKNOWN",null,"provider-fixture",
+                "RESULT_DOWNLOAD_FAILED","private upstream url",NOW,null)));
+        var result=views.task(source);
+        assertEquals("上游已完成，正在取回视频文件",result.progressText());
+        assertTrue(result.errorMessage().contains("按原任务重试取回"));
+        assertFalse(result.errorMessage().contains("private"));
+        assertTrue(result.steps().getFirst().errorMessage().contains("尚未成功下载"));
+    }
+
     @Test void pausedNoticeAttachesOnlyItsOwnedProjectTaskAndContinuationMetadata() {
         var source=new TaskRow(10,1,3L,5L,"GENERATE","PARTIAL","generate:9:continuous:fixture",9L,
                 null,null,null,null,2,2,null,null,null,null,false,NOW,NOW);

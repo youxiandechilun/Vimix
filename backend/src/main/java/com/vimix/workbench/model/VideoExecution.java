@@ -1,5 +1,7 @@
 package com.vimix.workbench.model;
 
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
 import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
 import java.util.List;
@@ -9,7 +11,9 @@ import tools.jackson.databind.json.JsonMapper;
 /** 可编辑且随方案版本保存的执行要求；镜内时码全部从0开始，文字说明不能替代这些执行数据。 */
 public record VideoExecution(String transition, String scene, String camera, String firstFramePrompt,
         String startState, String endState, boolean motionRequired, List<Speech> speech,
-        List<Effect> effects, List<String> acceptance, Continuity continuity) {
+        List<Effect> effects, List<String> acceptance, Continuity continuity,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String shotSize,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String cameraPosition) {
     /** 叙事衔接与生成用的首帧策略独立；重建图片不等于允许人物换地点。 */
     public record Continuity(String type, String fromScene, String toScene, String route,
             String cause, String result, String cutReason) {
@@ -32,11 +36,17 @@ public record VideoExecution(String transition, String scene, String camera, Str
     public VideoExecution(String transition,String scene,String camera,String firstFramePrompt,
             String startState,String endState,boolean motionRequired,List<Speech> speech,
             List<Effect> effects,List<String> acceptance) {
-        this(transition,scene,camera,firstFramePrompt,startState,endState,motionRequired,speech,effects,acceptance,null);
+        this(transition,scene,camera,firstFramePrompt,startState,endState,motionRequired,speech,effects,acceptance,null,null,null);
+    }
+    public VideoExecution(String transition,String scene,String camera,String firstFramePrompt,
+            String startState,String endState,boolean motionRequired,List<Speech> speech,
+            List<Effect> effects,List<String> acceptance,Continuity continuity) {
+        this(transition,scene,camera,firstFramePrompt,startState,endState,motionRequired,speech,effects,acceptance,continuity,null,null);
     }
     public String startScene() { return continuity == null ? scene : continuity.fromScene(); }
     public String endScene() { return continuity == null ? scene : continuity.toScene(); }
-    public record Speech(String speaker, String voice, String text, int startMs, int endMs, String source, String kind, double speed) {
+    public record Speech(String speaker, String voice, String text, int startMs, int endMs, String source, String kind,
+            @JsonSetter(nulls = Nulls.AS_EMPTY) double speed) {
         public Speech { if (speed==0) speed=1; }
         public Speech(String speaker,String voice,String text,int startMs,int endMs,String source,String kind) {
             this(speaker,voice,text,startMs,endMs,source,kind,1);
@@ -59,6 +69,7 @@ public record VideoExecution(String transition, String scene, String camera, Str
     public VideoExecution validate(int durationMs, String copy) {
         if (!Set.of("REBUILD", "CONTINUE").contains(transition)) throw bad("镜头衔接请选择重建首帧或末帧续接");
         length(scene, 160); length(camera, 160); length(firstFramePrompt, 2000);
+        length(shotSize, 160); length(cameraPosition, 160);
         length(startState, 600); length(endState, 600);
         if (continuity != null) continuity.validate(motionRequired);
         if (speech.size() > 8 || effects.size() > 16 || acceptance.size() > 12) throw bad("单镜执行条目过多");

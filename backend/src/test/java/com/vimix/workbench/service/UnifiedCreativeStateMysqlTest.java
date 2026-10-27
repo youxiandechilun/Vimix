@@ -79,6 +79,23 @@ class UnifiedCreativeStateMysqlTest extends ProjectConversationMysqlFixture {
         assertThrows(BusinessException.class, () -> designs.list(user(), project.id()));
     }
 
+    @Test void inspectedImageDesignAndItsForkKeepUserChosenReferenceOrder() throws Exception {
+        long owner=user(); var project=project(owner);
+        long first=imageAsset(owner),second=imageAsset(owner),third=imageAsset(owner);
+        List<Long> selected=List.of(third,first,second);
+        String unitId=unit(owner,project.id());
+        selected.forEach(asset->designRows.inspected(unitId,asset));
+        var design=designs.saveFromAgent(owner,project.id(),unitId,draft(selected,"1:1"),false,null);
+        var detail=planService.detail(owner,design.planVersionId());
+        assertEquals(selected,detail.shotAssets().get(detail.shots().getFirst().id()));
+        jdbc.update("UPDATE business_task SET status='SUCCEEDED' WHERE id=(SELECT task_id FROM agent_unit WHERE unit_id=?)",unitId);
+        jdbc.update("UPDATE agent_unit SET status='SUCCEEDED',finished_at=UTC_TIMESTAMP(3) WHERE unit_id=?",unitId);
+        var fork=service.fork(owner,project.id(),key());
+        var copied=plans.allVersions(fork.id()).getFirst();
+        var copiedDetail=planService.detail(owner,copied.id());
+        assertEquals(selected,copiedDetail.shotAssets().get(copiedDetail.shots().getFirst().id()));
+    }
+
     @Test void realImageInspectionMustPrecedeImageDesignAndCannotReadUnselectedOrForeignImage() throws Exception {
         long owner = user(); var project = project(owner);
         long asset = imageAsset(owner), foreign = imageAsset(user());

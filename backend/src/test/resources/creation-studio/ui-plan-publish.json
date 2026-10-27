@@ -1,0 +1,159 @@
+{
+  "expectedRevision": 1,
+  "draft": {
+    "title": "创作空间界面验收 雨夜来信",
+    "topic": "剧本与分镜创作",
+    "scriptText": "【场景：雨夜的咖啡店】\n林夏：你真的决定离开了吗？\n陈默：等雨停了，我就走。\n林夏从包里取出一封信，轻轻放在桌上。\n林夏：这是三年前，你留给我的。\n陈默：我以为，你早就扔掉了。\n\n【场景：清晨的车站】\n林夏站在站台上，攥着那封信。\n旁白：有些告别，直到多年以后，才真正开始。",
+    "voicePlan": "画内对白使用视频原声，旁白使用独立配音",
+    "subtitlePlan": "未填写字幕的镜头不添加字幕",
+    "keepNotes": "保留原始对白与说话人",
+    "changeNotes": "创作空间编排",
+    "aspectRatio": "9:16",
+    "shots": [
+      {
+        "durationMs": 15000,
+        "visual": "林夏从包里取出一封信，轻轻放在桌上。",
+        "copyText": "你真的决定离开了吗？等雨停了，我就走。这是三年前，你留给我的。我以为，你早就扔掉了。",
+        "subtitle": "",
+        "audioNote": "",
+        "generationMethod": "IMAGE_TO_VIDEO",
+        "prompt": "视觉风格：电影写实\n\n场景：雨夜的咖啡店\n\n时长：15 秒\n\n画面人物：林夏、陈默\n\n画面：林夏从包里取出一封信，轻轻放在桌上。\n\n资产设定\n林夏：26岁，齐肩黑发，米白色风衣，神情克制。保持相同五官与发型，雨夜场景中衣角略有雨痕。\n\n角色声线\n林夏：清晰温柔的女声，语速舒缓，情绪内敛。\n\n起始状态：按本镜画面建立人物与空间位置\n\n结束状态：保留本镜动作已完成的状态\n\n按当前场景与全部关联素材建立新的镜头画面。\n\n原句对白（保持原字与说话人，不添加对白）\n林夏：你真的决定离开了吗？\n陈默：等雨停了，\n陈默：我就走。\n林夏：这是三年前，\n林夏：你留给我的。\n陈默：我以为，\n陈默：你早就扔掉了。\n\n人物身份与造型保持对应；参考图不是拼贴画面，不出现参考图边框、分屏或画中画。",
+        "sourceRange": "beat-2–beat-6",
+        "assetIds": [],
+        "execution": {
+          "transition": "REBUILD",
+          "scene": "雨夜的咖啡店",
+          "camera": "",
+          "firstFramePrompt": "生成本镜头 0 秒的一张静态首帧。\n\n视觉风格：电影写实\n\n场景：雨夜的咖啡店\n\n出镜人物：林夏、陈默\n\n当前人物设定 林夏：26岁，齐肩黑发，米白色风衣，神情克制。保持相同五官与发型，雨夜场景中衣角略有雨痕。\n\n0 秒起始状态：按本镜画面建立人物与空间位置\n\n画面只建立上述起始状态中的人物姿态、持物与空间关系，动作尚未开始。\n\n单一完整画面，不添加对白文字、字幕、水印、拼图、分屏或动作残影。",
+          "startState": "按本镜画面建立人物与空间位置",
+          "endState": "保留本镜动作已完成的状态",
+          "motionRequired": true,
+          "speech": [
+            {
+              "speaker": "林夏",
+              "voice": "alloy",
+              "text": "你真的决定离开了吗？",
+              "startMs": 0,
+              "endMs": 3100,
+              "source": "NATIVE",
+              "kind": "DIALOGUE"
+            },
+            {
+              "speaker": "陈默",
+              "voice": "alloy",
+              "text": "等雨停了，",
+              "startMs": 3100,
+              "endMs": 4600,
+              "source": "NATIVE",
+              "kind": "DIALOGUE"
+            },
+            {
+              "speaker": "陈默",
+              "voice": "alloy",
+              "text": "我就走。",
+              "startMs": 4600,
+              "endMs": 5500,
+              "source": "NATIVE",
+              "kind": "DIALOGUE"
+            },
+            {
+              "speaker": "林夏",
+              "voice": "alloy",
+              "text": "这是三年前，",
+              "startMs": 8600,
+              "endMs": 10300,
+              "source": "NATIVE",
+              "kind": "DIALOGUE"
+            },
+            {
+              "speaker": "林夏",
+              "voice": "alloy",
+              "text": "你留给我的。",
+              "startMs": 10300,
+              "endMs": 12000,
+              "source": "NATIVE",
+              "kind": "DIALOGUE"
+            },
+            {
+              "speaker": "陈默",
+              "voice": "alloy",
+              "text": "我以为，",
+              "startMs": 12000,
+              "endMs": 12900,
+              "source": "NATIVE",
+              "kind": "DIALOGUE"
+            },
+            {
+              "speaker": "陈默",
+              "voice": "alloy",
+              "text": "你早就扔掉了。",
+              "startMs": 12900,
+              "endMs": 15000,
+              "source": "NATIVE",
+              "kind": "DIALOGUE"
+            }
+          ],
+          "effects": [],
+          "acceptance": [
+            "人物、场景与本镜头一致",
+            "保留原句与说话人，不添加额外对白"
+          ]
+        }
+      },
+      {
+        "durationMs": 15000,
+        "visual": "林夏站在站台上，攥着那封信。",
+        "copyText": "有些告别，直到多年以后，才真正开始。",
+        "subtitle": "",
+        "audioNote": "",
+        "generationMethod": "IMAGE_TO_VIDEO",
+        "prompt": "视觉风格：电影写实\n\n场景：清晨的车站\n\n时长：15 秒\n\n画面人物：林夏\n\n画面：林夏站在站台上，攥着那封信。\n\n资产设定\n林夏：26岁，齐肩黑发，米白色风衣，神情克制。保持相同五官与发型，雨夜场景中衣角略有雨痕。\n\n角色声线\n林夏：清晰温柔的女声，语速舒缓，情绪内敛。\n\n起始状态：按本镜画面建立人物与空间位置\n\n结束状态：保留本镜动作已完成的状态\n\n按当前场景与全部关联素材建立新的镜头画面。\n\n原句对白（保持原字与说话人，不添加对白）\n旁白：有些告别，\n旁白：直到多年以后，\n旁白：才真正开始。\n\n人物身份与造型保持对应；参考图不是拼贴画面，不出现参考图边框、分屏或画中画。",
+        "sourceRange": "beat-9–beat-10",
+        "assetIds": [],
+        "execution": {
+          "transition": "REBUILD",
+          "scene": "清晨的车站",
+          "camera": "",
+          "firstFramePrompt": "生成本镜头 0 秒的一张静态首帧。\n\n视觉风格：电影写实\n\n场景：清晨的车站\n\n出镜人物：林夏\n\n当前人物设定 林夏：26岁，齐肩黑发，米白色风衣，神情克制。保持相同五官与发型，雨夜场景中衣角略有雨痕。\n\n0 秒起始状态：按本镜画面建立人物与空间位置\n\n画面只建立上述起始状态中的人物姿态、持物与空间关系，动作尚未开始。\n\n单一完整画面，不添加对白文字、字幕、水印、拼图、分屏或动作残影。",
+          "startState": "按本镜画面建立人物与空间位置",
+          "endState": "保留本镜动作已完成的状态",
+          "motionRequired": true,
+          "speech": [
+            {
+              "speaker": "旁白",
+              "voice": "alloy",
+              "text": "有些告别，",
+              "startMs": 3600,
+              "endMs": 6800,
+              "source": "SYNTHESIZED",
+              "kind": "NARRATION"
+            },
+            {
+              "speaker": "旁白",
+              "voice": "alloy",
+              "text": "直到多年以后，",
+              "startMs": 6800,
+              "endMs": 11600,
+              "source": "SYNTHESIZED",
+              "kind": "NARRATION"
+            },
+            {
+              "speaker": "旁白",
+              "voice": "alloy",
+              "text": "才真正开始。",
+              "startMs": 11600,
+              "endMs": 15000,
+              "source": "SYNTHESIZED",
+              "kind": "NARRATION"
+            }
+          ],
+          "effects": [],
+          "acceptance": [
+            "人物、场景与本镜头一致",
+            "保留原句与说话人，不添加额外对白"
+          ]
+        }
+      }
+    ]
+  }
+}

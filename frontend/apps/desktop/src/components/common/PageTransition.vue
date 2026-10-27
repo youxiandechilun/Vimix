@@ -55,8 +55,8 @@ function restoreScroll(element: Element): void {
 
 <style>
 .route-motion-enter-active {
-  transition: opacity 220ms ease, transform 220ms cubic-bezier(.22, 1, .36, 1);
-  will-change: opacity, transform;
+  transition: opacity 200ms ease;
+  will-change: opacity;
 }
 .route-motion-leave-active {
   position: absolute !important;
@@ -66,15 +66,15 @@ function restoreScroll(element: Element): void {
   height: var(--route-leave-height) !important;
   z-index: 2;
   pointer-events: none;
-  transition: opacity 180ms ease, transform 180ms ease;
-  will-change: opacity, transform;
+  transition: opacity 160ms ease;
+  will-change: opacity;
 }
-.route-motion-enter-from { opacity: 0; transform: translateY(8px); }
-.route-motion-leave-to { opacity: 0; transform: translateY(-4px); }
+.route-motion-enter-from { opacity: 0; }
+.route-motion-leave-to { opacity: 0; }
 /* 整页进入时由外层统一过渡，避免内容区与路由同时淡入而叠加闪烁。 */
 .route-motion-enter-active .route-motion-enter-active { transition-duration: 0s; }
 @media (prefers-reduced-motion: reduce) {
   .route-motion-enter-active, .route-motion-leave-active { transition: none; will-change: auto; }
-  .route-motion-enter-from, .route-motion-leave-to { opacity: 1; transform: none; }
+  .route-motion-enter-from, .route-motion-leave-to { opacity: 1; }
 }
 </style>

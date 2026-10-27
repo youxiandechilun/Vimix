@@ -9,7 +9,15 @@ public final class WorkbenchRows {
 
     public record ProjectRow(long id, long userId, Long creatorId, String mode, String replaceMode, String title,
             String status, Long referenceVideoId, Long ruleVersionId, String draftText, Long textModelId,
-            String reasoningEffort, Instant createdAt, Instant updatedAt) {
+            String reasoningEffort, Instant createdAt, Instant updatedAt, String workspace) {
+        @org.apache.ibatis.annotations.AutomapConstructor
+        public ProjectRow { workspace = workspace == null ? "WORKBENCH" : workspace; }
+        public ProjectRow(long id, long userId, Long creatorId, String mode, String replaceMode, String title,
+                String status, Long referenceVideoId, Long ruleVersionId, String draftText, Long textModelId,
+                String reasoningEffort, Instant createdAt, Instant updatedAt) {
+            this(id, userId, creatorId, mode, replaceMode, title, status, referenceVideoId, ruleVersionId,
+                    draftText, textModelId, reasoningEffort, createdAt, updatedAt, "WORKBENCH");
+        }
     }
 
     public record SelectionRow(long projectId, String itemType, long itemId) {

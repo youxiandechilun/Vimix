@@ -30,12 +30,12 @@ public interface ProjectConversationMapper {
     int removeArchive(@Param("userId") long userId, @Param("id") long id);
 
     @Select("SELECT p.id, p.title, p.creator_id, p.mode, p.updated_at, a.archived_at FROM project_archive a"
-            + " JOIN project p ON p.id = a.project_id AND p.user_id = a.user_id WHERE a.user_id = #{userId}"
+            + " JOIN project p ON p.id = a.project_id AND p.user_id = a.user_id WHERE a.user_id = #{userId} AND p.workspace='WORKBENCH'"
             + " ORDER BY a.archived_at DESC, a.project_id DESC LIMIT #{limit} OFFSET #{offset}")
     List<ArchivedChat> archived(@Param("userId") long userId, @Param("limit") int limit, @Param("offset") int offset);
 
     @Select("SELECT COUNT(*) FROM project_archive a JOIN project p ON p.id = a.project_id AND p.user_id = a.user_id"
-            + " WHERE a.user_id = #{userId}")
+            + " WHERE a.user_id = #{userId} AND p.workspace='WORKBENCH'")
     long archivedCount(@Param("userId") long userId);
 
     @Insert("INSERT INTO project_fork_request (user_id, idempotency_key, source_project_id, created_at)"
@@ -59,9 +59,9 @@ public interface ProjectConversationMapper {
     boolean hasActiveChat(@Param("id") long id);
 
     @Insert("INSERT INTO project (user_id, creator_id, mode, replace_mode, title, status, reference_video_id,"
-            + " rule_version_id, draft_text, text_model_id, reasoning_effort, created_at, updated_at)"
+            + " rule_version_id, draft_text, text_model_id, reasoning_effort, created_at, updated_at, workspace)"
             + " VALUES (#{p.userId}, #{p.creatorId}, #{p.mode}, #{p.replaceMode}, #{title}, #{status},"
-            + " #{p.referenceVideoId}, #{p.ruleVersionId}, NULL, #{p.textModelId}, #{p.reasoningEffort}, #{now}, #{now})")
+            + " #{p.referenceVideoId}, #{p.ruleVersionId}, NULL, #{p.textModelId}, #{p.reasoningEffort}, #{now}, #{now}, #{p.workspace})")
     @Options(useGeneratedKeys = true, keyProperty = "key.id")
     int insertForkProject(@Param("key") GeneratedId key, @Param("p") ProjectRow project,
             @Param("title") String title, @Param("status") String status, @Param("now") Instant now);
@@ -92,6 +92,6 @@ public interface ProjectConversationMapper {
             + " AND id > #{afterId} ORDER BY id LIMIT 200")
     List<MessageRow> messagesToFork(@Param("id") long id, @Param("afterId") long afterId);
 
-    @Update("UPDATE plan_version SET status = 'SUPERSEDED' WHERE project_id = #{id} AND output_kind='VIDEO' AND version_no < #{latestVersion}")
+    @Update("UPDATE plan_version SET status = 'SUPERSEDED' WHERE project_id = #{id} AND output_kind='VIDEO' AND version_no < #{latestVersion} AND NOT EXISTS(SELECT 1 FROM project_studio_plan sp WHERE sp.plan_id=plan_version.id)")
     int supersedeForkHistory(@Param("id") long id, @Param("latestVersion") int latestVersion);
 }

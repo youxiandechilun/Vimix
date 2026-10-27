@@ -73,6 +73,22 @@ public interface GenerationInputMapper {
             + " WHERE s.task_id=#{taskId} AND i.source_step_id IS NOT NULL)")
     boolean hasDependencies(@Param("taskId") long taskId);
 
+    /** 没有前置依赖的直传任务在重启后也要恢复尚未提交的原步骤。 */
+    @Select("SELECT t.id FROM business_task t WHERE t.task_type='GENERATE' AND t.idempotency_key LIKE 'generate:%:direct-video:%'"
+            + " AND t.status IN ('QUEUED','RUNNING') AND EXISTS(SELECT 1 FROM task_step s WHERE s.task_id=t.id AND s.status='QUEUED')"
+            + " AND NOT EXISTS(SELECT 1 FROM task_step s WHERE s.task_id=t.id AND s.status IN ('RUNNING','UNKNOWN')) ORDER BY t.id LIMIT #{limit}")
+    List<Long> resumableDirectVideos(@Param("limit") int limit);
+
+    /** 设定图只阻塞其身份后代；其他原批次未提交项允许在重启后继续，不受较早未知兄弟项阻塞。 */
+    @Select("SELECT DISTINCT t.id FROM business_task t JOIN project_studio_plan p ON p.plan_id=t.plan_version_id"
+            + " JOIN task_step s ON s.task_id=t.id JOIN task_media_input i ON i.step_id=s.id"
+            + " LEFT JOIN task_step source ON source.id=i.source_step_id"
+            + " WHERE t.task_type='GENERATE' AND t.status IN ('QUEUED','RUNNING','UNKNOWN') AND s.status='QUEUED'"
+            + " AND (i.source_step_id IS NULL OR source.status IN ('SUCCEEDED','FAILED','CANCELLED'))"
+            + " AND NOT EXISTS(SELECT 1 FROM task_step other WHERE other.task_id=t.id AND other.step_type<>'IMAGE')"
+            + " ORDER BY t.id LIMIT #{limit}")
+    List<Long> resumableStudioImages(@Param("limit") int limit);
+
     /** 重启或原任务复查完成后仅恢复未提交且依赖已结束的步骤。 */
     @Select("SELECT DISTINCT t.id FROM business_task t JOIN task_step s ON s.task_id=t.id"
             + " JOIN task_media_input i ON i.step_id=s.id LEFT JOIN task_step source ON source.id=i.source_step_id"
@@ -85,8 +101,9 @@ public interface GenerationInputMapper {
     List<Long> resumableTasks(@Param("limit") int limit);
 
     /** 设计稿本身不可变；每次编辑生成新plan，按步骤关联读取既定画幅。 */
-    @Select("SELECT JSON_UNQUOTE(JSON_EXTRACT(d.design_json,'$.aspectRatio')) FROM task_step s"
-            + " JOIN plan_shot p ON p.id=s.shot_id JOIN image_design d ON d.plan_version_id=p.plan_version_id"
+    @Select("SELECT COALESCE(a.aspect_ratio,JSON_UNQUOTE(JSON_EXTRACT(d.design_json,'$.aspectRatio'))) FROM task_step s"
+            + " JOIN plan_shot p ON p.id=s.shot_id LEFT JOIN image_design d ON d.plan_version_id=p.plan_version_id"
+            + " LEFT JOIN project_studio_asset_plan_item a ON a.shot_id=p.id"
             + " WHERE s.id=#{stepId}")
     Optional<String> designAspectRatio(@Param("stepId") long stepId);
 

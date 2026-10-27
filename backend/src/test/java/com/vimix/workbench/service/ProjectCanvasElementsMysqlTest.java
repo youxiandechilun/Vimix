@@ -102,6 +102,19 @@ class ProjectCanvasElementsMysqlTest extends ProjectConversationMysqlFixture {
         verify(storage,never()).signedUrl((Long)null);
     }
 
+    @Test void explicitFirstFrameAndAuxiliaryReferencesRemainVisibleAsSeparateMaterials() {
+        long user=user(),project=project(user).id(),first=asset(user,"IMAGE","首帧"),reference=asset(user,"IMAGE","辅助参考");
+        var draft=new PlanDraft("单视频",null,"转身",null,null,null,null,List.of(
+                new ShotDraft(5000,"转身",null,null,null,"IMAGE_TO_VIDEO","转身",null,List.of(reference),null,first)));
+        // 元素画布读取工作台方案；工坊方案按既有隔离规则不进入工作台 latest。
+        var plan=planService.save(user,project,draft,"USER",null,false);
+        assertTrue(projects.selections(project).isEmpty());
+        var view=canvas.view(user,project);
+        assertEquals(List.of(first,reference),view.selectedMaterials().stream().map(material->material.id()).toList());
+        assertEquals(List.of(reference),plan.shotAssets().get(plan.shots().getFirst().id()));
+        assertEquals(first,plan.firstFrameAssets().get(plan.shots().getFirst().id()));
+    }
+
     @Test void revisionProtectsUserChangesAndManualUpdateKeepsIdAndOtherElements() {
         long user=user(), project=project(user).id();
         var first=elements.save(user,project,request(user,project,List.of(entity(null,"CHARACTER","甲",List.of(),List.of()),

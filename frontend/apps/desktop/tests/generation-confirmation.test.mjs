@@ -45,6 +45,43 @@ test("默认只报价图片，完整方案与镜头可查看，未确认前不�
   assert.equal(writes, 0);
 });
 
+test("独立视频确认按实际首帧与辅助图区分输入，纯文字不冒称图生视频或报价图片", async context => {
+  mockReads(context);
+  let withImages = true;
+  workbenchApi.quote.mock.mockImplementation(async (_id, stage) => quote(stage, { units: [{ stepNo: 1, stepType: "VIDEO", shotNo: 1,
+    shotId: 50, method: withImages ? "IMAGE_TO_VIDEO" : "TEXT_TO_VIDEO", inputCandidateId: null,
+    inputAssetId: withImages ? 11 : null, referenceAssetIds: withImages ? [12, 13] : [] }] }));
+  context.mock.method(workbenchApi, "plan", async id => {
+    const value = plan(id); value.plan.outputKind = "VIDEO";
+    value.firstFrameAssets = withImages ? { 50: 11 } : {};
+    value.shotAssets = withImages ? { 50: [12, 13] } : {};
+    value.shots[0].generationMethod = withImages ? "IMAGE_TO_VIDEO" : "TEXT_TO_VIDEO";
+    return value;
+  });
+  const view = await mountComponent(context, ConfirmGenerateDialog, { open: true, planId: 6, stage: "DIRECT_VIDEO" });
+  assert.match(textOf(view.body), /确认并生成视频/);
+  assert.match(textOf(view.body), /指定首帧图 1 张/);
+  assert.match(textOf(view.body), /辅助参考图 2 张/);
+  assert.match(textOf(view.body), /仅调用视频模型/);
+  assert.equal(view.nodes().filter(node => node.tag === "select").length, 1);
+  withImages = false; view.props.value = { ...view.props.value, planId: 7 }; await settle();
+  assert.match(textOf(view.body), /未指定首帧图/);
+  assert.match(textOf(view.body), /未使用辅助参考图/);
+  assert.match(textOf(view.body), /计划生成方式：文生视频/);
+  assert.doesNotMatch(textOf(view.body), /确认图片并生成视频/);
+});
+
+test("旧单 INPUT 工坊视频按报价实际首帧展示，不能按方案旧角色误称辅助参考图", async context => {
+  mockReads(context);
+  workbenchApi.plan.mock.mockImplementation(async id => ({ ...plan(id), shotAssets: { 50: [11] } }));
+  workbenchApi.quote.mock.mockImplementation(async (_id, stage) => quote(stage, { units: [{ stepNo: 1, stepType: "VIDEO", shotNo: 1,
+    shotId: 50, method: "IMAGE_TO_VIDEO", inputCandidateId: null, inputAssetId: 11, referenceAssetIds: [] }] }));
+  const view = await mountComponent(context, ConfirmGenerateDialog, { open: true, planId: 6, stage: "DIRECT_VIDEO" });
+  assert.match(textOf(view.body), /指定首帧图 1 张/);
+  assert.match(textOf(view.body), /未使用辅助参考图/);
+  assert.doesNotMatch(textOf(view.body), /辅助参考图 1 张/);
+});
+
 test('继续原任务只读取缺失报价，固定原模型与方式，确认前不提交并保留网络重试键', async context => {
   mockReads(context); let fail = true; const calls = [], events = [];
   context.mock.method(workbenchApi, 'generationResumeQuote', async () => quote('CONTINUOUS'));

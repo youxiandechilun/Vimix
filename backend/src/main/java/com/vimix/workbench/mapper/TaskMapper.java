@@ -104,6 +104,14 @@ public interface TaskMapper {
     @Select("SELECT " + STEP_COLUMNS + " FROM task_step WHERE task_id = #{taskId} ORDER BY step_no")
     List<StepRow> steps(@Param("taskId") long taskId);
 
+    /** Account-wide active video capacity. UNKNOWN still occupies its original
+     * provider operation; project/task status and missing provider IDs must not
+     * hide it. Terminal steps and QUEUED submissions do not occupy capacity.
+     */
+    @Select("SELECT COUNT(*) FROM task_step s JOIN business_task t ON t.id=s.task_id"
+            + " WHERE t.user_id=#{userId} AND s.step_type='VIDEO' AND s.status IN ('RUNNING','UNKNOWN')")
+    long countOwnedActiveVideoSteps(@Param("userId") long userId);
+
     /** 调用方先锁计费授权、任务，再读取最新步骤，避免并发核实使用旧快照。 */
     @Select("SELECT " + STEP_COLUMNS + " FROM task_step WHERE task_id = #{taskId} ORDER BY step_no FOR UPDATE")
     List<StepRow> lockSteps(@Param("taskId") long taskId);

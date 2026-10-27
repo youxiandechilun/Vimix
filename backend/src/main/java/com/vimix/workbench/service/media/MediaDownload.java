@@ -41,7 +41,14 @@ final class MediaDownload {
     }
 
     void download(String url, Path target, ModelRow authModel, int attempts) throws IOException {
-        long deadline = System.nanoTime() + timeout.toNanos();
+        download(url, target, authModel, attempts, timeout);
+    }
+
+    /** 多个已交付结果入口可以共享调用方预算，不让首个故障入口独占整个下载窗口。 */
+    void download(String url, Path target, ModelRow authModel, int attempts, Duration budget) throws IOException {
+        long allowed = Math.min(timeout.toNanos(), budget.toNanos());
+        if (allowed <= 0) throw new DeadlineException();
+        long deadline = System.nanoTime() + allowed;
         Path part = target.resolveSibling(target.getFileName() + ".part");
         try {
             for (int attempt = 1; ; attempt++) {

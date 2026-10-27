@@ -112,8 +112,10 @@ public class WorkbenchViewService {
         this.automatic = automatic;
     }
 
-    public List<MessageView> messages(long projectId) {
-        List<MessageRow> rows = new java.util.ArrayList<>(projectMapper.recentMessages(projectId, 200));
+    public List<MessageView> messages(long projectId) { return messages(projectId, false); }
+
+    public List<MessageView> messages(long projectId, boolean studio) {
+        List<MessageRow> rows = new java.util.ArrayList<>(studio ? projectMapper.recentStudioMessages(projectId, 200) : projectMapper.recentMessages(projectId, 200));
         Collections.reverse(rows);
         Map<Long, TaskRow> chatTasks = tasks.byProject(projectId).stream().filter(t -> "CHAT".equals(t.taskType())
                 && t.messageId() != null).collect(Collectors.toMap(TaskRow::messageId, t -> t, (a, b) -> b));
@@ -138,6 +140,13 @@ public class WorkbenchViewService {
         String stage = autoRun==null ? generationStage(t, steps) : autoRun.mode();
         String status = t.status();
         String error = t.errorMessage();
+        var downloading = steps.stream().filter(s -> MediaDeliveryProgress.downloading(s.errorCode()))
+                .filter(s -> !java.util.Set.of("SUCCEEDED", "CANCELLED").contains(s.status())).findFirst().orElse(null);
+        if (downloading != null) {
+            String deliveryProgress=MediaDeliveryProgress.progress(downloading.stepType(),status,downloading.errorCode());
+            if (deliveryProgress!=null) progress=deliveryProgress;
+            error=MediaDeliveryProgress.message(downloading.stepType(),status,downloading.errorCode());
+        }
         List<QualityView> qualityViews=quality==null ? List.of() : quality.byTask(t.id()).stream().map(r->{
             var step=steps.stream().filter(s->s.id()==r.stepId()).findFirst().orElseThrow();
             return new QualityView(r.stepId(),step.stepNo(),shotNos.get(r.stepId()),r.state(),
@@ -173,7 +182,9 @@ public class WorkbenchViewService {
         // progressDone 始终为已处理的步骤数；找回结果通过独立元数据表达，不让处理进度倒退。
         return new TaskView(t.id(), t.taskType(), status, t.progressDone(), t.progressTotal(), error,
                 progress, steps.stream().map(s -> new StepView(s.stepNo(), s.stepType(), shotNos.get(s.id()), s.status(),
-                        s.errorMessage(),s.errorCode(),recoveredIds.contains(s.id()))).toList(), candidates, t.isDev(), t.planVersionId(), stage,
+                        MediaDeliveryProgress.downloading(s.errorCode())
+                                ? MediaDeliveryProgress.message(s.stepType(),s.status(),s.errorCode()) : s.errorMessage(),
+                        s.errorCode(),recoveredIds.contains(s.id()))).toList(), candidates, t.isDev(), t.planVersionId(), stage,
                 t.planVersionId() == null ? null : plans.planRow(t.planVersionId()).outputKind(),canResume,resumeReason,next,
                 canRecover,checking,recoveredIds.size(),recoveryNote,qualityViews);
     }
@@ -224,6 +235,7 @@ public class WorkbenchViewService {
 
     private static String generationStage(TaskRow task, List<StepRow> steps) {
         String prefix = "generate:" + task.planVersionId() + ":";
+        if (task.idempotencyKey() != null && task.idempotencyKey().startsWith(prefix + "direct-video:")) return "DIRECT_VIDEO";
         if (task.idempotencyKey() != null && task.idempotencyKey().startsWith(prefix + "smart:")) return "SMART";
         if (task.idempotencyKey() != null && task.idempotencyKey().startsWith(prefix + "continuous:")) return "CONTINUOUS";
         if (task.idempotencyKey() != null && task.idempotencyKey().startsWith(prefix + "auto:")) return "AUTO";

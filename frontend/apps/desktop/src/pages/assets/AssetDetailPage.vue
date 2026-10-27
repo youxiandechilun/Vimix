@@ -89,7 +89,7 @@ async function download(): Promise<void> {
         <div class="form">
           <div class="f"><label for="an">名称</label><div class="inp"><input id="an" v-model="name" class="input" maxlength="100" /><small>{{ name.length }}/100</small></div></div>
           <div class="f"><label for="ad">素材说明</label><div class="inp"><textarea id="ad" v-model="description" class="input" rows="4" maxlength="500" /><small>{{ description.length }}/500</small></div></div>
-          <div class="f"><span class="l">来源</span><span>{{ detail.asset.source === "UPLOAD" ? "自己上传" : "由作品库移入" }}</span></div>
+          <div class="f"><span class="l">来源</span><span>{{ detail.asset.source === "UPLOAD" ? "自己上传" : "由作品库添加" }}</span></div>
           <div class="f"><span class="l">保留</span><span>永久</span></div>
           <div class="divider" />
           <div class="f"><span class="l">文件类型</span><span>{{ detail.asset.mimeType ?? "文本" }}</span></div>

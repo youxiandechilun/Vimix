@@ -22,7 +22,7 @@ import { generationGuardText } from "@/utils/generation-guard";
 
 /** UI-06：用户主动打开的文案与分镜编辑；直接编辑保存为新版本，已确认版本只读，返回原会话保留上下文。 */
 interface ShotDraft { durationMs: number; visual: string; copyText: string; subtitle: string; audioNote: string;
-  generationMethod: Shot["generationMethod"]; prompt: string; sourceRange: string | null; assetIds: number[]; shotId: number | null; execution: VideoExecution | null }
+  generationMethod: Shot["generationMethod"]; prompt: string; sourceRange: string | null; assetIds: number[]; firstFrameAssetId: number | null; shotId: number | null; execution: VideoExecution | null }
 const route = useRoute();
 const router = useRouter();
 const library = useLibrary();
@@ -54,7 +54,7 @@ const timeline = computed(() => planTimeline(shots.value));
 const totalDurationMs = computed(() => timeline.value.at(-1)?.endMs ?? 0);
 const METHODS = generationMethods;
 const media = usePlanEditorMedia(detail, computed(() => session.profile?.id ?? null));
-const previews = computed(() => shots.value.map(item => media.media(item.shotId, item.assetIds)));
+const previews = computed(() => shots.value.map(item => media.media(item.shotId, item.assetIds, item.firstFrameAssetId)));
 const scope = computed(() => `${session.profile?.id ?? ""}:${route.fullPath}`);
 let version = 0;
 let active = true;
@@ -97,7 +97,8 @@ function applyDetail(d: PlanDetail): void {
   aspectRatio.value = d.plan.aspectRatio === "16:9" ? "16:9" : "9:16";
   shots.value = d.shots.map((s) => ({ durationMs: s.durationMs, visual: s.visual, copyText: s.copyText ?? "", subtitle: s.subtitle ?? "",
     audioNote: s.audioNote ?? "", generationMethod: s.generationMethod, prompt: s.prompt, sourceRange: s.sourceRange,
-    assetIds: d.shotAssets[String(s.id)] ?? [], shotId: s.id, execution: readVideoExecution(s.executionJson) }));
+    assetIds: d.shotAssets[String(s.id)] ?? [], firstFrameAssetId: d.firstFrameAssets?.[String(s.id)] ?? null,
+    shotId: s.id, execution: readVideoExecution(s.executionJson) }));
   current.value = Math.min(current.value, Math.max(0, shots.value.length - 1));
   const requestedShot = shots.value.findIndex(item => item.shotId === Number(route.query.shot));
   if (requestedShot >= 0) current.value = requestedShot;
@@ -141,7 +142,7 @@ async function sendAsk(): Promise<void> {
 function addShot(): void {
   if (shots.value.length >= 120) return;
   shots.value.push({ durationMs: 3000, visual: "", copyText: "", subtitle: "", audioNote: "", generationMethod: "TEXT_TO_VIDEO",
-    prompt: "", sourceRange: null, assetIds: [], shotId: null, execution: null });
+    prompt: "", sourceRange: null, assetIds: [], firstFrameAssetId: null, shotId: null, execution: null });
   current.value = shots.value.length - 1;
   touch();
 }

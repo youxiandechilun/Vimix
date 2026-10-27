@@ -1,6 +1,6 @@
 /** Spring Boot ↔ 宿主的内部契约。所有入站 JSON 先作为 unknown 校验后再使用。 */
 
-export type UnitPurpose = "CHAT" | "ANALYSIS" | "DISTILL" | "VIDEO_REVIEW";
+export type UnitPurpose = "CHAT" | "ANALYSIS" | "DISTILL" | "VIDEO_REVIEW" | "STUDIO";
 export type TextAdapter = "openai-completions" | "openai-responses" | "anthropic-messages";
 
 export interface UnitRoute {
@@ -121,7 +121,7 @@ function inlineSkills(record: Record<string, unknown>): InlineSkill[] {
 }
 
 const ADAPTERS: readonly TextAdapter[] = ["openai-completions", "openai-responses", "anthropic-messages"];
-const PURPOSES: readonly UnitPurpose[] = ["CHAT", "ANALYSIS", "DISTILL", "VIDEO_REVIEW"];
+const PURPOSES: readonly UnitPurpose[] = ["CHAT", "ANALYSIS", "DISTILL", "VIDEO_REVIEW", "STUDIO"];
 
 export function parseUnitRequest(raw: unknown): UnitRequest {
   if (!isRecord(raw)) throw new ContractError("请求体必须是对象");

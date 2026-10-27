@@ -258,6 +258,14 @@ export interface ModelOption {
   rateCacheWrite: number | null;
   unitPriceMicro: MicroString | null;
   priceReady: boolean;
+  videoInputCapabilities?: {
+    firstFrame: boolean;
+    maxReferenceImages: number;
+    referenceImagesWithFirstFrame: boolean;
+    referenceImagesWithoutFirstFrame: boolean;
+    referenceImagesReady: boolean;
+    unavailableReason: string | null;
+  } | null;
 }
 
 export interface KindPreference {
