@@ -219,11 +219,11 @@ test("查询切换取消旧请求，迟到结果不能覆盖新列表；隐藏�
   assert.equal(calls, 2);
 });
 
-test("后台刷新保留现有行，轮询遇到连续失败停止且可手动恢复", async context => {
+test("后台刷新保留现有行，连续暂时断线以有界退避持续恢复，也可手动刷新", async context => {
   const scheduled = [];
   const originalSetTimeout = globalThis.setTimeout;
   context.mock.method(globalThis, "setTimeout", (callback, ms, ...args) => {
-    if (ms === 3_000 || ms === 10_000) { scheduled.push(callback); return originalSetTimeout(() => {}, 60_000); }
+    if (ms >= 3_000 && ms <= 30_000) { scheduled.push(callback); return originalSetTimeout(() => {}, 60_000); }
     return originalSetTimeout(callback, ms, ...args);
   });
   let failures = false;
@@ -242,8 +242,9 @@ test("后台刷新保留现有行，轮询遇到连续失败停止且可手动�
     assert.equal(state.tasks.value.length, 1);
     await settle();
   }
-  assert.equal(scheduled.length, 0);
-  assert.match(state.error.value, /无法连接/);
+  assert.equal(scheduled.length, 1);
+  assert.equal(state.error.value, null); assert.match(state.connectionMessage.value, /后台刷新/);
+  scheduled.length = 0;
   failures = false;
   await state.refresh();
   assert.equal(state.error.value, null);

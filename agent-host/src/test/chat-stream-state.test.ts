@@ -16,7 +16,7 @@ function committed(id: string, text: string): FoundationEvent {
     message: { role: "assistant", content: [{ type: "thinking", text: "private-thought" }, { type: "text", text }] } });
 }
 
-test("只转发正文，完整消息覆盖草稿；恢复discard移除原片段而不是拼接新尝试", () => {
+test("只转发正文，恢复discard保留已收到文字并明确标记未完成，不丢掉已展示片段", () => {
   const state = new ChatStreamState();
   state.apply(event("assistant.message.started", { messageId: "message-first" }));
   state.apply(event("assistant.message.delta", { messageId: "message-first", text: "失败草稿" }));
@@ -25,11 +25,14 @@ test("只转发正文，完整消息覆盖草稿；恢复discard移除原片段�
   }
   assert.equal(JSON.stringify(state.snapshot(1)).includes("private-arguments"), false);
   state.apply(event("assistant.message.discarded", { messageId: "message-first" }));
-  assert.deepEqual(state.snapshot(2).messages, []);
+  assert.match(state.snapshot(2).messages[0]?.text ?? "", /失败草稿[\s\S]*本段输出未完成/);
+  state.apply(event("assistant.message.discarded", { messageId: "message-first" }));
+  assert.equal(state.snapshot(2).messages[0]?.text.match(/本段输出未完成/g)?.length, 1);
   state.apply(event("assistant.message.started", { messageId: "message-second" }));
   state.apply(event("assistant.message.delta", { messageId: "message-second", text: "成功草稿" }));
   state.apply(committed("message-second", "完整成功消息"));
-  assert.deepEqual(state.snapshot(3).messages, [{ sdkMessageId: "message-second", text: "完整成功消息" }]);
+  assert.equal(state.snapshot(3).messages.length, 2);
+  assert.deepEqual(state.snapshot(3).messages[1], { sdkMessageId: "message-second", text: "完整成功消息" });
   assert.equal(JSON.stringify(state.snapshot(3)).includes("private-thought"), false);
 });
 
@@ -84,6 +87,48 @@ test("工具阶段只接受中文白名单，结束后更新阶段，不带出�
   assert.equal(state.snapshot(3).progressText, "正在生成回复…");
   assert.equal(state.apply(event("tool.started", { name: "private-tool-name" })), false);
   assert.equal(JSON.stringify(state.snapshot(4)).includes("private"), false);
+});
+
+function batchReceipt(overrides: Record<string, unknown> = {}): FoundationEvent {
+  return event("tool.settled", { name: "vimix_plan_save_batch", isError: false, result: { content: [{ type: "text", text: JSON.stringify({
+    draftSaved: true, savedShots: 12, durationSec: 63.123, targetDurationSec: 378.58, nextStartShot: 13, complete: false,
+    message: "private-result-and-instructions", ...overrides,
+  }) }] } });
+}
+
+test("分批进度只取已保存回执的数字，后续模型阶段仍保留真实保存数，完整保存不等于任务终态", () => {
+  const state = new ChatStreamState();
+  state.apply(batchReceipt());
+  const expected = "已保存 12 个分镜 · 63.123 / 378.58 秒，正在继续…";
+  assert.equal(state.snapshot(1).progressText, expected);
+  for (const signal of [event("assistant.message.started", { messageId: "next-batch" }),
+    event("assistant.reasoning.delta", { text: "private-thought" }), event("tool.arguments.delta", { text: "private-arguments" })]) {
+    state.apply(signal); assert.equal(state.snapshot(2).progressText, expected);
+  }
+  state.apply(batchReceipt({ savedShots: 24, durationSec: 110.21, nextStartShot: 25 }));
+  assert.equal(state.snapshot(3).progressText, "已保存 24 个分镜 · 110.21 / 378.58 秒，正在继续…");
+  state.apply(batchReceipt());
+  assert.equal(state.snapshot(4).progressText, "已保存 24 个分镜 · 110.21 / 378.58 秒，正在继续…");
+  state.apply(batchReceipt({ savedShots: 100, durationSec: 378.58, nextStartShot: 101, complete: true }));
+  assert.equal(state.snapshot(5).progressText, "完整方案已保存，正在整理结果…");
+  assert.deepEqual(state.snapshot(5).messages, []);
+  assert.equal(JSON.stringify(state.snapshot(5)).includes("private"), false);
+  state.clear(); state.apply(event("model.route.selected", {}));
+  assert.equal(state.snapshot(6).progressText, "正在连接模型…");
+});
+
+test("未确认结果、任意消息、越界或不一致的批次不产生已保存进度", () => {
+  for (const invalid of [{ draftSaved: false }, { savedShots: 0 }, { savedShots: 121 }, { nextStartShot: 99 },
+    { durationSec: -1 }, { durationSec: 7201 }, { durationSec: 380 }, { targetDurationSec: "private" },
+    { complete: true }, { complete: "true" }]) {
+    const state = new ChatStreamState(); state.apply(batchReceipt(invalid));
+    assert.equal(state.snapshot(1).progressText, "工具执行完成，正在整理结果…");
+  }
+  const state = new ChatStreamState();
+  state.apply(event("tool.settled", { name: "vimix_plan_save_batch", isError: true, result: { content: [{ type: "text", text: "已保存 120 个分镜" }] } }));
+  assert.equal(state.snapshot(2).progressText, "工具未完成，正在整理结果…");
+  state.apply(batchReceipt({ targetDurationSec: null }));
+  assert.equal(state.snapshot(3).progressText, "已保存 12 个分镜 · 63.123 秒，正在继续…");
 });
 
 test("长度与段数有界，完整消息保留最近正文；凭据跨增量拆分也不发布", () => {

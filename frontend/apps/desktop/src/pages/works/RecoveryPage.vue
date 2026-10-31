@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LazyVideoThumbnail from "@/components/common/LazyVideoThumbnail.vue";
 import ContentTransition from "@/components/common/ContentTransition.vue";
 import PageHeader from "@/components/common/PageHeader.vue";
 import CollectionPagination from "@/components/common/CollectionPagination.vue";
@@ -112,8 +113,8 @@ async function act(w: Work, kind: "recover" | "move"): Promise<void> {
         <div v-if="loading && !resolved" class="skeleton" style="height: 300px; margin: 12px" />
       <div v-else-if="!works.length" class="empty muted">恢复区暂无{{ TYPES.find((t) => t.key === displayedType)?.label }}作品</div>
       <div v-for="w in works" :key="w.id" class="tr">
-        <div class="wk"><span class="thumb"><video v-if="w.workType === 'VIDEO' && w.previewUrl" :src="w.previewUrl + '#t=0.5'" preload="metadata" muted />
-          <img v-else-if="w.workType === 'IMAGE' && w.previewUrl" :src="w.previewUrl" :alt="w.title" /><span v-else-if="w.workType === 'AUDIO'" class="audio-mark"><VIcon name="volume" :size="30" />音频</span><small v-else class="tx">{{ w.textContent }}</small>
+        <div class="wk"><span class="thumb"><LazyVideoThumbnail v-if="w.workType === 'VIDEO' && w.previewUrl" :src="w.previewUrl + '#t=0.5'" preload="metadata" muted />
+          <img loading="lazy" decoding="async" v-else-if="w.workType === 'IMAGE' && w.previewUrl" :src="w.previewUrl" :alt="w.title" /><span v-else-if="w.workType === 'AUDIO'" class="audio-mark"><VIcon name="volume" :size="30" />音频</span><small v-else class="tx">{{ w.textContent }}</small>
           <span v-if="w.durationMs" class="dur">{{ duration(w.durationMs) }}</span></span>
           <div><strong>{{ w.title }}</strong><div class="muted">来自：{{ w.sourceGroupName }}</div><div class="muted">首次保存 {{ dateOnly(w.savedAt) }}</div></div></div>
         <div><div>{{ dateTime(w.expiresAt) }}</div><span class="left"><VIcon name="clock" :size="16" />剩余 {{ daysLeft(w) }} 天</span></div>

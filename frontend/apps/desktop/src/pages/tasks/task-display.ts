@@ -10,6 +10,8 @@ export const TASK_STATUSES: Record<string, string> = {
 
 const TASK_STEPS: Record<string, string> = {
   MEDIA_FETCH: "获取媒体", MODEL_START: "启动模型", ANALYSIS: "视频分析", DISTILL: "提炼规则",
+  PLAN_SAVE: "保存可编辑方案",
+  PLAN_OUTLINE: "保存总体方案",
   IMAGE: "生成图片", VIDEO: "生成视频", COMPOSE: "合成成片", SPEECH: "口播配音",
 };
 

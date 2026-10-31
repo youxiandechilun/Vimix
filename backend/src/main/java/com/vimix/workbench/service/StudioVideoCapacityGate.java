@@ -23,7 +23,8 @@ public class StudioVideoCapacityGate {
     private final TaskMapper tasks;
     private final MediaTaskCompletionService completion;
     private final Pause pause;
-    private final ConcurrentHashMap<Long,Object> users=new ConcurrentHashMap<>();
+    private static final class Gate { int references; }
+    private final ConcurrentHashMap<Long,Gate> users=new ConcurrentHashMap<>();
 
     @Autowired
     public StudioVideoCapacityGate(TaskMapper tasks,MediaTaskCompletionService completion) {
@@ -39,16 +40,25 @@ public class StudioVideoCapacityGate {
      */
     @Transactional(propagation=Propagation.NOT_SUPPORTED)
     public boolean begin(long userId,long taskId,long stepId,BooleanSupplier stopped) {
-        Object gate=users.computeIfAbsent(userId,ignored->new Object());
-        while(!Thread.currentThread().isInterrupted()&&!stopped.getAsBoolean()) {
-            synchronized(gate) {
-                if(Thread.currentThread().isInterrupted()||stopped.getAsBoolean()||!queued(userId,taskId,stepId))return false;
-                if(tasks.countOwnedActiveVideoSteps(userId)<LIMIT)return completion.begin(taskId,stepId);
+        Gate gate=users.compute(userId,(ignored,current)->{
+            Gate retained=current==null?new Gate():current;
+            retained.references++;return retained;
+        });
+        try {
+            while(!Thread.currentThread().isInterrupted()&&!stopped.getAsBoolean()) {
+                synchronized(gate) {
+                    if(Thread.currentThread().isInterrupted()||stopped.getAsBoolean()||!queued(userId,taskId,stepId))return false;
+                    if(tasks.countOwnedActiveVideoSteps(userId)<LIMIT)return completion.begin(taskId,stepId);
+                }
+                try { pause.await(WAIT_MILLIS); }
+                catch(InterruptedException interrupted) { Thread.currentThread().interrupt();return false; }
             }
-            try { pause.await(WAIT_MILLIS); }
-            catch(InterruptedException interrupted) { Thread.currentThread().interrupt();return false; }
+            return false;
+        } finally {
+            // Retain/release share the map's per-key serialization. A waiter keeps
+            // this monitor registered until the last caller leaves it.
+            users.compute(userId,(ignored,current)->--current.references==0?null:current);
         }
-        return false;
     }
 
     private boolean queued(long userId,long taskId,long stepId) {

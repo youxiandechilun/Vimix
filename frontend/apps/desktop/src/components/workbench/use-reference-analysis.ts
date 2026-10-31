@@ -3,6 +3,7 @@ import { referenceApi } from "@/api/modules";
 import { ApiError, errorMessage } from "@/api/http";
 import { useDirectAnalysis } from "@/components/creators/use-direct-analysis";
 import type { ReferenceVideo, TaskRow } from "@/types/content";
+import { transientRequestFailure, recoveryDelay } from "@/utils/request-recovery";
 
 const activeStatuses = new Set(["QUEUED", "RUNNING", "CANCEL_REQUESTED", "UNKNOWN"]);
 
@@ -13,6 +14,7 @@ export function useReferenceAnalysis(video: Ref<ReferenceVideo>, latestTask: Ref
   const submission = useDirectAnalysis(videos, modelId, userId);
   const task = ref<TaskRow | null>(null);
   const pollError = ref("");
+  const connectionMessage = ref("");
   const refreshing = ref(false);
   const visible = ref(!document.hidden);
   const pending = computed(() => task.value !== null && activeStatuses.has(task.value.status));
@@ -20,6 +22,7 @@ export function useReferenceAnalysis(video: Ref<ReferenceVideo>, latestTask: Ref
   let controller: AbortController | null = null;
   let version = 0;
   let failures = 0;
+  let pollBlocked = false;
   let notifiedTask: number | null = null;
   let active = true;
   let disposed = false;
@@ -54,17 +57,20 @@ export function useReferenceAnalysis(video: Ref<ReferenceVideo>, latestTask: Ref
       if (abort.signal.aborted || generation !== version) return;
       task.value = result;
       pollError.value = "";
+      connectionMessage.value = ""; pollBlocked = false;
       failures = 0;
       notifyResult();
     } catch (cause) {
       if (abort.signal.aborted || generation !== version) return;
       failures++;
-      pollError.value = errorMessage(cause);
+      if (transientRequestFailure(cause)) {
+        pollError.value = ""; connectionMessage.value = "连接暂时中断，正在后台核实分析进度；未重新提交分析。";
+      } else { pollBlocked = true; pollError.value = errorMessage(cause); connectionMessage.value = ""; }
     } finally {
       if (generation === version && !abort.signal.aborted) {
         refreshing.value = false;
-        if (pending.value && failures < 3 && visible.value) {
-          timer = setTimeout(() => { void refresh(); }, task.value?.status === "UNKNOWN" || failures ? 15_000 : 3_000);
+        if (pending.value && !pollBlocked && visible.value) {
+          timer = setTimeout(() => { void refresh(); }, recoveryDelay(task.value?.status === "UNKNOWN" ? 15_000 : 3_000, failures));
         }
       }
     }
@@ -94,7 +100,7 @@ export function useReferenceAnalysis(video: Ref<ReferenceVideo>, latestTask: Ref
     void refresh();
   }
 
-  async function retryRefresh(): Promise<void> { failures = 0; await refresh(); }
+  async function retryRefresh(): Promise<void> { failures = 0; pollBlocked = false; await refresh(); }
   function visibilityChanged(): void {
     visible.value = !document.hidden;
     stop();
@@ -102,13 +108,14 @@ export function useReferenceAnalysis(video: Ref<ReferenceVideo>, latestTask: Ref
   }
   document.addEventListener("visibilitychange", visibilityChanged);
   watch([() => video.value.id, userId], () => {
-    stop(); task.value = null; notifiedTask = null; failures = 0; pollError.value = "";
+    stop(); task.value = null; notifiedTask = null; failures = 0; pollBlocked = false; pollError.value = ""; connectionMessage.value = "";
   }, { flush: "sync" });
   watch([latestTask, () => video.value.id], () => {
     stop();
     if (userId.value === null) { task.value = null; return; }
     task.value = latestTask.value;
     failures = 0;
+    pollBlocked = false; connectionMessage.value = "";
     pollError.value = "";
     if (pending.value) void refresh();
   }, { immediate: true });
@@ -116,6 +123,6 @@ export function useReferenceAnalysis(video: Ref<ReferenceVideo>, latestTask: Ref
   onActivated(() => { if (!active) { active = true; if (pending.value) void retryRefresh(); } });
   onScopeDispose(() => { disposed = true; stop(); document.removeEventListener("visibilitychange", visibilityChanged); });
 
-  return { task, pending, pollError, refreshing, busy: submission.busy, message: submission.message,
+  return { task, pending, pollError, connectionMessage, refreshing, busy: submission.busy, message: submission.message,
     lockedModelId: submission.lockedModelId, transcriptionNotice: submission.transcriptionNotice, start, refresh: retryRefresh };
 }

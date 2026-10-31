@@ -13,6 +13,7 @@ import com.vimix.credit.service.BillingService;
 import com.vimix.credit.model.SdkBillingModels.UnitRouteRow;
 import com.vimix.modelcfg.model.ModelRows.ModelRow;
 import com.vimix.workbench.mapper.TaskMapper;
+import com.vimix.workbench.mapper.ProjectMapper;
 import com.vimix.workbench.model.WorkbenchRows.AgentUnitRow;
 import com.vimix.workbench.model.WorkbenchRows.TaskRow;
 import com.vimix.workbench.service.ChatProgressText;
@@ -28,6 +29,7 @@ import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -67,7 +69,15 @@ public class AgentUnitService {
     public record StartRequest(long userId, TaskRow task, Long projectId, String purpose, Long referenceVideoId,
             Long creatorId, Long agentMessageId, ModelRow model, String reasoningEffort, String instructions, String text,
             List<UnitImage> images, List<String> skills, List<InlineSkill> inlineSkills, List<String> tools,
-            int maxSteps, Integer maxOutputTokens, boolean exactInstructions,TextRouteProof expectedRouteProof) {
+            int maxSteps, Integer maxOutputTokens, boolean exactInstructions,TextRouteProof expectedRouteProof,Map<String,Object> outputSchema) {
+
+        public StartRequest(long userId, TaskRow task, Long projectId, String purpose, Long referenceVideoId,
+                Long creatorId, Long agentMessageId, ModelRow model, String reasoningEffort, String instructions, String text,
+                List<UnitImage> images, List<String> skills, List<InlineSkill> inlineSkills, List<String> tools,
+                int maxSteps,Integer maxOutputTokens,boolean exactInstructions,TextRouteProof expectedRouteProof) {
+            this(userId,task,projectId,purpose,referenceVideoId,creatorId,agentMessageId,model,reasoningEffort,instructions,text,
+                    images,skills,inlineSkills,tools,maxSteps,maxOutputTokens,exactInstructions,expectedRouteProof,null);
+        }
 
         public StartRequest(long userId, TaskRow task, Long projectId, String purpose, Long referenceVideoId,
                 Long creatorId, Long agentMessageId, ModelRow model, String reasoningEffort, String instructions, String text,
@@ -110,6 +120,10 @@ public class AgentUnitService {
     private final SecretResolver secrets;
     private final TransactionTemplate transactions;
     private final ChatStreamService chatStreams;
+    private ProjectMapper projectLocks;
+
+    @Autowired
+    public void configureProjectLocks(ProjectMapper projectLocks) { this.projectLocks = projectLocks; }
 
     public AgentUnitService(AgentHostClient host, TaskMapper tasks, BillingService billing,
             @Lazy List<CompletionHandler> handlers, Clock clock, SecretResolver secrets,
@@ -158,7 +172,7 @@ public class AgentUnitService {
         String instructions = req.exactInstructions()?req.instructions():"单元用途：" + req.purpose() + "\n" + req.instructions();
         host.start(new UnitRequest(unitId, token, "user:" + req.userId(), req.purpose(), route, instructions, req.text(),
                 req.images() == null ? List.of() : req.images(), req.skills(),
-                req.inlineSkills() == null ? List.of() : req.inlineSkills(), req.tools(), req.maxSteps()));
+                req.inlineSkills() == null ? List.of() : req.inlineSkills(), req.tools(), req.maxSteps(),req.outputSchema()));
         tasks.markUnitRunning(unitId);
         // 取消可能恰好发生在登记完成、宿主尚未接收请求之间；接收后再补发一次取消。
         if (tasks.find(req.task().id()).map(t -> "CANCEL_REQUESTED".equals(t.status())).orElse(false)) host.cancel(unitId);
@@ -188,6 +202,12 @@ public class AgentUnitService {
     public void progress(AgentUnitRow unit, String text) {
         String controlled = "CHAT".equals(unit.purpose()) ? ChatProgressText.safe(text) : text;
         tasks.unitProgress(unit.unitId(), controlled == null ? null : controlled.substring(0, Math.min(controlled.length(), 200)));
+        tasks.touchUnitTask(unit.unitId(), clock.instant());
+    }
+
+    /** Heartbeats never replace user-facing progress or change execution/billing state. */
+    public void heartbeat(AgentUnitRow unit) {
+        tasks.touchUnitTask(unit.unitId(), clock.instant());
     }
 
     /** 单元终态、结算与业务发布在同一事务；发布失败回滚，宿主可以重试同一结果。 */
@@ -196,8 +216,10 @@ public class AgentUnitService {
                 || !List.of("completed", "cancelled", "failed", "interrupted").contains(result.status())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "Agent 结果与单元身份或状态不符");
         }
+        chatStreams.flush(unit);
         transactions.executeWithoutResult(ignored -> finishAndPublish(unit, result));
         AgentUnitRow refreshed = tasks.unit(unit.unitId()).orElseThrow();
+        if ("WAITING_STOPPED".equals(tasks.find(unit.taskId()).orElseThrow().errorCode())) return;
         chatStreams.finished(tasks.find(unit.taskId()).orElseThrow());
         for (CompletionHandler handler : handlers) {
             if (handler.supports(unit.purpose())) handler.afterComplete(refreshed, result);
@@ -205,9 +227,14 @@ public class AgentUnitService {
     }
 
     private void finishAndPublish(AgentUnitRow unit, UnitResult result) {
+        // Draft pages lock project before task/unit; completion follows the same order.
+        if (projectLocks != null && "CHAT".equals(unit.purpose()) && unit.projectId() != null) projectLocks.lock(unit.projectId());
         TaskRow task = tasks.find(unit.taskId()).orElseThrow();
         if (task.authorizationId() != null) billing.lockAuthorization(task.authorizationId());
         AgentUnitRow current = tasks.lockUnit(unit.unitId()).orElseThrow();
+        // The user closed only business waiting. Late usage records still have
+        // their original authorization, but this result cannot publish again.
+        if ("WAITING_STOPPED".equals(task.errorCode())) return;
         String status = switch (result.status()) {
             case "completed" -> "COMPLETED";
             case "cancelled" -> "CANCELLED";
@@ -261,9 +288,17 @@ public class AgentUnitService {
     public void markStaleUnits() {
         Instant before = clock.instant().minus(Duration.ofMinutes(20));
         for (AgentUnitRow unit : tasks.staleUnits(before)) {
+            // Dedicated plans have a 45-minute host deadline plus five minutes for
+            // result/billing delivery. Use unit start, not an earlier audio-preparation task start.
+            if ("CHAT".equals(unit.purpose()) && unit.createdAt() != null
+                    && unit.createdAt().isAfter(clock.instant().minus(Duration.ofMinutes(50)))
+                    && tasks.steps(unit.taskId()).stream().anyMatch(step -> "PLAN_SAVE".equals(step.stepType()))) continue;
             transactions.executeWithoutResult(ignored -> {
                 TaskRow task = tasks.find(unit.taskId()).orElseThrow();
                 if (task.authorizationId() != null) billing.lockAuthorization(task.authorizationId());
+                TaskRow currentTask = tasks.lockTask(unit.taskId()).orElseThrow();
+                // A heartbeat may have arrived after the stale candidate query.
+                if (currentTask.updatedAt() != null && !currentTask.updatedAt().isBefore(before)) return;
                 AgentUnitRow current = tasks.lockUnit(unit.unitId()).orElseThrow();
                 if (List.of("STARTING", "RUNNING").contains(current.status())
                         && tasks.finishUnit(unit.unitId(), "FAILED", null, false, clock.instant()) == 1) {

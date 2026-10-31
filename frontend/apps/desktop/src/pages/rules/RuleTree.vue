@@ -21,9 +21,10 @@ const groups = computed(() => {
   const grouped = new Map(props.creators.map(creator => [creator.id, { id: creator.id,
     name: creator.nickname, avatarUrl: creator.avatarUrl, rules: [] as RuleView[] }]));
   for (const rule of props.rules) {
-    let group = grouped.get(rule.rule.creatorId);
+    const sourceId = rule.rule.creatorId ?? 0;
+    let group = grouped.get(sourceId);
     if (!group) {
-      group = { id: rule.rule.creatorId, name: "已移除的博主", avatarUrl: null, rules: [] };
+      group = { id: sourceId, name: sourceId === 0 ? "独立参考视频" : "已移除的博主", avatarUrl: null, rules: [] };
       grouped.set(group.id, group);
     }
     group.rules.push(rule);
@@ -35,7 +36,7 @@ watch(() => props.selectedCreatorId, id => {
 }, { immediate: true });
 watch(() => props.selectedRuleId, id => {
   const creatorId = props.rules.find(rule => rule.rule.id === id)?.rule.creatorId;
-  if (creatorId !== undefined) expanded.value = new Set([...expanded.value, creatorId]);
+  if (creatorId !== undefined) expanded.value = new Set([...expanded.value, creatorId ?? 0]);
 });
 
 function toggle(id: number): void {
@@ -80,13 +81,13 @@ function fileKey(event: KeyboardEvent, rule: RuleView): void {
 </script>
 
 <template>
-  <aside class="rule-tree card" aria-label="博主与创作规则">
+  <aside class="rule-tree card" aria-label="博主、参考视频与创作规则">
     <header class="tree-heading"><h2>创作规则</h2><button type="button" class="btn icon sm" aria-label="提炼新规则" title="提炼新规则" @click="emit('extract')"><VIcon name="plus" :size="16" /></button></header>
-    <ul class="tree-list" role="tree" aria-label="按博主浏览创作规则">
+    <ul class="tree-list" role="tree" aria-label="按来源浏览创作规则">
       <li v-for="group in groups" :key="group.id" class="creator-group" role="none">
         <button type="button" class="tree-node creator-node" role="treeitem" :aria-expanded="expanded.has(group.id)" :aria-selected="selectedCreatorId === group.id" :class="{ active: selectedCreatorId === group.id }" :title="group.name" @click="toggle(group.id)" @keydown="folderKey($event, group.id)">
           <VIcon name="chevron-right" :size="13" class="expander" :class="{ expanded: expanded.has(group.id) }" />
-          <UserAvatar :src="group.avatarUrl" :name="group.name" :size="22" /><span class="node-name">{{ group.name }}</span><span class="rule-count">{{ group.rules.length }}</span>
+          <VIcon v-if="group.id === 0" name="video" :size="22" /><UserAvatar v-else :src="group.avatarUrl" :name="group.name" :size="22" /><span class="node-name">{{ group.name }}</span><span class="rule-count">{{ group.rules.length }}</span>
         </button>
         <ul v-if="expanded.has(group.id)" class="rule-children" role="group" :aria-label="`${group.name}的规则`">
           <li v-for="item in group.rules" :key="item.rule.id" class="file-row" :class="{ selected: selectedRuleId === item.rule.id }" role="none">
@@ -99,7 +100,7 @@ function fileKey(event: KeyboardEvent, rule: RuleView): void {
         </ul>
       </li>
     </ul>
-    <p v-if="!groups.length" class="empty-tree">添加博主后，可在这里整理规则。</p>
+    <p v-if="!groups.length" class="empty-tree">分析参考视频后，可在这里整理规则。</p>
   </aside>
 </template>
 

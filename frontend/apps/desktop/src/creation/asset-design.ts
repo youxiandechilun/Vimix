@@ -31,7 +31,8 @@ export function resolveAssetReferenceIds(asset: CreationAsset, assets: CreationA
     throw Error(`${asset.name}最多使用5张不重复的辅助参考图`);
   if (asset.referenceAssetIds !== undefined && (!Array.isArray(asset.referenceImages) || asset.referenceImages.length !== auxiliary.length
     || asset.referenceImages.some(url => typeof url !== "string" || !url.trim()))) throw Error(`${asset.name}的辅助参考图与素材编号不匹配，请重新关联`);
-  const ids = [primary?.assetId, ...(assetImageLayout(asset).includeMainImage ? [asset.assetId] : []), ...auxiliary].filter((id): id is number => id !== undefined);
+  const main = asset.mainReferenceAssetId ?? (assetImageLayout(asset).includeMainImage ? asset.assetId : undefined);
+  const ids = [primary?.assetId, main, ...auxiliary].filter((id): id is number => id !== undefined);
   if (ids.some(id => !Number.isSafeInteger(id) || id <= 0)) throw Error(`${asset.name}的参考素材编号无效`);
   return [...new Set(ids)];
 }

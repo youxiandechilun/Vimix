@@ -7,10 +7,38 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import threading
 import time
+
+
+MAX_DOWNLOAD_BYTES = 1024 * 1024 * 1024
+CHUNK_BYTES = 64 * 1024
+MAX_DOWNLOAD_WORKERS = 32
+
+
+def _download_segments(segment, count: int, stopped: threading.Event) -> None:
+    """Keep only the active window queued; a failed range stops scheduling more work."""
+    indexes = iter(range(count))
+    workers = min(MAX_DOWNLOAD_WORKERS, count)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        pending = {pool.submit(segment, next(indexes)) for _ in range(workers)}
+        try:
+            while pending:
+                done, pending = concurrent.futures.wait(pending, return_when=concurrent.futures.FIRST_COMPLETED)
+                for future in done:
+                    if not future.result():
+                        raise OSError('直连下载尚未完成，已保留校验过的字节段')
+                for _ in done:
+                    index = next(indexes, None)
+                    if index is not None:
+                        pending.add(pool.submit(segment, index))
+        finally:
+            stopped.set()
+            for future in pending:
+                future.cancel()
 
 
 def retrieve(spec: dict) -> None:
@@ -20,7 +48,7 @@ def retrieve(spec: dict) -> None:
     # 令牌与签名URL只经stdin传入curl，不放到进程参数或诊断输出。
     def quoted(value):return '"'+str(value).replace('\\','\\\\').replace('"','\\"').replace('\r','').replace('\n','')+'"'
     config='url = '+quoted(spec['url'])+'\n'+''.join('header = '+quoted(k+': '+v)+'\n' for k,vs in spec['requestHeaders'].items() if k.lower()!='range' for v in vs)
-    base=[curl,'--config','-','--noproxy','*','--interface',spec['bind'],'--resolve',spec['resolve'],'--http1.1','--connect-timeout','5','--max-filesize',str(1024*1024*1024),'--silent','--show-error']
+    base=[curl,'--config','-','--noproxy','*','--interface',spec['bind'],'--resolve',spec['resolve'],'--http1.1','--connect-timeout','5','--max-filesize',str(MAX_DOWNLOAD_BYTES),'--silent','--show-error']
     if spec.get('tlsMax')=='TLSv1.2':base+=['--tlsv1.2','--tls-max','1.2']
     native=None
     if spec.get('nativeScript'):
@@ -70,14 +98,15 @@ def retrieve(spec: dict) -> None:
             os.replace(probe,result);headers.write_text(raw,encoding='iso-8859-1');return
         raise OSError('直连下载未取得完整响应')
     total=int(match[1]);etag=fields.get('etag','')
-    if not 0<total<=1024*1024*1024:raise OSError('下载大小超出限制')
+    if not 0<total<=MAX_DOWNLOAD_BYTES:raise OSError('下载大小超出限制')
     digest=hashlib.sha256((spec['url']+'\n'+etag+'\n'+str(total)).encode()).hexdigest()
     folder=cache/digest;folder.mkdir(parents=True,exist_ok=True)
-    block=65536;count=(total+block-1)//block
+    block=CHUNK_BYTES;count=(total+block-1)//block
+    stopped=threading.Event()
     def segment(i):
         begin=i*block;end=min(total,begin+block)-1;wanted=end-begin+1;file=folder/f'{i:06d}.part'
         if file.exists() and file.stat().st_size>wanted:raise OSError('断点大小不合法')
-        while time.monotonic()<deadline:
+        while not stopped.is_set() and time.monotonic()<deadline:
             have=file.stat().st_size if file.exists() else 0
             if have==wanted:return True
             at=begin+have;temporary=folder/f'{i:06d}.new';head=folder/f'{i:06d}.headers'
@@ -85,20 +114,21 @@ def retrieve(spec: dict) -> None:
             received=temporary.stat().st_size if temporary.exists() else 0
             expected=f'bytes {at}-{end}/{total}'
             if status==206 and values.get('content-range')==expected and 0<received<=wanted-have:
-                with file.open('ab') as stream:stream.write(temporary.read_bytes())
+                with temporary.open('rb') as source, file.open('ab') as stream:
+                    shutil.copyfileobj(source,stream,CHUNK_BYTES)
             temporary.unlink(missing_ok=True)
             if status in (401,403,404,416):return False
             if status==200:raise OSError('下载期间原文件或Range支持发生变化，停止拼接')
             if not received or status!=206:
-                time.sleep(max(0,min(1 if status==429 else .2,deadline-time.monotonic())))
+                stopped.wait(max(0,min(1 if status==429 else .2,deadline-time.monotonic())))
         return False
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(32,count)) as pool:
-        if not all(pool.map(segment,range(count))):raise OSError('直连下载尚未完成，已保留校验过的字节段')
+    _download_segments(segment,count,stopped)
     with result.open('wb') as stream:
         for i in range(count):
             file=folder/f'{i:06d}.part';expected=min(block,total-i*block)
             if file.stat().st_size!=expected:raise OSError('字节段不完整')
-            stream.write(file.read_bytes())
+            with file.open('rb') as source:
+                shutil.copyfileobj(source,stream,CHUNK_BYTES)
     keep={k:v for k,v in fields.items() if k not in ('content-range','content-length','transfer-encoding')}
     keep['content-length']=str(total)
     headers.write_text('HTTP/1.1 200 OK\r\n'+''.join(k+': '+v+'\r\n' for k,v in keep.items())+'\r\n',encoding='iso-8859-1')

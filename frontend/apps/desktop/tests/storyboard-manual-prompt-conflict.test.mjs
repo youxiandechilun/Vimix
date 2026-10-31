@@ -4,6 +4,9 @@ import { resolve } from "node:path";
 import { defineComponent, h, ref } from "vue";
 import { componentServer, mountComponent, click, textOf, settle } from "./helpers/component-host.mjs";
 const server=await componentServer(resolve(import.meta.dirname,".."),{hoistStatic:false});after(()=>server.close());
+const previousObserver=Object.getOwnPropertyDescriptor(globalThis,'ResizeObserver');
+Object.defineProperty(globalThis,'ResizeObserver',{configurable:true,value:class{observe(){}disconnect(){}}});
+after(()=>previousObserver?Object.defineProperty(globalThis,'ResizeObserver',previousObserver):delete globalThis.ResizeObserver);
 const Studio=(await server.ssrLoadModule("/src/components/studio/StoryboardStudio.vue")).default;
 const {flatShotEditConflict}=await server.ssrLoadModule("/src/creation/shot-edit-conflict.ts");
 const {parseScreenplay,buildStoryboards}=await server.ssrLoadModule("/src/creation/algorithms.ts");
@@ -11,7 +14,7 @@ const source="场景：书房\n林夏：我们出发。\n场景：街道\n林夏
 const shots=()=>buildStoryboards(parsed.beats,{targetDurationSeconds:6}).map((shot,index)=>({...shot,promptOverride:true,prompt:`用户完整稿 ${index}`,imageUrl:`/image-${index}.png`,videoUrl:`/video-${index}.mp4`,imageCandidateId:10+index,videoCandidateId:20+index}));
 const base=()=>({shots:shots(),assets:parsed.assets,script:source,visualStyle:"电影写实",durationSeconds:6,aspectRatio:"16:9",valid:true,validationErrors:[],busy:false,stale:false});
 const labelled=(view,label)=>view.nodes().find(node=>node.props["aria-label"]===label),button=(view,label)=>view.nodes().find(node=>node.tag==="button"&&textOf(node).trim()===label);
-async function setup(context){const updates=[];let view;view=await mountComponent(context,Studio,{...base(),"onUpdate:shots":value=>{updates.push(value);view.props.value={...view.props.value,shots:value};}});return{view,updates};}
+async function setup(context){const updates=[];let view;view=await mountComponent(context,Studio,{...base(),"onUpdate:shots":value=>{updates.push(value);view.props.value={...view.props.value,shots:value};}});Object.assign(Object.getPrototypeOf(view.host),{pause(){},load(){},removeAttribute(name){delete this.props[name];}});await click(button(view,"高级编辑"));return{view,updates};}
 test("原Xu五类结构字段冲突与title例外；prompt和结构混改按INVALID_EDIT拒绝",()=>{
   const shot=shots()[0];for(const update of [{timeline:[{...shot.timeline[0],action:"改动作"}]},{sceneName:"新场景"},{visual:"新画面"},{dialogue:"新对白"},{durationSeconds:5}])assert.equal(flatShotEditConflict(shot,update).code,"MANUAL_PROMPT_CONFLICT");
   assert.equal(flatShotEditConflict(shot,{title:"新标题"}),null);assert.equal(flatShotEditConflict(shot,{prompt:"新完整稿"}),null);assert.equal(flatShotEditConflict(shot,{sceneName:shot.sceneName}),null);assert.equal(flatShotEditConflict(shot,{linkedAssetIds:["素材"]}),null);

@@ -5,6 +5,7 @@ import type { LaomaInferenceSettings } from "./laoma-inference-settings";
 import type { LaomaVideoSettings } from "./laoma-video-settings";
 import { LAOMA_DIRECTOR_TEMPLATES } from "./laoma-inference-settings";
 import { originalProjectionCurrent, validateOriginalStoryboardState, type OriginalStoryboardState } from "./original-storyboard-state";
+import { readScriptCreationBrief, type ScriptCreationBrief } from "./script-creation";
 
 export interface StoryboardSettings {
   inference?: LaomaInferenceSettings;
@@ -31,11 +32,17 @@ export interface StudioDocument {
   originalStoryboard?: OriginalStoryboardState;
   schemaVersion: 1;
   script: string;
+  scriptBrief?: ScriptCreationBrief;
+  scriptRecommendationIdea?: string;
+  scriptDraft?: string;
+  scriptBackup?: { script:string; createdAt:string };
   analysedScript: string;
   /** Exact script snapshot used to arrange the current shots. Older drafts must re-arrange. */
   storyboardSourceScript?: string;
   beats: ScriptBeat[];
   assets: CreationAsset[];
+  /** Current-script recognition evidence; permits derived names without retaining older-script defaults. */
+  assetScope?: { script:string; ids:string[] };
   shots: CreationShot[];
   storyboardGroups?: StoryboardGroup[];
   storyboardBackup?: StoryboardBackup;
@@ -62,6 +69,14 @@ export function readStudio(value: unknown): StudioDocument {
     || v.analysedScript.length > 50000 || !Array.isArray(v.beats) || !Array.isArray(v.assets) || !Array.isArray(v.shots)
     || !v.settings || typeof v.settings !== "object" || Array.isArray(v.settings)) throw Error("创作项目格式或版本不受支持，原草稿已保留");
   const d = v as unknown as StudioDocument;
+  if(d.scriptDraft!==undefined&&(typeof d.scriptDraft!=="string"||d.scriptDraft.length>50000))throw Error("剧本创作草稿无效，原草稿保留");
+  if(d.scriptBackup!==undefined&&(!d.scriptBackup||typeof d.scriptBackup.script!=="string"||d.scriptBackup.script.length>50000
+    ||typeof d.scriptBackup.createdAt!=="string"||d.scriptBackup.createdAt.length>100))throw Error("剧本备份无效，原草稿保留");
+  if(d.scriptBrief!==undefined)readScriptCreationBrief(d.scriptBrief);
+  if(d.scriptRecommendationIdea!==undefined&&(typeof d.scriptRecommendationIdea!=="string"||d.scriptRecommendationIdea.length>4000))throw Error("剧本推荐来源无效，原草稿保留");
+  if(d.assetScope!==undefined&&(!d.assetScope||typeof d.assetScope.script!=="string"||d.assetScope.script.length>50000
+    ||!Array.isArray(d.assetScope.ids)||d.assetScope.ids.length>300||d.assetScope.ids.some(id=>typeof id!=="string"||!id)
+    ||new Set(d.assetScope.ids).size!==d.assetScope.ids.length))throw Error("剧本设定归属记录无效，原草稿保留");
   if (d.originalStoryboard !== undefined) validateOriginalStoryboardState(d.originalStoryboard);
   const nativeAuthoring=originalProjectionCurrent(d);
   if (d.settings.inference !== undefined) {
@@ -88,6 +103,8 @@ export function readStudio(value: unknown): StudioDocument {
   if (d.assets.length > 300 || d.shots.length > 300 || d.beats.length > 10000
     || d.assets.some(a => !a || typeof a.id !== "string" || !a.id || !["character", "scene", "prop"].includes(a.kind) || typeof a.name !== "string" || typeof a.description !== "string"
       || !optionalString(a.identityId) || !optionalString(a.imageUrl) || !optionalString(a.lookStage) || !optionalString(a.lookEvidence)
+      || !candidateId(a.imageCandidateId)
+      || !optionalString(a.mainReferenceImageUrl) || a.mainReferenceAssetId !== undefined && (!Number.isSafeInteger(a.mainReferenceAssetId) || a.mainReferenceAssetId <= 0)
       || !optionalString(a.voiceDescription) || a.assetId !== undefined && (!Number.isSafeInteger(a.assetId) || a.assetId <= 0)
       || !optionalString(a.layoutStyle) || !optionalString(a.imagePrompt)
       || a.imageAspectRatio !== undefined && !["1:1","2:1","3:4","4:3","16:9","9:16"].includes(a.imageAspectRatio)
@@ -107,7 +124,7 @@ export function readStudio(value: unknown): StudioDocument {
       || !Number.isSafeInteger(s.order) || s.order < 1 || !Number.isFinite(s.durationSeconds) || s.durationSeconds < 1 || s.durationSeconds > 300
       || !direction(s.shotSize) || !direction(s.camera) || !direction(s.cameraPosition)
       || !localIds(s.linkedAssetIds) || !localIds(s.excludedAssetIds)
-      || !candidateId(s.imageCandidateId) || !candidateId(s.videoCandidateId)
+      || !candidateId(s.imageCandidateId) || !candidateId(s.videoCandidateId) || !candidateId(s.imageAssetId) || !candidateId(s.videoAssetId)
       || !candidateId(s.firstFrameAssetId) || s.firstFrameUrl !== undefined && (typeof s.firstFrameUrl !== "string" || !s.firstFrameUrl.trim() || s.firstFrameUrl.length > 2000)
       || s.firstFrameSignature !== undefined && (typeof s.firstFrameSignature !== "string" || !/^[a-f0-9]{64}$/.test(s.firstFrameSignature))
       || s.firstFrameSignatureVersion !== undefined && (s.firstFrameSignatureVersion !== 2 || s.firstFrameSignature === undefined)
@@ -137,7 +154,7 @@ export function readStudio(value: unknown): StudioDocument {
     || d.calibrationRecords.some(record => !recordObject(record) || !Number.isSafeInteger(record.taskId) || record.taskId <= 0
       || !recordText(record.operation, 64, false) || !/^[A-Z][A-Z_0-9]{0,63}$/.test(record.operation)
       || !recordText(record.createdAt, 80, false) || !/^\d{4}-\d{2}-\d{2}T/.test(record.createdAt) || !Number.isFinite(Date.parse(record.createdAt))
-      || !recordText(record.sourceScript, 50000, false) || !Array.isArray(record.warnings) || record.warnings.length > 100
+      || !recordText(record.sourceScript, 50000, ["SCRIPT_CREATE","SCRIPT_RECOMMEND"].includes(record.operation)) || !Array.isArray(record.warnings) || record.warnings.length > 100
       || record.warnings.some(warning => !recordText(warning, 2000))
       || record.assets !== undefined && (!Array.isArray(record.assets) || record.assets.length > 300
         || record.assets.some(asset => !recordObject(asset) || !recordText(asset.id, 100, false)

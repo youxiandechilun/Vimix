@@ -12,6 +12,7 @@ after(() => server.close());
 const { requestedAnalysisVersion, selectAnalysisVersion } = await server.ssrLoadModule("/src/pages/references/analysis-version.ts");
 const { useAnalysisReport } = await server.ssrLoadModule("/src/pages/references/use-analysis-report.ts");
 const { referenceApi } = await server.ssrLoadModule("/src/api/modules.ts");
+const { ApiError } = await server.ssrLoadModule("/src/api/http.ts");
 const version = (id, referenceVideoId = 4) => ({ id, referenceVideoId, versionNo: id, status: "COMPLETE" });
 const detail = (id, referenceVideoId = 4) => ({ row: version(id, referenceVideoId), report: { coverage: `版本${id}` } });
 const settle = async () => { await nextTick(); await new Promise(resolve => setImmediate(resolve)); };
@@ -181,3 +182,19 @@ for (const change of ["账号", "路径", "保持当前页面"]) {
     assert.deepEqual(errors, change === "保持当前页面" ? ["报告已删除，刷新失败：目录加载中断"] : []);
   });
 }
+
+test("分析报告刷新短暂断线保留已读正文并后台恢复，不把未知结果当空报告", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  let offline = false;
+  context.mock.method(referenceApi, "get", async id => { if (offline) throw new ApiError("NETWORK", "断线", 0, null, ""); return { id }; });
+  context.mock.method(referenceApi, "analyses", async () => ({ versions: [version(37)], latestTask: null }));
+  context.mock.method(referenceApi, "analysis", async id => detail(id));
+  const scope = effectScope(); context.after(() => scope.stop());
+  const state = scope.run(() => useAnalysisReport(ref(4), ref("37"))); await settle();
+  assert.equal(state.row.value.id, 37);
+  offline = true; await state.load();
+  assert.equal(state.row.value.id, 37); assert.equal(state.report.value.coverage, "版本37");
+  assert.equal(state.error.value, null); assert.match(state.connectionMessage.value, /已显示的报告保留/);
+  offline = false; context.mock.timers.tick(2500); await settle();
+  assert.equal(state.connectionMessage.value, null); assert.equal(state.row.value.id, 37);
+});

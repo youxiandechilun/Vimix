@@ -134,7 +134,7 @@ test("流认证失败沿统一401处理；错误内容类型及畸形事件不�
   assert.throws(() => parseWorkbenchEvent("chat.finished", "null"), { code: "BAD_RESPONSE" });
 });
 
-test("临时正文按快照替换而非append，discard可变短/清空，乱序版本无效，终态正式内容唯一覆盖", async context => {
+test("临时正文按快照替换，空活动帧不清已收到文字，乱序无效，终态正式内容唯一覆盖", async context => {
   const connection = liveResponse(); let signal; let completed = 0; let reads = 0;
   context.mock.method(workbenchApi, "stream", async (_id, value) => { signal = value; return connection.response; });
   const snapshots = ref([message()]);
@@ -148,7 +148,7 @@ test("临时正文按快照替换而非append，discard可变短/清空，乱序
   connection.emit("chat.snapshot", draft({ content: "旧的迟到快照", revision: 5 })); await settle();
   assert.equal(state.messages.value[0].content, "新");
   connection.emit("chat.snapshot", draft({ content: "", revision: 7 })); await settle();
-  assert.equal(state.messages.value[0].content, "");
+  assert.equal(state.messages.value[0].content, "新");
   connection.emit("chat.finished", { projectId: 1, taskId: 7, messageId: 20, status: "SUCCEEDED" }); await settle();
   assert.equal(state.messages.value.length, 1); assert.equal(state.messages.value[0].content, "最终完整回复");
   assert.equal(state.messages.value[0].status, "SUCCEEDED"); assert.equal(reads, 1); assert.equal(completed, 1); assert.equal(signal.aborted, true);
@@ -184,13 +184,25 @@ test("同一绘制帧只提交最新真实快照，不拆字；撤销和终态�
   connection.emit("chat.snapshot", draft({ content: "撤销前", revision: 3 }));
   connection.emit("chat.snapshot", draft({ content: "", revision: 4 }));
   await settle(); await paint();
-  assert.equal(state.messages.value[0].content, "");
+  assert.equal(state.messages.value[0].content, "撤销前");
   connection.emit("chat.snapshot", draft({ content: "不该晚到的草稿", revision: 5 }));
   connection.emit("chat.finished", { projectId: 1, taskId: 7, messageId: 20, status: "SUCCEEDED" });
   await settle(); await paint();
   assert.equal(state.messages.value[0].content, "正式完整内容");
   assert.equal(frames.size, 0);
   scope.stop();
+});
+
+test("终态通知先于正式GET结果时保留已接收正文，确认最终消息后才替换", async context => {
+  const connection = liveResponse(); let signal; let reads = 0;
+  context.mock.method(workbenchApi, "stream", async (_id, value) => { signal = value; return connection.response; });
+  const snapshots = ref([message()]);
+  const { state } = scopeFor(context, () => useWorkbenchStream(ref(1), ref(10), snapshots, async () => { reads++; }, async () => {}));
+  connection.emit("chat.snapshot", draft({ content: "已经展示给用户的正文" })); await settle();
+  connection.emit("chat.finished", { projectId: 1, taskId: 7, messageId: 20, status: "SUCCEEDED" }); await settle();
+  assert.equal(reads, 1); assert.equal(state.messages.value[0].content, "已经展示给用户的正文");
+  snapshots.value = [message({ status: "DONE", content: "最终正式回复" })]; await settle();
+  assert.equal(state.messages.value[0].content, "最终正式回复"); assert.equal(signal.aborted, true);
 });
 
 test("两个运行中的会话直接切换会取消旧流并建立新流", async context => {
@@ -207,7 +219,7 @@ test("两个运行中的会话直接切换会取消旧流并建立新流", async
   assert.equal(state.messages.value[0].content, "新会话小块");
 });
 
-test("流断线先GET快照再重连，重连sync可降低revision或清空草稿，不调用send", async context => {
+test("流断线先GET快照再重连，重连sync可降低revision但不清已接收正文，不调用send", async context => {
   const timers = new Map(); let timerId = 0; const realSet = globalThis.setTimeout; const realClear = globalThis.clearTimeout;
   context.mock.method(globalThis, "setTimeout", (callback, delay, ...args) => {
     if ([1000, 15000, 45000].includes(delay)) { const id = ++timerId; timers.set(id, { callback, delay }); return id; }
@@ -226,7 +238,9 @@ test("流断线先GET快照再重连，重连sync可降低revision或清空草�
   second.emit("chat.sync", { projectId: 1, drafts: [draft({ revision: 1, content: "新进程草稿" })] }); await settle();
   assert.equal(state.messages.value[0].content, "新进程草稿");
   second.emit("chat.sync", { projectId: 1, drafts: [] }); await settle();
-  assert.equal(state.messages.value[0].content, ""); assert.equal(sends, 0);
+  assert.equal(state.messages.value[0].content, "新进程草稿");
+  second.emit("chat.snapshot", draft({ revision: 1, content: "新进程草稿继续输出" })); await settle();
+  assert.equal(state.messages.value[0].content, "新进程草稿继续输出"); assert.equal(sends, 0);
 });
 
 test("连续连接失败有界停止，期间每次重连只读GET恢复状态", async context => {
@@ -321,4 +335,19 @@ test("项目/账号切换取消旧读取和流，迟到响应不能恢复旧消�
   identity.value = null; await settle();
   assert.deepEqual(state.messages.value, []); assert.equal(state.detail.value, null); assert.equal(streamSignals.at(-1).aborted, true);
   scope.stop(); assert.equal(nextConnection.cancelled, true);
+});
+
+test("断流后的快照GET也失败不会截断重连链，仍只重读原任务", async context => {
+  const timers = new Map(); let seq = 0, opens = 0, reads = 0;
+  const originalSet = setTimeout, originalClear = clearTimeout, live = liveResponse();
+  context.mock.method(globalThis, "setTimeout", (callback, ms, ...args) => {
+    if (ms === 1000) { const id = ++seq; timers.set(id, callback); return id; }
+    return originalSet(callback, ms, ...args);
+  });
+  context.mock.method(globalThis, "clearTimeout", id => { if (!timers.delete(id)) originalClear(id); });
+  context.mock.method(workbenchApi, "stream", async () => { if (++opens === 1) throw Error("stream lost"); return live.response; });
+  const { scope } = scopeFor(context, () => useWorkbenchStream(ref(1), ref(10), ref([message()]), async () => { reads++; throw Error("GET offline"); }, async () => {}));
+  await settle(); assert.equal(timers.size, 1);
+  const [id, callback] = [...timers][0]; timers.delete(id); callback(); await settle(); await settle();
+  assert.equal(reads, 1); assert.equal(opens, 2); scope.stop();
 });

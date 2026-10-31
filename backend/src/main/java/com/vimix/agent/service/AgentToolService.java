@@ -8,12 +8,14 @@ import com.vimix.analysis.model.AnalysisModels.CreatorRuleBody;
 import com.vimix.analysis.model.AnalysisModels.VideoAnalysisReport;
 import com.vimix.analysis.model.AnalysisModels.TranscriptionCoverage;
 import com.vimix.analysis.service.AnalysisService;
+import com.vimix.analysis.service.AnalysisEvidence;
 import com.vimix.analysis.service.MediaEvidenceService;
 import com.vimix.analysis.service.MediaEvidenceService.Evidence;
 import com.vimix.analysis.service.RuleService;
 import com.vimix.analysis.service.TranscriptService;
 import com.vimix.asset.service.StorageService;
 import com.vimix.common.web.BusinessException;
+import com.vimix.common.web.ErrorCode;
 import com.vimix.creator.model.CreatorRows.ReferenceRow;
 import com.vimix.creator.service.CommentService;
 import com.vimix.creator.service.ReferenceService;
@@ -52,7 +54,7 @@ public class AgentToolService {
             List<com.vimix.analysis.model.AnalysisModels.VideoElement> elements) {
     }
 
-    public record ProfileSave(long creatorId, String seriesName, String strategy, String structure, String audiovisual,
+    public record ProfileSave(Long creatorId, String seriesName, String strategy, String structure, String audiovisual,
             String variables, String evidence, String counterExamples, String examples, String checklist,
             String confidence, List<Long> analysisIds) {
     }
@@ -88,6 +90,18 @@ public class AgentToolService {
     private final AgentAudioToolService audio;
     private final ProjectAgentContextService contexts;
     private final ProjectCanvasElementService elements;
+    private AgentPlanDraftService planDrafts;
+    private com.vimix.workbench.service.PlanArtifactPublisher planArtifacts;
+    private com.vimix.workbench.service.ProjectOutlineService outlines;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void configureOutlines(com.vimix.workbench.service.ProjectOutlineService outlines) { this.outlines=outlines; }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void configurePlanDrafts(AgentPlanDraftService planDrafts) { this.planDrafts = planDrafts; }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void configurePlanArtifacts(com.vimix.workbench.service.PlanArtifactPublisher planArtifacts) { this.planArtifacts = planArtifacts; }
 
     public AgentToolService(TaskMapper tasks, ProjectBriefService briefs, PlanService plans, AnalysisService analyses,
             RuleService rules, ReferenceService references, MediaEvidenceService evidence, CommentService comments,
@@ -121,8 +135,16 @@ public class AgentToolService {
         }
         try {
             return switch (tool) {
+                case "vimix_story_plan_save" -> {
+                    if(outlines==null) yield ToolReply.error("总体方案服务暂不可用");
+                    var saved=outlines.save(unit,json.treeToValue(args,com.vimix.workbench.service.ProjectOutlineService.Draft.class));
+                    yield ToolReply.ok("总体文字方案已保存，outlineId="+saved.id()+"，包含"+saved.segments().size()+"个粗段落。"
+                            +"这不是可执行分镜，尚未生成媒体。请用户在总体方案卡点击生成视频进入细化和费用确认，当前轮结束。");
+                }
                 case "vimix_project_get" -> projectGet(unit);
                 case "vimix_plan_save" -> planSave(unit, json.treeToValue(args, PlanArgs.class));
+                case "vimix_plan_save_batch" -> planDrafts == null ? ToolReply.error("分批方案服务尚未就绪")
+                        : planDrafts.save(unit, args, complete -> planSave(unit, complete));
                 case "vimix_analysis_get" -> analysisGet(unit, args);
                 case "vimix_media_evidence" -> mediaEvidence(unit, args);
                 case "vimix_analysis_save" -> analysisSave(unit, json.treeToValue(args, AnalysisSave.class));
@@ -228,6 +250,7 @@ public class AgentToolService {
                 : elements.savePlanAndElements(unit.userId(), unit.projectId(), draft, "AGENT", basisId, task.isDev(),
                         expectedPlanId, new ProjectCanvasElementService.SaveRequest(args.expectedCanvasRevision(), args.elements()));
         tasks.unitSaved(unit.unitId(), saved.plan().id(), null, null);
+        if (planArtifacts != null) planArtifacts.publish(unit.userId(), unit.projectId(), saved.plan().id());
         return ToolReply.ok("已保存方案版本 v" + saved.plan().versionNo() + "（" + saved.shots().size()
                 + " 个镜头，总时长约 " + saved.totalDurationMs() / 1000 + " 秒）。用户一次确认模型和整条费用后，系统会自动生成首帧、视频并拼接；连续续接模式使用上一段末帧。尚未开始生成。");
     }
@@ -237,6 +260,10 @@ public class AgentToolService {
         if (args.has("analysisIds") && args.get("analysisIds").isArray()) {
             for (JsonNode id : args.get("analysisIds")) {
                 var view = analyses.get(unit.userId(), id.asLong());
+                if (unit.referenceVideoId() != null && unit.creatorId() == null && "DISTILL".equals(unit.purpose())
+                        && view.row().referenceVideoId() != unit.referenceVideoId()) {
+                    return ToolReply.error("只能读取本次授权参考视频的分析版本");
+                }
                 items.add(analysisItem(unit, view.row(), view.report()));
             }
         } else {
@@ -246,6 +273,10 @@ public class AgentToolService {
             }
             if (referenceId == null) {
                 return ToolReply.ok("没有可用的参考视频分析。");
+            }
+            if (unit.referenceVideoId() != null && unit.creatorId() == null && "DISTILL".equals(unit.purpose())
+                    && !unit.referenceVideoId().equals(referenceId)) {
+                return ToolReply.error("只能读取本次授权参考视频的分析版本");
             }
             var view = unit.projectId() == null ? analyses.latest(unit.userId(), referenceId)
                     : analyses.latestForProject(unit.userId(), referenceId, unit.projectId());
@@ -266,10 +297,12 @@ public class AgentToolService {
         if (ref.mediaObjectId() == null) {
             return ToolReply.error("该作品媒体尚未获取或不可用，无法抽取画面证据");
         }
-        int maxFrames = args.hasNonNull("maxFrames") ? args.get("maxFrames").asInt() : 6;
+        int maxFrames = Math.max(1, Math.min(24, args.hasNonNull("maxFrames") ? args.get("maxFrames").asInt() : 24));
+        int startShot = Math.max(1, args.hasNonNull("startShot") ? args.get("startShot").asInt() : 1);
         var object = storage.object(ref.mediaObjectId());
-        Evidence ev = evidence.extract(storage.path(object), object.durationMs() == null ? 0 : object.durationMs() / 1000.0,
-                maxFrames);
+        String previous = transcriptEvidence.find(unit.unitId(), unit.userId());
+        Evidence ev = evidence.extractPage(storage.path(object), object.durationMs() == null ? 0 : object.durationMs() / 1000.0,
+                maxFrames, startShot, AnalysisEvidence.shots(json, previous));
         TaskRow task = tasks.find(unit.taskId()).orElseThrow();
         boolean vision = task.modelConfigId() != null && catalog.model(task.modelConfigId()).acceptsImages();
         Map<String, Object> summary = new LinkedHashMap<>();
@@ -277,22 +310,50 @@ public class AgentToolService {
         summary.put("hasAudio", ev.hasAudio());
         summary.put("method", ev.method());
         summary.put("shots", ev.shots());
-        summary.put("frames", ev.frames().stream().map(f -> Map.of("label", f.label(), "atSec", f.atSec())).toList());
-        String previous = transcriptEvidence.find(unit.unitId(), unit.userId());
-        var transcript = previous == null
-                ? transcripts.transcribe(unit.userId(), object.id(), storage.path(object), ev.hasAudio(), object.durationMs())
-                : json.readValue(previous, TranscriptService.Transcript.class);
-        if (previous == null) transcriptEvidence.save(unit.unitId(), unit.userId(), json.writeValueAsString(transcript));
-        summary.put("transcript", Map.of("available", transcript.available(), "note", transcript.note(),
-                "segments", transcript.segments()));
-        summary.put("comments", comments.digest(unit.userId(), referenceId, 30, 200, true));
+        summary.put("frames", ev.frames().stream().map(f -> Map.of("label", f.label(), "shotIndex", f.shotIndex(), "atSec", f.atSec())).toList());
+        int endShot = MediaEvidenceService.pageEnd(ev.shots(),startShot,maxFrames);
+        var page = new LinkedHashMap<String, Object>();
+        page.put("startShot", startShot);
+        page.put("endShot", endShot);
+        page.put("totalShots", ev.shots().size());
+        page.put("nextStartShot", endShot < ev.shots().size() ? endShot + 1 : null);
+        page.put("hasMore", endShot < ev.shots().size());
+        summary.put("page", page);
+        var cachedTranscript = AnalysisEvidence.transcript(json, previous);
+        var transcript = cachedTranscript == null
+                ? analysisTranscript(unit.userId(), object.id(), storage.path(object), ev.hasAudio(), object.durationMs())
+                : cachedTranscript;
+        if (cachedTranscript == null) transcriptEvidence.save(unit.unitId(), unit.userId(), json.writeValueAsString(transcript));
+        // 只把真正交给当前模型的图片记为已采样，跨页合并不覆盖其他页。
+        transcriptEvidence.mergeVisual(unit.unitId(), unit.userId(), json.writeValueAsString(AnalysisEvidence.visualPage(
+                vision ? ev : new Evidence(ev.durationSec(), ev.hasAudio(), ev.shots(), List.of(), ev.method()), startShot, maxFrames)));
+        summary.put("transcript", startShot == 1 || cachedTranscript == null
+                ? Map.of("available", transcript.available(), "note", transcript.note(), "segments", transcript.segments())
+                : Map.of("available", transcript.available(), "note", transcript.note(), "segmentsOmitted", true,
+                        "scope", "完整转写已在首批提供；保存时由服务端从本次实际转写证据注入，无需重复抄写"));
+        if (startShot == 1) summary.put("comments", comments.digest(unit.userId(), referenceId, 30, 200, true));
+        summary.put("visualLimits", "每镜提供起点、中点和终点，6秒以上补充四分位；只比较真实标签时刻可见的状态变化，不能据离散帧保证完整连续动作、真实转场或声音。极短镜头或较小请求预算可能只有一帧，按实际帧数说明限制。按page.nextStartShot连续读取全部镜头，不能按maxFrames推算下一镜，也不用台词补造画面。");
         summary.put("visionInput", vision ? "已附证据帧图片" : "当前模型不支持看图，未附图片");
         List<ToolPart> parts = new ArrayList<>();
         parts.add(ToolPart.text(json.writeValueAsString(summary)));
         if (vision) {
-            ev.frames().forEach(f -> parts.add(ToolPart.image("image/jpeg", f.jpegBase64())));
+            ev.frames().forEach(f -> {
+                parts.add(ToolPart.text(f.label() + "：镜头 " + f.shotIndex() + "，实际取帧 " + f.atSec() + " 秒"));
+                parts.add(ToolPart.image("image/jpeg", f.jpegBase64()));
+            });
         }
         return new ToolReply(parts, false);
+    }
+
+    /** An unavailable optional audio route must not discard already extracted visual evidence. */
+    private TranscriptService.Transcript analysisTranscript(long userId,long objectId,java.nio.file.Path media,boolean hasAudio,Long durationMs) {
+        try { return transcripts.transcribe(userId,objectId,media,hasAudio,durationMs); }
+        catch (BusinessException unavailable) {
+            if (!java.util.Set.of(ErrorCode.MODEL_UNAVAILABLE,ErrorCode.PRICE_NOT_READY,ErrorCode.CAPABILITY_UNSUPPORTED,
+                    ErrorCode.AUTHORIZATION_CHANGED,ErrorCode.CREDIT_INSUFFICIENT).contains(unavailable.code())) throw unavailable;
+            return new TranscriptService.Transcript(false,null,List.of(),"音频未转写："+unavailable.getMessage()
+                    +"；已取得的画面证据仍可分析。不能据此声称没有口播、音乐或环境声，音频范围须标为未分析。");
+        }
     }
 
     private ToolReply analysisSave(AgentUnitRow unit, AnalysisSave a) {
@@ -301,11 +362,12 @@ public class AgentToolService {
         }
         TaskRow task = tasks.find(unit.taskId()).orElseThrow();
         String evidenceJson = transcriptEvidence.find(unit.unitId(), unit.userId());
-        var actual = evidenceJson == null ? null : json.readValue(evidenceJson, TranscriptService.Transcript.class);
+        var actual = AnalysisEvidence.transcript(json, evidenceJson);
+        var visualCoverage = AnalysisEvidence.verify(json, evidenceJson, a.shots());
         VideoAnalysisReport report = new VideoAnalysisReport(a.coverage(), actual == null ? List.of() : actual.segments(),
                 a.shots(), a.structure(), a.template(), a.findings(), a.uncertainties(), a.elements(),
                 actual == null ? new TranscriptionCoverage(false, "尚未取得实际转写证据")
-                        : new TranscriptionCoverage(actual.available(), actual.note()));
+                        : new TranscriptionCoverage(actual.available(), actual.note()), visualCoverage);
         AnalysisRow saved = analyses.save(unit.userId(), a.referenceId(), a.contentType(), a.summary(), report,
                 task.modelConfigId() == null ? null : catalog.model(task.modelConfigId()).code(), task.id(), false,
                 task.isDev());
@@ -314,13 +376,28 @@ public class AgentToolService {
     }
 
     private ToolReply profileSave(AgentUnitRow unit, ProfileSave p) {
-        if (unit.creatorId() != null && unit.creatorId() != p.creatorId()) {
+        if (unit.creatorId() != null && !unit.creatorId().equals(p.creatorId())) {
             return ToolReply.error("只能保存本次授权博主的规则");
         }
         TaskRow task = tasks.find(unit.taskId()).orElseThrow();
-        var version = rules.saveVersion(unit.userId(), p.creatorId(), p.seriesName(), new CreatorRuleBody(p.strategy(),
+        var body = new CreatorRuleBody(p.strategy(),
                 p.structure(), p.audiovisual(), p.variables(), p.evidence(), p.counterExamples(), p.examples(),
-                p.checklist(), p.confidence()), p.analysisIds(), "AGENT", task.isDev());
+                p.checklist(), p.confidence());
+        com.vimix.analysis.model.AnalysisModels.RuleVersionRow version;
+        if (unit.creatorId() == null && unit.referenceVideoId() != null && "DISTILL".equals(unit.purpose())) {
+            if (p.creatorId() != null || p.analysisIds() == null || p.analysisIds().size() != 1
+                    || p.analysisIds().getFirst() == null || p.seriesName() == null
+                    || !task.idempotencyKey().endsWith(":" + com.vimix.analysis.service.AnalysisSubmissionService
+                            .distillContentHash(p.seriesName().trim(), p.analysisIds()))) {
+                return ToolReply.error("只能保存本次授权参考视频的规则，名称和分析版本必须与提交时一致");
+            }
+            version = rules.saveReferenceVersion(unit.userId(), unit.referenceVideoId(), p.seriesName(), body,
+                    p.analysisIds(), "AGENT", task.isDev());
+        } else {
+            if (p.creatorId() == null) return ToolReply.error("缺少本次授权博主");
+            version = rules.saveVersion(unit.userId(), p.creatorId(), p.seriesName(), body,
+                    p.analysisIds(), "AGENT", task.isDev());
+        }
         tasks.unitSaved(unit.unitId(), null, null, version.id());
         return ToolReply.ok("已保存规则草案 v" + version.versionNo() + "，等待用户确认采用。");
     }

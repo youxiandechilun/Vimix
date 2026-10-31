@@ -138,7 +138,7 @@ public class CreationStudioExportService {
         if(depth>40||++nodes[0]>100_000)throw bad("项目结构过于复杂，无法备份");
         if(node instanceof Map<?,?> map)for(var item:map.entrySet()) {
             String key=String.valueOf(item.getKey()),location=(path+"."+key);Object value=item.getValue();
-            if(Set.of("assetId","firstFrameAssetId").contains(key)&&value!=null)addReference(value,location,references,context);
+            if(Set.of("assetId","firstFrameAssetId","mainReferenceAssetId").contains(key)&&value!=null)addReference(value,location,references,context);
             else if("referenceAssetIds".equals(key)&&value instanceof List<?> ids)for(Object id:ids)addReference(id,location,references,context);
             else if(value instanceof Map<?,?>||value instanceof List<?>)collect(value,location,depth+1,nodes,references,context);
         }

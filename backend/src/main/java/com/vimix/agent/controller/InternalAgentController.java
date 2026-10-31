@@ -67,4 +67,10 @@ public class InternalAgentController {
         billing.record(units.authenticate(unitId, token), request);
         return ApiResponse.ok(null);
     }
+    @PostMapping("/heartbeat")
+    public ApiResponse<Void> heartbeat(@PathVariable String unitId, @RequestHeader("X-Unit-Token") String token) {
+        units.heartbeat(units.authenticate(unitId, token));
+        return ApiResponse.ok(null);
+    }
+
 }

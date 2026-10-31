@@ -11,6 +11,6 @@ export function useReturnRefresh(refresh: () => unknown): void {
       first = false;
       return;
     }
-    void Promise.resolve(refresh()).catch(() => undefined);
+    void Promise.resolve().then(refresh).catch(() => undefined);
   });
 }

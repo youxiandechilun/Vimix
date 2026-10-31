@@ -206,12 +206,12 @@ test('分析报告一百个片段和独立证据时刻都有封面，41至100不
   await router.push('/references/24/report');
   const view = await mountComponent(context, AnalysisReportPage, {}, { plugins: [createPinia(), router] }); await flush();
   assert.deepEqual(requested.map(batch => batch.length), [40, 40, 21]);
-  for (const sec of [120.2, 297.2, 320.2]) {
+  for (const sec of [121.5, 298.5, 320]) {
     assert.ok(view.nodes().find(node => node.tag === 'img' && node.props.src === frame(24, sec).url), `${sec}秒封面应被实际渲染`);
   }
-  const image = view.nodes().find(node => node.tag === 'img' && node.props.alt === '片段 41 封面');
+  const image = view.nodes().find(node => node.tag === 'img' && node.props.alt === '镜头 41 预览');
   image.props.onError(); await flush();
-  assert.ok(view.nodes().find(node => node.props['aria-label'] === '重试片段 41 封面'));
+  assert.ok(view.nodes().find(node => node.props['aria-label'] === '重试镜头 41 预览'));
 });
 
 test('元素画布镜头和元素卡片都展示时间对应封面，真实图片失败可单独原位重试', async context => {

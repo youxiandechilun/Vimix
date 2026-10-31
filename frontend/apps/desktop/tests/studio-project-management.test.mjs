@@ -50,6 +50,15 @@ test('服务端分页覆盖超过 200 个项目，删除末页后回退有效页
   assert.deepEqual(library.projects.map(row => row.id), [300]);
 });
 
+test('项目管理按真实工作区显示入口，工作台项目不再提供错误工坊链接',async context=>{
+ context.mock.method(workbenchApi,'manageProjects',async()=>({list:[{...project(44),workspace:'WORKBENCH'},{...project(43),workspace:'STUDIO'}],total:2,page:1,pageSize:20}));
+ const {view}=await mount(context);
+ const links=view.nodes().filter(n=>n.tag==='a').map(n=>({label:textOf(n).trim(),href:n.props.href}));
+ assert.ok(links.some(n=>n.label==='打开工作台'&&n.href==='/workbench/44'));
+ assert.equal(links.some(n=>String(n.href).startsWith('/studio/44')),false);
+ assert.ok(links.some(n=>n.label==='创作工坊'&&n.href==='/studio/43?section=creative&tab=script'));
+});
+
 test('批量选择和确认显示项目及影响，部分失败可重试而不重复删除成功项目', async context => {
   let rows = [project(1), project(2), project(3)], calls = [], fail = true;
   const gate = deferred();

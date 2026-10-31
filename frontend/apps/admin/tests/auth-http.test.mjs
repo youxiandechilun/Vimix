@@ -156,3 +156,14 @@ test("管理员 HTTP 与认证边界", async (suite) => {
     assert.equal(getToken(), null);
   });
 });
+
+test("取消或超时后迟到的已缓存正文不再通过业务解析器",async()=>{
+ for(const mode of ["cancel","timeout"]){
+  let finish,parsed=0;const body=new Promise(resolve=>{finish=resolve;}),controller=new AbortController();
+  const http=client(async()=>({ok:true,status:200,json:()=>body}));
+  const pending=http.get("/me",{signal:controller.signal,timeoutMs:mode==="timeout"?5:1000,parse:value=>{parsed++;return value;}});
+  if(mode==="cancel")controller.abort();else await new Promise(resolve=>setTimeout(resolve,12));
+  finish({code:"OK",message:"成功",traceId:"test",data:{id:1}});
+  await assert.rejects(pending,{code:mode==="cancel"?"CANCELLED":"TIMEOUT"});assert.equal(parsed,0);
+ }
+});

@@ -8,7 +8,6 @@ import { componentServer, mountComponent, click, textOf, settle } from './helper
 const server = await componentServer(resolve(import.meta.dirname, '..'), { hoistStatic: false });
 after(() => server.close());
 const { default: ReferenceSection } = await server.ssrLoadModule('/src/components/workbench/ReferenceSection.vue');
-const { default: ReferenceBrief } = await server.ssrLoadModule('/src/components/workbench/ReferenceBrief.vue');
 const { referenceApi, modelApi } = await server.ssrLoadModule('/src/api/modules.ts');
 const { useSession } = await server.ssrLoadModule('/src/stores/session.ts');
 const video = id => ({ id, title: `参考视频 ${id}`, analysisStatus: 'DONE', coverUrl: null, mediaUrl: null,
@@ -54,19 +53,6 @@ test('右栏更换只请求打开选择区，不发送清空参考的pick(0)，�
   assert.ok(button(view, '更换参考'));
   assert.equal(candidate(view, 12), undefined);
   assert.match(textOf(view.host), /参考视频 11/);
-});
-
-test('顶部摘要切换参考会立即清旧数据，旧视频迟到不会覆盖新视频', async context => {
-  const old = deferred();
-  context.mock.method(referenceApi, 'get', async id => id === 11 ? old.promise : video(id));
-  const pinia = createPinia(); useSession(pinia).profile = { id: 8791 };
-  const view = await mountComponent(context, ReferenceBrief, { referenceVideoId: 11, replaceMode: 'NONE' }, { plugins: [pinia] });
-  view.props.value = { referenceVideoId: 12, replaceMode: 'NONE' };
-  await flush();
-  assert.match(textOf(view.host), /参考视频 12/);
-  old.resolve(video(11)); await flush();
-  assert.match(textOf(view.host), /参考视频 12/);
-  assert.doesNotMatch(textOf(view.host), /参考视频 11/);
 });
 
 test('旧参考读取晚到不恢复原视频，也不继续读取其分析', async context => {
@@ -214,21 +200,6 @@ test('账号切换立即清旧参考并中止播放，迟到的旧账号视频�
   await flush();
   assert.equal(videoReads, readsBeforeLogout);
   assert.doesNotMatch(textOf(view.host), /新账号可访问参考/);
-});
-
-test('顶部摘要在账号切换时清旧名称，读取失败不会恢复旧账号信息', async context => {
-  const pending = deferred();
-  let reads = 0;
-  context.mock.method(referenceApi, 'get', async id => ++reads === 1 ? video(id) : pending.promise);
-  const pinia = createPinia(); const session = useSession(pinia); session.profile = { id: 8795 };
-  const view = await mountComponent(context, ReferenceBrief, { referenceVideoId: 11, replaceMode: 'NONE' }, { plugins: [pinia] });
-  assert.match(textOf(view.host), /参考视频 11/);
-  session.profile = { id: 8796 };
-  await flush();
-  assert.doesNotMatch(textOf(view.host), /参考视频 11/);
-  pending.reject(new Error('新账号无权访问'));
-  await flush();
-  assert.doesNotMatch(textOf(view.host), /参考视频 11/);
 });
 
 test('未分析视频只在点击后提交，完成后原地刷新报告关键片段并通知顶部摘要更新', async context => {

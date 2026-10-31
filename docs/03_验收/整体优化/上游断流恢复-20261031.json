@@ -1,0 +1,166 @@
+{
+  "date": "2026-10-31",
+  "timezone": "Asia/Shanghai",
+  "objective": "在不更换上游模型的前提下，改进断流自动恢复、原任务核实、安全手动重试及错误展示。",
+  "sdk": {
+    "repository": "https://github.com/youxiandechilun/agent-foundation",
+    "version": "0.14.1",
+    "commit": "edf9ad3d3eef8f7fd1e738c6a36ada07061ffa8c",
+    "commitUrl": "https://github.com/youxiandechilun/agent-foundation/commit/edf9ad3d3eef8f7fd1e738c6a36ada07061ffa8c",
+    "pushedBranch": "main",
+    "remoteHeadVerified": true,
+    "artifact": "agent-host/vendor/local-agent-foundation-0.14.1-edf9ad3.tgz",
+    "sha256": "08b0fa02d19888e11c8129eaed0313b2a99112c3239b015e35ffe26f3ff4507a",
+    "behavior": [
+      "EOF处未完成但仍合法的JSON前缀识别为stream_interrupted",
+      "非流式截断JSON走原route.retry",
+      "完整畸形帧、语义错误、权限和预算拒绝不伪装传输故障",
+      "已确认完成状态后再断线不重放该模型步骤",
+      "不修补或执行半截工具参数，无Vimix或供应商特判，SDK自动步骤恢复仍默认关闭"
+    ]
+  },
+  "productChanges": [
+    {
+      "area": "自动恢复",
+      "changes": [
+        "Vimix工坊启用原SDK有界模型步骤恢复：每run最多3次、2秒起始等待、最多20秒退避、当前步骤恢复窗口5分钟",
+        "只重做未完成模型步骤，保留已提交消息及完成工具",
+        "每次真实请求独立授权和计量，unknown用量仍待核"
+      ]
+    },
+    {
+      "area": "提交与查询",
+      "changes": [
+        "TIMEOUT保留原请求收据和幂等键",
+        "无taskId收据、重开GET失败、轮询断线持续按最多30秒间隔退避核实",
+        "收起详情不暂停已授权后续处理",
+        "分析报告断线保留已读正文和版本，右栏分析不再失败3次永久停查",
+        "聊天快照GET失败不截断原SSE恢复链"
+      ]
+    },
+    {
+      "area": "原结果核实",
+      "changes": [
+        "新增用户GET /api/v1/tasks/{id}/recovery和POST /recover",
+        "宿主仅重投旧receipt和账单，不init/submit模型或运行工具",
+        "兼容旧任务sdkUnitId字段未挂接的原单元记录"
+      ]
+    },
+    {
+      "area": "人工出口",
+      "changes": [
+        "终态工坊文字任务提供按当前草稿重试；聊天转入继续编辑原请求；新执行仍用正常授权",
+        "旧UNKNOWN/UNIT_STALE仅在持久unit FAILED且宿主确认不在运行/不可找回时提供结束等待",
+        "host先持久fsync停止屏障，backend锁内复核后关闭等待",
+        "保留原稿、成功步骤及unknown费用，迟到旧结果不再发布，旧用量仍可真实结算",
+        "宿主不可达不作为请求从未发送或已停止的证明"
+      ]
+    },
+    {
+      "area": "状态准确性",
+      "changes": [
+        "CHAT启动ACK丢失保留原授权并进入UNKNOWN",
+        "分析/规则保存已经完成时不因最后解释文字断线标失败",
+        "30秒心跳仅更新活动时间，stale扫描锁内二次检查以避免误判长任务",
+        "STUDIO保留精确UPSTREAM错误类别和安全中文"
+      ]
+    },
+    {
+      "area": "界面",
+      "changes": [
+        "临时网络故障和已知传输中断使用紧凑中性页内状态，完整原因可展开",
+        "工坊/任务列表/聊天/右栏分析/分析报告提供原任务核实入口",
+        "FINISHED恢复合同正确解析",
+        "鉴权、余额、参数、版本冲突及真实结果结构错误继续明确展示",
+        "没有引入遮罩式AI任务窗口"
+      ]
+    }
+  ],
+  "userRecoveryStates": [
+    "RUNNING",
+    "DELIVERY_PENDING",
+    "RETRY_ALLOWED",
+    "VERIFY_REQUIRED",
+    "COMPLETED",
+    "FINISHED"
+  ],
+  "validation": {
+    "sdk": {
+      "corePassed": 874,
+      "failed": 0,
+      "skipped": 0,
+      "quality": true,
+      "pack": true,
+      "isolatedConsumer": true,
+      "node": "v22.23.2"
+    },
+    "host": {
+      "passed": 155,
+      "failed": 0,
+      "skipped": 0,
+      "typecheck": true,
+      "build": true,
+      "log": "logs/model-recovery-host-final-20261031.log"
+    },
+    "desktop": {
+      "passed": 1550,
+      "failed": 0,
+      "skipped": 0,
+      "addedBehaviorCases": 17,
+      "rendererTypecheck": true,
+      "electronTypecheck": true,
+      "electronBuild": true,
+      "productionBuild": true,
+      "log": "logs/upstream-frontend-all-final-20261031.log"
+    },
+    "backendOffline": {
+      "testClasses": 228,
+      "total": 1635,
+      "passed": 1093,
+      "skipped": 542,
+      "failed": 0,
+      "errors": 0,
+      "log": "data/audit/backend-recovery-20261031-full.log"
+    },
+    "backendTargeted": {
+      "passed": 109,
+      "failed": 0,
+      "skipped": 0,
+      "includesRealMysqlTests": 29,
+      "log": "data/audit/backend-recovery-20261031-mysql.log",
+      "databaseBoundary": "仅随机vimix_sdk_billing_test_<uuid>测试库；未迁移或删除日常业务库"
+    },
+    "deployment": {
+      "backendPack": true,
+      "hostRestarted": true,
+      "backendRestarted": true,
+      "backendHealthHttp": 200,
+      "sdkVersion": "0.14.1",
+      "sdkCommit": "edf9ad3d3eef8f7fd1e738c6a36ada07061ffa8c",
+      "activeUnits": 0,
+      "apiSmoke": "recovery GET/POST有效请求200，未授权401，非法单元ID400",
+      "evidence": "data/audit/upstream-recovery-deployment-20261031.json"
+    },
+    "actualUi": {
+      "tool": "computer-use",
+      "checked": [
+        "实际创作工坊设置与结果页内展开",
+        "任务列表原任务核实正常返回且未启动新模型",
+        "已有失败任务的重试生成分镜和按当前草稿重试按钮可见",
+        "真实STUDIO_RESULT_INVALID仍显示明确结构校验错误及原稿保留"
+      ],
+      "notClicked": [
+        "任何模型生成/重试提交",
+        "结束真实业务任务等待"
+      ]
+    },
+    "whitespaceCheck": true
+  },
+  "limits": [
+    "不保证不稳定供应商每次都能恢复成功，仍受预算、余额、取消、任务总时限和安全写入边界限制",
+    "模型步骤恢复从已提交上下文重新生成该步骤，不等于供应商支持从任意字节续算",
+    "不能把已清理SDK运行时重新打开；手动继续走原业务新授权",
+    "本轮未发起真实供应商收费测试；断流、截断、预算与取消使用本机真实HTTP协议夹具验证",
+    "离线全量中的MySQL环境跳过项不算通过，另有29项明确启用本机随机测试库并通过"
+  ]
+}

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, watch } from "vue";
+import { onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import SideNav from "./SideNav.vue";
 import PageTransition from "@/components/common/PageTransition.vue";
@@ -8,6 +8,7 @@ import { useSession } from "@/stores/session";
 import { useLibrary } from "@/stores/library";
 import { errorMessage, getToken } from "@/api/http";
 import { useToast } from "@/stores/toast";
+import { useRoutePrefetch } from "@/composables/useRoutePrefetch";
 import { useUi } from "@/stores/ui";
 import { clearDeletedProjectCaches } from "@/utils/deleted-project-cache";
 
@@ -19,34 +20,8 @@ const router = useRouter();
 /** 返回时直接显示上次内容并静默刷新的页面（按组件名匹配）；工作台等实时页面不缓存。 */
 const CACHED = ["CreatorsPage", "CreatorDetailPage", "SourceAccountsPage", "ReferencesPage", "RulesPage", "AssetsPage", "ProfilesPage", "WorksPage", "RecoveryPage", "SettingsPage", "MembershipPage", "CreditLedgerPage"];
 
-// 登录后空闲时预加载各页面代码，首次切换不再等待下载
-function prefetchPages(): void {
-  const load = () => {
-    void import("@/pages/creators/CreatorsPage.vue");
-    void import("@/pages/creators/CreatorDetailPage.vue");
-    void import("@/pages/references/ReferencesPage.vue");
-    void import("@/pages/references/ReferenceDetailPage.vue");
-    void import("@/pages/references/AnalysisReportPage.vue");
-    void import("@/pages/rules/RulesPage.vue");
-    void import("@/pages/assets/AssetsPage.vue");
-    void import("@/pages/assets/AssetDetailPage.vue");
-    void import("@/pages/assets/ProfilesPage.vue");
-    void import("@/pages/works/WorksPage.vue");
-    void import("@/pages/works/WorkDetailPage.vue");
-    void import("@/pages/works/RecoveryPage.vue");
-    void import("@/pages/settings/SettingsPage.vue");
-    void import("@/pages/billing/MembershipPage.vue");
-    void import("@/pages/billing/CreditLedgerPage.vue");
-    void import("@/pages/workbench/WorkbenchPage.vue");
-    void import("@/pages/workbench/PlanEditorPage.vue");
-    void import("@/pages/studio/StudioPage.vue");
-    void import("@/pages/studio/StudioProjectsPage.vue");
-    void import("@/pages/works/PendingWorkResults.vue");
-  };
-  const idle = (window as Window & { requestIdleCallback?: (cb: () => void) => void }).requestIdleCallback;
-  if (idle) idle(load);
-  else setTimeout(load, 800);
-}
+const shellRoot = ref<HTMLElement | null>(null);
+useRoutePrefetch(shellRoot, router);
 const route = useRoute();
 const ui = useUi();
 
@@ -54,7 +29,6 @@ const ui = useUi();
 watch(() => route.path, () => { ui.shortfall = null; });
 
 onMounted(async () => {
-  prefetchPages();
   try {
     await Promise.all([session.profile ? Promise.resolve() : session.load(), library.refresh()]);
     const owner = session.profile?.id, token = getToken();
@@ -72,7 +46,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="shell">
+  <div ref="shellRoot" class="shell">
     <SideNav />
     <main class="main">
       <RouterView v-slot="{ Component, route }">

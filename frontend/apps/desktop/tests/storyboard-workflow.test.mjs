@@ -106,6 +106,7 @@ async function mounted(context, extra = {}) {
     "onResume-queue": () => events.push(["resume"]),
     "onAi-split": () => events.push(["split"]), "onAi-detail": () => events.push(["detail"]), "onAi-regenerate": () => events.push(["regenerate"]),
   });
+  await click(button(view,"高级编辑"));
   return { view, events, document };
 }
 
@@ -115,7 +116,7 @@ test("导演模板、范围首帧、单镜/所选AI优化与分阶段按钮发�
   await click(button(view, "短剧专用30秒分镜"));
   assert.deepEqual(events.shift(), ["settings", { storyboardTemplate: "FIXED_30", storyboardDensity: "RELAXED", directorRevision: 4,
     inference: { template: "短剧专用30秒分镜", preferredDuration: 30, timingMode: "fixed", density: "relaxed", stateReviewMode: "fast", promptTemplateRevision: 4 } }]);
-  await click(button(view, "生成范围首帧"));
+  await click(button(view, "生成所选镜头图片"));
   assert.deepEqual(events.shift(), ["range", { stage: "image", shotIds: document.shots.map(shot => shot.id), skipExisting: false }]);
   await click(button(view, "AI 优化本镜")); assert.deepEqual(events.shift(), ["refine", [document.shots[0].id]]);
   labelled(view, "批量选择分镜 1").props.onChange({ target: { checked: true } }); await settle();
@@ -132,7 +133,7 @@ test("原本地时间重分配直接触发并由外层备份保护，恢复仍�
   await click(button(view, "恢复备份")); assert.deepEqual(events.shift(), ["restore"]);
   view.props.value = { ...view.props.value, queueBusy: true, queueStatus: "正在生成首帧", queueCurrentShotId: view.props.value.shots[0].id };
   await settle();
-  assert.equal(button(view, "生成范围首帧").props.disabled, true);
+  assert.equal(button(view, "生成所选镜头图片").props.disabled, true);
   assert.equal(button(view, "恢复分镜备份").props.disabled, true);
   assert.match(textOf(view.host), /正在生成首帧/);
   await click(button(view, "停止后续队列")); assert.deepEqual(events.shift(), ["stop"]);

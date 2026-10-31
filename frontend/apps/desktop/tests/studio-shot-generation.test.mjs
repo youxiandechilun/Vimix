@@ -63,7 +63,7 @@ function message(plan, status = "SUCCEEDED") { return { id: plan.plan.id, create
 async function setup(context, overrides = {}) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   const storage = new Map([["vimix.token", "shot-generation-test"], ...(overrides.initialStorage ?? [])]);
-  const calls = { resolveLinks: [], prepareBatch: [], stopSubmissions: [], prepare: [], quote: [], confirm: [], messages: [], history: [], saveCandidate: [], move: [], asset: [], tailFrame: [], save: 0, changed: 0, errors: [] };
+  const calls = { resolveLinks: [], prepareBatch: [], stopSubmissions: [], recoverResults: [], prepare: [], quote: [], confirm: [], messages: [], history: [], saveCandidate: [], move: [], asset: [], tailFrame: [], save: 0, changed: 0, errors: [], clearedErrors: [] };
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
     getItem: key => storage.get(key) ?? null,
     setItem: (key, value) => { if (overrides.storageWrite) overrides.storageWrite(key, value); storage.set(key, value); },
@@ -101,11 +101,12 @@ async function setup(context, overrides = {}) {
   };
   if(overrides.stopSubmissions) transport.stopSubmissions=async(id,taskId)=>{calls.stopSubmissions.push({id,taskId});return overrides.stopSubmissions(id,taskId,state);};
   if(overrides.resolveLinks)transport.resolveLinks=async(id,items)=>{calls.resolveLinks.push({id,items:structuredClone(items)});return overrides.resolveLinks(id,items,state);};
+  if(overrides.recoverResults)transport.recoverResults=async id=>{calls.recoverResults.push(id);return overrides.recoverResults(id,state);};
   function mount() {
     const scope = effectScope();
     const generation = scope.run(() => useStudioShotGeneration({ ownerId, projectId, document, ready, maxDurationSeconds, transport,
       pollIntervalMs: 0, maxPolls: 2, save: async () => { calls.save++; return overrides.save ? overrides.save(state) : true; },
-      onError: message => calls.errors.push(message), onChanged: () => { calls.changed++; }, externalVideos: () => externalVideos.value }));
+      onError: message => calls.errors.push(message), onErrorCleared: previous => calls.clearedErrors.push(previous), onChanged: () => { calls.changed++; }, externalVideos: () => externalVideos.value }));
     context.after(() => scope.stop()); return { generation, scope };
   }
   const mounted = mount(); await flush(); return { ...state, ...mounted, mount };
@@ -149,6 +150,114 @@ test("确认响应未知后重启恢复原请求，方案、模型、费用和�
   assert.equal(state.calls.prepare.length, 1); assert.equal(state.calls.quote.length, 1);
   assert.equal(state.calls.confirm.length, 2); assert.deepEqual(state.calls.confirm[1].args, original);
   assert.equal(JSON.parse(state.storage.get(journalKey())).runs[0].submission, undefined);
+});
+
+test("修好未提交的首帧前置条件后直接点生成视频，会替换旧排队而不要求手动清除", async context => {
+  const document = documentFixture(); document.settings.video = { referenceMode: "first" };
+  const state = await setup(context, { document }), id = state.document.value.shots[0].id;
+  assert.equal(await state.generation.start({ stage: "video", shotIds: [id], skipExisting: false }), false);
+  assert.match(state.generation.error.value, /首帧/); assert.equal(state.calls.prepare.length, 0);
+  state.document.value.settings.video = { referenceMode: "all" };
+  assert.equal(await state.generation.start({ stage: "video", shotIds: [id], skipExisting: false }), true, state.generation.error.value);
+  assert.equal(state.calls.prepare.length, 1); assert.equal(state.calls.confirm.length, 1);
+  assert.equal(state.calls.prepare[0].input.kind, "VIDEO"); assert.equal(JSON.parse(state.storage.get(journalKey())).queue, null);
+});
+
+test("报价暂时失败后再次点生成视频复用未提交方案，不另建请求", async context => {
+  const state = await setup(context, { quote: (id, stage, state) => {
+    if (state.calls.quote.length === 1) throw Error("读取费用失败");
+    return state.quoteFixture(id, stage);
+  } }), id = state.document.value.shots[0].id;
+  assert.equal(await state.generation.start({ stage: "video", shotIds: [id], skipExisting: false }), false);
+  assert.equal(state.calls.confirm.length, 0);
+  assert.equal(await state.generation.start({ stage: "video", shotIds: [id], skipExisting: false }), true, state.generation.error.value);
+  assert.equal(state.calls.prepare.length, 1); assert.equal(state.calls.quote.length, 2); assert.equal(state.calls.confirm.length, 1);
+});
+
+test("确认响应未知后直接再点生成视频只恢复原冻结收据，不换方案或收费标识", async context => {
+  const state = await setup(context, { confirm: async (args, state) => {
+    if (state.calls.confirm.length === 1) throw new TypeError("Failed to fetch");
+    return { id: 901, planVersionId: args[0], status: "QUEUED" };
+  } }), id = state.document.value.shots[0].id;
+  assert.equal(await state.generation.start({ stage: "video", shotIds: [id], skipExisting: false }), false);
+  const original = structuredClone(state.calls.confirm[0].args);
+  assert.equal(await state.generation.start({ stage: "video", shotIds: [id], skipExisting: false }), true, state.generation.error.value);
+  assert.equal(state.calls.prepare.length, 1); assert.equal(state.calls.quote.length, 1);
+  assert.deepEqual(state.calls.confirm.map(call => call.args), [original, original]);
+});
+
+test("未提交的旧镜头已变化后直接生成当前内容，保留旧方案记录且不提交过期提示词", async context => {
+  const gate = deferred(), state = await setup(context, { quote: (id, stage, state) => state.calls.quote.length === 1 ? gate.promise : state.quoteFixture(id, stage) });
+  const id = state.document.value.shots[0].id, first = state.generation.start({ stage: "video", shotIds: [id], skipExisting: false });
+  await waitFor(() => state.calls.quote.length === 1);
+  state.document.value.shots[0].visual = "咖啡杯滑落，林夏接住杯子";
+  gate.resolve(state.quoteFixture(201, "DIRECT_VIDEO")); assert.equal(await first, false);
+  assert.equal(state.calls.confirm.length, 0);
+  assert.equal(await state.generation.start({ stage: "video", shotIds: [id], skipExisting: false }), true, state.generation.error.value);
+  assert.equal(state.calls.prepare.length, 2); assert.equal(state.calls.confirm.length, 1);
+  assert.match(state.calls.prepare[1].input.prompt, /咖啡杯滑落/); assert.equal(state.calls.confirm[0].args[0], 202);
+  assert.deepEqual(JSON.parse(state.storage.get(journalKey())).runs.map(run => run.planId), [201, 202]);
+});
+
+test("原任务仍在运行或状态未知时新输入不能通过自动恢复另建付费任务", async context => {
+  for (const taskStatus of ["RUNNING", "UNKNOWN"]) {
+    const state = await setup(context, { messages: (_, state) => [...state.confirmed].map(id => message(state.plans.get(id), taskStatus)),
+      history: () => ({ candidates: [], total: 0, page: 1, pageSize: 12 }) });
+    const id = state.document.value.shots[0].id;
+    assert.equal(await state.generation.start({ stage: "video", shotIds: [id], skipExisting: false }), false);
+    state.document.value.shots[0].visual = "另一个新画面";
+    const old = structuredClone(JSON.parse(state.storage.get(journalKey())));
+    assert.equal(await state.generation.start({ stage: "video", shotIds: [id], skipExisting: false }), false);
+    assert.equal(state.calls.prepare.length, 1); assert.equal(state.calls.confirm.length, 1);
+    assert.deepEqual(JSON.parse(state.storage.get(journalKey())).queue, old.queue);
+    assert.match(state.generation.error.value, /执行|核实/);
+  }
+});
+
+test("旧提交仍无任务回执且内容已改变时保留原冻结收据，不能当未提交队列丢弃", async context => {
+  const state = await setup(context, { confirm: () => { throw new TypeError("Failed to fetch"); } });
+  const id = state.document.value.shots[0].id;
+  assert.equal(await state.generation.start({ stage: "video", shotIds: [id], skipExisting: false }), false);
+  const original = structuredClone(JSON.parse(state.storage.get(journalKey())));
+  state.document.value.shots[0].visual = "用户更换了新的动作";
+  assert.equal(await state.generation.start({ stage: "video", shotIds: [id], skipExisting: false }), false);
+  assert.equal(state.calls.prepare.length, 1); assert.equal(state.calls.confirm.length, 1);
+  assert.deepEqual(JSON.parse(state.storage.get(journalKey())), original); assert.match(state.generation.error.value, /原生成请求仍待核实/);
+});
+
+test("直接生成核实旧队列期间双击或手动继续只保留一个流程，停止可撤销本次继续", async context => {
+  for (const stop of [false, true]) {
+    const gate = deferred(); let reconciling = false;
+    const state = await setup(context, { messages: (_, state) => reconciling ? gate.promise : [...state.confirmed].map(id => message(state.plans.get(id))),
+      quote: (id, stage, state) => { if (state.calls.quote.length === 1) throw Error("费用暂时不可读"); return state.quoteFixture(id, stage); } });
+    const id = state.document.value.shots[0].id;
+    assert.equal(await state.generation.start({ stage: "video", shotIds: [id], skipExisting: false }), false);
+    reconciling = true; const before = state.calls.messages.length;
+    const request = state.generation.start({ stage: "video", shotIds: [id], skipExisting: false });
+    await waitFor(() => state.calls.messages.length > before);
+    assert.equal(await state.generation.resume(), false); assert.equal(await state.generation.start({ stage: "video", shotIds: [id], skipExisting: false }), false);
+    if (stop) await state.generation.stop();
+    reconciling = false; gate.resolve([]);
+    assert.equal(await request, !stop, state.generation.error.value);
+    assert.equal(state.calls.prepare.length, 1); assert.equal(state.calls.confirm.length, stop ? 0 : 1);
+    assert.equal(JSON.parse(state.storage.get(journalKey())).queue, null);
+  }
+});
+
+test("自动核实旧队列期间切换账号，迟到失败不污染新账号或清除原队列", async context => {
+  const gate = deferred(); let reconciling = false;
+  const state = await setup(context, { messages: () => reconciling ? gate.promise : [],
+    quote: () => { throw Error("费用暂时不可读"); } });
+  const id = state.document.value.shots[0].id;
+  assert.equal(await state.generation.start({ stage: "video", shotIds: [id], skipExisting: false }), false);
+  const original = structuredClone(JSON.parse(state.storage.get(journalKey()))), errors = state.calls.errors.length, before = state.calls.messages.length;
+  reconciling = true; const request = state.generation.start({ stage: "video", shotIds: [id], skipExisting: false });
+  await waitFor(() => state.calls.messages.length > before);
+  state.ownerId.value = 2; state.projectId.value = 9; state.storage.set("vimix.token", "other-account"); state.document.value = documentFixture();
+  gate.reject(Error("旧账户读取失败")); assert.equal(await request, false);
+  assert.equal(state.generation.error.value, ""); assert.equal(state.calls.errors.length, errors);
+  assert.equal(state.calls.confirm.length, 0); assert.equal(state.storage.has(journalKey(2, 9)), false);
+  assert.deepEqual(JSON.parse(state.storage.get(journalKey())), original);
 });
 
 test("未知确认的原任务已完成时，改镜头或首帧后继续原队列也不能新建方案或换标识收费", async context => {
@@ -417,6 +526,30 @@ const batchQuote=(plan,stage)=>({planVersionId:plan.plan.id,stage,blockers:[],sh
 const batchHistory=state=>{const rows=[...state.confirmed].flatMap(id=>state.plans.get(id).shots.map((shot,index)=>candidate(state.plans.get(id),{shotId:shot.id,shotNo:index+1,candidateId:id*100+index+1})));
   return {candidates:rows,total:rows.length,page:1,pageSize:12};};
 
+test("批量部分失败后直接生成视频或重试失败镜头只提交未交付镜头，保留成功视频不重复收费", async context => {
+  for (const retry of [false, true]) {
+  const state = await setup(context, {
+    prepareBatch: (id, input, state) => batchPlan(input, id, 699 + state.calls.prepareBatch.length),
+    quote: (id, stage, state) => batchQuote(state.plans.get(id), stage),
+    messages: (_, state) => [...state.confirmed].map(id => message(state.plans.get(id), id === 700 ? "PARTIAL" : "SUCCEEDED")),
+    history: (_, __, state) => { const history = batchHistory(state); history.candidates = history.candidates.filter(item => item.planVersionId !== 700 || item.shotNo === 1);
+      return { ...history, total: history.candidates.length }; },
+  });
+  const ids = state.document.value.shots.map(shot => shot.id);
+  assert.equal(await state.generation.start({ stage: "video", shotIds: ids, skipExisting: false }), false);
+  assert.equal(state.generation.generatedVideos.value[ids[0]]?.candidateId, 70001);
+  assert.equal(state.calls.confirm.length, 1);
+  assert.equal(await (retry ? state.generation.retryFailed() : state.generation.start({ stage: "video", shotIds: ids, skipExisting: false })), true, state.generation.error.value);
+  assert.equal(state.calls.prepareBatch.length, 2); assert.equal(state.calls.prepareBatch[1].input.items.length, 1);
+  assert.equal(state.generation.generatedVideos.value[ids[0]]?.candidateId, 70001);
+  assert.equal(state.generation.generatedVideos.value[ids[1]]?.candidateId, 70101);
+  assert.deepEqual(state.generation.failedShotIds.value, [], "新结果成功后，旧失败记录不应继续计入当前失败镜头");
+  assert.equal(state.calls.confirm.length, 2); assert.equal(state.calls.quote.length, 2);
+  const saved = JSON.parse(state.storage.get(journalKey())); assert.equal(saved.runs.length, 3); assert.equal(saved.queue, null);
+  assert.equal(saved.runs[0].planId, 700); assert.equal(saved.runs[0].phase, "DONE");
+  }
+});
+
 test("默认全能多参和纯文本视频直接提交，不隐式创建首帧图片任务",async context=>{
   for(const referenceMode of ["all","text"]){
     const document=documentFixture();document.settings.video={referenceMode};
@@ -670,4 +803,141 @@ test("备份保留的旧媒体也必须是实际可用文件，父批RUNNING可�
   actual=JSON.parse(JSON.stringify(state.generation.generatedVideos.value[id]));state.document.value.shots[0].durationSeconds=6;await flush();
   assert.equal((await state.generation.resolveBackupMedia()).find(item=>item.shotId===id).videoCandidateId,actual.candidateId);
   pending=true;await assert.rejects(()=>state.generation.resolveBackupMedia(),/无法核实|不可用/);assert.equal(state.calls.confirm.length,1);
+});
+
+test("本镜生成点击可追加当前冻结批次，重复点击不重复收费或改变已提交输入",async context=>{
+ const hold=deferred();
+ const state=await setup(context,{prepareBatch:async(id,input)=>batchPlan(input,id),quote:(id,stage,state)=>state.plans.get(id).shots.length===1&&id!==700?state.quoteFixture(id,stage):batchQuote(state.plans.get(id),stage),confirm:async(args,state)=>{if(state.calls.confirm.length===1)await hold.promise;return {id:1500+args[0],status:'QUEUED',planVersionId:args[0]};},history:(_,__,state)=>batchHistory(state)});
+ const [one,two]=state.document.value.shots.map(shot=>shot.id);
+ assert.equal(await state.generation.enqueue({stage:'video',shotIds:[one]}),true);
+ await waitFor(()=>state.calls.confirm.length===1);
+ const frozen=structuredClone(state.calls.confirm[0].args),original=JSON.parse(state.storage.get(journalKey())).queue;
+ assert.equal(await state.generation.enqueue({stage:'video',shotIds:[two]}),true);
+ assert.equal(await state.generation.enqueue({stage:'video',shotIds:[two]}),true);
+ const queued=JSON.parse(state.storage.get(journalKey())).queue;
+ assert.deepEqual(queued.shotIds,[one,two]);assert.equal(queued.batchPlanId,original.batchPlanId);
+ assert.deepEqual(state.calls.confirm[0].args,frozen);assert.equal(state.calls.prepareBatch.length,1);
+ assert.deepEqual(state.generation.queuedShotIds.value,[one,two]);
+ hold.resolve();await waitFor(()=>state.generation.running.value===false);
+ assert.equal(state.generation.error.value,'');assert.equal(state.calls.confirm.length,2);
+ assert.equal(Object.keys(state.generation.generatedVideos.value).length,2);assert.equal(state.generation.pending.value,false);
+});
+
+test("只点击连续第二镜时自动排入缺少的前镜并使用实际末帧",async context=>{
+ const document=continuationDocument(),state=await setup(context,{document});
+ const ids=document.shots.slice(0,2).map(shot=>shot.id);
+ assert.equal(await state.generation.enqueue({stage:'video',shotIds:[ids[1]]}),true);
+ await waitFor(()=>state.generation.running.value===false&&state.calls.confirm.length>0);
+ assert.equal(state.generation.error.value,'');assert.equal(state.calls.confirm.length,2);
+ assert.equal(state.calls.tailFrame.length,1);assert.equal(state.calls.tailFrame[0].input.candidateId,20101);
+ assert.equal(Object.keys(state.generation.generatedVideos.value).length,2);
+});
+
+test("快速连续点击在首次输入准备完成前也排入同一持久队列",async context=>{
+ const hold=deferred(),state=await setup(context,{confirm:async(args,state)=>{if(state.calls.confirm.length===1)await hold.promise;return {id:1500+args[0],status:'QUEUED',planVersionId:args[0]};}});
+ const [one,two]=state.document.value.shots.map(shot=>shot.id);
+ const admissions=await Promise.all([state.generation.enqueue({stage:'video',shotIds:[one]}),state.generation.enqueue({stage:'video',shotIds:[two]}),state.generation.enqueue({stage:'video',shotIds:[two]})]);
+ assert.deepEqual(admissions,[true,true,true]);
+ await waitFor(()=>state.calls.confirm.length===1);
+ assert.deepEqual(JSON.parse(state.storage.get(journalKey())).queue.shotIds,[one,two]);
+ assert.equal(state.calls.errors.length,0);hold.resolve();
+ await waitFor(()=>state.generation.running.value===false);
+ assert.equal(state.calls.confirm.length,2);assert.equal(state.generation.pending.value,false);
+});
+
+test("暂停队列内已确认失败的本镜再次点击生成会真正重试，不停留在已加入队列",async context=>{
+ const state=await setup(context,{
+  messages:(_,state)=>[...state.confirmed].map(id=>message(state.plans.get(id),id===201?"FAILED":"SUCCEEDED")),
+  history:(_,page,state)=>{const rows=[...state.confirmed].filter(id=>id!==201).map(id=>candidate(state.plans.get(id)));return {candidates:rows,total:rows.length,page,pageSize:12};},
+ });
+ const id=state.document.value.shots[0].id;
+ assert.equal(await state.generation.start({stage:"video",shotIds:[id],skipExisting:true}),false);
+ assert.equal(state.generation.pending.value,true);assert.equal(state.generation.running.value,false);
+ assert.deepEqual(state.generation.failedShotIds.value,[id]);assert.equal(state.calls.confirm.length,1);
+ const original=structuredClone(state.calls.confirm[0].args);
+ assert.equal(await state.generation.enqueue({stage:"video",shotIds:[id],skipExisting:true}),true);
+ await waitFor(()=>state.calls.confirm.length===2&&!state.generation.running.value);
+ assert.notEqual(state.calls.confirm[1].args[1],original[1]);
+ assert.equal(state.generation.generatedVideos.value[id]?.candidateId,20201);
+ assert.equal(state.generation.pending.value,false);assert.deepEqual(state.generation.failedShotIds.value,[]);
+});
+
+test("暂停队列内结果未知的本镜点击生成只查询原任务，不创建新付费方案",async context=>{
+ let delivered=false;
+ const state=await setup(context,{
+  messages:(_,state)=>[...state.confirmed].map(id=>message(state.plans.get(id),delivered?"SUCCEEDED":"UNKNOWN")),
+  history:(_,page,state)=>({candidates:delivered?[...state.confirmed].map(id=>candidate(state.plans.get(id))):[],total:delivered?state.confirmed.size:0,page,pageSize:12}),
+ });
+ const id=state.document.value.shots[0].id;
+ assert.equal(await state.generation.start({stage:"video",shotIds:[id],skipExisting:true}),false);
+ assert.equal(state.generation.pending.value,true);assert.equal(state.calls.confirm.length,1);
+ const original=structuredClone(state.calls.confirm[0].args);
+ delivered=true;assert.equal(await state.generation.enqueue({stage:"video",shotIds:[id],skipExisting:true}),true);
+ await waitFor(()=>!state.generation.pending.value&&!!state.generation.generatedVideos.value[id]);
+ assert.equal(state.calls.prepare.length,1);assert.equal(state.calls.confirm.length,1);
+ assert.deepEqual(state.calls.confirm[0].args,original);
+});
+
+function expiredPartialBatch(state) {
+ return [...state.confirmed].map(id=>{
+  const plan=state.plans.get(id),row=message(plan,"PARTIAL");row.task.canRecoverResult=true;
+  row.task.steps=plan.shots.map((shot,index)=>({stepNo:index+1,stepType:"VIDEO",shotNo:index+1,status:index===0?"SUCCEEDED":"FAILED",errorCode:index===0?null:"MEDIA_RECONCILIATION_EXPIRED"}));
+  return row;
+ });
+}
+const recoveredBatchResponse=(id,status="RECOVERED")=>({taskId:id,items:[{stepNo:2,status,candidateId:status==="RECOVERED"?70002:null,message:"核实原视频结果",retrievedAt:null,expiresAt:null}]});
+
+test("并行批次部分超时后活跃队列自动找回原视频，保留已交付镜头且不新增报价或确认",async context=>{
+ let recovered=false;
+ const state=await setup(context,{
+  prepareBatch:(id,input)=>batchPlan(input,id),quote:(id,stage,state)=>batchQuote(state.plans.get(id),stage),
+  messages:(_,state)=>expiredPartialBatch(state),
+  history:(_,__,state)=>{const rows=batchHistory(state).candidates.filter(item=>recovered||item.shotNo===1);return {candidates:rows,total:rows.length,page:1,pageSize:12};},
+  recoverResults:id=>{recovered=true;return recoveredBatchResponse(id);},
+ });
+ const ids=state.document.value.shots.map(shot=>shot.id);
+ assert.equal(await state.generation.start({stage:"video",shotIds:ids,skipExisting:true}),true,state.generation.error.value);
+ assert.deepEqual(state.calls.recoverResults,[1500]);assert.equal(state.calls.prepareBatch.length,1);assert.equal(state.calls.confirm.length,1);assert.equal(state.calls.quote.length,1);
+ assert.equal(state.generation.generatedVideos.value[ids[0]]?.candidateId,70001);assert.equal(state.generation.generatedVideos.value[ids[1]]?.candidateId,70002);
+ assert.equal(state.generation.pending.value,false);assert.deepEqual(state.generation.failedShotIds.value,[]);
+});
+
+test("超时批次原请求仍在生成时阻止另起付费任务，主动找回成功后沿用原结果",async context=>{
+ let providerReady=false,recovered=false;
+ const state=await setup(context,{
+  prepareBatch:(id,input)=>batchPlan(input,id),quote:(id,stage,state)=>batchQuote(state.plans.get(id),stage),
+  messages:(_,state)=>expiredPartialBatch(state),
+  history:(_,__,state)=>{const rows=batchHistory(state).candidates.filter(item=>recovered||item.shotNo===1);return {candidates:rows,total:rows.length,page:1,pageSize:12};},
+  recoverResults:id=>{if(providerReady)recovered=true;return recoveredBatchResponse(id,recovered?"RECOVERED":"RUNNING");},
+ });
+ const ids=state.document.value.shots.map(shot=>shot.id);
+ assert.equal(await state.generation.start({stage:"video",shotIds:ids,skipExisting:true}),false);
+ assert.deepEqual(state.calls.recoverResults,[1500]);assert.equal(state.generation.recoverable.value,true);
+ assert.equal(await state.generation.start({stage:"video",shotIds:ids,skipExisting:true}),false);
+ assert.deepEqual(state.calls.recoverResults,[1500,1500]);assert.equal(state.calls.prepareBatch.length,1);assert.equal(state.calls.confirm.length,1);assert.equal(state.calls.quote.length,1);
+ const pausedError=state.generation.error.value;assert.ok(pausedError);assert.deepEqual(state.calls.clearedErrors,[]);
+ await state.generation.refreshResults();assert.equal(state.generation.error.value,pausedError,"仅部分视频交付时继续保留本次错误");assert.deepEqual(state.calls.clearedErrors,[]);
+ providerReady=true;assert.equal(await state.generation.recoverResults(),true,state.generation.error.value);
+ assert.deepEqual(state.calls.recoverResults,[1500,1500,1500]);assert.equal(state.calls.confirm.length,1);assert.equal(state.calls.prepareBatch.length,1);
+ assert.equal(state.generation.pending.value,false);assert.equal(Object.keys(state.generation.generatedVideos.value).length,2);
+ assert.deepEqual(state.generation.failedShotIds.value,[]);
+ assert.equal(state.generation.error.value,"");assert.deepEqual(state.calls.clearedErrors,[pausedError]);
+ assert.equal(state.generation.status.value,"缺失视频已找回");
+ await state.generation.refreshResults();assert.deepEqual(state.calls.clearedErrors,[pausedError],"刷新完成结果不反复发送旧错误清除通知");
+});
+
+test("暂停视频队列在普通刷新核实全部原结果后清除旧失败横幅和队列，不启动任何新生成",async context=>{
+ let delivered=false;
+ const state=await setup(context,{
+  prepareBatch:(id,input)=>batchPlan(input,id),quote:(id,stage,state)=>batchQuote(state.plans.get(id),stage),
+  messages:(_,state)=>[...state.confirmed].map(id=>message(state.plans.get(id),"PARTIAL")),
+  history:(_,__,state)=>{const rows=batchHistory(state).candidates.filter(item=>delivered||item.shotNo===1);return {candidates:rows,total:rows.length,page:1,pageSize:12};},
+ });
+ const ids=state.document.value.shots.map(shot=>shot.id);
+ assert.equal(await state.generation.start({stage:"video",shotIds:ids,skipExisting:true}),false);
+ const originalError=state.generation.error.value;assert.ok(originalError);assert.equal(state.generation.pending.value,true);assert.deepEqual(state.calls.clearedErrors,[]);
+ delivered=true;await state.generation.refreshResults();
+ assert.equal(Object.keys(state.generation.generatedVideos.value).length,2);assert.equal(state.generation.error.value,"");
+ assert.deepEqual(state.calls.clearedErrors,[originalError]);assert.equal(state.generation.pending.value,false);assert.equal(state.generation.status.value,"全部镜头视频已交付");
+ assert.equal(state.calls.confirm.length,1);assert.equal(state.calls.prepareBatch.length,1);assert.equal(state.calls.quote.length,1);assert.deepEqual(state.calls.recoverResults,[]);
 });

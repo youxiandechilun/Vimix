@@ -95,7 +95,10 @@ test("旧SMART无候选ID映射超出100页且消息已滚出时，精确绑定�
   state.scope.stop();const key="vimix.studio.storyboard-results.v1:1:8",old=JSON.parse(state.storage.get(key));
   for(const binding of old.records[0].bindings){delete binding.imageCandidateId;delete binding.videoCandidateId;}state.storage.set(key,JSON.stringify(old));
   state.projections.messages=[];state.projections.candidates=Array.from({length:12},(_,index)=>candidate(8000+index,{...plan,plan:{...plan.plan,id:99999}}));state.projections.total=1202;
-  const restarted=state.mount();await flush();const selections=await restarted.results.resolveBackupMedia();
+  const restarted=state.mount();
+  // Restoring signatures uses async WebCrypto; backup lookup is independent of the preview refresh.
+  await waitFor(()=>restarted.results.generatedImages.value[id]?.candidateId===3001&&restarted.results.generatedVideos.value[id]?.candidateId===3002);
+  const selections=await restarted.results.resolveBackupMedia();
   assert.equal(restarted.results.generatedImages.value[id].candidateId,3001);assert.equal(restarted.results.generatedVideos.value[id].candidateId,3002);
   assert.equal(selections.find(row=>row.shotId===id).videoCandidateId,3002);assert.equal(selections.find(row=>row.shotId===id).imageCandidateId,3001);
   assert.ok(state.calls.history.every(call=>call.page===1));

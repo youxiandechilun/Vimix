@@ -30,6 +30,7 @@ async function studio(context, document = fixture(), extra = {}) {
     "onUpdate:shots": shots => { const validation = validateDialogueCoverage(document.beats, shots); view.props.value = { ...view.props.value, shots, valid: validation.valid, validationErrors: validation.errors }; },
     "onGenerate-shot": (shot, stage) => generated.push([shot, stage]),
   });
+  await click(button(view,"高级编辑"));
   return { view, generated };
 }
 
@@ -115,14 +116,14 @@ test("模型上限对旧长镜头明确提示并阻断，编辑当前时长后�
   assert.equal(view.props.value.shots[0].durationSeconds, 15);
   assert.match(textOf(view.host), /镜头 1 超过当前模型 6 秒上限/);
   assert.equal(button(view, "生成视频").props.disabled, true);
-  assert.equal(button(view, "生成本镜图片").props.disabled, false);
+  assert.equal(button(view, "生成本镜头图片").props.disabled, false);
   await click(labelled(view, "显示分镜视频"));
-  assert.equal(button(view, "生成本镜视频").props.disabled, true);
+  assert.equal(button(view, "生成本镜头视频").props.disabled, true);
   await click(labelled(view, "显示分镜图"));
   await input(view, "当前镜头时长", "5", "onChange");
   assert.equal(view.props.value.shots[0].durationSeconds, 5);
   assert.equal(button(view, "生成视频").props.disabled, false);
-  await click(button(view, "生成本镜图片"));
+  await click(button(view, "生成本镜头图片"));
   assert.equal(generated[0][0].durationSeconds, 5);
   assert.equal(generated[0][1], "image");
 });

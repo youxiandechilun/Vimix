@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -91,6 +92,11 @@ class ElementCanvasServiceTest {
         when(profiles.get(USER, 6)).thenReturn(new ProfileDetail(new ProfileRow(6, USER, "PRODUCT", "护手霜", null, null,
                 Instant.EPOCH, Instant.EPOCH), List.of(new ProfileItemRow(6, 100, "正面", 1, "IMAGE", "正面", 1L))));
         when(mapper.list(PROJECT)).thenAnswer(inv -> List.copyOf(saved));
+        when(mapper.delete(eq(PROJECT), anyString())).thenAnswer(inv -> {
+            int before = saved.size();
+            saved.removeIf(row -> row.elementId().equals(inv.<String>getArgument(1)));
+            return before - saved.size();
+        });
         when(mapper.upsert(any(), any())).thenAnswer(inv -> {
             ElementBindingRow row = inv.getArgument(0);
             saved.removeIf(r -> r.elementId().equals(row.elementId()));
@@ -111,6 +117,26 @@ class ElementCanvasServiceTest {
         assertTrue(ex.getMessage().contains("人物资料"));
     }
 
+    @Test void replacementIntentOverridesIntrinsicDefaultAppearanceWithoutDeletingIndependentProducts(){
+        var source=canvas.view(USER,PROJECT);
+        var person=new ElementCanvasService.ElementView(new VideoElement("P","CHARACTER","原人物","原人物衣着",List.of(1),null,null,null),"REPLACE",
+                new ElementCanvasService.Replacement("ASSET",100L,"用户替换人物","IMAGE",null,null,List.of(100L)),false);
+        var wardrobe=new ElementCanvasService.ElementView(new VideoElement("W","PRODUCT","出镜服装","人物原有服装，附属外观",List.of(1),null,null,null),"KEEP",null,false);
+        var independent=new ElementCanvasService.ElementView(new VideoElement("G","PRODUCT","展示商品","独立展示的商品及型号",List.of(1),null,null,null),"KEEP",null,false);
+        var scene=new ElementCanvasService.ElementView(new VideoElement("S","SCENE","原场景","原布景和装饰",List.of(1),null,null,null),"REPLACE",
+                new ElementCanvasService.Replacement("ASSET",101L,"用户替换场景","IMAGE",null,null,List.of(101L)),false);
+        var explicit=new ElementCanvasService.ElementView(new VideoElement("E","PRODUCT","指定服装","单独指定的衣着",List.of(1),null,null,null),"REPLACE",
+                new ElementCanvasService.Replacement("ASSET",102L,"用户单独指定服装","IMAGE",null,null,List.of(102L)),false);
+        var view=new ElementCanvasService.CanvasView(PROJECT,"替换","REFERENCE","REFERENCE",20L,"原片",3000L,source.analysis(),source.report(),null,null,List.of(),List.of(person,wardrobe,independent,scene,explicit),"frozen-r1",null,List.of());
+        var brief=canvas.brief(view);var text=brief.toString();
+        assertTrue(text.contains("WHOLE_INTRINSIC_APPEARANCE"));assertTrue(text.contains("SOURCE_EVIDENCE_ONLY"));assertTrue(text.contains("DEFAULT_OR_RESET_NOT_A_NEW_EXPLICIT_APPEARANCE_INSTRUCTION"));
+        assertTrue(text.contains("默认KEEP不是重新指定原服装或原装饰"));assertTrue(text.contains("独立展示／售卖对象的KEEP商品继续保留"));
+        @SuppressWarnings("unchecked")var items=(List<Map<String,Object>>)brief.get("elements");
+        assertEquals("KEEP",items.get(1).get("action"));assertEquals("KEEP",items.get(2).get("action"));assertEquals("EXPLICIT_ELEMENT_REPLACEMENT",items.get(4).get("requirementScope"));
+        assertEquals(List.of(100L),person.replacement().assetIds());assertEquals("原人物衣着",person.element().description());
+        verify(mapper,never()).upsert(any(),any());
+    }
+
     @Test
     void assetTypeMustMatchElement() {
         canvas.bind(USER, PROJECT, "M1", new BindRequest("REPLACE", 200L, null, null));
@@ -121,10 +147,20 @@ class ElementCanvasServiceTest {
     }
 
     @Test
-    void plotTakesTextAndCannotBeRemoved() {
+    void plotCanBeExcludedAndRestoredWithoutChangingItsReferenceDescription() {
         canvas.bind(USER, PROJECT, "B1", new BindRequest("REPLACE", null, null, "她洗完手涂护手霜"));
         assertEquals("她洗完手涂护手霜", saved.get(0).textValue());
-        assertThrows(BusinessException.class, () -> canvas.bind(USER, PROJECT, "B1", new BindRequest("REMOVE", null, null, null)));
+        var removed = canvas.bind(USER, PROJECT, "B1", new BindRequest("REMOVE", null, null, null));
+        var plot = removed.elements().stream().filter(item -> item.element().id().equals("B1")).findFirst().orElseThrow();
+        assertEquals("REMOVE", plot.action());
+        assertEquals("情绪标题", plot.element().description());
+        assertEquals("REMOVE", saved.get(0).action());
+        assertNull(saved.get(0).assetId());
+        var restored = canvas.bind(USER, PROJECT, "B1", new BindRequest("KEEP", null, null, null));
+        var original = restored.elements().stream().filter(item -> item.element().id().equals("B1")).findFirst().orElseThrow();
+        assertEquals("KEEP", original.action());
+        assertEquals("情绪标题", original.element().description());
+        assertTrue(saved.isEmpty());
     }
 
     @Test
@@ -171,7 +207,9 @@ class ElementCanvasServiceTest {
         assertEquals("CREATION", canvas.brief(USER, PROJECT).get("source"));
         assertNull(canvas.brief(USER, PROJECT).get("analysisId"));
         assertTrue(canvas.brief(USER, PROJECT).get("rule").toString().contains("整体要求"));
-        assertThrows(BusinessException.class, () -> canvas.bind(USER, PROJECT, "CB1", new BindRequest("REMOVE", null, null, null)));
+        var removed = canvas.bind(USER, PROJECT, "CB1", new BindRequest("REMOVE", null, null, null));
+        assertEquals("REMOVE", removed.elements().stream().filter(item -> item.element().id().equals("CB1"))
+                .findFirst().orElseThrow().action());
         assertThrows(BusinessException.class, () -> canvas.bind(USER, PROJECT, "CP1", new BindRequest("REPLACE", 200L, null, null)));
         verify(analyses, never()).latest(anyLong(), anyLong());
     }

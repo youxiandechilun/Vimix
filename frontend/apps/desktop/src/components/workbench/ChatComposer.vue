@@ -53,7 +53,7 @@ const hasAudioAttachments = computed(() => props.assets.some(asset => asset.asse
 const hasAudioSource = computed(() => hasAudioAttachments.value && props.audioIntent === "TRANSCRIBE");
 const { notice: transcriptionPrice, unitPriceMicro } = useTranscriptionPrice(hasAudioSource);
 const selectedModel = computed(() => props.models.find(model => model.id === props.modelId));
-const canSend = computed(() => !props.sending && !props.selectionBusy && (Boolean(props.modelValue.trim()) || props.assets.some(asset => asset.assetType === "IMAGE")) && Boolean(selectedModel.value?.priceReady)
+const canSend = computed(() => !props.sending && !props.selectionBusy && (Boolean(props.modelValue.trim()) || props.assets.length > 0) && Boolean(selectedModel.value?.priceReady)
   && (!hasAudioSource.value || unitPriceMicro.value !== null));
 const totalBudget = computed(() => unitPriceMicro.value === null ? null : points(
   (BigInt(props.maxTextPoints) * 1_000_000n
@@ -71,6 +71,13 @@ function onFile(event: Event): void {
   if (file) emit("upload", file);
   (event.target as HTMLInputElement).value = "";
   menu.value = false;
+}
+
+function paste(event: ClipboardEvent): void {
+  if (props.sending || props.selectionBusy) return;
+  const file = event.clipboardData?.files?.[0];
+  if (!file) return;
+  event.preventDefault(); emit("upload", file);
 }
 
 function kindLabel(a: Asset): string {
@@ -97,7 +104,7 @@ function kindLabel(a: Asset): string {
       <p v-if="hasAudioSource" class="audio-note">{{ transcriptionPrice }}<template v-if="totalBudget !== null">本轮文字与所选音频合计最多 {{ totalBudget }} 积分。</template></p>
     </div>
     <textarea class="text" rows="2" :value="modelValue" :placeholder="placeholder" aria-label="对话输入"
-              @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)" @keydown="onKey" />
+              @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)" @keydown="onKey" @paste="paste" />
     <div class="toolbar">
       <div class="plus-wrap">
         <button type="button" class="plus" :disabled="sending || selectionBusy" aria-label="添加素材" :aria-expanded="menu" @click="menu = !menu"><VIcon name="plus" :size="22" /></button>
@@ -106,7 +113,7 @@ function kindLabel(a: Asset): string {
           <button type="button" @click="fileInput?.click()"><VIcon name="upload" />上传新素材</button>
           <button type="button" @click="menu = false; emit('imageDesign')"><VIcon name="image" />设计海报／宣传图</button>
         </div>
-        <input ref="fileInput" type="file" class="sr-only" tabindex="-1" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,audio/mpeg,audio/wav,audio/mp4" @change="onFile" />
+        <input ref="fileInput" type="file" class="sr-only" tabindex="-1" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,audio/mpeg,audio/wav,audio/mp4,text/plain,text/markdown,text/csv,application/json,.txt,.md,.markdown,.json,.csv,.srt,.vtt" @change="onFile" />
       </div>
       <div class="toolbar-actions">
         <ContextRing :estimate="estimate" />

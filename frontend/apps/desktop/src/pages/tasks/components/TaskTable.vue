@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import VIcon from "@/components/common/VIcon.vue";
+import TaskRecoveryAction from "@/components/common/TaskRecoveryAction.vue";
 import { dateTime } from "@/utils/format";
 import type { UserTaskView } from "../task-api";
 import { TASK_STATUSES, TASK_TYPES, canRetryTask, isActiveTask, taskProgressCount, taskProgressPercent, taskResultLink, tokenCount } from "../task-display";
 import { canDeleteTask, taskDeleteReason } from "../use-task-delete";
+import { interruptedTask, interruptionTitle } from "@/utils/task-interruption";
 
 defineProps<{ tasks: UserTaskView[]; selected: Set<number>; loading: boolean; busy: boolean; emptyText: string }>();
-const emit = defineEmits<{ toggle: [id: number]; toggleAll: []; retry: [task: UserTaskView]; cancel: [task: UserTaskView]; remove: [task: UserTaskView]; activity: [id: number] }>();
+const emit = defineEmits<{ toggle: [id: number]; toggleAll: []; retry: [task: UserTaskView]; cancel: [task: UserTaskView]; remove: [task: UserTaskView]; activity: [id: number]; refresh: [] }>();
 </script>
 
 <template>
@@ -24,7 +26,7 @@ const emit = defineEmits<{ toggle: [id: number]; toggleAll: []; retry: [task: Us
           <td class="name-cell"><strong class="task-title" :title="task.title">{{ task.title || TASK_TYPES[task.taskType] || "其他任务" }}</strong><span class="task-id">#{{ task.id }}</span></td>
           <td class="type-cell"><span class="type-tag">{{ TASK_TYPES[task.taskType] || `其他任务（${task.taskType}）` }}</span></td>
           <td class="creator-cell"><RouterLink v-if="task.creatorId !== null" :to="`/creators/${task.creatorId}`" :title="task.creatorName || undefined">{{ task.creatorName || `博主 #${task.creatorId}` }}</RouterLink><span v-else>{{ task.creatorName || "—" }}</span></td>
-          <td class="status-cell"><span class="tag" :class="{ info: isActiveTask(task) || task.status === 'SUCCEEDED', danger: task.status === 'FAILED', warn: ['PARTIAL', 'UNKNOWN'].includes(task.status) }">{{ TASK_STATUSES[task.status] || `其他状态（${task.status}）` }}</span></td>
+          <td class="status-cell"><span class="tag" :class="{ info: isActiveTask(task) || task.status === 'SUCCEEDED' || interruptedTask(task), danger: task.status === 'FAILED' && !interruptedTask(task), warn: ['PARTIAL', 'UNKNOWN'].includes(task.status) }">{{ interruptedTask(task) && task.status === 'FAILED' ? '暂时中断' : TASK_STATUSES[task.status] || `其他状态（${task.status}）` }}</span></td>
           <td class="progress-cell">
             <div v-if="taskProgressPercent(task) !== null" class="progress-track" :class="{ failed: task.status === 'FAILED' }" role="progressbar"
               :aria-label="`${task.title}步骤进度`" :aria-valuenow="task.progressDone ?? undefined" :aria-valuemin="0" :aria-valuemax="task.progressTotal ?? undefined">
@@ -32,11 +34,13 @@ const emit = defineEmits<{ toggle: [id: number]; toggleAll: []; retry: [task: Us
             </div>
             <div class="progress-summary"><span class="stage" :title="task.progressText">{{ task.progressText || TASK_STATUSES[task.status] || task.status }}</span>
               <span v-if="taskProgressCount(task)" class="count">{{ task.progressDone }} / {{ task.progressTotal }}</span></div>
-            <span v-if="task.errorMessage" class="task-error" :title="task.errorMessage">{{ task.errorMessage }}</span>
+            <span v-if="task.errorMessage" :class="interruptedTask(task) ? 'interrupted-note' : 'task-error'" :title="task.errorMessage">{{ interruptedTask(task) ? interruptionTitle(task) : task.errorMessage }}</span>
           </td>
           <td class="token-cell">{{ tokenCount(task.inputTokens) }} / {{ tokenCount(task.outputTokens) }}</td>
           <td class="time-cell"><time :datetime="task.createdAt">{{ dateTime(task.createdAt) }}</time><span v-if="task.updatedAt !== task.createdAt" class="updated">更新 {{ dateTime(task.updatedAt) }}</span></td>
           <td class="action-cell"><div class="actions">
+            <TaskRecoveryAction v-if="['CHAT','STUDIO','ANALYSIS','DISTILL'].includes(task.taskType)" :task-id="task.id" :status="task.status" :disabled="busy"
+              :retry-label="canRetryTask(task) ? '重新分析' : undefined" @refreshed="emit('refresh')" @retry="emit('retry', task)" />
             <RouterLink v-if="taskResultLink(task)" :to="taskResultLink(task)?.to ?? ''" class="link-btn">{{ taskResultLink(task)?.label }}</RouterLink>
             <button v-if="canRetryTask(task)" type="button" class="link-btn" :disabled="busy" @click="emit('retry', task)"><VIcon name="refresh" :size="14" />重试</button>
             <button v-if="task.canCancel" type="button" class="link-btn" :disabled="busy" @click="emit('cancel', task)">取消</button>

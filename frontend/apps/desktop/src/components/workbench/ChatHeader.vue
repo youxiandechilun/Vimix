@@ -9,7 +9,7 @@ const props = withDefaults(defineProps<{ crumbs: string[]; plan: PlanSummary | n
   deleting?: boolean; deleteDisabled?: boolean; busy?: boolean; canvasBusy?: boolean; canvasOpen?: boolean; canvasPlacement?: CanvasPlacement }>(),
 { canvasOpen: false, canvasPlacement: "right" });
 const emit = defineEmits<{ mode: [mode: "SAME_STYLE" | "REFERENCE"]; togglePanel: []; openPlan: []; openCanvas: [];
-  canvasPlacement: [value: CanvasPlacement]; repeat: []; remove: []; saveScript: []; audio: []; imageDesign: [] }>();
+  canvasPlacement: [value: CanvasPlacement]; repeat: []; remove: []; saveScript: []; audio: []; imageDesign: []; preparePlan: [] }>();
 type HeaderMenu = "layout" | "more";
 const menu = ref<HeaderMenu | null>(null);
 const menuRoot = ref<HTMLElement | null>(null);
@@ -89,7 +89,10 @@ onBeforeUnmount(() => {
       <VIcon name="panel" :size="18" class="muted" />
       <template v-for="(c, i) in crumbs" :key="i"><span v-if="i" class="slash">/</span><strong>{{ c }}</strong></template>
       <button v-if="plan" type="button" class="status" @click="emit('openPlan')">
-        {{ plan.status === "CONFIRMED" ? `方案 v${plan.versionNo} · 已确认` : "方案草稿" }}<VIcon name="chevron-down" :size="14" />
+        <VIcon name="file" :size="14" />查看方案 <span class="plan-state">{{ plan.status === "CONFIRMED" ? `v${plan.versionNo} · 已确认` : `v${plan.versionNo} · 草稿` }}</span><VIcon name="arrow-right" :size="14" />
+      </button>
+      <button v-else-if="hasProject" type="button" class="status" :disabled="canvasDisabled" @click="emit('preparePlan')">
+        <VIcon name="wand" :size="14" />生成方案
       </button>
     </div>
     <div class="actions no-drag">
@@ -135,6 +138,7 @@ onBeforeUnmount(() => {
 .crumbs > svg, .slash { flex: none; }
 .slash { color: var(--faint); }
 .status { display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); font-size: 13px; color: var(--text-2); margin-left: 8px; }
+.status { flex: none; color: var(--text); font-weight: 600; cursor: pointer; }.status:hover:not(:disabled) { background: var(--primary-soft); }.status:focus-visible { outline: 2px solid var(--primary-text); outline-offset: 2px; }.plan-state { color: var(--text-2); font-weight: 400; }
 .actions { display: flex; flex: none; align-items: center; gap: 4px; position: relative; max-width: 100%; }
 .mode { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px; border-radius: 8px; border: 0; background: transparent; font-size: 14px; color: var(--muted); font-weight: 400; white-space: nowrap; transition: background-color var(--mode-motion-duration) var(--mode-motion-easing), color var(--mode-motion-duration) var(--mode-motion-easing); }
 .mode:hover { background: var(--bg-mint); color: var(--text); }

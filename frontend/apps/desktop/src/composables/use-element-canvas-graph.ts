@@ -36,7 +36,7 @@ export function useElementCanvasGraph(options: GraphOptions) {
     }
     return current?.shots ?? [];
   });
-  const views = computed(() => options.canvas.value?.elements ?? []);
+  const views = computed(() => options.canvas.value?.elements.filter(view => view.action !== "REMOVE") ?? []);
   let viewportInitialized = false;
   watch(options.graphKey, async () => {
     viewportInitialized = false;

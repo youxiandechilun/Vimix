@@ -40,6 +40,7 @@ class GenerationDependencyInputTest {
         Path preparedPath=Files.write(dir.resolve("frame.png"),new byte[]{2});
         var sourceObject=object(410,"video/mp4"); var preparedObject=object(420,"image/png");
         when(mapper.dependency(7,22)).thenReturn(Optional.of(source));
+        when(mapper.find(21)).thenReturn(Optional.of(new InputRow(21,"VIDEOS",99,"前镜原冻结输入",2000,1,null,null,null,"[]",Instant.now())));
         when(mapper.find(22)).thenAnswer(call -> Optional.of(current.get()));
         when(mapper.bindDependency(22,21,310,420)).thenAnswer(call -> {
             current.set(new InputRow(22,"VIDEOS",99,"第二镜",6000,2,420L,"IMAGE",310L,"[]",frozen.createdAt(),21L,"PREVIOUS_VIDEO_LAST_FRAME",aspectRatio));
@@ -48,7 +49,7 @@ class GenerationDependencyInputTest {
         when(storage.object(410)).thenReturn(sourceObject); when(storage.object(420)).thenReturn(preparedObject);
         when(storage.exists(any())).thenReturn(true); when(storage.path(sourceObject)).thenReturn(sourcePath);
         when(storage.path(preparedObject)).thenReturn(preparedPath);
-        when(frames.lastFrame(sourcePath,dir,"last-frame-22",aspectRatio)).thenReturn(preparedPath);
+        when(frames.lastFrame(sourcePath,dir,"last-frame-22",aspectRatio,2000L)).thenReturn(preparedPath);
         when(storage.stage(any(),anyLong())).thenReturn(new StorageService.Staged(preparedPath,"png",1,
                 new ProbeResult("image/png","png",MediaKind.IMAGE,720,1280,null)));
         when(storage.commit(eq(7L),eq(Scope.TEMPORARY),any())).thenReturn(preparedObject);
@@ -61,7 +62,7 @@ class GenerationDependencyInputTest {
         var recovery=service.input(7,current.get(),model,Kind.VIDEO,dir);
         assertEquals(preparedPath,recovery.inputImage());
         assertEquals(aspectRatio,recovery.aspectRatio());
-        verify(frames,times(1)).lastFrame(sourcePath,dir,"last-frame-22",aspectRatio);
+        verify(frames,times(1)).lastFrame(sourcePath,dir,"last-frame-22",aspectRatio,2000L);
         verify(mapper,times(1)).bindDependency(22,21,310,420);
         verifyNoInteractions(media,assets);
     }

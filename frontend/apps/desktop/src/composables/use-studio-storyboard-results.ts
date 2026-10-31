@@ -46,7 +46,7 @@ function stable(value: unknown): unknown {
   return value;
 }
 function shotInput(document: StudioDocument, shot: CreationShot, index: number) {
-  const { imageUrl: _image, videoUrl: _video, imageCandidateId: _imageCandidate,
+  const { imageUrl: _image, videoUrl: _video, imageAssetId: _imageAsset, videoAssetId: _videoAsset, imageCandidateId: _imageCandidate,
     videoCandidateId: _videoCandidate, title: _title, firstFrameAssetId:_frame,firstFrameUrl:_frameUrl,firstFrameSignature:_frameSignature,firstFrameSignatureVersion:_fv,
     firstFrameSource:_frameSource,firstFrameSourceCandidateId:_fromCandidate,...authored } = shot;
   return { position: index, shot: {...authored,...(shot.firstFrameSource!=="PREVIOUS_TAIL"&&shot.firstFrameAssetId?{firstFrameAssetId:shot.firstFrameAssetId}:{})}, prompt: compileShotPrompt(shot, document.assets, document.settings.visualStyle),

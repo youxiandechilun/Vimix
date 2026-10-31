@@ -50,7 +50,7 @@ async function setup(context,overrides={}){
     async get(id,taskId,signal){calls.get.push({id,taskId,signal});return overrides.get?overrides.get(taskId,calls,signal,jobs):plain(jobs.get(taskId));},
     async recent(id,signal){calls.recent.push({id,signal});return overrides.recent?overrides.recent(calls,jobs):[...jobs.values()].map(plain);},
   };
-  let host,ai;const mount=()=>{host=mountComposableHost(context,()=>useStudioAi({ownerId,projectId,revision,document,transport,pollIntervalMs:0,
+  let host,ai;const mount=()=>{host=mountComposableHost(context,()=>useStudioAi({ownerId,projectId,revision,document,transport,pollIntervalMs:overrides.pollIntervalMs??0,
     save:async()=>{calls.save++;revision.value++;return true;},apply:async(application,task)=>calls.apply.push({application:plain(application),task:plain(task)})}));ai=host.state;return ai;};mount();
   return{get ai(){return ai;},get host(){return host;},ownerId,projectId,revision,document,calls,storage,jobs,transport,
     remount(){host.unmount();return mount();},receipt(){const raw=storage.get("vimix.studio.ai.v1:101:8");return raw?JSON.parse(raw):null;},
@@ -76,15 +76,32 @@ test("首轮部分通过只把失败task交第二轮，子结果到达前绝不�
 
 test("父费用CONFLICT只保留原请求，关闭后明确继续仅重查父预算且不重发首轮",async context=>{
   let pending=true;const s=await setup(context,{quote:input=>{if(input.parentTaskId&&pending)throw new ApiError("CONFLICT","首轮usage待核",409,null,"");return quote(input);}});await s.start();await until(()=>s.ai.continuationState.value==="waiting","should wait for closed billing");assert.equal(s.calls.run.length,1);assert.equal(s.ai.canApply.value,false);
-  s.ai.close();assert.equal(s.ai.continuationState.value,"paused");pending=false;await s.ai.show("STORYBOARD_REFINE",["shot-1","shot-2"]);await flush();assert.equal(s.calls.run.length,1);assert.equal(s.ai.canResumeContinuation.value,true);
+  s.ai.close();assert.equal(s.ai.continuationState.value,"waiting");pending=false;await s.ai.show("STORYBOARD_REFINE",["shot-1","shot-2"]);await flush();assert.equal(s.calls.run.length,1);assert.equal(s.ai.canResumeContinuation.value,true);
   await s.ai.resumeContinuation();await until(()=>s.ai.canApply.value,s.ai.error.value);assert.equal(s.calls.run.length,2);assert.equal(s.calls.run.filter(call=>!call.input.parentTaskId).length,1);assert.ok(s.calls.get.some(call=>call.taskId===201));
 });
 
-test("关闭和重新挂载只恢复paused，show/历史读取不自动收费，明确继续才创建第二轮",async context=>{
-  const gate=deferred();let delayed=true;const s=await setup(context,{quote:input=>input.parentTaskId&&delayed?gate.promise:quote(input)});await s.start();await until(()=>s.calls.quote.some(call=>call.input.parentTaskId),"child quote starts");s.ai.close();assert.equal(s.ai.open.value,false);assert.equal(s.ai.continuationState.value,"paused");
+test("离开并重新挂载恢复paused，show/历史读取不自动收费，明确继续才创建第二轮",async context=>{
+  const gate=deferred();let delayed=true;const s=await setup(context,{quote:input=>input.parentTaskId&&delayed?gate.promise:quote(input)});await s.start();await until(()=>s.calls.quote.some(call=>call.input.parentTaskId),"child quote starts");s.host.unmount();
   gate.resolve(quote({operation:"ORIGINAL_STORYBOARD_REORDER",parentTaskId:201}));await flush();assert.equal(s.calls.run.length,1);assert.equal(s.receipt().request.parentTaskId,undefined);
   s.remount();delayed=false;await s.ai.show("STORYBOARD_REFINE",["shot-1","shot-2"]);await flush();assert.equal(s.ai.continuationState.value,"paused");assert.equal(s.ai.canResumeContinuation.value,true);assert.equal(s.calls.run.length,1);assert.equal(s.calls.quote.filter(call=>call.input.parentTaskId).length,1);
   await s.ai.resume(201);await flush();assert.equal(s.calls.run.length,1,"history refresh cannot enable a paid continuation");await s.ai.resumeContinuation();await until(()=>s.ai.canApply.value,s.ai.error.value);assert.equal(s.calls.run.length,2);
+});
+
+test("收起页内详情不暂停已授权后续修正，后台完成且不抢焦点",async context=>{
+  const gate=deferred(),s=await setup(context,{quote:input=>input.parentTaskId?gate.promise:quote(input)});
+  await s.start();await until(()=>s.calls.quote.some(call=>call.input.parentTaskId),"child quote starts");
+  s.ai.close();assert.equal(s.ai.open.value,false);assert.equal(s.ai.continuationState.value,"quoting");
+  gate.resolve(quote({operation:"ORIGINAL_STORYBOARD_REORDER",parentTaskId:201}));
+  await until(()=>s.ai.canApply.value,s.ai.error.value);assert.equal(s.calls.run.length,2);assert.equal(s.ai.open.value,false);
+});
+
+test("收起详情不会清掉等待首轮计量的后台定时器，结清后继续原授权修正",async context=>{
+  let waiting=true;const s=await setup(context,{pollIntervalMs:5,quote:input=>{
+    if(input.parentTaskId&&waiting)throw new ApiError("CONFLICT","首轮用量待核",409,null,"");return quote(input);
+  }});
+  await s.start();await until(()=>s.ai.continuationState.value==="waiting","billing wait starts");
+  s.ai.close();waiting=false;await new Promise(resolve=>setTimeout(resolve,25));
+  await until(()=>s.ai.canApply.value,s.ai.error.value);assert.equal(s.calls.run.length,2);assert.equal(s.ai.open.value,false);
 });
 
 test("没有本机receipt的历史父任务只能免费查看，不能凭成功回包获得继续授权",async context=>{
@@ -124,4 +141,13 @@ test("child父任务核实等待期间编辑当前稿，不能迟到启动尚未
 test("已经尝试child POST的未知记录允许在后稿下按原body核实，但不能覆盖后稿",async context=>{
   let dropped=false;const s=await setup(context,{run:input=>{if(input.parentTaskId&&!dropped){dropped=true;throw new ApiError("NETWORK","原子提交回包丢失",0,null,"");}return job(input);}});await s.start();await until(()=>s.ai.uncertain.value,"child reply lost");const frozen=plain(s.calls.run[1].input);assert.equal(s.receipt().submissionAttempted,true);
   s.document.value.shots[0].visual+="未知任务期间用户继续编辑";const newer=plain(s.document.value);s.remount();await s.ai.show("STORYBOARD_REFINE",["shot-1","shot-2"]);await s.ai.recover();await flush();assert.equal(s.calls.run.length,3);assert.deepEqual(s.calls.run[2].input,frozen);assert.equal(s.ai.activeJob.value.taskId,202);assert.equal(s.ai.canApply.value,false);assert.equal(await s.ai.applyResult(),false);assert.deepEqual(s.document.value,newer);assert.equal(s.calls.apply.length,0);assert.equal(s.calls.quote.filter(call=>call.input.parentTaskId).length,1);
+});
+
+test("任务详情保持收起时仍按已授权父预算完成续轮，后台完成不打开任何任务窗口",async context=>{
+ const s=await setup(context);
+ await s.ai.show("STORYBOARD_REFINE",["shot-1","shot-2"],{background:true});
+ assert.equal(s.ai.open.value,false);await s.ai.start();await until(()=>s.ai.canApply.value,s.ai.error.value||"后台续轮应完成");
+ assert.equal(s.calls.run.length,2);assert.equal(s.ai.open.value,false);
+ assert.equal(s.calls.run[1].input.parentTaskId,s.calls.run[0].input.parentTaskId??201);
+ assert.equal(await s.ai.applyResult(),true);assert.equal(s.calls.apply.length,1);
 });

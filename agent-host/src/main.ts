@@ -4,13 +4,13 @@ import path from "node:path";
 import { VERSION } from "@local/agent-foundation";
 import { BackendClient } from "./backend-client.js";
 import { loadConfig } from "./config.js";
-import { ContractError, parseUnitRequest } from "./contracts.js";
+import { ContractError, parseUnitRequest, UNIT_ID_PATTERN } from "./contracts.js";
 import { handleDevSimulator } from "./dev-simulator.js";
 import { StreamGuard } from "./stream-guard.js";
 import { UnitRunner } from "./unit-runner.js";
 
-const SDK_SHA256 = "6e0028d052d82aaa75ae6697ebeda10fe623fc5e30354f758a51d4ca5b6cc12e";
-const SDK_COMMIT = "afb338fc746ce78c8026badf8e80a83fbf4392cb";
+const SDK_SHA256 = "08b0fa02d19888e11c8129eaed0313b2a99112c3239b015e35ffe26f3ff4507a";
+const SDK_COMMIT = "edf9ad3d3eef8f7fd1e738c6a36ada07061ffa8c";
 
 const config = loadConfig();
 const backend = new BackendClient(config);
@@ -58,7 +58,7 @@ const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     if (url.pathname.startsWith("/dev-sim/v1/chat/completions") && req.method === "POST") {
       if (config.environment !== "local") return send(res, 404, { error: "not found" });
-      return handleDevSimulator(req, res, await readJson(req));
+      return handleDevSimulator(res, await readJson(req));
     }
     // SDK 文本请求的本机转发：路径中的单元登记令牌即授权，只转发到该单元的上游地址
     if (guard.matches(url.pathname)) {
@@ -84,6 +84,13 @@ const server = createServer((req, res) => {
         (error: unknown) => log(`unit ${request.unitId} result delivery failed: ${error instanceof Error ? error.message : "unknown"}`),
       );
       return send(res, 202, { unitId: request.unitId, accepted: true });
+    }
+    const recovery = /^\/units\/([A-Za-z0-9_-]+)\/(recovery|recover|stop-waiting)$/.exec(url.pathname);
+    if (recovery && (req.method === "GET" && recovery[2] === "recovery" || req.method === "POST" && recovery[2] !== "recovery")) {
+      const unitId = recovery[1] ?? "";
+      if (!UNIT_ID_PATTERN.test(unitId)) throw new ContractError("非法单元标识");
+      return send(res, 200, req.method === "GET" ? await runner.recoveryState(unitId)
+        : recovery[2] === "stop-waiting" ? await runner.stopWaiting(unitId) : await runner.recoverUnit(unitId));
     }
     const cancel = /^\/units\/([A-Za-z0-9_-]+)\/cancel$/.exec(url.pathname);
     if (cancel && req.method === "POST") {

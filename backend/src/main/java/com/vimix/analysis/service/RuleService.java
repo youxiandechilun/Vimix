@@ -32,7 +32,7 @@ public class RuleService {
 
     /** 规则 Skill 的 SKILL.md 上限（UTF-8 字节）；宿主同样校验，超出部分截断。 */
     public static final int MAX_SKILL_BYTES = 48 * 1024;
-    private static final Pattern SKILL_NAME = Pattern.compile("\\A---\\r?\\nname: (creator-[a-z0-9-]{3,56})\\r?\\ndescription: \"");
+    private static final Pattern SKILL_NAME = Pattern.compile("\\A---\\r?\\nname: ((?:creator|reference)-[a-z0-9-]{3,56})\\r?\\ndescription: \"");
 
     private final AnalysisMapper mapper;
     private final CreatorService creators;
@@ -55,6 +55,11 @@ public class RuleService {
         return mapper.allRules(userId).stream().map(this::view).toList();
     }
 
+    public List<RuleView> byReference(long userId, long videoId) {
+        mapper.ruleReferenceSource(userId, videoId).orElseThrow(BusinessException::notFound);
+        return mapper.referenceRules(userId, videoId).stream().map(this::view).toList();
+    }
+
     public RuleView get(long userId, long ruleId) {
         return view(mapper.rule(userId, ruleId).orElseThrow(BusinessException::notFound));
     }
@@ -70,21 +75,25 @@ public class RuleService {
         if (rule.seriesName().equals(normalized)) {
             return view(rule);
         }
-        if (mapper.ruleBySeries(rule.creatorId(), normalized).filter(other -> other.id() != ruleId).isPresent()) {
-            throw duplicateName();
+        var duplicate = rule.creatorId() == null
+                ? mapper.referenceRuleByName(userId, rule.referenceVideoId(), normalized)
+                : mapper.ruleBySeries(rule.creatorId(), normalized);
+        if (duplicate.filter(other -> other.id() != ruleId).isPresent()) {
+            throw duplicateName(rule.creatorId() == null);
         }
         try {
             if (mapper.renameRule(userId, ruleId, normalized) != 1) {
                 throw new BusinessException(ErrorCode.CONFLICT);
             }
         } catch (DuplicateKeyException ex) {
-            throw duplicateName();
+            throw duplicateName(rule.creatorId() == null);
         }
         return get(userId, ruleId);
     }
 
-    private static BusinessException duplicateName() {
-        return new BusinessException(ErrorCode.CONFLICT, "该博主下已有同名规则，请使用其他名称");
+    private static BusinessException duplicateName(boolean reference) {
+        return new BusinessException(ErrorCode.CONFLICT, reference ? "该参考视频下已有同名规则，请使用其他名称"
+                : "该博主下已有同名规则，请使用其他名称");
     }
 
     public RuleVersionRow version(long userId, long versionId) {
@@ -115,6 +124,21 @@ public class RuleService {
         return persistVersion(creator, rule, body, analysisIds, author, isDev);
     }
 
+    /** 单视频规则具有独立来源，不创建博主，也不改变视频归属。 */
+    @Transactional
+    public RuleVersionRow saveReferenceVersion(long userId, long videoId, String seriesName, CreatorRuleBody body,
+            List<Long> analysisIds, String author, boolean isDev) {
+        mapper.ruleReferenceSource(userId, videoId).orElseThrow(BusinessException::notFound);
+        String series = seriesName == null || seriesName.isBlank() ? "单视频创作规则" : seriesName.trim();
+        if (series.length() > 64 || body == null || body.strategy() == null || body.structure() == null
+                || analysisIds == null || analysisIds.size() != 1 || analysisIds.getFirst() == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "单视频规则需包含策略、表达结构与该视频的一份分析报告");
+        }
+        mapper.insertReferenceRule(userId, videoId, series, clock.instant());
+        RuleRow rule = mapper.referenceRuleForUpdate(userId, videoId, series).orElseThrow(BusinessException::notFound);
+        return persistVersion(null, rule, body, analysisIds, author, isDev);
+    }
+
     /** 手动编辑已有规则按 ID 定位，与重命名在同一规则行上串行执行。 */
     @Transactional
     public RuleVersionRow saveVersionForRule(long userId, long ruleId, CreatorRuleBody body, List<Long> analysisIds) {
@@ -122,25 +146,34 @@ public class RuleService {
         if (body == null || body.strategy() == null || body.structure() == null) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "规则需包含策略与表达结构");
         }
-        return persistVersion(creators.get(userId, rule.creatorId()), rule, body, analysisIds, "USER", false);
+        return persistVersion(rule.creatorId() == null ? null : creators.get(userId, rule.creatorId()),
+                rule, body, analysisIds, "USER", false);
     }
 
     private RuleVersionRow persistVersion(CreatorRow creator, RuleRow rule, CreatorRuleBody body,
             List<Long> analysisIds, String author, boolean isDev) {
         if (analysisIds != null) {
             for (Long id : analysisIds.stream().distinct().toList()) {
-                if (id == null || !mapper.availableRuleSample(rule.userId(), rule.creatorId(), rule.id(), id, "AGENT".equals(author))) {
+                boolean available = id != null && (rule.creatorId() == null
+                        ? mapper.availableReferenceRuleSample(rule.userId(), rule.referenceVideoId(), rule.id(), id, "AGENT".equals(author))
+                        : mapper.availableRuleSample(rule.userId(), rule.creatorId(), rule.id(), id, "AGENT".equals(author)));
+                if (!available) {
                     throw new BusinessException(ErrorCode.NOT_FOUND, "所选分析报告已删除或不可用，请重新选择样本");
                 }
             }
         }
         int samples = analysisIds == null ? 0 : (int) analysisIds.stream().distinct().count();
+        if (rule.referenceVideoId() != null) {
+            samples = samples == 0 ? 0 : 1;
+            body = new CreatorRuleBody(body.strategy(), body.structure(), body.audiovisual(), body.variables(),
+                    body.evidence(), body.counterExamples(), body.examples(), body.checklist(), "PRELIMINARY");
+        }
         String status = "USER".equals(author) ? "ADOPTED" : "DRAFT";
         Integer latestVersion = mapper.latestRuleVersionForUpdate(rule.id());
         int nextVersion = latestVersion == null ? 1 : latestVersion + 1;
         GeneratedId key = new GeneratedId();
         mapper.insertRuleVersion(key, new RuleVersionRow(0, rule.id(), nextVersion, status,
-                json.writeValueAsString(body), skillMarkdown(creator, rule.seriesName(), body, samples), samples, author, isDev, null),
+                json.writeValueAsString(body), markdownForRule(rule, creator, body, samples), samples, author, isDev, null),
                 clock.instant());
         if (analysisIds != null) {
             for (Long id : analysisIds.stream().distinct().toList()) {
@@ -174,8 +207,8 @@ public class RuleService {
         Matcher m = source == null ? null : SKILL_NAME.matcher(source);
         if (m == null || !m.find()) {
             RuleRow rule = mapper.rule(userId, version.ruleId()).orElseThrow(BusinessException::notFound);
-            source = skillMarkdown(creators.get(userId, rule.creatorId()), rule.seriesName(), body(version),
-                    version.sampleCount());
+            source = markdownForRule(rule, rule.creatorId() == null ? null : creators.get(userId, rule.creatorId()),
+                    body(version), version.sampleCount());
             m = SKILL_NAME.matcher(source);
             m.find();
         }
@@ -215,6 +248,17 @@ public class RuleService {
         String name = ("creator-" + creator.id() + "-" + Math.abs(series.hashCode())).toLowerCase();
         String description = creator.nickname() + "「" + series + "」系列的创作规则（样本 " + samples + " 条，"
                 + ("STABLE".equals(b.confidence()) ? "稳定" : "初步") + "），用于同风格创作；不包含参考商品事实。";
+        return skillMarkdown(name, description, b);
+    }
+
+    private String markdownForRule(RuleRow rule, CreatorRow creator, CreatorRuleBody body, int samples) {
+        if (creator != null) return skillMarkdown(creator, rule.seriesName(), body, samples);
+        var source = mapper.ruleReferenceSource(rule.userId(), rule.referenceVideoId()).orElseThrow(BusinessException::notFound);
+        return skillMarkdown("reference-" + source.id() + "-" + Math.abs(rule.seriesName().hashCode()),
+                "参考视频「" + source.title() + "」的「" + rule.seriesName() + "」创作规则（单视频样本，初步），用于创作参考；不包含参考商品事实。", body);
+    }
+
+    private static String skillMarkdown(String name, String description, CreatorRuleBody b) {
         return "---\nname: " + name + "\ndescription: " + yamlQuote(description) + "\nversion: 1.0.0\n---\n\n"
                 + "## 创作策略\n" + nz(b.strategy()) + "\n\n## 表达结构\n" + nz(b.structure()) + "\n\n## 视听方法\n"
                 + nz(b.audiovisual()) + "\n\n## 模板变量\n" + nz(b.variables()) + "\n\n## 证据与反例\n" + nz(b.evidence())

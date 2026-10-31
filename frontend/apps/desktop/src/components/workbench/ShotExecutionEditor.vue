@@ -64,7 +64,7 @@ function addSpeech(kind: 'NARRATION' | 'DIALOGUE'): void {
           <label>声音来源<select :value="item.source" :disabled="readonly" @change="cue(i, 'source', $event)"><option value="SYNTHESIZED" :disabled="item.kind === 'DIALOGUE'">独立配音</option><option value="NATIVE">视频原声</option></select></label></div>
         <div class="pair"><label>声音类型<select :value="item.kind" :disabled="readonly" @change="cue(i, 'kind', $event)"><option value="NARRATION">旁白</option><option value="DIALOGUE">画内人物对白</option><option value="OFFSCREEN_DIALOGUE">画外人物对白</option></select></label>
           <label v-if="item.source === 'SYNTHESIZED'">音色 ID<input :value="item.voice" :readonly="readonly" maxlength="80" @input="cue(i, 'voice', $event)" /></label></div>
-        <label v-if="item.source === 'SYNTHESIZED'">配音语速<input type="number" min="0.25" max="4" step="0.05" :value="item.speed ?? 1" :readonly="readonly" @input="cue(i, 'speed', $event)" /></label>
+        <label v-if="item.source === 'SYNTHESIZED'">配音语速<input type="number" min="0.25" max="4" step="0.01" :value="item.speed ?? 1" :readonly="readonly" @input="cue(i, 'speed', $event)" /></label>
         <label>本句原文<textarea :value="item.text" :readonly="readonly" rows="2" maxlength="1000" @input="cue(i, 'text', $event)" /></label>
         <p v-if="item.kind === 'DIALOGUE' && item.source === 'SYNTHESIZED'" class="muted">此旧条目只有独立配音，尚未接入音频驱动口型。新生成请切换视频原声，或改为画外人物对白。</p>
         <div class="pair"><label>开始（秒）<input type="number" min="0" :max="durationMs / 1000" step="0.1" :value="item.startMs / 1000" :readonly="readonly" @input="cue(i, 'startMs', $event)" /></label>

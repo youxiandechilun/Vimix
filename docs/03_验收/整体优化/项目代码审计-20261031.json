@@ -1,0 +1,314 @@
+{
+  "schemaVersion": 1,
+  "auditDate": "2026-10-31",
+  "timezone": "Asia/Shanghai",
+  "workspace": "E:/Vimix",
+  "scope": [
+    "backend/database静态边界",
+    "desktop/Electron",
+    "admin/brand",
+    "agent-host",
+    "Python数据源/媒体/语音/转写",
+    "运行与验收脚本",
+    "代码规范及检查入口"
+  ],
+  "context": {
+    "existingUncommittedChangesPreserved": true,
+    "databaseRootPasswordExcludedByUser": true,
+    "productionDatabaseWrites": false,
+    "paidModelCalls": false,
+    "uiRule": "创作工坊AI任务继续使用页内区域；未引入遮罩任务弹窗。"
+  },
+  "coverage": {
+    "backendJavaSourceFilesScanned": 349,
+    "frontendReachabilityModules": {
+      "desktop": 266,
+      "admin": 112
+    },
+    "hostRuntimeModules": 27,
+    "hostTestSourceFilesAtInitialScan": 30,
+    "approach": [
+      "跨目录资源/进程/异步/容器/SQL候选扫描",
+      "静态及动态导入和路由入口核对",
+      "明确问题的离线行为回归",
+      "类型检查与构建",
+      "各模块交叉复核"
+    ],
+    "limit": "不构成对每条业务路径或每个导出的形式化证明；未进行真实供应商、商业支付、完整安装包及整机持续负载验收。"
+  },
+  "fixes": [
+    {
+      "area": "backend",
+      "issue": "先readAllBytes再waitFor导致进程超时失效，输出读取无界",
+      "change": "统一BoundedProcess执行器，限时、限制进入堆的输出、检查退出码并清理进程；复用5处媒体路径及转写清理",
+      "files": [
+        "backend/src/main/java/com/vimix/common/process/BoundedProcess.java"
+      ]
+    },
+    {
+      "area": "backend",
+      "issue": "multipart整文件与整请求多份堆内存拷贝",
+      "change": "ofFile与concat流式上传，临时压缩图保留至提交结束",
+      "files": [
+        "backend/src/main/java/com/vimix/workbench/service/media/MediaHttp.java"
+      ]
+    },
+    {
+      "area": "backend",
+      "issue": "每个历史账号的容量锁永久保留",
+      "change": "按key引用计数并在最后调用finally释放，所有等待者保持同一monitor；50容量规则不变",
+      "files": [
+        "backend/src/main/java/com/vimix/workbench/service/StudioVideoCapacityGate.java"
+      ]
+    },
+    {
+      "area": "desktop",
+      "issue": "上传无界并发、队列截断隐藏活跃请求、重试同ID竞态",
+      "change": "最多3并发，其余排队；活跃任务不受30条历史上限影响；同ID复用原Promise并统一收尾",
+      "files": [
+        "frontend/apps/desktop/src/stores/uploads.ts"
+      ]
+    },
+    {
+      "area": "desktop",
+      "issue": "上传跨账号回填、File滞留及错误状态误判",
+      "change": "账号切换清空和取消；成功释放File；校验HTTP及产物；补超时和同步启动异常",
+      "files": [
+        "frontend/apps/desktop/src/stores/session.ts",
+        "frontend/apps/desktop/src/components/assets/UploadPanel.vue"
+      ]
+    },
+    {
+      "area": "electron",
+      "issue": "普通下载整视频arrayBuffer，检查路径后写入存在并发覆盖",
+      "change": "64KiB背压流式落盘，wx原子命名，失败只清理自身文件；规范来源、目录、文件名及声明长度",
+      "files": [
+        "frontend/apps/desktop/electron/fileDownload.ts",
+        "frontend/apps/desktop/electron/main.ts"
+      ]
+    },
+    {
+      "area": "host",
+      "issue": "一次回放整轮事件并无限累计诊断",
+      "change": "128事件/512KiB分页预算，允许必要的单个超大事件；诊断只保留最近256条，保留尾部正式回复",
+      "files": [
+        "agent-host/src/unit-output.ts",
+        "agent-host/src/unit-runner.ts"
+      ]
+    },
+    {
+      "area": "host",
+      "issue": "错误日志包含原始工具正文，畸形HTTP头可能逃逸回调",
+      "change": "诊断仅保留标识和固定状态；响应构造受控失败并终止子进程；统一异常清理",
+      "files": [
+        "agent-host/src/direct-fetch.ts",
+        "agent-host/src/unit-output.ts"
+      ]
+    },
+    {
+      "area": "host",
+      "issue": "非法ID接受后失败、图片超限静默截断、空令牌及端口URL缺少校验",
+      "change": "契约入口统一ID规则并拒绝超限，启动时验证配置；上传字节视图避免复制",
+      "files": [
+        "agent-host/src/contracts.ts",
+        "agent-host/src/config.ts",
+        "agent-host/src/unit-receipt.ts"
+      ]
+    },
+    {
+      "area": "source",
+      "issue": "请求体无长度上限，非法Content-Length可异常退出或阻塞读取",
+      "change": "1MiB上限、15秒socket空闲超时；拒绝重复长度与Transfer-Encoding；格式/深嵌套错误返回400",
+      "files": [
+        "integrations/douyin-source/source_service.py"
+      ]
+    },
+    {
+      "area": "media",
+      "issue": "1GiB分段下载一次排队约16384个Future，失败后仍继续执行队列",
+      "change": "仅维护最多32个调度窗口，失败发停止信号并取消待处理任务；分段复制按流执行",
+      "files": [
+        "integrations/media/direct_download.py"
+      ]
+    },
+    {
+      "area": "asr",
+      "issue": "转写迭代器完整物化后再转换成输出列表",
+      "change": "逐项处理，及时释放已处理的解码分句",
+      "files": [
+        "integrations/asr/transcribe.py"
+      ]
+    },
+    {
+      "area": "portability",
+      "issue": "个人原件目录、固定盘符FFmpeg/Java及Windows解释器路径硬编码",
+      "change": "外部原件用LAOMA_ORIGINAL_ROOT；FFmpeg用参数/环境/PATH；Java用JAVA_HOME/PATH；语音worker沿用当前解释器；虚拟环境路径按平台选择"
+    },
+    {
+      "area": "tooling",
+      "issue": "默认check遗漏回归组，错误目标静默成功，PATH新版pnpm不符合锁文件",
+      "change": "统一check_steps纳入所有离线回归；新增check integrations；执行前校验目标、依赖失败停止；Corepack读取固定pnpm；关闭父日志句柄"
+    },
+    {
+      "area": "consistency",
+      "issue": "缺少通用编辑约定，未使用参数未进入检查",
+      "change": "新增.editorconfig并匹配.gitattributes，宿主启用noUnusedLocals/noUnusedParameters；移除5处Python无用导入、模拟器未用参数及测试旧签名"
+    },
+    {
+      "area": "configuration",
+      "issue": "语音登记脚本内置管理员默认密码",
+      "change": "Web管理模式必须显式提供VIMIX_ADMIN_PASSWORD，本机bootstrap流程仍显式可选"
+    }
+  ],
+  "removedDeadFiles": [
+    "frontend/apps/desktop/src/components/studio/StudioAiDialog.vue",
+    "frontend/apps/desktop/src/components/workbench/ReferenceBrief.vue",
+    "frontend/apps/desktop/src/creation/laoma-storyboard-repair.ts",
+    "frontend/apps/admin/src/modules/models/model-list.ts",
+    "frontend/apps/admin/src/pages/CostsPage.vue",
+    "frontend/apps/admin/src/pages/CreditStatsPage.vue",
+    "frontend/apps/admin/src/pages/HostPage.vue",
+    "frontend/apps/admin/src/pages/ReconcilePage.vue",
+    "frontend/apps/admin/src/pages/TasksPage.vue",
+    "frontend/apps/admin/src/pages/listing/host-status.ts"
+  ],
+  "deadCodeNotes": "核对了静态/动态import、router和navigation。保留旧路由重定向、鉴权及现行统计行为测试，仅移除3条废弃实现专用测试。后端和宿主未凭名称猜测删除模块。",
+  "validation": {
+    "backendFullBeforeCapacityChange": {
+      "testClasses": 224,
+      "total": 1613,
+      "passed": 1076,
+      "skipped": 537,
+      "failed": 0,
+      "errors": 0,
+      "isolatedBuild": true,
+      "log": "data/audit/backend-20261031-full.log"
+    },
+    "backendAfterCapacityChange": {
+      "passed": 8,
+      "skipped": 2,
+      "failed": 0,
+      "log": "data/audit/backend-20261031-capacity.log"
+    },
+    "backendBoundary": "未配置VIMIX_SDK_BILLING_TEST_JDBC_URL；MySQL跳过不能视为通过；没有替换运行中backend/target。",
+    "desktop": {
+      "passed": 1533,
+      "failed": 0,
+      "skipped": 0,
+      "typecheck": true,
+      "rendererBuild": true,
+      "electronBuild": true,
+      "log": "logs/audit-frontend-desktop-final-20261031.log",
+      "externalOriginalArtifacts": "验证命令显式提供本机已有原件目录，源码不含个人目录默认值"
+    },
+    "admin": {
+      "passed": 129,
+      "failed": 0,
+      "skipped": 0,
+      "typecheck": true,
+      "build": true,
+      "log": "logs/audit-frontend-admin-20261031.log"
+    },
+    "host": {
+      "passed": 144,
+      "failed": 0,
+      "skipped": 0,
+      "typecheck": true,
+      "build": true,
+      "log": "logs/agent-host-audit-20261031.log",
+      "oversizedEventRegression": "真实Kernel.store持久化600KiB单事件后仍完整收集尾部回复"
+    },
+    "python": {
+      "source": 33,
+      "media": 26,
+      "speech": 6,
+      "asr": 5,
+      "scripts": 21,
+      "total": 91,
+      "failed": 0,
+      "command": ".venv/Scripts/python.exe scripts/manage.py check integrations"
+    },
+    "pythonFinalChecks": "后续仅清理无用导入和调整检查输出编码；全部Python文件compileall通过，脚本21项和语音6项复核通过。",
+    "diffWhitespaceCheck": true
+  },
+  "downloadBenchmark": {
+    "date": "2026-10-31",
+    "node": "22.23.2",
+    "platform": "Windows",
+    "workload": "128 MiB loopback HTTP download; independent Node processes; same in-process 64 KiB fixture server; single run per method",
+    "measurement": "process.memoryUsage sampled every 2 ms and after materialization/completion",
+    "limitation": "Synthetic download-path comparison; not a full Electron application or whole-project RSS benchmark",
+    "samples": [
+      {
+        "mode": "buffered",
+        "fileMiB": 128,
+        "elapsedMs": 262,
+        "baselineRssMiB": 62.17,
+        "peakRssMiB": 454.02,
+        "rssGrowthMiB": 391.85,
+        "peakExternalMiB": 388.7,
+        "externalGrowthMiB": 385.01
+      },
+      {
+        "mode": "streamed",
+        "fileMiB": 128,
+        "elapsedMs": 248,
+        "baselineRssMiB": 61.95,
+        "peakRssMiB": 98.94,
+        "rssGrowthMiB": 36.99,
+        "peakExternalMiB": 37.06,
+        "externalGrowthMiB": 33.37
+      }
+    ]
+  },
+  "remaining": [
+    {
+      "priority": "P2",
+      "area": "frontend",
+      "issue": "项目草稿、pending-context、workflow模块级Map随浏览项目累积",
+      "next": "按已落盘/未保存/付费待核状态分层回收，不能直接LRU删除幂等请求标识"
+    },
+    {
+      "priority": "P2",
+      "area": "backend",
+      "issue": "GenerationResumeService逐镜回溯祖先链重复查询",
+      "next": "单次请求级缓存步骤、验收和候选，保留归属及文件一致性检查"
+    },
+    {
+      "priority": "P2-when-scaling",
+      "area": "backend",
+      "issue": "StudioVideoCapacityGate仅保证单JVM准入",
+      "next": "部署多后端实例前采用分布式准入"
+    },
+    {
+      "priority": "P3",
+      "area": "architecture",
+      "issue": "大型工坊组件/composable和Chat/AI/Generation服务职责耦合",
+      "next": "按输入冻结、执行状态、恢复、持久化和发布逐步拆分"
+    },
+    {
+      "priority": "P3",
+      "area": "electron",
+      "issue": "sandbox:false与现有ESM preload有关",
+      "next": "配套改造preload打包与真实Electron验收；当前contextIsolation:true、nodeIntegration:false"
+    },
+    {
+      "priority": "P3",
+      "area": "bundles",
+      "issue": "后台主包约1.06MB，工坊engine chunk约838KB",
+      "next": "按功能边界进一步拆包，并专项验证安装产物"
+    },
+    {
+      "priority": "P3",
+      "area": "source",
+      "issue": "socket仅为空闲超时，ThreadingHTTPServer并发线程未设总量限制",
+      "next": "需要持续并发负载部署时增加请求总预算及准入限制"
+    },
+    {
+      "priority": "P3",
+      "area": "process",
+      "issue": "进程磁盘输出按100ms检测，父进程先退出的孤儿句柄仍可强化回收",
+      "next": "按实际进程树场景补回收能力；进入堆的数据已受长度限制"
+    }
+  ]
+}

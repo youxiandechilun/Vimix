@@ -45,6 +45,39 @@ test("默认只报价图片，完整方案与镜头可查看，未确认前不�
   assert.equal(writes, 0);
 });
 
+test("完整媒体报价一次披露最多两轮原上限内AI修复，不增加另一层确认或长期授权",async context=>{
+  mockReads(context);const calls=[];context.mock.method(workbenchApi,'confirm',async(...args)=>{calls.push(args);});
+  const view=await mountComponent(context,ConfirmGenerateDialog,{open:true,planId:6,stage:'SMART'});
+  assert.match(textOf(view.body),/AI最多自动修复2轮/);assert.match(textOf(view.body),/文字规划、重生成、复检和已发生费用合计不超过本次确认上限/);
+  assert.match(textOf(view.body),/参考复刻内容验收失败且修复条件满足时/);
+  assert.match(textOf(view.body),/设定、模型、价格变化或额度不足时暂停/);assert.equal(calls.length,0);
+  assert.equal(view.nodes().filter(node=>node.tag==='input'&&node.props.type==='checkbox').length,0);
+  await click(button(view,'确认费用并自动成片'));assert.equal(calls.length,1);assert.equal(calls[0][2],'2000000');
+});
+
+for (const speechMode of ['VIDEO_NATIVE', 'SILENT']) test(`独立音轨为空的${speechMode}方案按实际报价确认成片，不强制独立配音`, async context => {
+  mockReads(context);
+  context.mock.method(workbenchApi, 'plan', async id => {
+    const value = plan(id);
+    value.plan.outputKind = 'VIDEO'; value.plan.voicePlan = speechMode === 'VIDEO_NATIVE' ? '视频原生对白' : '无声过渡';
+    value.audioTimeline = { segments: [] };
+    value.shots[0].executionJson = JSON.stringify({ transition: 'REBUILD', speech: speechMode === 'VIDEO_NATIVE'
+      ? [{ kind: 'DIALOGUE', source: 'VIDEO_NATIVE', speaker: '男友', text: '你来了', startMs: 0, endMs: 1500 }] : [], effects: [], acceptance: [] });
+    return value;
+  });
+  const calls = [];
+  context.mock.method(workbenchApi, 'confirm', async (...args) => { calls.push(args); });
+  const view = await mountComponent(context, ConfirmGenerateDialog, { open: true, planId: 6, stage: 'SMART' });
+  const generate = button(view, '确认费用并自动成片');
+  assert.equal(generate.props.disabled, false);
+  assert.doesNotMatch(textOf(view.body), /口播配音模型/);
+  assert.equal(calls.length, 0);
+  await click(generate);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], 6);
+  assert.equal(calls[0][2], '2000000');
+});
+
 test("独立视频确认按实际首帧与辅助图区分输入，纯文字不冒称图生视频或报价图片", async context => {
   mockReads(context);
   let withImages = true;

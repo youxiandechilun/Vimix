@@ -35,6 +35,30 @@ function call(baseUrl: string, signal?: AbortSignal): Promise<Response> {
   });
 }
 
+test("工坊空闲时限由实际响应块续期，不限制持续输出总时长", { timeout: 10_000 }, async context => {
+  const expected = "a".repeat(8);
+  const { guard, upstreamUrl } = await fixture(context, (_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    let count = 0;
+    const interval = setInterval(() => { res.write("a"); if (++count === 8) { clearInterval(interval); res.end(); } }, 30);
+    res.once("close", () => clearInterval(interval));
+  });
+  const registered = guard.register(upstreamUrl, null, "openai-completions", { idleTimeoutMs: 100 });
+  const response = await call(registered.baseUrl);
+  assert.equal(await response.text(), expected); assert.equal(registered.timing.requests[0]?.outcome, "completed");
+  assert.ok((registered.timing.requests[0]?.elapsedMs ?? 0) > 100); registered.release();
+});
+
+test("工坊已返回部分响应却长期无新字节时结束原流并标记超时", { timeout: 10_000 }, async context => {
+  const { guard, upstreamUrl } = await fixture(context, (_req, res) => { res.writeHead(200, { "Content-Type": "text/event-stream" }); res.write("data: partial\n\n"); });
+  const registered = guard.register(upstreamUrl, null, "openai-completions", { idleTimeoutMs: 100 });
+  const response = await call(registered.baseUrl);
+  await assert.rejects(response.text());
+  assert.equal(registered.failureCode, "UPSTREAM_RESPONSE_INTERRUPTED");
+  assert.equal(registered.timing.requests[0]?.failure?.kind, "timeout");
+  assert.equal(registered.timing.requests[0]?.outcome, "interrupted"); registered.release();
+});
+
 test("成功响应边产生边透传，原始多行 SSE、UTF-8 与 usage 字节不变", { timeout: 10000 }, async context => {
   let finish: (() => void) | undefined;
   const prefix = "event: custom\r\ndata: {\"text\":\"中文\",\r\ndata: \"part\":1}\r\n\r\n";
@@ -60,6 +84,19 @@ test("成功响应边产生边透传，原始多行 SSE、UTF-8 与 usage 字节
   while (true) { const next = await reader.read(); if (next.done) break; chunks.push(next.value); }
   assert.deepEqual(Buffer.concat(chunks), Buffer.from(prefix + tail));
   assert.equal(route.failureCode, null);
+  const timing = route.timing;
+  assert.equal(timing.requestCount, 1);
+  assert.equal(timing.omittedRequests, 0);
+  const request = timing.requests[0]; assert.ok(request);
+  assert.equal(request.requestBytes, 2);
+  assert.equal(request.responseStatus, 200);
+  assert.equal(request.receivedBytes, Buffer.byteLength(prefix + tail));
+  assert.equal(request.outcome, "completed");
+  assert.ok(request.headersMs !== null && request.firstByteMs !== null && request.lastByteMs !== null
+    && request.elapsedMs !== null && request.headersMs <= request.firstByteMs
+    && request.firstByteMs <= request.lastByteMs && request.lastByteMs <= request.elapsedMs);
+  assert.equal(JSON.stringify(timing).includes("中文"), false);
+  assert.equal(JSON.stringify(timing).includes("usage"), false);
   route.release();
   assert.equal((await call(route.baseUrl)).status, 404);
 });
@@ -115,6 +152,11 @@ test("非成功状态保留脱敏错误结构和重试头，成功后清除上�
   await (await call(route.baseUrl)).text();
   assert.equal(route.failureCode, null);
   assert.equal(f.logs.join("\n").includes("private-key-value"), false);
+  assert.equal(route.timing.requestCount, 5);
+  assert.deepEqual(route.timing.requests.map(item => item.responseStatus), [401, 429, 503, 400, 200]);
+  assert.deepEqual(route.timing.requests.map(item => item.outcome), ["http-error", "http-error", "http-error", "http-error", "completed"]);
+  assert.equal(JSON.stringify(route.timing).includes("private-key-value"), false);
+  assert.equal(JSON.stringify(route.timing).includes("vendor-error-code"), false);
   route.release();
 });
 
@@ -146,6 +188,8 @@ test("已交付部分响应后上游断开，下游仍为原200并读取失败�
   assert.ok(disconnect); disconnect();
   await assert.rejects(reader.read());
   assert.equal(route.failureCode, "UPSTREAM_RESPONSE_INTERRUPTED");
+  assert.equal(route.timing.requests[0]?.outcome, "interrupted");
+  assert.equal(route.timing.requests[0]?.receivedBytes, Buffer.byteLength("data: partial\n\n"));
   route.release();
 });
 
@@ -165,6 +209,50 @@ test("下游取消会关闭上游，不把用户取消记录为供应商故障",
   await assert.rejects(reader.read());
   await closed;
   assert.equal(route.failureCode, null);
+  assert.equal(route.timing.requests[0]?.outcome, "downstream-closed");
+  route.release();
+});
+
+test("响应头和正文分别计时，未到正文时不宣称收到首字节，数字快照不能改写内部状态", async context => {
+  let finish: (() => void) | undefined;
+  const f = await fixture(context, (_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/event-stream" }); res.flushHeaders();
+    finish = () => res.end("data: private-payload\n\n");
+  });
+  const route = f.guard.register(f.upstreamUrl, "private-secret");
+  const response = await call(route.baseUrl);
+  const pending = route.timing.requests[0]; assert.ok(pending);
+  assert.notEqual(pending.headersMs, null);
+  assert.equal(pending.firstByteMs, null);
+  assert.equal(pending.outcome, "pending");
+  // Returned snapshots are detached even when an untyped consumer mutates them.
+  (pending as { receivedBytes: number }).receivedBytes = 123456;
+  assert.equal(route.timing.requests[0]?.receivedBytes, 0);
+  assert.ok(finish); finish();
+  assert.equal(await response.text(), "data: private-payload\n\n");
+  const completed = route.timing.requests[0]; assert.ok(completed);
+  assert.equal(completed.receivedBytes, Buffer.byteLength("data: private-payload\n\n"));
+  assert.equal(completed.outcome, "completed");
+  assert.equal(JSON.stringify(route.timing).includes("private"), false);
+  route.release();
+});
+
+test("首响应头之前连接失败也保留数值终态，不记录上游URL和凭据", async context => {
+  const f = await fixture(context, (_req, res) => { res.destroy(); });
+  const route = f.guard.register(f.upstreamUrl, "private-secret");
+  const response = await call(route.baseUrl); await response.text();
+  assert.equal(response.status, 502);
+  const timing = route.timing.requests[0]; assert.ok(timing);
+  assert.equal(timing.outcome, "upstream-error");
+  assert.equal(timing.headersMs, null);
+  assert.equal(timing.firstByteMs, null);
+  assert.equal(timing.receivedBytes, 0);
+  assert.equal(timing.failure?.transport, "fetch");
+  assert.equal(timing.failure?.phase, "response-headers");
+  assert.equal(timing.failure?.kind, "socket");
+  assert.ok(timing.elapsedMs !== null);
+  assert.equal(JSON.stringify(route.timing).includes("private"), false);
+  assert.equal(JSON.stringify(route.timing).includes(f.upstreamUrl), false);
   route.release();
 });
 

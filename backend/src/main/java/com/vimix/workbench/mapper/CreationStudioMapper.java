@@ -13,6 +13,13 @@ import org.apache.ibatis.annotations.Update;
 
 @Mapper
 public interface CreationStudioMapper {
+    @Update("UPDATE project_studio_plan SET workshop='MEDIA' WHERE plan_id=#{planId}")
+    int markMedia(@Param("planId") long planId);
+
+    @Select("SELECT DISTINCT p.id FROM plan_version p JOIN plan_shot s ON s.plan_version_id=p.id"
+            + " JOIN project_studio_asset_plan_item i ON i.shot_id=s.id WHERE p.project_id=#{projectId} ORDER BY p.id DESC LIMIT 50")
+    List<Long> assetPlanIds(@Param("projectId") long projectId);
+
     @Select("SELECT project_id, revision, document_json, updated_at FROM project_studio_document WHERE project_id=#{projectId}")
     Optional<Row> find(@Param("projectId") long projectId);
 

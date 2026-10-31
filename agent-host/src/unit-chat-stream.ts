@@ -1,12 +1,12 @@
 import type { FoundationEvent, Kernel } from "@local/agent-foundation";
-import type { ChatStreamSnapshot } from "./contracts.js";
+import type { ChatStreamSnapshot, UnitStatus } from "./contracts.js";
 import { ChatStreamState } from "./chat-stream-state.js";
 
 /** 仅使用 SDK 发布声明中公开的 Store 事件、游标及回放成员。 */
 type EventSource = Pick<Kernel["store"], "events" | "eventCursor" | "replay">;
 
 export interface UnitChatStream {
-  stop(): Promise<void>;
+  stop(status?: UnitStatus): Promise<void>;
   cancel(): void;
 }
 
@@ -18,15 +18,35 @@ export interface ChatStreamTiming {
   snapshots: number;
   reportFailures: number;
   maxReportMs: number;
+  firstReasoningMs: number | null;
+  firstToolArgumentsMs: number | null;
+  toolArgumentEvents: number;
+  toolArgumentCharacters: number;
+  toolArgumentBytes: number;
+  assistantStarts: number;
+  assistantCommits: number;
+  assistantDiscards: number;
+  modelRouteSelections: number;
+  modelStepsStarted: number;
+  modelStepsCompleted: number;
+  modelStepErrors: number;
+  modelStepAborts: number;
+  recoverySchedules: number;
+  toolsStarted: number;
+  toolsSettled: number;
+  lastActivityMs: number | null;
+  maxActivityGapMs: number;
+  idleBeforeStopMs: number | null;
 }
 
 /** 展示传输独立于模型执行：单在途请求，后续变化合并为最新完整快照。 */
 export function followChatStream(source: EventSource, runId: string,
   report: (snapshot: ChatStreamSnapshot, signal: AbortSignal) => Promise<void>,
   options: { mergeMs?: number; reportTimeoutMs?: number; stopTimeoutMs?: number; secrets?: readonly string[];
+    planTools?: readonly string[];
     timing?: (value: ChatStreamTiming) => void } = {},
 ): UnitChatStream {
-  const state = new ChatStreamState(options.secrets);
+  const state = new ChatStreamState(options.secrets, { planTools: options.planTools });
   const lifetime = new AbortController();
   let accepting = true;
   let cancelled = false;
@@ -38,13 +58,20 @@ export function followChatStream(source: EventSource, runId: string,
   let completion: Promise<void> | undefined;
   const started = performance.now();
   const timing: ChatStreamTiming = { deltaEvents: 0, deltaCharacters: 0, firstDeltaMs: null,
-    maxDeltaGapMs: 0, snapshots: 0, reportFailures: 0, maxReportMs: 0 };
+    maxDeltaGapMs: 0, snapshots: 0, reportFailures: 0, maxReportMs: 0,
+    firstReasoningMs: null, firstToolArgumentsMs: null, toolArgumentEvents: 0,
+    toolArgumentCharacters: 0, toolArgumentBytes: 0, assistantStarts: 0, assistantCommits: 0,
+    assistantDiscards: 0, modelRouteSelections: 0, modelStepsStarted: 0, modelStepsCompleted: 0,
+    modelStepErrors: 0, modelStepAborts: 0, recoverySchedules: 0, toolsStarted: 0, toolsSettled: 0,
+    lastActivityMs: null, maxActivityGapMs: 0, idleBeforeStopMs: null };
   let lastDelta: number | null = null;
   let reportedTiming = false;
 
   function finishTiming(): void {
     if (reportedTiming) return;
     reportedTiming = true;
+    timing.idleBeforeStopMs = timing.lastActivityMs === null ? null
+      : Math.max(0, Math.round(performance.now() - started) - timing.lastActivityMs);
     try { options.timing?.({ ...timing }); } catch { /* 诊断不影响单元结果。 */ }
   }
 
@@ -97,6 +124,35 @@ export function followChatStream(source: EventSource, runId: string,
         if (event.seq <= cursor) return;
         cursor = event.seq;
       }
+      // 这里只数 SDK 已有事件；不保留推理、正文或参数，不重复解析供应商协议。
+      const elapsed = Math.round(performance.now() - started);
+      const textDelta = typeof event.data.text === "string" && event.data.text.length > 0;
+      const activity = textDelta && (event.type === "assistant.message.delta"
+        || event.type === "assistant.reasoning.delta" || event.type === "tool.arguments.delta");
+      if (activity) {
+        if (timing.lastActivityMs !== null) timing.maxActivityGapMs = Math.max(timing.maxActivityGapMs, elapsed - timing.lastActivityMs);
+        timing.lastActivityMs = elapsed;
+      }
+      if (event.type === "assistant.reasoning.delta" && textDelta) timing.firstReasoningMs ??= elapsed;
+      if (event.type === "tool.arguments.delta" && textDelta) {
+        timing.firstToolArgumentsMs ??= elapsed;
+        timing.toolArgumentEvents++;
+        timing.toolArgumentCharacters += (event.data.text as string).length;
+        timing.toolArgumentBytes += Buffer.byteLength(event.data.text as string, "utf8");
+      }
+      if (event.type === "assistant.message.started") timing.assistantStarts++;
+      if (event.type === "assistant.message.committed") timing.assistantCommits++;
+      if (event.type === "assistant.message.discarded") timing.assistantDiscards++;
+      if (event.type === "model.route.selected") timing.modelRouteSelections++;
+      if (event.type === "model-step.started") timing.modelStepsStarted++;
+      if (event.type === "model-step.completed") {
+        timing.modelStepsCompleted++;
+        if (event.data.stopReason === "error") timing.modelStepErrors++;
+        if (event.data.stopReason === "aborted") timing.modelStepAborts++;
+      }
+      if (event.type === "model.recovery.scheduled") timing.recoverySchedules++;
+      if (event.type === "tool.started") timing.toolsStarted++;
+      if (event.type === "tool.settled") timing.toolsSettled++;
       if (event.type === "assistant.message.delta" && typeof event.data.text === "string" && event.data.text) {
         const now = performance.now();
         timing.deltaEvents++;
@@ -138,9 +194,10 @@ export function followChatStream(source: EventSource, runId: string,
       lifetime.abort();
       state.clear();
     },
-    stop(): Promise<void> {
+    stop(status?: UnitStatus): Promise<void> {
       if (!completion) {
         detach();
+        dirty = state.finish(status) || dirty;
         completion = (async () => {
           const deadline = setTimeout(() => { cancelled = true; dirty = false; lifetime.abort(); }, options.stopTimeoutMs ?? 5_000);
           try { await drain(); }

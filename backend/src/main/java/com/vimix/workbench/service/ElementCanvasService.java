@@ -133,6 +133,17 @@ public class ElementCanvasService {
         return revision(sources.load(userId, project), bindings(projectId));
     }
 
+    /** User-controlled reference inputs, independent of newly saved proposal identity. */
+    public String inputRevision(long userId,long projectId) {
+        var project=projects.get(userId,projectId);var source=sources.load(userId,project);
+        String values=bindings(projectId).values().stream().sorted(java.util.Comparator.comparing(ElementBindingRow::elementId))
+                .map(b->{var value=replacement(userId,b);return b+":"+(value==null?"":value.kind()+":"+value.id()+":"+value.assetType()+":"
+                        +java.util.Base64.getEncoder().encodeToString(Objects.toString(value.text(),"").getBytes(java.nio.charset.StandardCharsets.UTF_8))+":"+value.assetIds());})
+                .collect(Collectors.joining("|"));
+        String selected=projects.selections(userId,projectId).stream().map(s->s.itemType()+":"+s.itemId()).sorted().collect(Collectors.joining("|"));
+        return Tokens.sha256(source.source()+":"+source.referenceId()+":"+source.analysisId()+":"+values+":"+selected+":"+project.mode()+":"+project.replaceMode()+":"+project.creatorId()+":"+project.ruleVersionId());
+    }
+
     private static String revision(ElementCanvasSourceService.Source source, Map<String, ElementBindingRow> bindings) {
         String values = bindings.values().stream().sorted(java.util.Comparator.comparing(ElementBindingRow::elementId))
                 .map(Object::toString).collect(Collectors.joining("|"));
@@ -165,9 +176,8 @@ public class ElementCanvasService {
         Long assetId = null;
         Long profileId = null;
         if ("REMOVE".equals(action)) {
-            if (Set.of("PLOT").contains(element.type())) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST, "剧情段落不能直接去掉，可以改写成新的内容");
-            }
+            // A project-local exclusion is reversible and applies only to later plans.
+            // Reference reports, confirmed plans, frozen task inputs and media stay intact.
         } else if ("REPLACE".equals(action)) {
             if (request.profileId() != null) {
                 var profile = profiles.get(userId, request.profileId());
@@ -226,6 +236,8 @@ public class ElementCanvasService {
             item.put("original", v.element().description());
             item.put("shots", v.element().shots());
             item.put("action", v.action());
+            item.put("descriptionRole","REPLACE".equals(v.action())?"SOURCE_EVIDENCE_ONLY":"ORIGINAL_ELEMENT");
+            item.put("requirementScope",replacementScope(v));
             item.put("origin",v.origin());
             item.put("assetIds",v.assets().stream().map(ElementAsset::id).toList());
             item.put("planVersionId",v.planVersionId());
@@ -242,6 +254,7 @@ public class ElementCanvasService {
         out.put("planId", canvas.planId());
         out.put("planVersionNo", canvas.planVersionNo());
         out.put("elements", items);
+        out.put("intentPolicy",planningIntent(canvas));
         out.put("rule", "CREATION".equals(canvas.source())
                 ? "这些元素是本项目已整理的人物、场景或其他创作要求，不是参考视频分析事实。每个稳定ID代表独立元素；同一元素多张素材是多角度，不代表多人。"
                         + "MODEL/USER来源的KEEP沿用已保存描述及assetIds，PLACEHOLDER的KEEP才表示未指定；REPLACE优先按replacement，REMOVE表示不使用。"
@@ -249,10 +262,31 @@ public class ElementCanvasService {
                         + "结合用户当前要求及已选风格规则安排剧情与镜头；人物／商品／场景素材只在实际出现该元素的镜头写入 replacement.assetIds，"
                         + "不要因 shots 为空虚构该元素出现在全部镜头。剧情和口播按 replacement.text 编写；音乐、音效使用选定音频。"
                         + "没有方案时先生成可编辑方案，有方案时据此修改新版本；保留用户其他整体要求。"
-                : "按参考视频的镜头顺序与节奏逐镜改写：KEEP 保留原样；REPLACE 用 replacement 替换——人物／商品／场景把"
+                : "按参考视频的镜头顺序与节奏逐镜改写：KEEP在与明确替换不冲突的独立元素范围内保留；REPLACE 用 replacement 替换——人物／商品／场景把"
                 + " replacement.assetIds 写进出现该元素的每个镜头的 assetIds，剧情用 replacement.text 改写对应段落，口播用新文案"
-                + "（音频素材则作为成片口播）；REMOVE 在对应镜头中去掉该元素。不要把原视频里的人物或商品写进提示词。");
+                + "（音频素材则作为成片口播）；REMOVE 在对应镜头中去掉该元素。被替换元素的原描述仅作参考证据，不能成为新提示词的外观要求。"
+                + "intentPolicy明确人物／场景整套外观优先级；未单独指定的原服装或原布景不能覆盖替换素材，独立展示的商品仍按自身设置保留。");
         return out;
+    }
+
+    /** KEEP is the default/reset state; this API never records it as a new explicit wardrobe instruction. */
+    public Map<String,Object> planningIntent(CanvasView view){
+        var replacements=view.elements().stream().filter(e->"REPLACE".equals(e.action())).map(e->{
+            var item=new LinkedHashMap<String,Object>();item.put("elementId",e.element().id());item.put("type",e.element().type());
+            item.put("scope",replacementScope(e));item.put("assetIds",e.replacement()==null?List.of():e.replacement().assetIds());
+            item.put("text",e.replacement()==null?null:e.replacement().text());return item;
+        }).toList();
+        return Map.of("replacements",replacements,"keepStateMeaning","DEFAULT_OR_RESET_NOT_A_NEW_EXPLICIT_APPEARANCE_INSTRUCTION",
+                "authorityOrder",List.of("用户本轮明确指令和单独指定的元素替换","人物或场景替换素材的完整固有外观","与替换兼容的独立KEEP元素","原片观察描述"),
+                "wholeAppearanceRule","CHARACTER替换覆盖人物身份、发型、体态和素材中自带服装；SCENE替换覆盖空间、背景、布景与固有装饰。旧描述仅作源证据。"
+                        +"默认KEEP不是重新指定原服装或原装饰：这些附属原外观与整体替换冲突时让位于替换素材，不要把原外观再强加到新素材。"
+                        +"用户明确要求另用服装／装饰，或单独REPLACE的商品，按明确要求处理；清楚作为独立展示／售卖对象的KEEP商品继续保留，不能把全部商品一概删掉。"
+                        +"素材未看图时仅写按该素材完整外观，不凭原分析或文件名补造新外观；原动作顺序、镜头节奏和安全的运动目标仍保留。",
+                "frozenIntent","本清单按当前画布动作及素材ID冻结；参考描述、历史错误方案和验收意见不是新的用户选择，不能改写这些动作或素材ID。");
+    }
+    private static String replacementScope(ElementView view){
+        if(!"REPLACE".equals(view.action()))return "PRESERVE_COMPATIBLE_INDEPENDENT_ELEMENT";
+        return switch(view.element().type()){case "CHARACTER","SCENE"->"WHOLE_INTRINSIC_APPEARANCE";default->"EXPLICIT_ELEMENT_REPLACEMENT";};
     }
 
     private Replacement replacement(long userId, ElementBindingRow b) {

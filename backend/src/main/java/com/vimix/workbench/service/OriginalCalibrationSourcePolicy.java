@@ -17,7 +17,7 @@ final class OriginalCalibrationSourcePolicy {
     private static final Set<String> TEMPLATES=Set.of(DIRECTOR,"短剧15秒分镜专用","短剧专用15秒分镜","短剧专用30秒分镜",
             "老马AI短剧","短剧专用","首尾帧（弯弓重排）","标准分镜","自由创作");
     private static final JsonMapper JSON=JsonMapper.builder().build();
-    private static final Set<String> EDITOR_MEDIA=Set.of("imageUrl","videoUrl","imageCandidateId","videoCandidateId",
+    private static final Set<String> EDITOR_MEDIA=Set.of("imageUrl","videoUrl","imageAssetId","videoAssetId","imageCandidateId","videoCandidateId",
             "firstFrameAssetId","firstFrameUrl","firstFrameSignature","firstFrameSignatureVersion","firstFrameSource","firstFrameSourceCandidateId");
     private OriginalCalibrationSourcePolicy() { }
 

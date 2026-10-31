@@ -120,6 +120,9 @@ public class ProjectForkCopier {
             }
             payload = json.writeValueAsString(new ChatService.PlanCard(planId));
             status = "DONE";
+        } else if ("TEXT".equals(kind)) {
+            // Historical attachments and public process projections are read-only message data.
+            payload = source.payloadJson();
         } else if ("TASK".equals(kind)) {
             kind = "NOTICE";
             content = "原对话的生成任务保留在原对话中；分叉不会复制或重新执行该任务。";

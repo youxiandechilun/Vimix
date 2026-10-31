@@ -14,7 +14,7 @@
     "test": "node --test \"dist/test/**/*.test.js\""
   },
   "dependencies": {
-    "@local/agent-foundation": "file:vendor/local-agent-foundation-0.14.0-afb338f.tgz"
+    "@local/agent-foundation": "file:vendor/local-agent-foundation-0.14.1-edf9ad3.tgz"
   },
   "devDependencies": {
     "@types/node": "22.20.5",

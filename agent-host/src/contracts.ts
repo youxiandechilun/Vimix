@@ -29,9 +29,11 @@ export interface InlineSkill {
   readonly source: string;
 }
 
-export const INLINE_SKILL_NAME = /^creator-[a-z0-9-]{3,56}$/;
+export const INLINE_SKILL_NAME = /^(?:creator|reference)-[a-z0-9-]{3,56}$/;
 export const INLINE_SKILL_MAX_BYTES = 64 * 1024;
 const INLINE_SKILL_MAX_COUNT = 2;
+export const UNIT_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
+export const UNIT_IMAGE_LIMIT = 20;
 
 export interface UnitRequest {
   readonly unitId: string;
@@ -41,6 +43,8 @@ export interface UnitRequest {
   readonly route: UnitRoute;
   readonly instructions: string;
   readonly text: string;
+  /** Backend-owned Studio JSON contract, executed by the SDK's native output tool. */
+  readonly outputSchema?: Record<string, unknown>;
   readonly images: readonly UnitImage[];
   readonly skillNames: readonly string[];
   readonly inlineSkills: readonly InlineSkill[];
@@ -54,6 +58,38 @@ export interface ChatStreamSnapshot {
   readonly sequence: number;
   readonly messages: readonly { readonly sdkMessageId: string; readonly text: string }[];
   readonly progressText: string | null;
+  readonly process?: ChatPublicProcess;
+}
+
+export interface ChatProcessActivity {
+  readonly id: string;
+  readonly label: string;
+  readonly status: "RUNNING" | "DONE" | "FAILED";
+  /** Phase start offset from this process observer's monotonic origin. */
+  readonly elapsedMs: number;
+}
+
+export interface ChatDraftShot {
+  readonly shotNo: number;
+  readonly durationSec: number | null;
+  readonly visual: string;
+  readonly action: string;
+  readonly copy: string;
+  readonly subtitle: string;
+  readonly audioNote: string;
+  readonly state: "WRITING" | "SAVED";
+}
+
+export interface ChatPublicProcess {
+  readonly activities: readonly ChatProcessActivity[];
+  readonly draft: null | {
+    readonly title: string | null;
+    readonly targetDurationSec: number | null;
+    readonly savedShots: number;
+    readonly durationSec: number;
+    readonly complete: boolean;
+    readonly shots: readonly ChatDraftShot[];
+  };
 }
 
 export interface UnitResult {
@@ -123,8 +159,33 @@ function inlineSkills(record: Record<string, unknown>): InlineSkill[] {
 const ADAPTERS: readonly TextAdapter[] = ["openai-completions", "openai-responses", "anthropic-messages"];
 const PURPOSES: readonly UnitPurpose[] = ["CHAT", "ANALYSIS", "DISTILL", "VIDEO_REVIEW", "STUDIO"];
 
+function outputSchema(raw: Record<string, unknown>, purpose: string): Record<string, unknown> | undefined {
+  const value = raw.outputSchema;
+  if (value === undefined || value === null) return undefined;
+  if (purpose !== "STUDIO" || !isRecord(value) || value.type !== "object") throw new ContractError("outputSchema 仅接受工坊对象结构");
+  let serialized: string;
+  try { serialized = JSON.stringify(value); } catch { throw new ContractError("outputSchema 必须是 JSON 对象"); }
+  if (Buffer.byteLength(serialized, "utf8") > 64 * 1024) throw new ContractError("outputSchema 超出大小上限");
+  const visit = (item: unknown, depth: number): void => {
+    if (depth > 32) throw new ContractError("outputSchema 超出嵌套上限");
+    if (item === null || typeof item !== "object") return;
+    if (!Array.isArray(item)) {
+      const object = item as Record<string, unknown>;
+      if (object.$async === true || typeof object.$ref === "string" && !object.$ref.startsWith("#"))
+        throw new ContractError("outputSchema 不允许异步或外部引用");
+    }
+    for (const child of Object.values(item)) visit(child, depth + 1);
+  };
+  // Snapshot the contract; SDK performs the complete schema validation before execution.
+  const checked = JSON.parse(serialized) as Record<string, unknown>;
+  visit(checked, 0);
+  return checked;
+}
+
 export function parseUnitRequest(raw: unknown): UnitRequest {
   if (!isRecord(raw)) throw new ContractError("请求体必须是对象");
+  const unitId = str(raw, "unitId", 64);
+  if (!UNIT_ID_PATTERN.test(unitId) || unitId.trim() !== unitId) throw new ContractError("非法单元标识");
   const routeRaw = raw.route;
   if (!isRecord(routeRaw)) throw new ContractError("缺少 route");
   const adapter = str(routeRaw, "adapter");
@@ -135,14 +196,17 @@ export function parseUnitRequest(raw: unknown): UnitRequest {
   if (!PURPOSES.includes(purpose as UnitPurpose)) throw new ContractError("不支持的单元用途");
   const imagesRaw = raw.images;
   const images: UnitImage[] = [];
+  if (imagesRaw !== undefined && imagesRaw !== null && (!Array.isArray(imagesRaw) || imagesRaw.length > UNIT_IMAGE_LIMIT)) {
+    throw new ContractError(`images 必须是最多 ${UNIT_IMAGE_LIMIT} 张图片的数组`);
+  }
   if (Array.isArray(imagesRaw)) {
-    for (const item of imagesRaw.slice(0, 20)) {
+    for (const item of imagesRaw) {
       if (!isRecord(item)) throw new ContractError("images 无效");
       images.push({ name: str(item, "name", 180), mimeType: str(item, "mimeType", 60), base64: str(item, "base64", 8_000_000) });
     }
   }
   return {
-    unitId: str(raw, "unitId", 64),
+    unitId,
     unitToken: str(raw, "unitToken", 128),
     billingAccount,
     purpose: purpose as UnitPurpose,
@@ -161,6 +225,7 @@ export function parseUnitRequest(raw: unknown): UnitRequest {
     },
     instructions: str(raw, "instructions", 100_000),
     text: str(raw, "text", 100_000),
+    outputSchema: outputSchema(raw, purpose),
     images,
     skillNames: strArray(raw, "skillNames"),
     inlineSkills: inlineSkills(raw),

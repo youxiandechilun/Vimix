@@ -80,3 +80,14 @@ test('损坏或未知存储不导致所有附件消失', context => {
   assert.equal(state.pending('ASSET', 91), false);
   assert.equal(state.pending('ASSET', 92), true);
 });
+
+test('手动移除只收起本轮附件，重新加入可恢复，并隔离发送期间的新选择', context => {
+  const state = mount(context);
+  const before = state.capture([item('ASSET', 91)]);
+  state.dismiss('ASSET', 91);
+  assert.equal(state.pending('ASSET', 91), false);
+  assert.equal(mount(context, state.ownerId, state.projectId).pending('ASSET', 91), false);
+  state.include('ASSET', 91);
+  state.complete(before, 8);
+  assert.equal(state.pending('ASSET', 91), true);
+});

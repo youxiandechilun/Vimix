@@ -154,6 +154,10 @@ public class CreationStudioAiService implements CompletionHandler {
             throw new BusinessException(ErrorCode.MODEL_UNAVAILABLE,"无法核实本次服务连接，尚未提交文字任务");
         // Task metadata is derived from the stored authoring document, never trusted from imported JSON.
         sourceDocument.remove("targetShots");
+        if(scriptCreation(request.operation())) {
+            sourceDocument.putIfAbsent("script","");
+            sourceDocument.put("scriptBrief",CreationStudioScriptPolicy.brief(sourceDocument.get("scriptBrief"),true));
+        }
         sourceDocument.remove("originalRequest");
         sourceDocument.remove("continuation");
         sourceDocument.remove("originalReorderContext");
@@ -195,10 +199,11 @@ public class CreationStudioAiService implements CompletionHandler {
         if(storyboard(request.operation()))sourceDocument.put(CompatibleStoryboardPolicy.contextKey(),CompatibleStoryboardPolicy.freeze(request.operation(),sourceDocument,
                 sourceDocument.get("storyboardVideoLimitSeconds") instanceof Number limit?limit.intValue():null));
         String input=original(request.operation())?(String)request.originalRequest().get("content"):input(request.operation(),sourceDocument);
-        String system=original(request.operation())?(String)request.originalRequest().get("system"):CreationStudioAiResult.instructions(request.operation());
-        String sourceSnapshot=original(request.operation())||"ASSET_DESCRIPTION".equals(request.operation())||storyboard(request.operation())
+        var outputSchema=original(request.operation())?null:CreationStudioOutputSchema.forOperation(request.operation());
+        String system=original(request.operation())?(String)request.originalRequest().get("system"):CreationStudioOutputSchema.instructions(request.operation());
+        String sourceSnapshot=original(request.operation())||scriptCreation(request.operation())||"ASSET_DESCRIPTION".equals(request.operation())||storyboard(request.operation())
                 ?json.writeValueAsString(sourceDocument):source.documentJson();
-        if(((long)input.length()+system.length())*2+2000>selected.model().contextWindow())
+        if(((long)input.length()+system.length()+(outputSchema==null?0:json.writeValueAsString(outputSchema).length()))*2+2000>selected.model().contextWindow())
             throw new BusinessException(ErrorCode.CAPABILITY_UNSUPPORTED,"当前模型上下文不足以处理完整剧本，请分集处理或选择更大上下文模型");
         var authorizationRequest=new AuthorizationRequest(userId,key,"STUDIO",projectId,null,null,
                 selected.model().id(),selected.price().id(),continuation==null?request.maxPoints()*CreditModels.MICRO:continuation.remainingMicro(),0,0,selected.model().isDev());
@@ -261,7 +266,7 @@ public class CreationStudioAiService implements CompletionHandler {
                         selected.model(),request.reasoningEffort(),system,
                         input,List.of(),List.of(),List.of(),List.of(),4,
                         original(request.operation())&&request.originalRequest().get("maxOutputTokens") instanceof Number tokens?tokens.intValue():null,
-                        original(request.operation()),expectedRouteProof));
+                        original(request.operation()),expectedRouteProof,outputSchema));
             } catch(RuntimeException failure) {
                 transactions.executeWithoutResult(ignored->{
                     billing.lockAuthorization(authorization.id());
@@ -295,7 +300,21 @@ public class CreationStudioAiService implements CompletionHandler {
                 refinement(row.operation())?maps(source.get("targetShots")):null,
                 "ASSET_AUDIT".equals(row.operation())?maps(source.getOrDefault("assets",List.of())):null,
                 original(row.operation())?originalRequest(source):null,
-                source.get("continuation") instanceof Map<?,?> metadata&&metadata.get("parentTaskId") instanceof Number parent?parent.longValue():null);
+                source.get("continuation") instanceof Map<?,?> metadata&&metadata.get("parentTaskId") instanceof Number parent?parent.longValue():null,
+                scriptCreation(row.operation())?CreationStudioScriptPolicy.brief(source.get("scriptBrief"),true):null,
+                scriptCreation(row.operation())?java.util.Objects.toString(source.get("scriptDraft"),""):null,
+                progressText(task));
+    }
+
+    private String progressText(TaskRow task) {
+        if ("UNKNOWN".equals(task.status())) return "正在核实原模型请求…";
+        if (!"RUNNING".equals(task.status()) && !"QUEUED".equals(task.status()) && !"CANCEL_REQUESTED".equals(task.status())) return null;
+        if ("CANCEL_REQUESTED".equals(task.status())) return "正在等待原模型任务结束…";
+        var unit = tasks.unitByTask(task.id()).filter(value -> value.userId()==task.userId() && "STUDIO".equals(value.purpose())
+                && value.projectId()!=null && value.projectId().equals(task.projectId()));
+        if (unit.isEmpty()) return "正在准备模型请求…";
+        if ("STARTING".equals(unit.get().status())) return "正在启动模型任务…";
+        return StudioProgressText.safe(unit.get().progressText());
     }
 
     public List<Job> recent(long userId,long projectId) {
@@ -435,6 +454,12 @@ public class CreationStudioAiService implements CompletionHandler {
 
     private String input(String operation,Map<String,Object> document) {
         Object value=document.get("script");
+        if(scriptCreation(operation)) {
+            var input=new java.util.LinkedHashMap<String,Object>();input.put("operation",operation);
+            input.put("scriptBrief",CreationStudioScriptPolicy.brief(document.get("scriptBrief"),true));
+            if("SCRIPT_CREATE".equals(operation))input.put("script",value instanceof String script?script:"");
+            return json.writeValueAsString(input);
+        }
         if(!(value instanceof String script)||script.isBlank()||script.length()>50000)throw bad("请提供1至50000字的剧本");
         if(storyboard(operation) && (!script.equals(document.get("analysedScript"))
                 || !(document.get("beats") instanceof List<?> beats)||beats.isEmpty()))
@@ -495,6 +520,7 @@ public class CreationStudioAiService implements CompletionHandler {
         }
         return result;
     }
+    private static boolean scriptCreation(String operation){return "SCRIPT_CREATE".equals(operation)||"SCRIPT_RECOMMEND".equals(operation);}
     static boolean storyboard(String operation){return Set.of("STORYBOARD","STORYBOARD_SPLIT","STORYBOARD_DETAIL","STORYBOARD_REFINE","STORYBOARD_REGENERATE").contains(java.util.Objects.toString(operation,""));}
     static boolean refinement(String operation){return "STORYBOARD_DETAIL".equals(operation)||"STORYBOARD_REFINE".equals(operation);}
     private Integer videoDurationLimit(long userId) {
@@ -541,8 +567,10 @@ public class CreationStudioAiService implements CompletionHandler {
             tasks.updateProgress(task.id(),1,1,clock.instant());
         } else {
             boolean cancelled="cancelled".equals(result.status());
-            tasks.updateStatus(task.id(),cancelled?"CANCELLED":"FAILED",cancelled?null:"STUDIO_MODEL_FAILED",
-                    cancelled?null:"本轮文字模型未完成，原草稿未修改；已产生的用量按实际结算",clock.instant());
+            var upstream=com.vimix.agent.model.TextModelFailure.from(result.error());
+            boolean timeout=!cancelled && result.error()!=null && java.util.regex.Pattern.compile("(?i)(?:run\\s*time limit|recovery time limit|timeout|timed out)").matcher(result.error()).find();
+            tasks.updateStatus(task.id(),cancelled?"CANCELLED":"FAILED",cancelled?null:upstream!=null?upstream.code():timeout?"STUDIO_MODEL_TIMEOUT":"STUDIO_MODEL_FAILED",
+                    cancelled?null:upstream!=null?upstream.message():timeout?"模型响应超时，本轮未保存新的创作结果，原草稿未修改；已产生的用量按实际结算":"本轮文字模型未完成，原草稿未修改；已产生的用量按实际结算",clock.instant());
         }
     }
 
@@ -562,7 +590,11 @@ public class CreationStudioAiService implements CompletionHandler {
 
     private static String safeError(TaskRow task) {
         if(task.errorCode()==null)return null;
+        var upstream=com.vimix.agent.model.TextModelFailure.from(task.errorCode());
+        if(upstream!=null)return upstream.message();
         return switch(task.errorCode()) {
+            case "WAITING_STOPPED"->"已结束原结果等待，已有内容保留；原用量仍待核实，可重新授权继续";
+            case "STUDIO_MODEL_TIMEOUT"->"模型响应超时，本轮未保存新的创作结果，原草稿未修改；已产生的用量按实际结算";
             case "STUDIO_RESULT_INVALID"->"模型结果未通过结构或原文校验，原草稿未修改；已产生的文字用量按实际结算";
             case "STUDIO_NOT_STARTED"->"文字模型未启动，已释放授权，请重新确认后提交";
             case "STUDIO_START_UNKNOWN","UNIT_STALE"->"文字任务结果待核实，请查看原任务，不要重复提交";
@@ -570,7 +602,7 @@ public class CreationStudioAiService implements CompletionHandler {
         };
     }
     private static boolean descriptionOperation(String operation) {return "ASSET_DESCRIPTION".equals(operation)||"ORIGINAL_ASSET_DESCRIPTION".equals(operation);}
-    private static void checkOperation(String value){if(!Set.of("ASSETS","ASSET_AUDIT","ASSET_DESCRIPTION","ORIGINAL_ASSET_DESCRIPTION","ORIGINAL_STORYBOARD","ORIGINAL_STORYBOARD_REORDER","ORIGINAL_STORYBOARD_CALIBRATION","ORIGINAL_ASSETS","ORIGINAL_ASSET_COVERAGE").contains(java.util.Objects.toString(value,""))&&!storyboard(value))throw bad("请选择设定识别、素材校对、描述优化或分镜操作");}
+    private static void checkOperation(String value){if(!Set.of("SCRIPT_CREATE","SCRIPT_RECOMMEND","ASSETS","ASSET_AUDIT","ASSET_DESCRIPTION","ORIGINAL_ASSET_DESCRIPTION","ORIGINAL_STORYBOARD","ORIGINAL_STORYBOARD_REORDER","ORIGINAL_STORYBOARD_CALIBRATION","ORIGINAL_ASSETS","ORIGINAL_ASSET_COVERAGE").contains(java.util.Objects.toString(value,""))&&!storyboard(value))throw bad("请选择剧本创作、设定识别、素材校对、描述优化或分镜操作");}
     private static boolean original(String operation) { return "ORIGINAL_ASSET_DESCRIPTION".equals(operation)||"ORIGINAL_STORYBOARD".equals(operation)||"ORIGINAL_STORYBOARD_REORDER".equals(operation)||"ORIGINAL_STORYBOARD_CALIBRATION".equals(operation)||"ORIGINAL_ASSETS".equals(operation)||"ORIGINAL_ASSET_COVERAGE".equals(operation); }
     @SuppressWarnings("unchecked")
     private static Map<String,Object> originalRequest(Map<String,Object> source) {

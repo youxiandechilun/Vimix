@@ -60,10 +60,17 @@ public class ChatStreamHub implements AutoCloseable {
         if (previous == null && units.values().stream().filter(s -> s.draft() != null).count() >= MAX_DRAFTS) {
             throw new BusinessException(ErrorCode.CONFLICT, "实时预览暂时繁忙，任务仍在继续执行");
         }
-        int frameChars = jsonStringLength(snapshot.content()) + jsonStringLength(snapshot.progressText()) + 256;
+        int frameChars = frameChars(snapshot);
+        long projectId = snapshot.projectId();
         long projectChars = units.entrySet().stream().filter(e -> !e.getKey().equals(unitId)
-                && e.getValue().userId() == userId && e.getValue().projectId() == snapshot.projectId())
+                && e.getValue().userId() == userId && e.getValue().projectId() == projectId)
                 .mapToLong(e -> e.getValue().frameChars()).sum();
+        if (projectChars + frameChars + 256 > MAX_PROJECT_FRAME_CHARS && snapshot.process() != null) {
+            // A public storyboard preview must not make an otherwise valid text update fail.
+            snapshot = new ChatSnapshot(snapshot.projectId(), snapshot.taskId(), snapshot.messageId(), snapshot.revision(),
+                    snapshot.content(), snapshot.progressText(), null);
+            frameChars = frameChars(snapshot);
+        }
         if (projectChars + frameChars + 256 > MAX_PROJECT_FRAME_CHARS) {
             throw new BusinessException(ErrorCode.CONFLICT, "当前会话的实时预览内容过多，任务仍在继续执行");
         }
@@ -93,6 +100,13 @@ public class ChatStreamHub implements AutoCloseable {
                 .map(UnitState::draft).sorted(java.util.Comparator.comparingLong(ChatSnapshot::messageId)).toList();
     }
 
+    /** The latest accepted public preview, used only to persist text before publishing a terminal task. */
+    public synchronized java.util.Optional<ChatSnapshot> current(String unitId, long userId) {
+        UnitState value = units.get(unitId);
+        return value == null || value.userId() != userId || value.finished()
+                ? java.util.Optional.empty() : java.util.Optional.ofNullable(value.draft());
+    }
+
     /** JSON 字符串转义后的保守长度；包含控制字符时也不突破客户端 2,000,000 字符帧边界。 */
     private static int jsonStringLength(String value) {
         int length = 2;
@@ -101,6 +115,11 @@ public class ChatStreamHub implements AutoCloseable {
             length += c < 0x20 ? 6 : c == '"' || c == '\\' ? 2 : 1;
         }
         return length;
+    }
+
+    private static int frameChars(ChatSnapshot snapshot) {
+        return jsonStringLength(snapshot.content()) + jsonStringLength(snapshot.progressText())
+                + ChatProcessService.serializedChars(snapshot.process()) + 256;
     }
 
     private void broadcast(long userId, long projectId, Frame frame) {

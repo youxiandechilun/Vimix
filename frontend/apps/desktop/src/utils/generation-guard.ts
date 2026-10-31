@@ -4,6 +4,57 @@ export function automaticTask(task: TaskView): boolean {
   return task.generationStage === "AUTO" || task.generationStage === "CONTINUOUS" || task.generationStage === "SMART";
 }
 
+export function audioTimingBlocked(task: TaskView): boolean {
+  return !!task.audioTimingRepair || task.errorCode === "AUDIO_TIMING_BLOCKED"
+    || task.steps?.some(step => step.errorCode === "AUDIO_TIMING_BLOCKED") === true;
+}
+
+/** A fully stopped audio timing failure does not make the project's next draft read-only. */
+export function terminalAudioPause(task: TaskView): boolean {
+  return automaticTask(task) && !task.continuationTaskId && ["PARTIAL", "FAILED"].includes(task.status)
+    && audioTimingBlocked(task) && !task.recoveryInProgress
+    && !!task.steps?.length && task.steps.every(step => ["SUCCEEDED", "FAILED", "CANCELLED"].includes(step.status));
+}
+
+/** Only the server can prove a stopped quality failure is eligible for a new text repair plan. */
+export function terminalQualityPause(task: TaskView): boolean {
+  return automaticTask(task) && task.canAutoRepair === true && !task.continuationTaskId && ["PARTIAL", "FAILED"].includes(task.status)
+    && (task.errorCode === "VIDEO_QUALITY_BLOCKED" || task.steps?.some(step => step.errorCode === "VIDEO_QUALITY_BLOCKED"))
+    && !task.recoveryInProgress && !!task.steps?.length
+    && task.steps.every(step => ["SUCCEEDED", "FAILED", "CANCELLED"].includes(step.status));
+}
+
+/** Manual repair is offered only when the original task cannot adapt its audio automatically. */
+export function canRepairAudioPlan(task: TaskView): boolean {
+  return terminalAudioPause(task) && task.audioTimingRepair?.autoAdaptable !== true;
+}
+
+export function planBlockingTask(messages: MessageView[]): TaskView | null {
+  return unfinishedTask(messages.map(message => ({ ...message,
+    task: message.task && (terminalAudioPause(message.task) || terminalQualityPause(message.task)) ? null : message.task,
+    chatTask: message.chatTask && (terminalAudioPause(message.chatTask) || terminalQualityPause(message.chatTask)) ? null : message.chatTask,
+  })));
+}
+
+export function latestAudioRepairTask(messages: MessageView[]): TaskView | null {
+  const tasks = new Map<number, TaskView>();
+  for (const message of messages) for (const task of [message.task, message.chatTask]) if (task) tasks.set(task.id, task);
+  return [...tasks.values()].reverse().find(canRepairAudioPlan) ?? null;
+}
+
+/** A new independently confirmed plan may follow a proven stopped failure; the original stays protected. */
+export function mediaBlockingTask(messages: MessageView[], targetPlanId: number): TaskView | null {
+  if (!Number.isSafeInteger(targetPlanId) || targetPlanId < 1) return unfinishedTask(messages);
+  const tasks = new Map<number, TaskView>();
+  for (const message of messages) for (const task of [message.task, message.chatTask]) if (task) tasks.set(task.id, task);
+  const previous = new Set([...tasks.values()].filter(task => Number.isSafeInteger(task.planVersionId) && task.planVersionId! > 0
+    && task.planVersionId !== targetPlanId && (terminalAudioPause(task) || terminalQualityPause(task))).map(task => task.id));
+  return unfinishedTask(messages.map(message => ({ ...message,
+    task: message.task && previous.has(message.task.id) ? null : message.task,
+    chatTask: message.chatTask && previous.has(message.chatTask.id) ? null : message.chatTask,
+  })));
+}
+
 /** 服务端任务投影是唯一状态来源；通知与原任务可能引用同一个任务。 */
 export function unfinishedTask(messages: MessageView[], onlyAutomatic = false): TaskView | null {
   const tasks = new Map<number, TaskView>();

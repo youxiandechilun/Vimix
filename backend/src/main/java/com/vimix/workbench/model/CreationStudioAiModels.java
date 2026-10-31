@@ -59,7 +59,25 @@ public final class CreationStudioAiModels {
             @JsonInclude(JsonInclude.Include.NON_NULL) List<Map<String,Object>> targetShots,
             @JsonInclude(JsonInclude.Include.NON_NULL) List<Map<String,Object>> sourceAssets,
             @JsonInclude(JsonInclude.Include.NON_NULL) Map<String,Object> originalRequest,
-            @JsonInclude(JsonInclude.Include.NON_NULL) Long parentTaskId) {
+            @JsonInclude(JsonInclude.Include.NON_NULL) Long parentTaskId,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Map<String,Object> scriptBrief,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String sourceScriptDraft,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String progressText) {
+        public Job(long taskId,long projectId,String clientRequestId,String operation,long sourceRevision,String sourceScript,
+                String status,Long textModelId,Long priceVersionId,boolean isDev,Map<String,Object> result,
+                String errorCode,String errorMessage,Instant createdAt,Instant updatedAt,DescriptionTarget targetAsset,
+                List<Map<String,Object>> targetShots,List<Map<String,Object>> sourceAssets,Map<String,Object> originalRequest,Long parentTaskId,
+                Map<String,Object> scriptBrief,String sourceScriptDraft) {
+            this(taskId,projectId,clientRequestId,operation,sourceRevision,sourceScript,status,textModelId,priceVersionId,isDev,result,
+                    errorCode,errorMessage,createdAt,updatedAt,targetAsset,targetShots,sourceAssets,originalRequest,parentTaskId,scriptBrief,sourceScriptDraft,null);
+        }
+        public Job(long taskId,long projectId,String clientRequestId,String operation,long sourceRevision,String sourceScript,
+                String status,Long textModelId,Long priceVersionId,boolean isDev,Map<String,Object> result,
+                String errorCode,String errorMessage,Instant createdAt,Instant updatedAt,DescriptionTarget targetAsset,
+                List<Map<String,Object>> targetShots,List<Map<String,Object>> sourceAssets,Map<String,Object> originalRequest,Long parentTaskId) {
+            this(taskId,projectId,clientRequestId,operation,sourceRevision,sourceScript,status,textModelId,priceVersionId,isDev,result,
+                    errorCode,errorMessage,createdAt,updatedAt,targetAsset,targetShots,sourceAssets,originalRequest,parentTaskId,null,null);
+        }
         public Job(long taskId,long projectId,String clientRequestId,String operation,long sourceRevision,String sourceScript,
                 String status,Long textModelId,Long priceVersionId,boolean isDev,Map<String,Object> result,
                 String errorCode,String errorMessage,Instant createdAt,Instant updatedAt,DescriptionTarget targetAsset,

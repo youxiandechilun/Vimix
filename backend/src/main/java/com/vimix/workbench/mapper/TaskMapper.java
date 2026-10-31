@@ -225,13 +225,25 @@ public interface TaskMapper {
     @Update("UPDATE agent_unit SET progress_text = #{text} WHERE unit_id = #{unitId} AND status IN ('STARTING','RUNNING')")
     int unitProgress(@Param("unitId") String unitId, @Param("text") String text);
 
+    @Update("UPDATE business_task SET updated_at = #{now} WHERE sdk_unit_id = #{unitId}"
+            + " AND status IN ('QUEUED','RUNNING','UNKNOWN','CANCEL_REQUESTED')"
+            + " AND EXISTS (SELECT 1 FROM agent_unit u WHERE u.unit_id = #{unitId} AND u.status IN ('STARTING','RUNNING'))")
+    int touchUnitTask(@Param("unitId") String unitId, @Param("now") Instant now);
+
+    @Update("UPDATE agent_unit SET status='CANCELLED',finished_at=COALESCE(finished_at,#{now}) WHERE unit_id=#{unitId} AND status='FAILED'")
+    int stopWaitingUnit(@Param("unitId") String unitId, @Param("now") Instant now);
+
+    @Update("UPDATE project_message SET status='FAILED' WHERE id=#{messageId} AND role='AGENT' AND status='RUNNING'")
+    int stopWaitingMessage(@Param("messageId") long messageId);
+
     @Update("UPDATE agent_unit SET saved_plan_id = COALESCE(#{planId}, saved_plan_id),"
             + " saved_analysis_id = COALESCE(#{analysisId}, saved_analysis_id),"
             + " saved_rule_version_id = COALESCE(#{ruleVersionId}, saved_rule_version_id) WHERE unit_id = #{unitId}")
     int unitSaved(@Param("unitId") String unitId, @Param("planId") Long planId, @Param("analysisId") Long analysisId,
             @Param("ruleVersionId") Long ruleVersionId);
 
-    @Select("SELECT " + UNIT_COLUMNS + " FROM agent_unit WHERE status IN ('STARTING','RUNNING') AND created_at < #{before}")
+    @Select("SELECT " + UNIT_COLUMNS + " FROM agent_unit WHERE status IN ('STARTING','RUNNING') AND created_at < #{before}"
+            + " AND EXISTS (SELECT 1 FROM business_task t WHERE t.id = agent_unit.task_id AND t.updated_at < #{before})")
     List<AgentUnitRow> staleUnits(@Param("before") Instant before);
 
     @Insert("INSERT INTO task_authorization (task_id, media_kind, authorization_id) VALUES (#{taskId}, #{kind}, #{authId})")

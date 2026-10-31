@@ -3,7 +3,7 @@
 按元素类型取第一个元素设置：人物 → 人物资料，商品 → 商品资料，场景 → 文字，剧情 → 文字，音乐 → 上传的音频。
 前提同 real_media_check.py（真实模型已启用为默认、服务已启动）。会产生中转站费用（镜头数 × 视频＋必要的图片）。
 
-用法：python scripts\\real_canvas_check.py --reference 20 --person-profile 2 --product-profile 3 --music bgm.m4a
+用法：python scripts\\real_canvas_check.py --run --reference 20 --person-profile 2 --product-profile 3 --music bgm.m4a
 输出：docs\\03_验收\\真实模型联调\\canvas-<日期>.md 与同名 -frames.jpg（成片抽帧）。
 """
 
@@ -21,6 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from demo_content import upload  # noqa: E402
 from local_e2e import Api, wait  # noqa: E402
+from acceptance_support import add_run_flag, require_run, development_credentials
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "docs" / "03_验收" / "真实模型联调"
@@ -28,7 +29,8 @@ OUT = ROOT / "docs" / "03_验收" / "真实模型联调"
 
 def main(argv: list[str]) -> int:
     sys.stdout.reconfigure(encoding="utf-8")
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(description=__doc__)
+    add_run_flag(p)
     p.add_argument("--reference", type=int, required=True)
     p.add_argument("--person-profile", type=int)
     p.add_argument("--product-profile", type=int)
@@ -36,9 +38,11 @@ def main(argv: list[str]) -> int:
     p.add_argument("--scene-text", default="明亮的浴室洗手台前，白色大理石台面，暖色镜前灯，干净整洁")
     p.add_argument("--plot-text", default="她洗完手觉得手很干，拿起护手霜挤一点涂开，看着镜头露出满意的笑")
     args = p.parse_args(argv)
+    require_run(p, args)
 
     api = Api()
-    api.token = api.ok("POST", "/auth/login/password", {"identifier": "demo", "password": "Vimix-Demo-2026"})["token"]
+    username, password = development_credentials()
+    api.token = api.ok("POST", "/auth/login/password", {"identifier": username, "password": password})["token"]
     pid = api.ok("POST", f"/references/{args.reference}/canvas")["projectId"]
     canvas = api.ok("GET", f"/projects/{pid}/canvas")
     if not canvas["elements"]:

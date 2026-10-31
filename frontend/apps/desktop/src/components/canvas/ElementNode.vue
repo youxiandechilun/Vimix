@@ -11,7 +11,9 @@ import { elementAssets, elementState } from "./canvas-elements";
 /** 画布上的一个元素：原始描述＋替换状态；可把素材面板里的图片、音频或资料直接拖到卡片上替换。 */
 const props = defineProps<{
   data: { view: CanvasElementView; frame: FramePreview | null; active: boolean; source: "REFERENCE" | "CREATION"; onDropSource: (source: DragSource) => void };
+  disabledReason?: string;
 }>();
+const emit = defineEmits<{ remove: [view: CanvasElementView] }>();
 
 const meta = computed(() => TYPE_META[props.data.view.element.type]);
 const over = ref<"ok" | "no" | null>(null);
@@ -58,6 +60,9 @@ function drop(e: DragEvent): void {
     <div class="head">
       <span class="type"><VIcon :name="meta.icon" :size="13" />{{ meta.label }}</span>
       <span class="state">{{ actionLabel }}</span>
+      <button v-if="meta.removable" type="button" class="remove-node nodrag nopan" :disabled="!!disabledReason"
+        :aria-label="`从画布移除 ${data.view.element.name}`" :title="disabledReason || '从当前画布移除'"
+        @click.stop="emit('remove', data.view)"><VIcon name="trash" :size="13" /></button>
     </div>
     <div class="body">
       <div v-if="data.frame || images.length" class="thumbs">
@@ -87,6 +92,9 @@ function drop(e: DragEvent): void {
 .head { display: flex; align-items: center; gap: 6px; padding: 7px 10px 0; }
 .type { display: inline-flex; align-items: center; gap: 3px; color: var(--c); font-weight: 700; }
 .state { margin-left: auto; padding: 0 7px; border-radius: 999px; background: var(--surface-muted); color: var(--muted); font-size: 11px; line-height: 18px; }
+.remove-node { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--muted); cursor: pointer; flex: none; }
+.remove-node:hover { color: var(--danger); background: var(--danger-soft); }
+.remove-node:disabled { opacity: .45; cursor: not-allowed; }
 .replace .state { background: color-mix(in srgb, var(--c) 16%, var(--surface)); color: var(--c); font-weight: 700; }
 .body { padding: 6px 10px 10px; }
 .thumbs { display: flex; align-items: center; gap: 5px; margin: 5px 0 9px; height: 82px; }

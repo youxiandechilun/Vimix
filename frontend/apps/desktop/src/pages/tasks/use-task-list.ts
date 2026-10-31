@@ -1,5 +1,6 @@
 import { onScopeDispose, ref, watch, type Ref } from "vue";
 import { errorMessage } from "@/api/http";
+import { transientRequestFailure, recoveryDelay } from "@/utils/request-recovery";
 import { taskApi, type TaskListQuery, type UserTaskView } from "./task-api";
 import { isActiveTask, needsTaskRefresh } from "./task-display";
 
@@ -9,6 +10,7 @@ export function useTaskList(query: Ref<TaskListQuery>, visible: Ref<boolean>, au
   const total = ref(0);
   const loading = ref(false);
   const error = ref<string | null>(null);
+  const connectionMessage = ref<string | null>(null);
   let controller: AbortController | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let requestVersion = 0;
@@ -37,17 +39,21 @@ export function useTaskList(query: Ref<TaskListQuery>, visible: Ref<boolean>, au
       tasks.value = result.list;
       total.value = result.total;
       error.value = null;
+      connectionMessage.value = null;
       consecutiveFailures = 0;
     } catch (cause) {
       if (version !== requestVersion || current.signal.aborted) return;
       consecutiveFailures++;
-      error.value = errorMessage(cause);
+      if (transientRequestFailure(cause)) {
+        error.value = null;
+        connectionMessage.value = "连接暂时中断，正在后台刷新任务状态；已有任务会继续执行。";
+      } else { error.value = errorMessage(cause); connectionMessage.value = null; }
     } finally {
       if (version === requestVersion && !current.signal.aborted) {
         loading.value = false;
-        if (autoRefresh.value && consecutiveFailures < 3 && tasks.value.some(needsTaskRefresh) && visible.value) {
+        if (autoRefresh.value && !error.value && (connectionMessage.value || tasks.value.some(needsTaskRefresh)) && visible.value) {
           const interval = tasks.value.some(isActiveTask) ? 3_000 : 15_000;
-          timer = setTimeout(() => { void load(); }, consecutiveFailures ? Math.max(interval, 10_000) : interval);
+          timer = setTimeout(() => { void load(); }, recoveryDelay(interval, consecutiveFailures));
         }
       }
     }
@@ -60,5 +66,5 @@ export function useTaskList(query: Ref<TaskListQuery>, visible: Ref<boolean>, au
     if (enabled && visible.value) void load(true);
   });
   onScopeDispose(() => { disposed = true; stop(); });
-  return { tasks, total, loading, error, refresh: () => load(true) };
+  return { tasks, total, loading, error, connectionMessage, refresh: () => load(true) };
 }

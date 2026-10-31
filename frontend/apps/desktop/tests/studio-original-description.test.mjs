@@ -46,3 +46,12 @@ test("MySQL递归字典键序变化可恢复而数组、名称和消息不重签
   const doc=fixture();doc.assets.unshift({id:"second-character",kind:"character",name:"陈舟",description:"年轻男性，灰色外套。"});const request=freeze(doc),reordered=reverse(request),preview=bridge.decodeOriginalDescriptionResponse(reordered,raw());assert.equal(reordered.system,request.system);assert.equal(reordered.content,request.content);assert.equal(reordered.singleRequestKey,request.singleRequestKey);assert.equal(preview.description,bridge.decodeOriginalDescriptionResponse(request,raw()).description);assert.deepEqual(bridge.applyOriginalDescriptionResponse(doc,reordered,raw()),bridge.applyOriginalDescriptionResponse(doc,request,raw()));
   const changed=clone(reordered);changed.sourceAssets.reverse();assert.throws(()=>bridge.validateFrozenOriginalDescriptionRequest(changed));
 });
+
+test("带进度说明前缀的真实风格回包仍能取出对应描述，无须重新生成",()=>{
+  const document=fixture(),request=freeze(document);
+  const response=" 正在核对手机的剧本身份线索，并整理一套中性静态设定。"+raw("黑色手机，圆角边框，完整屏幕，清晰的静态产品视图。");
+  const result=bridge.applyOriginalDescriptionResponse(document,request,response);
+  assert.equal(result.assetDescription.name,"手机");assert.match(result.assetDescription.description,/圆角边框/);
+  assert.equal(result.assets.find(a=>a.id==="phone").assetId,11);
+  assert.equal(result.assets.find(a=>a.id==="phone").identityLocked,true);
+});

@@ -176,4 +176,15 @@ class CreationStudioExportServiceTest {
         assertThrows(IOException.class,()->controller.download(new CurrentUser(7),4,disconnected));
         try(var files=Files.list(directory.resolve("temporary/exports"))){assertEquals(0,files.count());}
     }
+
+    @Test void mainReferenceIsIncludedInTheProjectArchiveWithoutReplacingFinishedCover() throws Exception {
+        byte[] reference={5,6,7};file(31,7,"PERSISTENT","image/png",reference);
+        when(assets.find(7,11)).thenReturn(Optional.of(asset(11,7,"IMAGE",31L)));
+        document(Map.of("schemaVersion",1,"script","原文","assets",List.of(Map.of("id","lin","mainReferenceAssetId",11,"mainReferenceImageUrl","/reference.png")),"shots",List.of(),"settings",Map.of()));
+        try(var archive=service.prepare(7,4)){
+            var files=zip(archive.path());
+            assertArrayEquals(reference,files.get("media/object-31.png"));
+            assertTrue(new String(files.get("project.json"),StandardCharsets.UTF_8).contains("mainReferenceAssetId"));
+        }
+    }
 }

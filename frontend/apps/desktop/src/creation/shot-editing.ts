@@ -32,7 +32,7 @@ export function resizeCreationShot(shot: CreationShot, durationSeconds: number, 
     endSeconds: index === shot.timeline.length - 1 ? durationSeconds : beat.endSeconds * ratio,
   }));
   return { ...shot, durationSeconds, timeline, imageUrl: undefined, videoUrl: undefined,
-    imageCandidateId: undefined, videoCandidateId: undefined, firstFrameAssetId: undefined, firstFrameUrl: undefined, firstFrameSignature: undefined, firstFrameSignatureVersion: undefined,
+    imageAssetId: undefined, videoAssetId: undefined, imageCandidateId: undefined, videoCandidateId: undefined, firstFrameAssetId: undefined, firstFrameUrl: undefined, firstFrameSignature: undefined, firstFrameSignatureVersion: undefined,
     firstFrameSource: undefined, firstFrameSourceCandidateId: undefined };
 }
 
@@ -73,7 +73,7 @@ export function splitCreationShot(shot: CreationShot, splitAtSeconds?: number): 
     transition: second ? "continue" : shot.transition,
     startState: second ? "承接前镜末尾的人物、持物与空间状态，动作连续，不重复执行" : shot.startState,
     endState: second ? shot.endState : "保持当前动作的连续状态，交由下一镜继续",
-    imageUrl: undefined, videoUrl: undefined, imageCandidateId: undefined, videoCandidateId: undefined,
+    imageUrl: undefined, videoUrl: undefined, imageAssetId: undefined, videoAssetId: undefined, imageCandidateId: undefined, videoCandidateId: undefined,
     firstFrameAssetId: undefined, firstFrameUrl: undefined, firstFrameSignature: undefined, firstFrameSignatureVersion: undefined,
     firstFrameSource: undefined, firstFrameSourceCandidateId: undefined,
   });

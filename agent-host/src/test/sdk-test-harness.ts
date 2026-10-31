@@ -112,8 +112,20 @@ export async function harness(context: TestContext, modelHandler: ModelHandler) 
       assert.deepEqual(body, {});
       await beforeToolReply?.();
       data = { content: [{ type: "text", text: "本机夹具项目：青瓷杯" }], isError: false };
+    } else if (pathname.endsWith("/tools/vimix_story_plan_save")) {
+      assert.ok(Array.isArray(body.segments) && body.segments.length > 0 && body.segments.length <= 20);
+      await beforeToolReply?.();
+      data = { content: [{ type: "text", text: JSON.stringify({ outlineSaved: true, outlineId: 71,
+        segmentCount: body.segments.length }) }], isError: false };
+    } else if (pathname.endsWith("/tools/vimix_plan_save_batch")) {
+      assert.ok(Array.isArray(body.shots));
+      await beforeToolReply?.();
+      const savedShots = Number(body.startShot) - 1 + body.shots.length;
+      const durationSec = body.shots.reduce((sum: number, shot: unknown) => sum + Number(object(shot).durationSec), 0);
+      data = { content: [{ type: "text", text: JSON.stringify({ draftSaved: true, savedShots, durationSec,
+        targetDurationSec: body.targetDurationSec ?? null, nextStartShot: savedShots + 1, complete: body.finalBatch === true }) }], isError: false };
     } else if (pathname.endsWith("/chat-stream")) {
-      assert.deepEqual(Object.keys(body).sort(), ["messages", "progressText", "sequence"]);
+      assert.deepEqual(Object.keys(body).sort(), ["messages", "process", "progressText", "sequence"]);
       assert.ok(typeof body.sequence === "number" && Number.isSafeInteger(body.sequence) && body.sequence > 0);
       assert.ok(Array.isArray(body.messages) && body.messages.length <= 64);
       let total = 0;
@@ -127,6 +139,10 @@ export async function harness(context: TestContext, modelHandler: ModelHandler) 
       }
       assert.ok(total <= 262_144);
       assert.ok(body.progressText === null || typeof body.progressText === "string");
+      const process = object(body.process);
+      assert.ok(Array.isArray(process.activities) && process.activities.length <= 64);
+      assert.ok(JSON.stringify(process).length <= 131_072);
+      assert.ok(process.draft === null || isObject(process.draft));
       if (faults.failStreams) {
         response.writeHead(503, { "Content-Type": "application/json" });
         response.end(JSON.stringify({ message: "本机测试草稿传输失败" }));
@@ -145,7 +161,7 @@ export async function harness(context: TestContext, modelHandler: ModelHandler) 
       assert.equal(body.type, "progress");
       assert.deepEqual(Object.keys(body).sort(), ["text", "type"]);
       assert.equal(typeof body.text, "string");
-      assert.match(String(body.text), /^(正在执行：vimix_project_get|模型连接暂时中断，正在自动重连（第 [1-3]\/3 次）|模型连接已恢复，继续执行（已自动重连 [1-3] 次）)$/);
+      assert.match(String(body.text), /^(正在执行：vimix_project_get|正在连接模型|模型已连接，等待返回创作结果|正在接收模型响应，等待完整创作结果|模型响应中断，正在核实原请求|模型连接暂时中断，正在自动重连（第 [1-3]\/3 次）|模型连接已恢复，继续执行（已自动重连 [1-3] 次）)$/);
     }
     response.writeHead(200, { "Content-Type": "application/json" });
     response.end(JSON.stringify({ data }));

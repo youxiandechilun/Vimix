@@ -7,6 +7,7 @@ import { mountComposableHost } from "./helpers/composable-host.mjs";
 const server=await componentServer(resolve(import.meta.dirname,".."));after(()=>server.close());
 const {useStudioLocalProjects}=await server.ssrLoadModule("/src/composables/use-studio-local-projects.ts");
 const {emptyStudio}=await server.ssrLoadModule("/src/creation/studio-document.ts");
+const {parseScreenplay,buildStoryboards}=await server.ssrLoadModule("/src/creation/algorithms.ts");
 const storage=new Map(),previous=new Map();for(const [key,value]of Object.entries({localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},window:{}})){previous.set(key,Object.getOwnPropertyDescriptor(globalThis,key));Object.defineProperty(globalThis,key,{configurable:true,writable:true,value});}
 after(()=>{for(const[key,descriptor]of previous){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key];}});
 beforeEach(()=>{storage.clear();storage.set("vimix.token","token-a");window.vimixDesktop=undefined;});
@@ -112,4 +113,60 @@ test("恢复前备份等待期间改标题，保留后来的标题及恢复候�
 test("恢复前备份等待期间恢复候选变化，不能应用已过时的确认结果",async context=>{
   const gate=deferred(),s=setup(context,{record:record("待恢复原稿"),native:{saveDraft:async()=>gate.promise}});await settle();const restoring=s.resolveDraftRecovery(true);await settle();
   s.draftRecovery.value.document.script="后来换成的恢复候选";gate.resolve({savedAt:"saved"});assert.equal(await restoring,null);assert.equal(s.options.document.value.script,"云端当前稿");assert.equal(s.draftRecovery.value.document.script,"后来换成的恢复候选");
+});
+
+function previewDocument(suffix){
+  const script="【场景：修表店】\n沈知：走吧。",parsed=parseScreenplay(script);
+  const url=id=>`http://127.0.0.1:18080/api/v1/public/files/${id}?exp=${suffix}&sig=${suffix}`;
+  const document={...emptyStudio(),script,analysedScript:script,storyboardSourceScript:script,beats:parsed.beats,assets:parsed.assets,shots:buildStoryboards(parsed.beats,{targetDurationSeconds:6})};
+  Object.assign(document.assets[0],{assetId:70,imageUrl:url(70),mainReferenceAssetId:71,mainReferenceImageUrl:url(71),referenceAssetIds:[72],referenceImages:[url(72)]});
+  Object.assign(document.shots[0],{imageAssetId:80,imageUrl:url(80),videoAssetId:81,videoUrl:url(81),firstFrameAssetId:82,firstFrameUrl:url(82),firstFrameSignature:"a".repeat(64),firstFrameSignatureVersion:2,firstFrameSource:"MANUAL"});
+  return document;
+}
+const reverseKeys=value=>Array.isArray(value)?value.map(reverseKeys):value&&typeof value==="object"?Object.fromEntries(Object.entries(value).reverse().map(([key,item])=>[key,reverseKeys(item)])):value;
+
+test("同一稿件仅素材签名地址刷新和对象键顺序不同，不误报未同步草稿",async context=>{
+  const cloud=previewDocument("fresh"),local=reverseKeys(previewDocument("expired"));
+  const localRecord={...record("unused"),project:{id:4,title:"项目",document:local}};
+  const s=setup(context,{record:localRecord,options:{document:ref(cloud)}});await settle();
+  assert.equal(s.draftRecovery.value,null,"preview access URLs and JSON key order are not unsynced authoring edits");
+  assert.deepEqual(s.options.document.value,cloud);
+});
+
+test("稳定素材编号或作者描述真的改变时，仍保留恢复候选",async context=>{
+  for(const mutate of [document=>{document.assets[0].assetId=79;},document=>{document.assets[0].description="本机补写的独有外观设定";}]){
+    const cloud=previewDocument("fresh"),local=previewDocument("fresh");mutate(local);
+    const s=setup(context,{record:{...record("unused"),project:{id:4,title:"项目",document:local}},options:{document:ref(cloud)}});await settle();
+    assert.ok(s.draftRecovery.value,"real author or selected asset changes must not be hidden as URL refresh");assert.equal(s.calls.filter(call=>call.action==="draft").length,0);s.host.unmount();
+  }
+});
+
+test("选已同步版本后重新进入不再提示同一份草稿，本机原稿仍有备份",async context=>{
+  let disk=record("仅在本机的独有剧本"),backups=[];
+  const native={readDraft:async()=>structuredClone(disk),saveDraft:async(id,title,document)=>{backups.push(structuredClone(disk));disk={version:1,savedAt:"2026-10-27T14:00:00Z",project:{id,title,document:structuredClone(document)}};return{savedAt:disk.savedAt};}};
+  const first=setup(context,{native});await settle();assert.equal(first.draftRecovery.value.document.script,"仅在本机的独有剧本");
+  await first.resolveDraftRecovery(false);await settle();assert.equal(first.draftRecovery.value,null);first.host.unmount();await settle();
+  const second=setup(context,{native});await settle();assert.equal(second.draftRecovery.value,null,"a handled recovery decision must survive reopening the project");
+  assert.equal(second.options.document.value.script,"云端当前稿");
+  assert.ok([disk,...backups].some(item=>item?.project.document.script==="仅在本机的独有剧本"),"resolving the notice must retain the original local-only text");
+});
+
+test("没有稳定素材编号的自定义地址变化仍是有效草稿差异",async context=>{
+  const cloud=previewDocument("same"),local=structuredClone(cloud);
+  delete cloud.assets[0].assetId;delete local.assets[0].assetId;
+  cloud.assets[0].imageUrl="https://example.test/first.png";local.assets[0].imageUrl="https://example.test/second.png";
+  const s=setup(context,{record:{...record("unused"),project:{id:4,title:"项目",document:local}},options:{document:ref(cloud)}});await settle();assert.ok(s.draftRecovery.value);
+});
+
+test("关闭恢复提示的磁盘写入尚未结束时，立即重新进入也不反复询问同一决定",async context=>{
+  const gate=deferred();let disk=record("仍在磁盘上的本机稿"),dismissed=false;
+  const s=setup(context,{native:{readDraft:async()=>structuredClone(disk),saveDraft:async(id,title,document)=>{await gate.promise;disk={version:1,savedAt:"2026-10-27T14:00:00Z",project:{id,title,document:structuredClone(document)}};return{savedAt:disk.savedAt};}}});await settle();
+  const dismissal=s.resolveDraftRecovery(false).then(()=>{dismissed=true;});await settle();
+  if(dismissed){
+    s.options.ready.value=false;await settle();s.options.ready.value=true;await settle();
+    assert.equal(s.draftRecovery.value,null,"once dismissal is acknowledged, a concurrent read cannot reopen the same modal");
+  }
+  gate.resolve();await dismissal;await settle();
+  s.options.ready.value=false;await settle();s.options.ready.value=true;await settle();
+  assert.equal(s.draftRecovery.value,null);assert.equal(s.options.document.value.script,"云端当前稿");
 });

@@ -50,6 +50,16 @@ class VideoContinuityTest {
         assertTrue(video.contains("实际终点：回廊"));
         assertTrue(video.contains("动作起因：前镜结束交锋"));
     }
+    @Test void sceneReplacementPreservesTravelEndpointsActualPathAndAcceptance() {
+        var e=execution("TRAVEL","剑坪","回廊","石台→石阶→门槛",null);
+        String original=VideoPromptCompiler.video(shot(1,e),true);
+        String compiled=VideoPromptCompiler.sceneReplacement(original,e,List.of(42L));
+        assertTrue(compiled.contains("【用户已替换本镜场景】"));
+        assertTrue(compiled.endsWith(original),"行进镜头保留各个叙事地点与实际路径，仅明确参考外观的优先级");
+        assertTrue(compiled.contains("实际起点：剑坪"));assertTrue(compiled.contains("实际终点：回廊"));
+        assertTrue(compiled.contains("石台→石阶→门槛"));assertTrue(compiled.contains("内容验收点：实际完成路径"));
+        assertEquals(original,VideoPromptCompiler.sceneReplacement(original,e,List.of()));
+    }
     @Test void historicalFrozenExecutionsRemainReadableWithoutTheNewContract() {
         var old=new VideoExecution("REBUILD","旧场景","旧机位","站立","站立","离开",true,List.of(),List.of(),List.of());
         String legacy=old.json().replace(",\"continuity\":null","");

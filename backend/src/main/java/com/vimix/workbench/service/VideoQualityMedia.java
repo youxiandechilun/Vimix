@@ -2,6 +2,7 @@ package com.vimix.workbench.service;
 
 import com.vimix.agent.model.AgentModels.UnitImage;
 import com.vimix.common.config.VimixProperties;
+import com.vimix.common.process.BoundedProcess;
 import java.io.IOException;
 import java.io.ByteArrayOutputStream;
 import java.nio.file.Files;
@@ -11,6 +12,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import javax.imageio.ImageIO;
 import javax.imageio.IIOImage;
 import javax.imageio.ImageWriteParam;
@@ -81,15 +83,14 @@ public class VideoQualityMedia {
         finally {if(process!=null && process.isAlive())process.destroyForcibly();}
     }
     public boolean hasAudio(Path file) {
-        Process process=null;
         try {
-            process=new ProcessBuilder(properties.ffmpegTool("ffprobe"),"-v","error","-select_streams","a:0",
-                    "-show_entries","stream=index","-of","csv=p=0",file.toString()).redirectError(ProcessBuilder.Redirect.DISCARD).start();
-            if (!process.waitFor(20,TimeUnit.SECONDS) || process.exitValue()!=0) throw new IllegalStateException("音轨检查未完成");
-            return !new String(process.getInputStream().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8).isBlank();
+            var result=BoundedProcess.run(List.of(properties.ffmpegTool("ffprobe"),"-v","error","-select_streams","a:0",
+                    "-show_entries","stream=index","-of","csv=p=0",file.toString()),20,64*1024,false);
+            if (result.exitCode()!=0) throw new IllegalStateException("音轨检查未完成");
+            return !result.output().isBlank();
         } catch (IOException failed) { throw new IllegalStateException("音轨检查失败",failed); }
+        catch (TimeoutException timeout) { throw new IllegalStateException("音轨检查超时",timeout); }
         catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); throw new IllegalStateException("音轨检查被中断",interrupted); }
-        finally { if (process!=null && process.isAlive()) process.destroyForcibly(); }
     }
     static double difference(Path first,Path second) {
         try {

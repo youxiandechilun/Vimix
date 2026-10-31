@@ -9,7 +9,7 @@ const {emptyStudio,readStudio}=await server.ssrLoadModule("/src/creation/studio-
 const source="场景：书房\n林夏：我们出发。\n场景：街道\n林夏走向路灯。",parsed=parseScreenplay(source),shots=()=>buildStoryboards(parsed.beats,{targetDurationSeconds:6});
 const labelled=(view,label)=>view.nodes().find(node=>node.props["aria-label"]===label),button=(view,label)=>view.nodes().find(node=>node.tag==="button"&&textOf(node).trim()===label);
 async function setup(context,extra={}){const updates=[];let view;view=await mountComponent(context,Studio,{shots:shots(),assets:parsed.assets,script:source,visualStyle:"电影写实",durationSeconds:6,aspectRatio:"16:9",valid:true,validationErrors:[],busy:false,stale:false,...extra,
-  "onUpdate:shots":value=>{updates.push(value);view.props.value={...view.props.value,shots:value};}});return{view,updates};}
+  "onUpdate:shots":value=>{updates.push(value);view.props.value={...view.props.value,shots:value};}});await click(button(view,"高级编辑"));return{view,updates};}
 test("完整prompt覆盖精确保留空白/标点，不追加风格、图片编号、素材、对白或后缀",()=>{
   const value="  用户的完整指令\n不要改写任何字。 \n";assert.equal(compileShotPrompt({...shots()[0],prompt:value,promptOverride:true},[],"另一种风格",{numberedReferences:true}),value);
   assert.equal(compileShotPrompt({...shots()[0],prompt:"",promptOverride:true},[],"风格"),"");assert.throws(()=>compileShotPrompt({...shots()[0],prompt:"长".repeat(20001),promptOverride:true},[]),/20000/);

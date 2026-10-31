@@ -10,7 +10,7 @@ const sourceSignature = (shots: Pick<CreationShot, "timeline">[]) => JSON.string
 const timelineSignature = (shot: CreationShot) => JSON.stringify({ duration: shot.durationSeconds, timeline: shot.timeline });
 const union = (lists: (string[] | undefined)[]) => [...new Set(lists.flatMap(list => list ?? []))];
 const clearResults = (shot: CreationShot): CreationShot => ({ ...shot, imageUrl: undefined, videoUrl: undefined,
-  imageCandidateId: undefined, videoCandidateId: undefined, firstFrameAssetId: undefined, firstFrameUrl: undefined, firstFrameSignature: undefined, firstFrameSignatureVersion: undefined,
+  imageAssetId: undefined, videoAssetId: undefined, imageCandidateId: undefined, videoCandidateId: undefined, firstFrameAssetId: undefined, firstFrameUrl: undefined, firstFrameSignature: undefined, firstFrameSignatureVersion: undefined,
   firstFrameSource: undefined, firstFrameSourceCandidateId: undefined });
 
 function ready(document: StudioDocument): ScriptBeat[] {
@@ -106,7 +106,7 @@ export function repairStoryboards(document: StudioDocument, maxShotDurationSecon
     for (const shot of split) {
       if (shot.transition === "rebuild") changed = false;
       changed ||= !source.shots.some(old => old.id === shot.id);
-      if (changed) { shot.videoUrl = undefined; shot.videoCandidateId = undefined; }
+      if (changed) { shot.videoUrl = undefined; shot.videoAssetId = undefined; shot.videoCandidateId = undefined; }
     }
     const checked = validateDialogueCoverage(source.beats, split);
     if (!checked.valid) throw Error(checked.errors[0]);
@@ -133,7 +133,7 @@ export function repairStoryboards(document: StudioDocument, maxShotDurationSecon
   for (const shot of repaired) {
     if (shot.transition === "rebuild") chainChanged = false;
     chainChanged ||= !source.shots.some(old => old.id === shot.id);
-    if (chainChanged) { shot.videoUrl = undefined; shot.videoCandidateId = undefined; }
+    if (chainChanged) { shot.videoUrl = undefined; shot.videoAssetId = undefined; shot.videoCandidateId = undefined; }
   }
   const byFreshId = new Map(shots.map((shot, index) => [shot.id, repaired[index]!.id]));
   const next = withStoryboardBackup(source);

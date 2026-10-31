@@ -74,7 +74,14 @@ public class ComposeService {
     private com.vimix.workbench.mapper.GenerationQualityMapper quality;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.vimix.analysis.service.TranscriptService transcripts;
-    private record Prepared(TaskRow task,List<CandidateRow> ordered,List<ShotRow> shots,boolean isDev,Mix mix,String aspectRatio) { }
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private SpeechTimingService speechTiming;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private SourceAudioStrategy sourceAudio;
+    record MediaClip(long objectId,Long sourceTaskId) {
+        static MediaClip candidate(CandidateRow row){return new MediaClip(row.objectId(),row.taskId());}
+    }
+    record Prepared(TaskRow task,List<MediaClip> ordered,List<ShotRow> shots,boolean isDev,Mix mix,String aspectRatio) { }
 
     public ComposeService(PlanService plans, CandidateService candidates, TaskMapper tasks, ProjectMapper projectMapper,
             StorageService storage, VimixProperties properties, @Qualifier("jobExecutor") Executor executor,
@@ -108,7 +115,7 @@ public class ComposeService {
         return tasks.find(prepared.task().id()).orElseThrow();
     }
 
-    private void queue(long userId, long projectId, Prepared prepared) {
+    void queue(long userId, long projectId, Prepared prepared) {
         if (prepared.ordered() == null || !running.add(prepared.task().id())) return;
         if (prepared.ordered()!=null) {
             try { executor.execute(() -> {
@@ -121,6 +128,26 @@ public class ComposeService {
                 audio.release(prepared.task().id());
             }
         }
+    }
+    boolean running(long taskId) { return running.contains(taskId); }
+
+    /** Called under the owned project transaction, after exact Studio candidate validation. */
+    Prepared prepareStudio(long userId,long projectId,String key,List<CandidateRow> ordered,List<ShotRow> shots,String aspectRatio) {
+        return prepareStudioSources(userId,projectId,key,ordered.stream().map(MediaClip::candidate).toList(),shots,aspectRatio);
+    }
+    /** Local owned media needs no fabricated generation candidate or source task. */
+    Prepared prepareStudioSources(long userId,long projectId,String key,List<MediaClip> ordered,List<ShotRow> shots,String aspectRatio) {
+        Instant now=clock.instant();var taskId=new GeneratedId();
+        taskCreation.create(taskId,new TaskRow(0,userId,projectId,null,"COMPOSE","RUNNING",key,null,null,null,null,null,
+                0,1,null,null,null,null,false,now,now),now);
+        var message=new GeneratedId();
+        projectMapper.insertMessage(message,projectId,"AGENT","TASK","正在合成当前全部分镜（不调用模型、不扣积分）。",
+                json.writeValueAsString(new TaskCard(taskId.value())),null,"DONE",now);
+        tasks.link(taskId.value(),message.value(),null,null,null,now);
+        Mix mix=audio.configured(projectId)?audio.snapshot(userId,projectId,taskId.value()):soundtrack(userId,projectId,taskId.value(),shots);
+        mix=generatedVoice(userId,projectId,null,taskId.value(),shots,ordered,mix);
+        for(var candidate:ordered)audio.pin(taskId.value(),candidate.objectId());
+        return new Prepared(tasks.find(taskId.value()).orElseThrow(),List.copyOf(ordered),List.copyOf(shots),false,mix,aspectRatio);
     }
 
     private Prepared prepare(long userId,long projectId,String idempotencyKey) {
@@ -168,10 +195,10 @@ public class ComposeService {
         Instant now = clock.instant();
         if (existing.isPresent()) {
             long taskId = existing.get().id();
-            Mix mix = audio.configured(projectId) ? audio.snapshot(userId,projectId,taskId) : soundtrack(userId,projectId,taskId,shots);
-            mix=generatedVoice(userId,sourceTaskId,taskId,shots,ordered,mix);
+            Mix mix = compositionMix(userId,projectId,taskId,sourceTaskId,shots);
+            mix=generatedVoice(userId,projectId,sourceTaskId,taskId,shots,ordered.stream().map(MediaClip::candidate).toList(),mix);
             for (var candidate : ordered) audio.pin(taskId, candidate.objectId());
-            return new Prepared(existing.get(),ordered,shots,ordered.stream().allMatch(CandidateRow::isDev),mix,plan.aspectRatio());
+            return new Prepared(existing.get(),ordered.stream().map(MediaClip::candidate).toList(),shots,ordered.stream().allMatch(CandidateRow::isDev),mix,plan.aspectRatio());
         }
         GeneratedId taskId = new GeneratedId();
         boolean isDev = ordered.stream().allMatch(CandidateRow::isDev);
@@ -181,13 +208,13 @@ public class ComposeService {
         projectMapper.insertMessage(message, projectId, "AGENT", "TASK", "正在合成成片（不调用模型、不扣积分）。",
                 json.writeValueAsString(new TaskCard(taskId.value())), null, "DONE", now);
         tasks.link(taskId.value(), message.value(), null, null, null, now);
-        Mix mix=audio.configured(projectId) ? audio.snapshot(userId,projectId,taskId.value()) : soundtrack(userId,projectId,taskId.value(),shots);
-        mix=generatedVoice(userId,sourceTaskId,taskId.value(),shots,ordered,mix);
+        Mix mix=compositionMix(userId,projectId,taskId.value(),sourceTaskId,shots);
+        mix=generatedVoice(userId,projectId,sourceTaskId,taskId.value(),shots,ordered.stream().map(MediaClip::candidate).toList(),mix);
         for (var candidate:ordered) audio.pin(taskId.value(),candidate.objectId());
-        return new Prepared(tasks.find(taskId.value()).orElseThrow(),ordered,shots,isDev,mix,plan.aspectRatio());
+        return new Prepared(tasks.find(taskId.value()).orElseThrow(),ordered.stream().map(MediaClip::candidate).toList(),shots,isDev,mix,plan.aspectRatio());
     }
 
-    private void run(long userId, long projectId, long taskId, List<CandidateRow> ordered, List<ShotRow> shots,
+    private void run(long userId, long projectId, long taskId, List<MediaClip> ordered, List<ShotRow> shots,
             boolean isDev, Mix mix,String aspectRatio) {
         Path dir = properties.dataPath().resolve("temporary").resolve("compose").resolve(String.valueOf(taskId));
         Process process=null;
@@ -258,14 +285,14 @@ public class ComposeService {
     }
 
     /** 只读取本次源任务实际交付的配音及冻结时码，不把旧轮次或项目当前候选混入。 */
-    private Mix generatedVoice(long userId,Long sourceTaskId,long composeTaskId,List<ShotRow> shots,List<CandidateRow> ordered,Mix base) {
+    private Mix generatedVoice(long userId,long projectId,Long sourceTaskId,long composeTaskId,List<ShotRow> shots,List<MediaClip> ordered,Mix base) {
         if (generationInputs==null) return base;
         List<MixTrack> tracks=new ArrayList<>(base.tracks());
-        long projectId=shotsProject(shots);
         long at=0;
         for (int index=0;index<shots.size();index++) {
             var shot=shots.get(index);
-            long selectedTask=sourceTaskId==null ? ordered.get(index).taskId() : sourceTaskId;
+            Long selectedTask=sourceTaskId==null ? ordered.get(index).sourceTaskId() : sourceTaskId;
+            if(selectedTask==null){at+=shot.durationMs();continue;}
             var sourceSteps=tasks.steps(selectedTask);
             var candidates=tasks.candidatesByTask(selectedTask);
             var execution=com.vimix.workbench.model.VideoExecution.read(shot.executionJson());
@@ -277,9 +304,10 @@ public class ComposeService {
                 var cue=json.readValue(input.executionJson(),com.vimix.workbench.model.VideoExecution.Speech.class);
                 var candidate=candidates.stream().filter(c->c.userId()==userId && c.projectId()==projectId
                         && Long.valueOf(step.id()).equals(c.stepId()) && "AUDIO".equals(c.kind())).findFirst().orElseThrow();
-                var object=storage.object(candidate.objectId());
-                if (object.ownerUserId()!=userId || object.durationMs()==null || object.durationMs()<=0 || object.durationMs()>cue.endMs()-cue.startMs()+100)
-                    throw new BusinessException(ErrorCode.BAD_REQUEST,"配音超出确认时段，请调整方案或语速；不会裁掉台词后强行合成");
+                var object=speechTiming!=null ? speechTiming.source(tasks.find(selectedTask).orElseThrow(),step) : storage.object(candidate.objectId());
+                if(speechTiming!=null) object=speechTiming.effective(tasks.find(selectedTask).orElseThrow(),step,object);
+                if (object.ownerUserId()!=userId || !SpeechTimingService.fits(cue.endMs()-cue.startMs(),object.durationMs()))
+                    throw new BusinessException(ErrorCode.BAD_REQUEST,SpeechTimingService.message(shot.shotNo(),cue.endMs()-cue.startMs(),object.durationMs()));
                 long start=at+cue.startMs(),end=at+cue.endMs();
                 if (base.tracks().stream().anyMatch(t->"VOICE".equals(t.kind()) && t.projectStartMs()<end && t.projectEndMs()>start))
                     throw new BusinessException(ErrorCode.BAD_REQUEST,"手动口播音轨与镜头 "+shot.shotNo()+" 的独立配音重叠，请保留一套声音后再合成");
@@ -292,17 +320,24 @@ public class ComposeService {
         }
         return new Mix(base.originalVolume(),List.copyOf(tracks),base.subtitles(),base.replacePlanSubtitles());
     }
-    private long shotsProject(List<ShotRow> shots) { return plans.planRow(shots.getFirst().planVersionId()).projectId(); }
-
     /**
      * 画布里的声音替换：口播／背景音乐用音频素材替换时混入成片；替换或去掉原音乐、换口播时，各镜原声压低为环境声。
      * 素材已删除时明确提示重新选择，不输出缺失音轨的成片。
      */
+    private Mix compositionMix(long userId,long projectId,long taskId,Long sourceTaskId,List<ShotRow> shots) {
+        if(sourceTaskId!=null&&sourceAudio!=null){
+            var source=tasks.find(sourceTaskId).orElseThrow(BusinessException::notFound);
+            var frozen=sourceAudio.frozenMix(source,taskId); // Validates even a GENERATED_NATIVE policy before using current settings.
+            if(frozen!=null)return frozen;
+        }
+        return audio.configured(projectId)?audio.snapshot(userId,projectId,taskId):soundtrack(userId,projectId,taskId,shots);
+    }
     private Mix soundtrack(long userId,long projectId,long taskId,List<ShotRow> shots) {
         List<MixTrack> tracks=new ArrayList<>();
         boolean musicRemoved=false;
         long total=shots.stream().mapToLong(ShotRow::durationMs).sum();
-        for (ElementBindingRow binding:canvas.effectiveBindings(userId,projectId)) {
+        var bindings=canvas.effectiveBindings(userId,projectId);
+        for (ElementBindingRow binding:bindings) {
             if ("REMOVE".equals(binding.action()) && "MUSIC".equals(binding.elementType())) musicRemoved=true;
             if (!"REPLACE".equals(binding.action()) || binding.assetId()==null
                     || !java.util.Set.of("VOICE","MUSIC","SFX").contains(binding.elementType())) continue;
@@ -316,8 +351,17 @@ public class ComposeService {
                     music ? .25 : 1,music,0,0));
             audio.pin(taskId,object.id());
         }
+        Mix retained=referenceSoundtrack(userId,projectId,taskId,shots);
+        if(retained!=null)return retained;
         double original=tracks.isEmpty() ? musicRemoved ? .15 : 1 : .25;
         return new Mix(original,List.copyOf(tracks),List.of());
+    }
+
+    /** A reference soundtrack is one mixed source, not separable music/voice.
+     * Preserve it only when all sound elements remain unchanged, and never mix
+     * it over explicit replacement/removal or independent generated speech. */
+    private Mix referenceSoundtrack(long userId,long projectId,long taskId,List<ShotRow> shots){
+        return sourceAudio==null?null:sourceAudio.currentMix(userId,projectId,taskId,shots);
     }
 
     private double duration(Path file, double fallback) {

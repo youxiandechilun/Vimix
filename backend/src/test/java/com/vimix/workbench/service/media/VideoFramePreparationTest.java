@@ -90,6 +90,23 @@ class VideoFramePreparationTest {
         assertArrayEquals(originalVideo, Files.readAllBytes(source), "提取末帧与统一规格不能覆盖原视频");
     }
 
+    @Test void continuationUsesTheLastVisibleFrameAtTheFrozenWindowRatherThanUnseenProviderEof()throws Exception {
+        var frames=helper();Path source=dir.resolve("long-provider.mp4");
+        run("ffmpeg",List.of("-hide_banner","-loglevel","error","-y","-f","lavfi","-i","color=c=red:s=320x240:r=25:d=2",
+                "-f","lavfi","-i","color=c=blue:s=320x240:r=25:d=2","-filter_complex","[0:v][1:v]concat=n=2:v=1:a=0",
+                "-c:v","libx264","-pix_fmt","yuv420p",source.toString()));
+        byte[] original=Files.readAllBytes(source);
+        var planned=ImageIO.read(frames.lastFrame(source,dir,"visible-tail","9:16",2000).toFile());
+        var eof=ImageIO.read(frames.lastFrame(source,dir,"physical-tail","9:16").toFile());
+        Color visible=new Color(planned.getRGB(360,640)),physical=new Color(eof.getRGB(360,640));
+        assertTrue(visible.getRed()>200&&visible.getBlue()<30,"下一镜必须从2秒可见范围内的红色终态续接");
+        assertTrue(physical.getBlue()>200&&physical.getRed()<30,"对照必须证明供应商文件尾部是尚未展示的蓝色状态");
+        assertArrayEquals(original,Files.readAllBytes(source));
+        assertEquals(2000,VideoFramePreparation.visibleEnd(2000,4000L));
+        assertEquals(1500,VideoFramePreparation.visibleEnd(2000,1500L));
+        assertThrows(IllegalArgumentException.class,()->VideoFramePreparation.visibleEnd(0,4000L));
+    }
+
     private VideoFramePreparation helper() throws Exception {
         try { run("ffmpeg",List.of("-version")); }
         catch (java.io.IOException unavailable) { assumeTrue(false,"设置 VIMIX_FFMPEG_DIR 或把 FFmpeg 放入 PATH"); }

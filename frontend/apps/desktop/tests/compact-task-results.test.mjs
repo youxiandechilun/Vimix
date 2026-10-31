@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import {after,test} from 'node:test';
+import {resolve} from 'node:path';
+import {componentServer,mountComponent,click,textOf,settle} from './helpers/component-host.mjs';
+const server=await componentServer(resolve(import.meta.dirname,'..'));after(()=>server.close());
+const {default:Task}=await server.ssrLoadModule('/src/components/workbench/TaskCard.vue');
+const {default:History}=await server.ssrLoadModule('/src/components/workbench/ImportedProjectHistory.vue');
+const {workbenchApi}=await server.ssrLoadModule('/src/api/modules.ts');
+test('246 steps stay bounded and can be paged without losing the last step',async context=>{
+ const task={id:1,status:'PARTIAL',taskType:'GENERATE',generationStage:'SMART',steps:Array.from({length:246},(_,i)=>({stepNo:i+1,shotNo:i+1,stepType:'VIDEO',status:'CANCELLED'})),candidates:[],qualityReviews:[]};
+ const view=await mountComponent(context,Task,{task});
+ await click(view.nodes().find(n=>n.tag==='button'&&textOf(n).includes('展开步骤')));
+ assert.ok(textOf(view.host).includes('共 246 步'));
+ assert.equal(view.nodes().filter(n=>n.tag==='span'&&n.props.class==='no').length,8);
+ for(let i=0;i<30;i++)await click(view.nodes().find(n=>n.tag==='button'&&textOf(n)==='下一页'));
+ assert.ok(textOf(view.host).includes('镜头 246'));
+ assert.equal(view.nodes().filter(n=>n.tag==='span'&&n.props.class==='no').length,6);
+});
+test('completed film has compact entry and opens without expanding historical tasks',async context=>{
+ context.mock.method(workbenchApi,'importHistory',async()=>({sourceProjectId:1,importedAt:'2026-10-29T12:00:00Z',tasks:[{id:1,taskType:'COMPOSE',status:'SUCCEEDED',candidates:[{sourceCandidateId:3,kind:'VIDEO',title:'完整视频',workId:60,url:'/signed/film'}]}]}));
+ const view=await mountComponent(context,History,{projectId:43,ownerId:2});await settle();
+ assert.match(textOf(view.host),/完整成片/);
+ assert.equal(view.nodes().some(n=>n.tag==='video'),false);
+ await click(view.nodes().find(n=>n.tag==='button'&&textOf(n).includes('播放成片')));
+ const video=view.nodes().find(n=>n.tag==='video');
+ assert.equal(video.props.src,'/signed/film');
+ video.props.onLoadedmetadata({target:{videoWidth:720,videoHeight:1280}});await settle();
+ assert.match(textOf(view.host),/竖屏 · 720 × 1280/);
+ video.props.onLoadedmetadata({target:{videoWidth:1920,videoHeight:1080}});await settle();
+ assert.match(textOf(view.host),/横屏 · 1920 × 1080/);
+ await click(view.nodes().find(n=>n.tag==='button'&&textOf(n).includes('收起成片')));
+ assert.equal(view.nodes().some(n=>n.tag==='video'),false);
+ assert.equal(view.nodes().find(n=>n.props.class==='history-toggle').props['aria-expanded'],false);
+});

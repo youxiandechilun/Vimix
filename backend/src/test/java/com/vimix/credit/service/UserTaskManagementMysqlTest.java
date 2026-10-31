@@ -283,6 +283,38 @@ class UserTaskManagementMysqlTest extends SdkBillingMysqlFixture {
                 + id + "," + user + ",'DOUYIN','creator-" + id + "','" + name + "','https://example.test/','IDLE',1,UTC_TIMESTAMP(3))");
     }
 
+    @Test
+    void studioTasksExposeOperationTargetAndFrozenMediaContentToTheirOwner() {
+        var owner=unit(500_000); var other=unit(500_000);
+        long user=owner.userId(),base=user*1000;
+        sql("INSERT INTO project(id,user_id,mode,title,status,created_at,updated_at) VALUES ("
+                +base+","+user+",'SAME_STYLE','当前创作项目','DRAFT',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
+        sql("UPDATE business_task SET task_type='STUDIO',project_id="+base+" WHERE id="+owner.taskId());
+        sql("INSERT INTO project_studio_ai(task_id,project_id,operation,source_revision,request_hash,source_document,created_at,updated_at)"
+                +" VALUES ("+owner.taskId()+","+base+",'ORIGINAL_ASSET_DESCRIPTION',1,REPEAT('a',64),"
+                +"JSON_OBJECT('targetAsset',JSON_OBJECT('name','顾川','kind','character')),UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
+        sql("INSERT INTO task_step(task_id,step_no,step_type,status) VALUES ("+owner.taskId()+",88,'MODEL_START','RUNNING')");
+        var text=query().activity(user,owner.taskId());
+        assertTrue(text.task().title().contains("优化描述 · 顾川"));
+        assertTrue(text.steps().stream().anyMatch(step->step.stepNo()==88&&step.progressText().contains("顾川")));
+        assertEquals(1,query().list(user,new TaskListQuery(null,null,"顾川",null,null,null),1,20).total());
+        assertThrows(com.vimix.common.web.BusinessException.class,()->query().activity(other.userId(),owner.taskId()));
+
+        long plan=base+1,shot=base+2;
+        sql("INSERT INTO plan_version(id,project_id,version_no,status,title,script_text,author,output_kind,created_at)"
+                +" VALUES ("+plan+","+base+",1,'CONFIRMED','设定图 · 角色1 / 场景1 · 顾川、实验室','','USER','IMAGE',UTC_TIMESTAMP(3))");
+        sql("INSERT INTO project_studio_plan(plan_id) VALUES ("+plan+")");
+        sql("INSERT INTO plan_shot(id,plan_version_id,shot_no,duration_ms,visual,subtitle,generation_method,prompt)"
+                +" VALUES ("+shot+","+plan+",1,1000,'冷色灯光，实验台与仪器。','场景 · 实验室','TEXT_TO_IMAGE','冻结的实验室提示词')");
+        sql("DELETE FROM project_studio_ai WHERE task_id="+owner.taskId());
+        sql("UPDATE business_task SET task_type='GENERATE',plan_version_id="+plan+" WHERE id="+owner.taskId());
+        sql("UPDATE task_step SET step_type='IMAGE',shot_id="+shot+" WHERE task_id="+owner.taskId()+" AND step_no=88");
+        var media=query().activity(user,owner.taskId());
+        assertTrue(media.task().title().contains("角色1 / 场景1"));
+        assertTrue(media.steps().stream().anyMatch(step->step.stepNo()==88&&step.progressText().contains("场景 · 实验室")
+                &&step.progressText().contains("冷色灯光")));
+    }
+
     private void reference(long user, long id, long creator, String title) {
         sql("INSERT INTO reference_video(id,user_id,creator_id,platform,source_video_id,title,share_url,media_status,analysis_status,is_dev,created_at) VALUES ("
                 + id + "," + user + "," + creator + ",'DOUYIN','reference-" + id + "','" + title

@@ -9,10 +9,12 @@ after(() => server.close());
 const { useStudioSetupFlow } = await server.ssrLoadModule("/src/composables/use-studio-setup-flow.ts");
 const { emptyStudio } = await server.ssrLoadModule("/src/creation/studio-document.ts");
 const { parseScreenplay, buildStoryboards } = await server.ssrLoadModule("/src/creation/algorithms.ts");
+const { assetWorkflowSignature } = await server.ssrLoadModule("/src/creation/asset-workflow.ts");
 const flush = async () => { for (let index = 0; index < 8; index++) await settle(); };
 const waitFor = async predicate => { for (let index = 0; index < 100 && !predicate(); index++) await flush(); assert.equal(!!predicate(), true); };
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 const journalKey = "vimix.studio.setup-flow.v1:1:8";
+const scriptBrief={idea:"两位邻居因一把旧钥匙和解",characterCount:2,sceneCount:2,durationSeconds:60,genre:"日常",characters:"",scenes:"",props:"钥匙",dialogueStyle:"自然口语"};
 
 async function setup(context, overrides = {}) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage"), storage = new Map([["vimix.token", "setup-flow-test"], ...(overrides.initialStorage ?? [])]);
@@ -20,12 +22,12 @@ async function setup(context, overrides = {}) {
     getItem: key => storage.get(key) ?? null, setItem(key, value) { if (overrides.failStorage) throw Error("disk full"); storage.set(key, value); }, removeItem: key => storage.delete(key),
   } });
   context.after(() => { if (previous) Object.defineProperty(globalThis, "localStorage", previous); else delete globalThis.localStorage; });
-  const ownerId = ref(1), projectId = ref(8), ready = ref(true), document = ref({ ...emptyStudio(), script: "林夏打开信封，走出咖啡店。" });
-  const calls = { show: [], start: [], apply: [], resume: [], recover: 0, close: 0, newRequest: 0, imageStart: 0, imageResume: 0, imageStop: 0, ready: 0, errors: [] };
+  const ownerId = ref(1), projectId = ref(8), ready = ref(true), document = ref({ ...emptyStudio(), script: "林夏打开信封，走出咖啡店。", ...(overrides.document ?? {}) });
+  const calls = { show: [], showPresentations:[], start: [], apply: [], resume: [], recover: 0, close: 0, newRequest: 0, imageStart: 0, imageResume: 0, imageStop: 0, ready: 0, errors: [] };
   const jobs = new Map(overrides.jobs ?? []); let selectedOperation = "ASSETS", taskSequence = 100;
   const ai = {
-    activeJob: ref(null), applying: ref(false), uncertain: ref(false), error: ref(""), resultError: ref(""), canStart: ref(overrides.canStart ?? true), appliedTaskIds: ref(new Set()),
-    async show(operation) { calls.show.push(operation); selectedOperation = operation; ai.activeJob.value = null;
+    activeJob: ref(null), applying: ref(false), preparingResult: ref(false), canApply: ref(true), uncertain: ref(false), error: ref(""), resultError: ref(""), canStart: ref(overrides.canStart ?? true), appliedTaskIds: ref(new Set(overrides.appliedIds??[])),
+    async show(operation,_target,presentation) { calls.show.push(operation);calls.showPresentations.push(presentation); selectedOperation = operation; ai.activeJob.value = null;
       if (overrides.show) await overrides.show(operation, ai); },
     async start() { calls.start.push(selectedOperation);
       assert.ok(storage.has(journalKey), "the flow must be durable before starting AI");
@@ -52,7 +54,7 @@ async function setup(context, overrides = {}) {
   };
   let flow;
   await mountComponent(context, defineComponent({ setup() {
-    flow = useStudioSetupFlow({ ownerId, projectId, document, ready, ai, images,
+    flow = useStudioSetupFlow({ ownerId, projectId, document, ready,restorationReady:overrides.restorationReady, ai, images,
       onReady: () => calls.ready++, onError: message => calls.errors.push(message) }); return () => null;
   } }), {});
   function completeAi(status = "SUCCEEDED") {
@@ -254,4 +256,361 @@ test("原识别一次完成后直接生成设定图，不自动追加自创校�
   assert.equal(state.calls.start.length,1);
   assert.equal(state.calls.apply[0][0],"ORIGINAL_ASSETS");
   assert.equal(JSON.parse(state.storage.get(journalKey)).stage,"IMAGES");
+});
+
+test("第三步主动生成分镜并自动应用，图片未齐时不提交分镜任务",async context=>{
+ const state=await setup(context);
+ state.document.value={...state.document.value,analysedScript:state.document.value.script,beats:[{id:"b",kind:"dialogue",text:"你好",sceneName:"咖啡店",sourceOrder:0}],assets:[{id:"lin",kind:"character",name:"林夏",description:"短发"}]};
+ await state.flow.startStoryboard();assert.equal(state.calls.start.length,0);assert.match(state.flow.error.value,/设定图/);
+ state.document.value.assets[0]={...state.document.value.assets[0],assetId:9,imageUrl:"/uploaded.png",imageSource:"UPLOAD"};
+ await state.flow.startStoryboard();assert.equal(state.calls.show.at(-1),"STORYBOARD");
+ state.completeAi();await waitFor(()=>state.calls.ready===1);assert.equal(state.flow.destination.value,"storyboard");assert.equal(state.flow.pending.value,false);
+ assert.equal(state.calls.imageStart,0);assert.equal(state.calls.apply.length,1);
+});
+
+function storyboardSource(state, withShots = false) {
+ state.document.value={...state.document.value,analysedScript:state.document.value.script,beats:[{id:"b",kind:"dialogue",text:"你好",sceneName:"咖啡店",sourceOrder:0}],
+  assets:[{id:"lin",kind:"character",name:"林夏",description:"用户人物",assetId:9,imageUrl:"/owned.png",imageSource:"LIBRARY"},
+   {id:"cafe",kind:"scene",name:"咖啡店",description:"用户场景"},{id:"letter",kind:"prop",name:"信",description:"用户信件"}],
+  shots:withShots?[{id:"old",title:"原分镜必须保留"}]:[]};
+}
+function finishSettingImages(state) {
+ state.document.value={...state.document.value,assets:state.document.value.assets.map((asset,index)=>asset.assetId?asset:{...asset,assetId:20+index,imageUrl:`/actual-${index}.png`,imageSource:"GENERATED"})};
+ state.images.running.value=false;state.images.hasPending.value=false;
+}
+
+test("AI一键重新生成已有分镜会进入BOARD，校验通过后自动应用并保留文字流程",async context=>{
+ const state=await setup(context,{apply:async(job,document)=>{
+  assert.equal(job.operation,"STORYBOARD");
+  document.value={...document.value,shots:[{id:"new",title:"AI新分镜"}]};return true;
+ }});
+ storyboardSource(state,true);finishSettingImages(state);
+ await state.flow.startStoryboard({regenerate:true});
+ assert.equal(JSON.parse(state.storage.get(journalKey)).stage,"BOARD");
+ assert.deepEqual(state.calls.show,["STORYBOARD"]);assert.deepEqual(state.calls.start,["STORYBOARD"]);
+ assert.equal(state.calls.ready,0);assert.equal(state.document.value.shots[0].id,"old","未完成前保留原分镜");
+ state.completeAi();await waitFor(()=>state.calls.ready===1);
+ assert.deepEqual(state.calls.apply,[["STORYBOARD",101]]);assert.equal(state.document.value.shots[0].id,"new");
+ assert.equal(state.calls.imageStart,0);assert.equal(state.calls.imageResume,0);assert.equal(state.flow.pending.value,false);
+ await flush();assert.equal(state.calls.apply.length,1);assert.equal(state.calls.ready,1);
+});
+
+test("纯文字一键分镜不要求设定图齐全，也不启动图片队列",async context=>{
+ const state=await setup(context);storyboardSource(state,true);
+ assert.equal(state.document.value.assets.some(asset=>!asset.assetId),true);
+ await state.flow.startStoryboard({regenerate:true,planOnly:true});
+ assert.equal(JSON.parse(state.storage.get(journalKey)).stage,"BOARD");
+ assert.deepEqual(state.calls.start,["STORYBOARD"]);assert.equal(state.calls.imageStart,0);
+ state.completeAi();await waitFor(()=>state.calls.ready===1);
+ assert.deepEqual(state.calls.apply,[["STORYBOARD",101]]);assert.equal(state.calls.imageStart,0);assert.equal(state.calls.imageResume,0);
+ assert.equal(state.flow.destination.value,"storyboard");assert.equal(state.flow.pending.value,false);
+});
+
+test("第三步明确补图只启动图片队列，真实回填后自动编排且不重复识别",async context=>{
+ const state=await setup(context);storyboardSource(state);
+ await state.flow.startStoryboard({generateMissingImages:true});
+ assert.equal(state.calls.imageStart,1);assert.deepEqual(state.calls.start,[]);assert.deepEqual(state.calls.show,[]);
+ assert.equal(JSON.parse(state.storage.get(journalKey)).imagesThen,"BOARD");
+ finishSettingImages(state);await waitFor(()=>state.calls.start.length===1);
+ assert.deepEqual(state.calls.start,["STORYBOARD"]);assert.equal(state.document.value.assets[0].assetId,9);
+ state.completeAi();await waitFor(()=>state.calls.ready===1);assert.equal(state.flow.pending.value,false);
+});
+
+test("已有分镜先补缺图再进入，原镜头不重排也不发文字任务",async context=>{
+ const state=await setup(context);storyboardSource(state,true);const shots=JSON.stringify(state.document.value.shots);
+ await state.flow.startStoryboard({generateMissingImages:true});assert.equal(JSON.parse(state.storage.get(journalKey)).imagesThen,"READY");
+ finishSettingImages(state);await waitFor(()=>state.calls.ready===1);
+ assert.deepEqual(state.calls.start,[]);assert.deepEqual(state.calls.show,[]);assert.equal(JSON.stringify(state.document.value.shots),shots);
+ assert.equal(state.flow.destination.value,"storyboard");assert.equal(state.calls.imageStart,1);
+});
+
+test("补图接分镜跨刷新只恢复PAUSED，用户继续原队列后按原意图进入",async context=>{
+ const journal={version:1,flow:"STORYBOARD",stage:"IMAGES",sourceScript:"林夏打开信封，走出咖啡店。",taskId:null,state:"RUNNING",waitingForStart:true,imagesThen:"READY"};
+ const state=await setup(context,{initialStorage:[[journalKey,JSON.stringify(journal)]]});storyboardSource(state,true);state.images.hasPending.value=true;
+ await flush();assert.equal(state.flow.running.value,false);assert.equal(state.calls.imageStart,0);assert.equal(state.calls.imageResume,0);
+ assert.equal(state.flow.resumeLabel.value,"继续原制作");
+ await state.flow.startStoryboard({generateMissingImages:true});assert.equal(state.calls.imageStart,0);assert.equal(state.calls.imageResume,1);
+ finishSettingImages(state);await waitFor(()=>state.calls.ready===1);assert.deepEqual(state.calls.start,[]);
+});
+
+function restoredFinishedSettings(flow){
+ const sourceScript="林夏打开信封，走出咖啡店。",imageKey="vimix.studio.asset-pipeline.v1:1:8";
+ const assets=["character","character","scene","scene","prop","prop"].map((kind,index)=>({id:`setting-${index}`,kind,name:`设定${index+1}`,description:`已保存的${kind}设定`,
+  assetId:200+index,imageUrl:`/owned-setting-${index}.png`,imageCandidateId:500+index,imageSource:"GENERATED",identityLocked:true}));
+ const images=JSON.stringify({version:1,ownerId:1,projectId:8,id:"original-six-image-queue",sourceScript,visualStyle:"电影写实",state:"COMPLETED",autoLock:true,
+  items:assets.map(asset=>({id:asset.id,state:"DONE",signature:assetWorkflowSignature(asset)})),waves:[assets.map(asset=>asset.id)],message:""});
+ const journal={version:1,flow,stage:"IMAGES",sourceScript,taskId:null,state:"PAUSED",waitingForStart:true,...(flow==="STORYBOARD"?{imagesThen:"BOARD"}:{})};
+ return{document:{script:sourceScript,analysedScript:sourceScript,beats:[{id:"b",kind:"dialogue",text:"你好",sceneName:"咖啡店",sourceOrder:0}],assets},imageKey,images,
+  initialStorage:[[journalKey,JSON.stringify(journal)],[imageKey,images]]};
+}
+
+test("已保存六张设定图但旧分镜流程停在IMAGES时，继续直接生成分镜且不重建原6/6图片队列",async context=>{
+ const fixture=restoredFinishedSettings("STORYBOARD"),state=await setup(context,fixture);
+ await flush();assert.equal(state.flow.running.value,false);assert.equal(state.flow.pending.value,true);
+ assert.equal(state.images.hasPending.value,false);assert.equal(state.images.running.value,false);
+ assert.match(state.flow.status.value,/设定.*已完成/);assert.match(state.flow.status.value,/分镜/);
+ assert.equal(state.flow.resumeLabel.value,"继续生成分镜");
+ await state.flow.resume();await waitFor(()=>state.calls.start.length===1);
+ assert.deepEqual(state.calls.show,["STORYBOARD"]);assert.deepEqual(state.calls.start,["STORYBOARD"]);
+ assert.equal(state.calls.imageStart,0);assert.equal(state.calls.imageResume,0);assert.equal(state.storage.get(fixture.imageKey),fixture.images);
+ assert.equal(JSON.parse(state.storage.get(journalKey)).stage,"BOARD");assert.equal(state.calls.ready,0);assert.equal(state.flow.running.value,true);
+ assert.deepEqual(JSON.parse(JSON.stringify(state.document.value.assets)),fixture.document.assets);
+ state.completeAi();await waitFor(()=>state.calls.ready===1);
+ assert.deepEqual(state.calls.apply,[["STORYBOARD",101]]);assert.equal(state.flow.pending.value,false);assert.equal(state.flow.destination.value,"storyboard");
+ assert.equal(JSON.parse(state.storage.get(journalKey)).stage,"READY");assert.equal(state.storage.get(fixture.imageKey),fixture.images);
+ assert.equal(state.calls.imageStart,0);assert.equal(state.calls.imageResume,0);
+});
+
+test("已保存六张设定图但旧SETUP流程停在IMAGES时，继续直接READY且不重新启动空图片队列",async context=>{
+ const fixture=restoredFinishedSettings("SETUP"),state=await setup(context,fixture);
+ await flush();assert.equal(state.flow.pending.value,true);assert.equal(state.calls.ready,0);
+ assert.equal(state.flow.resumeLabel.value,"继续原制作");
+ await state.flow.resume();await waitFor(()=>state.calls.ready===1);
+ assert.equal(state.flow.pending.value,false);assert.equal(state.flow.running.value,false);assert.equal(state.flow.destination.value,"cast");
+ assert.match(state.flow.status.value,/设定.*已完成/);assert.equal(JSON.parse(state.storage.get(journalKey)).stage,"READY");
+ assert.equal(state.calls.imageStart,0);assert.equal(state.calls.imageResume,0);assert.deepEqual(state.calls.show,[]);assert.deepEqual(state.calls.start,[]);
+ assert.equal(state.storage.get(fixture.imageKey),fixture.images);assert.deepEqual(JSON.parse(JSON.stringify(state.document.value.assets)),fixture.document.assets);
+ await flush();assert.equal(state.calls.ready,1);
+});
+
+test("未知原图片请求暂停链，只继续原队列，不开第二次图片或分镜任务",async context=>{
+ const state=await setup(context,{imageStart:async images=>{images.hasPending.value=true;images.error.value="原图片请求待核实";return false;}});storyboardSource(state);
+ await state.flow.startStoryboard({generateMissingImages:true});await waitFor(()=>!state.flow.running.value);
+ assert.match(state.flow.error.value,/待核实/);assert.equal(state.calls.imageStart,1);assert.deepEqual(state.calls.start,[]);
+ await state.flow.startStoryboard({generateMissingImages:true});assert.equal(state.calls.imageStart,1);assert.equal(state.calls.imageResume,1);
+ assert.deepEqual(state.calls.start,[]);
+});
+
+test("图片队列宣告结束但仍无真实图不能假完成或启动分镜",async context=>{
+ const state=await setup(context);storyboardSource(state);
+ await state.flow.startStoryboard({generateMissingImages:true});state.images.running.value=false;state.images.hasPending.value=false;
+ await waitFor(()=>!state.flow.running.value);assert.match(state.flow.error.value,/缺少可用成品图/);
+ assert.equal(state.calls.ready,0);assert.deepEqual(state.calls.start,[]);
+});
+
+test("成功回包仍在异步校验时等待，校验完成后只应用一次并继续原流程", async context => {
+  const state = await setup(context);
+  await state.flow.start(); state.ai.preparingResult.value = true; state.ai.canApply.value = false;
+  state.completeAi(); await flush();
+  assert.equal(state.flow.running.value, true); assert.equal(state.flow.error.value, "");
+  assert.deepEqual(state.calls.apply, []); assert.deepEqual(state.calls.start, ["ASSETS"]);
+  state.ai.canApply.value = true; state.ai.preparingResult.value = false;
+  await waitFor(() => state.calls.start.length === 2);
+  assert.deepEqual(state.calls.apply, [["ASSETS", 101]]);
+  assert.deepEqual(state.calls.start, ["ASSETS", "ASSET_AUDIT"]);
+  assert.equal(state.flow.error.value, "");
+});
+
+test("校验失败保留具体错误和原任务，不重复提交AI", async context => {
+  const state = await setup(context, { apply: async () => false });
+  await state.flow.start(); state.ai.preparingResult.value = true; state.completeAi(); await flush();
+  state.ai.resultError.value = "当前剧本已经变化，原结果保留";
+  state.ai.preparingResult.value = false;
+  await waitFor(() => !state.flow.running.value);
+  assert.match(state.flow.error.value, /当前剧本已经变化/);
+  assert.deepEqual(state.calls.start, ["ASSETS"]); assert.equal(state.calls.imageStart, 0);
+});
+
+test("未配置文字模型时显示等待选择，用户启动前不自动提交也不丢失设置入口",async context=>{
+ const state=await setup(context,{canStart:false});await state.flow.start();await flush();
+ assert.equal(state.flow.status.value,"等待选择文字模型");assert.deepEqual(state.calls.start,[]);
+ state.ai.canStart.value=true;await state.ai.start();await flush();
+ assert.equal(state.calls.start.length,1);assert.equal(state.flow.running.value,true);
+});
+test("空主剧本可按要求创作并自动保存草稿，不进入识别和图片阶段",async context=>{
+ const state=await setup(context,{apply:async(job,document)=>{document.value.scriptDraft="【场景：楼道】\n邻居：这是你的钥匙。";return true;}});
+ state.document.value.script="";state.document.value.scriptBrief=scriptBrief;
+ await state.flow.startScript();assert.deepEqual(state.calls.start,["SCRIPT_CREATE"]);assert.equal(state.flow.status.value,"正在创作剧本");
+ state.completeAi();await waitFor(()=>state.calls.ready===1);
+ assert.equal(state.document.value.script,"");assert.match(state.document.value.scriptDraft,/钥匙/);
+ assert.equal(state.flow.destination.value,"write");assert.equal(state.calls.imageStart,0);assert.equal(state.calls.imageResume,0);
+ assert.equal(state.calls.apply.length,1);
+});
+test("剧本创作刷新后继续原任务，期间主剧本变化不覆盖",async context=>{
+ const state=await setup(context);state.document.value.scriptBrief=scriptBrief;
+ await state.flow.startScript();const saved=JSON.parse(state.storage.get(journalKey));
+ assert.equal(saved.flow,"SCRIPT");assert.equal(saved.stage,"SCRIPT");assert.ok(saved.taskId);
+ state.document.value.script="用户改写了主剧本";state.completeAi();await waitFor(()=>!state.flow.running.value);
+ assert.equal(state.calls.apply.length,0);assert.equal(state.calls.start.length,1);assert.match(state.flow.error.value,/剧本已变化/);
+});
+test("仅填写想法可先推荐设定，推荐完成后等待用户调整，不自动生成剧本或图片",async context=>{
+ const state=await setup(context,{apply:async(job,document)=>{document.value.scriptBrief={...scriptBrief,characters:"新住户：谨慎；老邻居：热心",scenes:"楼道、门口"};return true;}});
+ state.document.value.script="";state.document.value.scriptBrief={...scriptBrief,characters:"",scenes:"",props:""};
+ await state.flow.recommendScript();assert.deepEqual(state.calls.start,["SCRIPT_RECOMMEND"]);
+ assert.equal(JSON.parse(state.storage.get(journalKey)).flow,"RECOMMEND");state.completeAi();await waitFor(()=>state.calls.ready===1);
+ assert.equal(state.flow.running.value,false);assert.equal(state.flow.destination.value,"write");assert.equal(state.document.value.script,"");
+ assert.deepEqual(state.calls.start,["SCRIPT_RECOMMEND"]);assert.equal(state.calls.imageStart,0);
+ state.document.value.scriptBrief.characters="改为两个同事";await state.flow.startScript();
+ assert.deepEqual(state.calls.start,["SCRIPT_RECOMMEND","SCRIPT_CREATE"]);
+});
+test("超时失败不会自动重跑，用户再次明确生成时才创建新的分镜任务",async context=>{
+ const state=await setup(context),script="【场景：房间】\n女孩：你好。";
+ const parsed=parseScreenplay(script);state.document.value={...emptyStudio(),script,analysedScript:script,beats:parsed.beats,assets:parsed.assets};
+ await state.flow.startStoryboard({regenerate:true,planOnly:true});state.completeAi("FAILED");await waitFor(()=>!state.flow.running.value);
+ assert.deepEqual(state.calls.start,["STORYBOARD"]);await flush();assert.equal(state.calls.start.length,1);
+ await state.flow.startStoryboard({regenerate:true,planOnly:true});assert.deepEqual(state.calls.start,["STORYBOARD","STORYBOARD"]);
+ assert.equal(state.ai.activeJob.value.taskId,102);assert.equal(state.calls.imageStart,0);
+});
+test("刷新后明确重新生成会先读取旧任务终态，再启动一次新任务",async context=>{
+ const script="【场景：房间】\n女孩：你好。",failed={taskId:71,projectId:8,operation:"STORYBOARD",sourceScript:script,status:"FAILED"};
+ const state=await setup(context,{initialStorage:[[journalKey,JSON.stringify({version:1,flow:"STORYBOARD",stage:"BOARD",sourceScript:script,taskId:71,state:"PAUSED",waitingForStart:false})]],jobs:[[71,failed]]});
+ const parsed=parseScreenplay(script);state.document.value={...emptyStudio(),script,analysedScript:script,beats:parsed.beats,assets:parsed.assets};
+ assert.equal(state.calls.start.length,0);await state.flow.startStoryboard({regenerate:true,planOnly:true});
+ assert.deepEqual(state.calls.resume,[71]);assert.deepEqual(state.calls.start,["STORYBOARD"]);assert.equal(state.ai.activeJob.value.taskId,101);
+});
+
+for(const status of ["FAILED","CANCELLED"])test(`角色与场景下一步在${status}后主动重试，而恢复原任务不重新提交`,async context=>{
+ const state=await setup(context);storyboardSource(state);finishSettingImages(state);
+ const authored=JSON.parse(JSON.stringify(state.document.value));
+ await state.flow.startStoryboard({generateMissingImages:true});state.completeAi(status);
+ await waitFor(()=>!state.flow.running.value);await flush();assert.equal(state.calls.start.length,1);
+ await state.flow.resume();await waitFor(()=>!state.flow.running.value);
+ assert.equal(state.calls.start.length,1,"恢复只查询原任务，不授权另一次生成");
+ await Promise.all([state.flow.startStoryboard({generateMissingImages:true}),state.flow.startStoryboard({generateMissingImages:true})]);
+ assert.deepEqual(state.calls.start,["STORYBOARD","STORYBOARD"]);
+ assert.equal(state.ai.activeJob.value.taskId,102);assert.equal(JSON.parse(state.storage.get(journalKey)).taskId,102);
+ assert.deepEqual(JSON.parse(JSON.stringify(state.document.value)),authored);
+ assert.equal(state.calls.imageStart,0);assert.equal(state.calls.imageResume,0);
+});
+
+for(const status of ["RUNNING","UNKNOWN"])test(`重开后下一步读取原分镜为${status}时继续同一请求，不创建新任务`,async context=>{
+ const script="林夏打开信封，走出咖啡店。",prior={taskId:71,projectId:8,operation:"STORYBOARD",sourceScript:script,status};
+ const state=await setup(context,{initialStorage:[[journalKey,JSON.stringify({version:1,flow:"STORYBOARD",stage:"BOARD",sourceScript:script,taskId:71,state:"PAUSED",waitingForStart:false})]],jobs:[[71,prior]]});
+ storyboardSource(state);finishSettingImages(state);
+ await state.flow.startStoryboard({generateMissingImages:true});await flush();
+ assert.equal(state.calls.start.length,0);assert.equal(state.ai.activeJob.value.taskId,71);
+ assert.equal(JSON.parse(state.storage.get(journalKey)).taskId,71);assert.equal(state.flow.pending.value,true);
+ assert.equal(state.calls.imageStart,0);
+});
+
+test("旧分镜任务读取失败时保留原标识，下一步不把查询错误当作生成失败重提",async context=>{
+ const script="林夏打开信封，走出咖啡店。";
+ const state=await setup(context,{initialStorage:[[journalKey,JSON.stringify({version:1,flow:"STORYBOARD",stage:"BOARD",sourceScript:script,taskId:71,state:"PAUSED",waitingForStart:false})]],resume:async(_,ai)=>{ai.error.value="网络暂不可用";}});
+ storyboardSource(state);finishSettingImages(state);
+ await state.flow.startStoryboard({generateMissingImages:true});await flush();
+ assert.equal(state.calls.start.length,0);assert.equal(JSON.parse(state.storage.get(journalKey)).taskId,71);
+ assert.equal(state.flow.pending.value,true);assert.equal(state.flow.running.value,false);
+});
+
+
+test("后台任务一受理立即保存taskId，切项目发生在start返回前也能按原任务只读接回",async context=>{
+ const gate=deferred();let state;
+ state=await setup(context,{start:async(operation,ai,jobs)=>{
+  const job={taskId:177,projectId:8,operation,sourceScript:state.document.value.script,status:"RUNNING"};
+  jobs.set(177,job);ai.activeJob.value=job;await gate.promise;
+ }});
+ storyboardSource(state);
+ const submission=state.flow.startStoryboard({planOnly:true,regenerate:true});
+ await waitFor(()=>state.ai.activeJob.value?.taskId===177);
+ assert.equal(JSON.parse(state.storage.get(journalKey)).taskId,177,"taskId不能等start承诺结束才保存");
+ state.projectId.value=9;await flush();gate.resolve();await submission;await flush();
+ assert.equal(state.calls.apply.length,0);assert.equal(state.storage.has("vimix.studio.setup-flow.v1:1:9"),false);
+ state.jobs.set(177,{...state.jobs.get(177),status:"SUCCEEDED"});
+ state.projectId.value=8;await flush();await state.flow.restorePending();await flush();
+ assert.deepEqual(state.calls.resume,[177]);assert.deepEqual(state.calls.start,["STORYBOARD"]);
+ assert.deepEqual(state.calls.apply,[["STORYBOARD",177]]);assert.equal(state.flow.pending.value,false);
+ assert.equal(state.calls.ready,1);assert.equal(state.calls.imageStart,0);
+ assert.equal(state.calls.showPresentations.at(-1).readOnly,true);
+});
+
+for(const status of ["SUCCEEDED","FAILED"])test(`返回原项目只读核实原分镜${status}，不重新报价提交`,async context=>{
+ const sourceScript="林夏打开信封，走出咖啡店。";
+ const prior={taskId:178,projectId:8,operation:"STORYBOARD",sourceScript,status,errorMessage:status==="FAILED"?"模型结果未通过结构或原文校验":null};
+ const state=await setup(context,{initialStorage:[[journalKey,JSON.stringify({version:1,flow:"STORYBOARD",stage:"BOARD",sourceScript,taskId:178,state:"RUNNING",waitingForStart:false})]],jobs:[[178,prior]]});
+ storyboardSource(state);await state.flow.restorePending();await flush();
+ assert.deepEqual(state.calls.resume,[178]);assert.deepEqual(state.calls.start,[]);assert.equal(state.calls.imageStart,0);assert.equal(state.calls.imageResume,0);
+ assert.equal(state.calls.showPresentations[0].readOnly,true);
+ if(status==="SUCCEEDED"){
+  assert.deepEqual(state.calls.apply,[["STORYBOARD",178]]);assert.equal(state.flow.pending.value,false);assert.equal(state.calls.ready,1);
+  assert.equal(state.calls.newRequest,0,"只读恢复成功后不能通过newRequest准备新的报价");
+  await state.flow.restorePending();assert.equal(state.calls.apply.length,1);
+ }else{
+  assert.equal(state.calls.apply.length,0);assert.equal(state.flow.running.value,false);assert.match(state.flow.error.value,/模型结果未通过结构/);
+  assert.doesNotMatch(state.flow.error.value,/已有AI任务/);
+  await state.flow.startStoryboard({planOnly:true,regenerate:true});assert.deepEqual(state.calls.start,["STORYBOARD"]);
+  assert.notEqual(state.ai.activeJob.value.taskId,178,"只有用户再次明确生成才新建请求");
+ }
+});
+
+test("返回原项目可读取用户已暂停的原任务，但不自动应用成功结果或推进",async context=>{
+ const sourceScript="林夏打开信封，走出咖啡店。",prior={taskId:179,projectId:8,operation:"STORYBOARD",sourceScript,status:"SUCCEEDED"};
+ const state=await setup(context,{initialStorage:[[journalKey,JSON.stringify({version:1,flow:"STORYBOARD",stage:"BOARD",sourceScript,taskId:179,state:"PAUSED",waitingForStart:false})]],jobs:[[179,prior]]});
+ await state.flow.restorePending();await flush();assert.deepEqual(state.calls.resume,[179]);assert.equal(state.flow.running.value,false);
+ assert.deepEqual(state.calls.apply,[]);assert.deepEqual(state.calls.start,[]);assert.equal(state.calls.ready,0);
+});
+
+test("自动接回已有识别任务只应用已交付阶段，不因打开项目新启动下一收费阶段",async context=>{
+ const sourceScript="林夏打开信封，走出咖啡店。",prior={taskId:180,projectId:8,operation:"ASSETS",sourceScript,status:"SUCCEEDED"};
+ const state=await setup(context,{initialStorage:[[journalKey,JSON.stringify({version:1,flow:"SETUP",stage:"IDENTIFY",sourceScript,taskId:180,state:"RUNNING",waitingForStart:false})]],jobs:[[180,prior]]});
+ await state.flow.restorePending();await flush();assert.deepEqual(state.calls.apply,[["ASSETS",180]]);assert.deepEqual(state.calls.start,[]);
+ assert.equal(state.flow.running.value,false);assert.equal(JSON.parse(state.storage.get(journalKey)).stage,"AUDIT");
+ await state.flow.resume();await flush();assert.deepEqual(state.calls.start,["ASSET_AUDIT"]);
+});
+
+test("已提交分镜返回时原文确实变化，保留原任务而不读取或应用到新输入",async context=>{
+ const sourceScript="已提交的原剧本",state=await setup(context,{initialStorage:[[journalKey,JSON.stringify({version:1,flow:"STORYBOARD",stage:"BOARD",sourceScript,taskId:181,state:"RUNNING",waitingForStart:false})]]});
+ await state.flow.restorePending();assert.deepEqual(state.calls.show,[]);assert.deepEqual(state.calls.resume,[]);assert.deepEqual(state.calls.start,[]);assert.deepEqual(state.calls.apply,[]);
+ assert.match(state.flow.error.value,/剧本已变化/);assert.equal(JSON.parse(state.storage.get(journalKey)).taskId,181);
+});
+
+for(const status of ["RUNNING","FAILED"])test(`show找到本项目同阶段原任务${status}时接续其标识，不误报已有AI任务`,async context=>{
+ const sourceScript="林夏打开信封，走出咖啡店。",prior={taskId:182,projectId:8,operation:"STORYBOARD",sourceScript,status,errorMessage:"原模型结果校验失败"};
+ const state=await setup(context,{show:async(_operation,ai)=>{ai.activeJob.value=prior;}});storyboardSource(state);
+ await state.flow.startStoryboard({planOnly:true,regenerate:true});await flush();
+ assert.equal(JSON.parse(state.storage.get(journalKey)).taskId,182);assert.equal(state.calls.start.length,0);
+ if(status==="FAILED")assert.match(state.flow.error.value,/原模型结果校验失败/);
+ else assert.equal(state.flow.running.value,true);
+ assert.doesNotMatch(state.flow.error.value,/已有AI任务/);
+});
+
+test("只读接回期间切项目后不留下restoring锁，回原项目仍能再次核实",async context=>{
+ const gate=deferred(),sourceScript="林夏打开信封，走出咖啡店。";
+ const prior={taskId:183,projectId:8,operation:"STORYBOARD",sourceScript,status:"SUCCEEDED"};let reads=0;
+ const state=await setup(context,{initialStorage:[[journalKey,JSON.stringify({version:1,flow:"STORYBOARD",stage:"BOARD",sourceScript,taskId:183,state:"RUNNING",waitingForStart:false})]],jobs:[[183,prior]],resume:async(_id,ai)=>{
+  if(++reads===1)await gate.promise;else ai.activeJob.value=prior;
+ }});
+ const first=state.flow.restorePending();await waitFor(()=>state.calls.resume.length===1);state.projectId.value=9;await flush();gate.resolve();await first;
+ state.projectId.value=8;await flush();await state.flow.restorePending();await flush();assert.equal(reads,2);
+ assert.deepEqual(state.calls.apply,[["STORYBOARD",183]]);assert.equal(state.calls.start.length,0);
+});
+
+
+function appliedReplacementCase(overrides={}){
+ const sourceScript="林夏打开信封，走出咖啡店。",record={taskId:284,operation:"STORYBOARD",sourceScript,createdAt:"2026-10-31T10:00:00Z",warnings:[]};
+ const previous={taskId:283,projectId:8,operation:"STORYBOARD",sourceScript,status:"FAILED",errorMessage:"旧分镜模型结果校验失败"};
+ const next={taskId:284,projectId:8,operation:"STORYBOARD",sourceScript,status:"SUCCEEDED"};
+ return{sourceScript,record,previous,next,config:{initialStorage:[[journalKey,JSON.stringify({version:1,flow:"STORYBOARD",stage:"BOARD",sourceScript,taskId:283,state:"PAUSED",waitingForStart:false})]],
+  document:{script:sourceScript,storyboardSourceScript:sourceScript,shots:[{id:"saved-new-shot"}],calibrationRecords:[record]},jobs:[[283,previous],[284,next]],appliedIds:[284],...overrides}};
+}
+
+test("原本机失败流程被当前文档更晚已应用同阶段结果完成，只读切换当前任务并保留历史",async context=>{
+ const fixture=appliedReplacementCase(),state=await setup(context,fixture.config),before=JSON.stringify(state.document.value);
+ await state.flow.restorePending();await flush();assert.deepEqual(state.calls.resume,[283,284]);
+ assert.equal(state.ai.activeJob.value.taskId,284);assert.equal(state.flow.pending.value,false);assert.equal(state.flow.error.value,"");
+ assert.equal(JSON.parse(state.storage.get(journalKey)).stage,"READY");assert.equal(state.calls.ready,1);
+ assert.deepEqual(state.calls.apply,[]);assert.deepEqual(state.calls.start,[]);assert.equal(state.calls.newRequest,0);assert.equal(state.calls.imageStart,0);
+ assert.equal(JSON.stringify(state.document.value),before,"新结果已保存，只协调本机流程而不重复改文档");assert.equal(state.jobs.get(283).status,"FAILED");
+});
+
+for(const boundary of ["RUNNING","UNKNOWN","no-receipt","other-operation","older-record","different-source","unapplied","other-project","new-failed"])
+ test(`已应用结果协调保留${boundary}的原任务约束`,async context=>{
+  const fixture=appliedReplacementCase();
+  if(["RUNNING","UNKNOWN"].includes(boundary))fixture.previous.status=boundary;
+  if(boundary==="no-receipt")fixture.config.document.calibrationRecords=[];
+  if(boundary==="other-operation")fixture.record.operation="ASSET_AUDIT";
+  if(boundary==="older-record")fixture.record.taskId=282;
+  if(boundary==="different-source")fixture.record.sourceScript="另一个剧本";
+  if(boundary==="unapplied")fixture.config.appliedIds=[];
+  if(boundary==="other-project")fixture.next.projectId=9;
+  if(boundary==="new-failed")fixture.next.status="FAILED";
+  const state=await setup(context,fixture.config),before=JSON.stringify(state.document.value);await state.flow.restorePending();await flush();
+  assert.equal(state.ai.activeJob.value.taskId,283);assert.equal(state.flow.pending.value,true);assert.equal(state.calls.ready,0);
+  assert.deepEqual(state.calls.apply,[]);assert.deepEqual(state.calls.start,[]);assert.equal(JSON.stringify(state.document.value),before);
+  if(["RUNNING","UNKNOWN"].includes(boundary))assert.deepEqual(state.calls.resume,[283],"尚未终止的原任务不得被新的应用记录跳过");
+ });
+
+test("本机应用记录尚未同步时不协调旧流程，同步稳定后再读取真实任务确认",async context=>{
+ const restorationReady=ref(false),fixture=appliedReplacementCase({restorationReady});
+ const state=await setup(context,fixture.config);await state.flow.restorePending();assert.deepEqual(state.calls.resume,[]);assert.equal(state.flow.pending.value,true);
+ restorationReady.value=true;await state.flow.restorePending();await flush();assert.deepEqual(state.calls.resume,[283,284]);assert.equal(state.flow.pending.value,false);
 });

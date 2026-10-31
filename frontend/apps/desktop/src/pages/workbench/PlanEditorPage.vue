@@ -7,6 +7,7 @@ import VIcon from "@/components/common/VIcon.vue";
 import ConfirmGenerateDialog from "@/components/workbench/ConfirmGenerateDialog.vue";
 import PlanShotPreview from "@/components/workbench/PlanShotPreview.vue";
 import ShotExecutionEditor from "@/components/workbench/ShotExecutionEditor.vue";
+import AudioTimingRepairNote from "@/components/workbench/AudioTimingRepairNote.vue";
 import { readVideoExecution } from "@/utils/video-execution";
 import { workbenchApi } from "@/api/modules";
 import { errorMessage, getToken, newKey } from "@/api/http";
@@ -48,7 +49,8 @@ const confirmOpen = ref(false);
 const redoShotId = ref<number | null>(null);
 const project = computed(() => library.projects.find((p) => p.id === projectId.value));
 const creatorName = computed(() => library.creator(project.value?.creatorId)?.nickname ?? "未选博主");
-const readonly = computed(() => detail.value?.plan.status !== "DRAFT");
+const editingNewVersion = ref(false);
+const readonly = computed(() => detail.value?.plan.status !== "DRAFT" && !editingNewVersion.value);
 const shot = computed(() => shots.value[current.value]);
 const timeline = computed(() => planTimeline(shots.value));
 const totalDurationMs = computed(() => timeline.value.at(-1)?.endMs ?? 0);
@@ -73,6 +75,7 @@ async function load(): Promise<void> {
   const current = currentRequest();
   const id = projectId.value;
   detail.value = null;
+  editingNewVersion.value = false;
   shots.value = [];
   loading.value = true;
   loadError.value = "";
@@ -84,11 +87,12 @@ async function load(): Promise<void> {
     if (!planId) planId = (await workbenchApi.get(id, signal)).latestPlan?.id ?? 0;
     if (!current() || !planId) return;
     const d = await workbenchApi.plan(planId, signal);
-    if (current() && d.plan.projectId === id) applyDetail(d);
+    if (current() && d.plan.projectId === id) { applyDetail(d); editingNewVersion.value = route.query.edit === "new" && d.plan.status !== "DRAFT"; }
   } catch (cause) { if (current()) loadError.value = errorMessage(cause); }
   finally { if (current()) loading.value = false; }
 }
 function applyDetail(d: PlanDetail): void {
+  editingNewVersion.value = false;
   detail.value = d;
   script.value = d.plan.scriptText;
   voicePlan.value = d.plan.voicePlan ?? "";
@@ -102,6 +106,7 @@ function applyDetail(d: PlanDetail): void {
   current.value = Math.min(current.value, Math.max(0, shots.value.length - 1));
   const requestedShot = shots.value.findIndex(item => item.shotId === Number(route.query.shot));
   if (requestedShot >= 0) current.value = requestedShot;
+  else { const requestedNo = Number(route.query.shotNo); if (Number.isSafeInteger(requestedNo) && requestedNo > 0 && requestedNo <= shots.value.length) current.value = requestedNo - 1; }
   dirty.value = false;
 }
 watch(scope, () => {
@@ -198,11 +203,14 @@ function generated(): void {
   <div class="editor">
     <PageHeader title="文案与分镜" description="逐段核对画面与声音，保存为新版本；确认费用后才开始生成。">
       <button type="button" class="btn" @click="router.push(`/workbench/${projectId}`)"><VIcon name="arrow-left" :size="16" />返回对话</button>
-      <button v-if="!readonly" type="button" class="btn" :disabled="!dirty || saving" @click="save">保存修改</button>
+      <button v-if="detail && readonly" type="button" class="btn" @click="editingNewVersion = true">编辑为新版本</button>
+      <button v-if="!readonly" type="button" class="btn" :disabled="!dirty || saving" @click="save">{{ editingNewVersion ? '保存为新版本' : '保存修改' }}</button>
       <button v-if="media.pendingTask.value" type="button" class="btn primary" @click="router.push(`/workbench/${projectId}?task=${media.pendingTask.value.id}`)"><VIcon name="play-fill" :size="15" />查看原任务与结果</button>
       <button v-else-if="!readonly" type="button" class="btn primary" :disabled="saving || media.loading.value" @click="confirm"><VIcon name="play-fill" :size="15" />生成完整视频</button>
     </PageHeader>
-    <div class="crumbs plan-context"><VIcon name="panel" class="muted" :size="16" /><strong>{{ creatorName }}</strong><span class="slash">/</span><strong>{{ project?.title ?? '创作' }}</strong><span v-if="detail" class="status"><i :class="{ ok: detail.plan.status === 'CONFIRMED' }" />{{ detail.plan.status === 'CONFIRMED' ? '已确认' : dirty ? '未保存' : '草稿' }} · v{{ detail.plan.versionNo }}</span></div>
+    <div class="crumbs plan-context"><VIcon name="panel" class="muted" :size="16" /><strong>{{ creatorName }}</strong><span class="slash">/</span><strong>{{ project?.title ?? '创作' }}</strong><span v-if="detail" class="status"><i :class="{ ok: detail.plan.status === 'CONFIRMED' && !editingNewVersion }" />{{ editingNewVersion ? '新版本编辑' : detail.plan.status === 'CONFIRMED' ? '已确认' : dirty ? '未保存' : '草稿' }} · v{{ detail.plan.versionNo }}</span></div>
+    <p v-if="editingNewVersion" class="new-version-note">保存后形成新方案版本，原任务继续保留已确认的输入和结果。</p>
+    <AudioTimingRepairNote v-if="media.repairTask.value" :repair="media.repairTask.value.audioTimingRepair" />
     <div v-if="loading" class="empty" role="status">正在读取创作方案…</div>
     <div v-else-if="loadError" class="empty"><p>{{ loadError }}</p><button type="button" class="btn" @click="load">重试读取方案</button></div>
     <div v-else-if="!detail" class="empty">还没有方案。回到对话让 Agent 准备，或描述你的拍摄想法。</div>
@@ -293,6 +301,7 @@ function generated(): void {
 </template>
 
 <style scoped>
+.new-version-note { margin: 0 24px 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .editor { height: 100%; min-height: 0; min-width: 0; overflow: hidden; display: flex; flex-direction: column; padding: 0 20px 12px; container: plan-editor / inline-size; }
 .editor :deep(.page-header) { margin-bottom: 12px; gap: 12px; }.editor :deep(.page-title) { font-size: 24px; line-height: 30px; }.editor :deep(.page-description) { font-size: 12px; margin-top: 4px; }
 .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; flex: none; min-width: 0; }

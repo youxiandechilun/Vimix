@@ -14,7 +14,7 @@ export interface TypeMeta {
 }
 
 export const TYPE_META: Record<ElementType, TypeMeta> = {
-  PLOT: { label: "剧情", color: "var(--info)", icon: "text", assets: [], profile: null, text: "改写后的这一段剧情", removable: false },
+  PLOT: { label: "剧情", color: "var(--info)", icon: "text", assets: [], profile: null, text: "改写后的这一段剧情", removable: true },
   CHARACTER: { label: "人物", color: "var(--primary-text)", icon: "user", assets: ["IMAGE"], profile: "PERSON", text: null, removable: true },
   PRODUCT: { label: "商品", color: "var(--gold)", icon: "bag", assets: ["IMAGE"], profile: "PRODUCT", text: null, removable: true },
   SCENE: { label: "场景", color: "var(--primary-text)", icon: "image", assets: ["IMAGE"], profile: null, text: "用文字描述新场景", removable: true },

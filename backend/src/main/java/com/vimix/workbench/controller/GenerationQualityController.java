@@ -23,4 +23,9 @@ public class GenerationQualityController {
         quality.accept(user.userId(),taskId,stepId);
         return ApiResponse.ok(views.task(tasks.find(taskId).filter(t->t.userId()==user.userId()).orElseThrow(BusinessException::notFound)));
     }
+    /** Reinterpret only the owned persisted public response; the request cannot supply a replacement report. */
+    @PostMapping("/{taskId}/quality/{stepId}/reparse")
+    public ApiResponse<GenerationQualityService.ReparseResult> reparse(CurrentUser user,@PathVariable long taskId,@PathVariable long stepId){
+        return ApiResponse.ok(quality.reparseStored(user.userId(),taskId,stepId));
+    }
 }

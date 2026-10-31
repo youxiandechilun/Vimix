@@ -2,14 +2,14 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v0.14 |
+| 文档版本 | v0.14.1 |
 | 业务基线 | PRD v0.9；本文维护SDK来源、公开契约、宿主接入与已知限制，业务及积分算法引用需求文档 |
-| 更新日期 | 2026-10-25 |
+| 更新日期 | 2026-10-31 |
 | 文档状态 | SDK 已集成；当前制品和验证见 2.2，其他历史调查链接保留原提交 |
-| 本次整理 | 接通 SDK 原生正文事件到客户端的实时草稿展示；保留 SDK 0.14.0 制品、正式完成与积分结算流程 |
+| 本次整理 | 接入 SDK 0.14.1 的 EOF 截断识别，启用工坊有界步骤恢复，补齐原任务核实与失联等待出口 |
 | 指定内核 | [youxiandechilun/agent-foundation](https://github.com/youxiandechilun/agent-foundation) |
 | 调查基线 | `main` 在调查时指向 `e096487441c93ca5b9d1bc69aafee01fe825ecf9`；包版本 `0.12.1` |
-| 当前接入 | `afb338fc746ce78c8026badf8e80a83fbf4392cb`；包版本 `0.14.0`；[SDK 修复源码](https://github.com/youxiandechilun/agent-foundation/commit/afb338fc746ce78c8026badf8e80a83fbf4392cb) |
+| 当前接入 | `edf9ad3d3eef8f7fd1e738c6a36ada07061ffa8c`；包版本 `0.14.1`；[SDK 修复源码](https://github.com/youxiandechilun/agent-foundation/commit/edf9ad3d3eef8f7fd1e738c6a36ada07061ffa8c) |
 | 本文位置 | `E:\Vimix\docs\02_开发\Agent内核SDK集成方案.md` |
 
 ## 1. 已确定的集成边界
@@ -18,11 +18,11 @@
 
 客户端聊天、会员及资产行为以 [PRD](../01_需求/PRD.md) 为准，完整路径：`E:\Vimix\docs\01_需求\PRD.md`；精确计量与账本见 [会员积分与到期保护](../01_需求/会员积分与到期保护.md)，完整路径：`E:\Vimix\docs\01_需求\会员积分与到期保护.md`。持续可见的业务会话与一次有界SDK实例分别管理；会员、积分与恢复区均是Vimix业务职责，不是调查所得的SDK现成产品API。
 
-Vimix 必须通过指定项目的 SDK 使用 Agent 内核。模型执行循环、工具调度与执行、MCP 客户端、上下文、会话、恢复和记忆直接复用 SDK；不复制源码，也不在 Spring Boot 或 Node 宿主中另写一套 Agent 循环。2026-10-24 用户明确授权将发现的内核计费问题在独立 `E:\agent-foundation` 源码仓库修复并提交 GitHub；这替代早期“不修改内核”的约束，Vimix 仍只消费固定 SDK 制品。[S1][S2][S3]
+Vimix 必须通过指定项目的 SDK 使用 Agent 内核。模型执行循环、工具调度与执行、MCP 客户端、上下文、会话、恢复和记忆直接复用 SDK；不复制源码，也不在 Spring Boot 或 Node 宿主中另写一套 Agent 循环。2026-10-24 用户明确授权将内核问题在独立上游源码仓库修复并提交 GitHub；2026-10-31 的断流修复继续沿用该授权。这替代早期“不修改内核”的约束，Vimix 仍只消费固定 SDK 制品。[S1][S2][S3]
 
-Electron＋Vue 3＋strict TypeScript＋Vite提供客户端，Spring Boot承担业务后端，Vue 3＋Element Plus中文提供管理后台。SDK是Node.js ESM包，服务端Node宿主使用ESM及strict TypeScript，通过公开包入口实例化内核。Spring Boot经受控内部HTTP／SSE通信，不在Java中伪称直接运行TypeScript包，不把供应商密钥或内核宿主令牌下发Electron。工程细则及精确版本核定以开发规划和个人工程规范为准。
+Electron＋Vue 3＋strict TypeScript＋Vite提供客户端，Spring Boot承担业务后端，Vue 3＋Element Plus中文提供管理后台。SDK是Node.js ESM包，服务端Node宿主使用ESM及strict TypeScript，通过公开包入口实例化内核。Spring Boot经受控内部HTTP／SSE通信，不在Java中伪称直接运行TypeScript包，不把供应商密钥或内核宿主令牌下发Electron。工程细则以仓库 AGENTS.md、页面设计规范与开发规划为准，精确版本以各工程清单和锁文件为准。
 
-最初调查时仓库为私有；2026-10-23 GitHub 元数据为公开仓库，但 `package.json` 仍声明 `private: true`、`license: UNLICENSED`，未发布到 npm。源码修复提交至上游独立分支和 PR；公开源码不改变 SDK 现有授权声明。[S1][S2]
+最初调查时仓库为私有；2026-10-23 GitHub 元数据为公开仓库，但 `package.json` 仍声明 `private: true`、`license: UNLICENSED`，未发布到 npm。源码修复在独立上游仓库验证后提交；本轮 0.14.1 已推送其 main。公开源码不改变 SDK 现有授权声明。[S1][S2]
 
 ## 2. 实际 SDK、安装方式与版本固定
 
@@ -30,7 +30,7 @@ Electron＋Vue 3＋strict TypeScript＋Vite提供客户端，Spring Boot承担�
 
 | 项目 | 源码或文档事实 | Vimix 接入安排 |
 |---|---|---|
-| 包名 | `@local/agent-foundation`，当前 `0.14.0` | 固定制品安装；不假设存在公开 npm 版本 |
+| 包名 | `@local/agent-foundation`，当前 `0.14.1` | 固定制品安装；不假设存在公开 npm 版本 |
 | 包结构 | 根 `package.json` 为单个 npm 包，未声明 `workspaces` | 不将其规划为需要复制源码的 monorepo 子工程 |
 | 模块形式 | `type: module`，编译后的 ESM JavaScript 与 `.d.ts` | Node 服务使用 ESM，TypeScript 开发使用 NodeNext |
 | 核心公开入口 | `@local/agent-foundation` | `Kernel`、配置、Agent、Skill、MCP、集成与服务入口 |
@@ -45,12 +45,26 @@ Electron＋Vue 3＋strict TypeScript＋Vite提供客户端，Spring Boot承担�
 维护者文档中的安装形式为：
 
 ~~~powershell
-npm install --omit=optional --ignore-scripts C:\delivery\local-agent-foundation-0.14.0.tgz
+npm install --omit=optional --ignore-scripts C:\delivery\local-agent-foundation-0.14.1.tgz
 ~~~
 
-上面是安装形式示例；`C:\delivery\local-agent-foundation-0.14.0.tgz` 是示例交付路径。当前宿主使用 `agent-host/vendor/` 中经验证的固定制品。SDK 包不会附带 Node 运行时或全部离线依赖，离线部署还需要受控镜像／缓存。[S2]
+上面是安装形式示例，交付路径需替换为实际制品。当前宿主使用 `agent-host/vendor/` 中经验证的固定制品。SDK 包不会附带 Node 运行时或全部离线依赖，离线部署还需要受控镜像／缓存。[S2]
 
 ### 2.2 固定提交与制品不能只看版本号
+
+2026-10-31 当前制品来自源码 `edf9ad3d3eef8f7fd1e738c6a36ada07061ffa8c`，版本 `0.14.1`，413 个文件，SHA256 为 `08b0fa02d19888e11c8129eaed0313b2a99112c3239b015e35ffe26f3ff4507a`。源码已验证后推送上游 `main`；Vimix 固定使用 `agent-host/vendor/local-agent-foundation-0.14.1-edf9ad3.tgz`，来源清单和独立消费者报告同步更新，未修改安装包中的源码。
+
+SDK 仅将 EOF 处仍可补成合法 JSON 的截断内容归为传输中断。流式响应的最后未结束帧进入原有模型步骤恢复；非流式 JSON 进入原路由重试。完整畸形帧、语义矛盾、鉴权与预算拒绝不作为断流处理；不修补半截工具参数。已经确认模型终态后，即使连接又中断也不重放该步骤。修复按 SDK 原有风格实现，没有 Vimix 模型、供应商或业务特判，通用 SDK 的自动恢复仍默认关闭。
+
+Vimix 对工坊也启用原有的每 run 最多 3 次步骤恢复、2 秒起始指数等待、20 秒等待上限和当前步骤 5 分钟恢复窗口，仍受原任务总时限、取消及积分授权约束。每个真实请求独立授权和计量，失败请求的 unknown 用量继续待核；已有完整消息和已执行工具不会因步骤恢复重做。仅用于显示的未完成文字保留为草稿，不当作完整产物应用。
+
+用户可以在原任务核实已保存的回执，宿主只重投原结果和账单，不再请求模型。已经结束的失败通过原业务入口按新授权重试。只有业务单元已停止且宿主无法恢复原回执的失联任务，才允许显式结束等待；宿主先持久保存停止屏障，后端再关闭业务等待。原未知费用、成功步骤和稿件保留，迟到的旧请求与结果不能重新覆盖项目。运行心跳每 30 秒发送一次，不覆盖进度文案，防止健康长任务因创建时间较早被误判失联。
+
+SDK 最终质量检查、874 项核心测试、正规打包和 Node v22.23.2 隔离消费者验证通过。Vimix 的专项回归、界面检查及实际运行版本见[2026-10-31 恢复验收](../03_验收/整体优化/上游断流恢复-20261031.json)；本机 HTTP 断流夹具不代表真实供应商费用验收。
+
+#### 历史版本验证（2026-10-18—25）
+
+以下版本记录保留当时的提交、制品哈希和通过数，不代表当前安装。当前包、清单及消费者报告以[宿主 vendor 清单](../../agent-host/vendor/manifest.json)和本节上半部分为准。
 
 2026-10-25 当前制品来自源码 `afb338fc746ce78c8026badf8e80a83fbf4392cb`，版本 `0.14.0`，411 个文件，SHA256 为 `6e0028d052d82aaa75ae6697ebeda10fe623fc5e30354f758a51d4ca5b6cc12e`。固定文件位于 `E:\Vimix\agent-host\vendor\local-agent-foundation-0.14.0-afb338f.tgz`，完整来源清单与消费者报告仍分别为同目录 `manifest.json`、`sdk-consumer-verification.json`。
 
@@ -89,7 +103,7 @@ Vimix 显式启用 `limits.modelRecovery`：每 run 累计最多恢复 3 次，�
 
 以下为历史调查与旧制品记录，不代表当前安装版本：
 
-本方案源码证据固定为提交 `e096487441c93ca5b9d1bc69aafee01fe825ecf9`。所有本文证据链接均包含该 SHA，后续升级以新的源码调查、私有制品和消费者验证记录为依据，不跟随浮动 `main` 自动更新。
+最初静态调查的源码证据固定为提交 `e096487441c93ca5b9d1bc69aafee01fe825ecf9`。第 10 节的 S 编号来源保留当时的 SHA，后续升级以新的源码调查、私有制品和消费者验证记录为依据，不跟随浮动 `main` 自动更新。
 
 仓库现存 `verification/sdk-package.json` 和 `verification/sdk-consumer.json` 记录了 `0.12.1` 制品及维护者在 Node `v22.23.2` 的独立消费者测试，制品 SHA256 为 `7c02c78d6d796fe712416eb81a5dbe2190a4fc95490f88361f4e4c4520c48ced`。这两份报告生成于 2026-10-18 04:16 UTC，而调查提交时间为 05:33 UTC；SDK 文档明确指出源码更新不会自动重打之前的 SDK 包。因此，旧报告不能证明调查提交已经重新打包，也不能作为 Vimix 本机运行通过的证据。[S2][S20]
 
@@ -99,7 +113,7 @@ Vimix 显式启用 `limits.modelRecovery`：每 run 累计最多恢复 3 次，�
 
 ### 2.3 原生账户、额度与计费接入边界（2026-10-24）
 
-本节描述已实现的 `0.13.0` 接入。`BillingProvider` 是唯一的文本计量来源；`model-step.completed` 不再入账，`UnitResult.usages` 已删除。
+本节描述自 `0.13.0` 起采用、当前 `0.14.1` 继续使用的计费契约。`BillingProvider` 是唯一的文本计量来源；`model-step.completed` 不再入账，`UnitResult.usages` 已删除。
 
 | 职责 | 新版 SDK 已有能力 | Vimix 的原生接入方向 |
 |---|---|---|
@@ -251,7 +265,7 @@ Spring Boot负责会员／积分包订单和账本；SDK授权钩子只校验本
 
 ## 6. 可证实 API 的调用骨架
 
-下面仅为规划代码，未创建运行服务、未安装 SDK、未运行模型。`config`、业务 `integration`、已经审核的 Skill 字符串与工具名称由待实现的宿主提供；示例中的 SDK 方法名称和调用关系已与公开导出及官方示例核对。生产提交前仍由 Spring Boot 完成业务授权和积分预占。[S2][S3][S6][S7][S8][S11]
+下面是 2026-10-18 接口调查时的最小调用骨架，不是当前宿主的完整实现或启动命令。当前实现见 [UnitRunner](../../agent-host/src/unit-runner.ts)，其中包含原生计费、恢复回执、结构化输出和清理；示例省略了这些必需的业务装配。`config`、业务 `integration`、已经审核的 Skill 字符串与工具名称由可信宿主提供；示例中的 SDK 方法名称和调用关系已与公开导出及官方示例核对。生产提交前仍由 Spring Boot 完成业务授权和积分预占。[S2][S3][S6][S7][S8][S11]
 
 ~~~typescript
 import { randomBytes } from "node:crypto";
@@ -363,7 +377,7 @@ SDK 0.14.0 已公开 `kernel.store.events`。宿主仅订阅当前 `runId` 的�
 
 客户端用带 `Authorization: Bearer` 请求头的只读 `GET /api/v1/projects/{id}/messages/stream` 订阅本人项目。首帧 `chat.sync` 恢复当前草稿，`chat.snapshot` 完整替换对应正文，`chat.finished` 触发读取正式消息。令牌不放 URL。断线只重连展示通道，不重发用户输入、不重跑任务；原来的消息查询继续承担终态恢复。项目切换、账号切换及页面卸载会取消旧订阅，晚到响应不能覆盖当前会话。
 
-草稿仅保存在受限内存中，终态、取消、失败和到期会清理；后端重启后由宿主后续完整快照恢复仍在运行的草稿。正文生成中可见不等于任务成功，也不代表媒体候选已发布。用户向上查看历史时不强制滚回底部；聊天列表与输入区使用相同的内容宽度和边距。
+运行中的广播快照使用受限内存；公开正文与业务过程最多每秒持久一次，终态处理前再次 flush，失败和取消仍保留已经收到的公开文字及未完成标记。Hub 清理不等于删除消息历史；后端重启后读取持久消息，并由宿主后续完整快照补充仍在运行的过程。正文生成中可见不等于任务成功，也不代表媒体候选已发布。用户向上查看历史时不强制滚回底部；聊天列表与输入区使用相同的内容宽度和边距。
 
 ## 9. 接入验证与交付条件
 
@@ -375,7 +389,7 @@ SDK 0.14.0 已公开 `kernel.store.events`。宿主仅订阅当前 `runId` 的�
 6. **后台与密钥**：业务模型／价格快照和授权由Spring Boot控制；到账不自动resume。Electron响应、SSE、下载地址和日志不包含平台密钥或宿主令牌。
 7. **业务资产边界**：以PRD／会员详细方案验证最终作品恢复及引用，与SDK清理独立；临时实例回收不能误删永久素材，业务恢复不能延长SDK历史。
 
-以上均为待执行的接入验收，本文未把供应方仓库报告当作 Vimix 已执行结果。方案与需求主文档关联：[PRD](../01_需求/PRD.md)，完整路径：`E:\Vimix\docs\01_需求\PRD.md`；实施结构关联：[功能模块图](../01_需求/功能模块图.md)，完整路径：`E:\Vimix\docs\01_需求\功能模块图.md`。
+以上是持续使用的验收维度，不再表示工程全部尚未执行。固定制品、类型、三协议本机 HTTP、计费和恢复已有明确回归；各协议真实供应商、正式价格及干净部署仍须按自己的条件验证，具体状态见[开发进度表](开发进度表.md)。SDK 仓库报告只证明其自身范围，不替代 Vimix 接入证据。方案与需求主文档关联：[PRD](../01_需求/PRD.md)，完整路径：`E:\Vimix\docs\01_需求\PRD.md`；实施结构关联：[功能模块图](../01_需求/功能模块图.md)，完整路径：`E:\Vimix\docs\01_需求\功能模块图.md`。
 
 ## 10. 固定提交证据
 

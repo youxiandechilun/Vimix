@@ -5,7 +5,7 @@ import {defineComponent,h,ref} from "vue";
 import {componentServer,mountComponent,click,textOf,settle} from "./helpers/component-host.mjs";
 const server=await componentServer(resolve(import.meta.dirname,".."),{hoistStatic:false});after(()=>server.close());
 const {useStudioAi}=await server.ssrLoadModule("/src/composables/use-studio-ai.ts");
-const StudioAiDialog=(await server.ssrLoadModule("/src/components/studio/StudioAiDialog.vue")).default;
+const StudioAiPanel=(await server.ssrLoadModule("/src/components/studio/StudioAiPanel.vue")).default;
 const {modelApi}=await server.ssrLoadModule("/src/api/modules.ts");
 const {ApiError}=await server.ssrLoadModule("/src/api/http.ts");
 const {emptyStudio}=await server.ssrLoadModule("/src/creation/studio-document.ts");
@@ -35,13 +35,13 @@ async function setup(context,overrides={}){
     run:async(id,input,signal)=>{calls.run.push([id,clone(input)]);latest=overrides.run?await overrides.run(input,calls,signal):task(input);return latest;},
     get:async(id,taskId,signal)=>{calls.get.push([id,taskId]);return overrides.get?overrides.get(latest,calls,signal):latest;},recent:async(id,signal)=>{calls.recent.push(id);return overrides.recent?overrides.recent(latest,calls,signal):[];}};
   let ai;const Harness=defineComponent({setup(){ai=useStudioAi({ownerId,projectId,revision,document,transport,preferOriginalAssets:true,originalWorkflowOnly:true,pollIntervalMs:0,
-    save:async()=>{calls.save++;revision.value++;return true;},apply:async(application,job)=>{calls.apply.push({application:clone(application),job:clone(job)});}});return()=>h(StudioAiDialog,{controller:ai});}});
+    save:async()=>{calls.save++;revision.value++;return true;},apply:async(application,job)=>{calls.apply.push({application:clone(application),job:clone(job)});}});return()=>h(StudioAiPanel,{controller:ai});}});
   const view=await mountComponent(context,Harness,{});return{view,ai,ownerId,projectId,revision,document,calls,storage,async start(target="phone"){await ai.show("ASSET_DESCRIPTION",target);await ai.start();await flush();}};
 }
 
 test("严格实际优化用原VE单次任务与可编辑预览，明确应用前不写素材",async context=>{
   const s=await setup(context),before=clone(s.document.value);await s.ai.show("ASSET_DESCRIPTION","phone");assert.equal(s.ai.operation.value,"ORIGINAL_ASSET_DESCRIPTION");assert.equal(s.calls.run.length,0);assert.equal(s.ai.canStart.value,true);
-  assert.doesNotMatch(textOf(s.view.body),/价格版本|百万 Token|获取当前报价/);await click(button(s.view,"优化描述"));await until(()=>s.ai.canApply.value,s.ai.resultError.value);
+  assert.doesNotMatch(textOf(s.view.host),/价格版本|百万 Token|获取当前报价/);await click(button(s.view,"优化描述"));await until(()=>s.ai.canApply.value,s.ai.resultError.value);
   assert.equal(s.calls.run.length,1);const input=s.calls.run[0][1];assert.equal(input.operation,"ORIGINAL_ASSET_DESCRIPTION");assert.equal(input.targetAssetId,"phone");assert.equal(input.originalRequest.maxOutputTokens,8192);assert.equal(input.originalRequest.mode,"original-asset-description-v1");assert.match(input.originalRequest.system,/你是短剧资产描述编辑/);assert.equal(input.originalRequest.singleRequestKey,input.clientRequestId);assert.deepEqual(input.originalRequest.input.target,{id:"phone",kind:"props",name:"手机",description:"黑色手机。"});
   const preview=labelled(s.view,"优化后的素材描述");assert.ok(preview);assert.equal(preview.props.readonly,false);assert.equal(preview.props.value,"手机的完整静态外观。");
   preview.props.onInput({target:{value:"  用户改好的手机外观  "}});await flush();assert.equal(s.ai.descriptionPreview.value,"  用户改好的手机外观  ");assert.deepEqual(s.document.value,before);assert.equal(s.calls.apply.length,0);

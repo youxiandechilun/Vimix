@@ -96,6 +96,15 @@ public interface ModelMapper {
     @Select("SELECT user_id, kind, model_config_id, reasoning_effort FROM user_model_preference WHERE user_id = #{userId}")
     List<PreferenceRow> preferences(@Param("userId") long userId);
 
+    /** A default never replaces an explicit choice saved concurrently by the user. */
+    @Insert("INSERT IGNORE INTO user_model_preference(user_id,kind,model_config_id,reasoning_effort,updated_at)"
+            + " SELECT id,#{kind},#{modelId},NULL,#{now} FROM user_account WHERE id=#{userId}")
+    int initializePreference(@Param("userId") long userId,@Param("kind") String kind,@Param("modelId") Long modelId,@Param("now") Instant now);
+
+    @Update("UPDATE user_model_preference SET model_config_id=#{modelId},reasoning_effort=NULL,updated_at=#{now}"
+            + " WHERE user_id=#{userId} AND kind='SPEECH' AND model_config_id IS NULL")
+    int initializeEmptySpeechPreference(@Param("userId") long userId,@Param("modelId") long modelId,@Param("now") Instant now);
+
     @Delete("DELETE FROM user_model_preference WHERE user_id = #{userId} AND kind = #{kind}")
     int deletePreference(@Param("userId") long userId, @Param("kind") String kind);
 

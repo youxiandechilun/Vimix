@@ -140,6 +140,40 @@ class ProjectConversationMysqlTest extends ProjectConversationMysqlFixture {
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM project_fork_request WHERE user_id=?", Integer.class, owner));
     }
 
+    @Test void forkPreservesEachUserMessagesOwnAttachmentSnapshotWithoutCopyingPendingInputs() {
+        long owner=user(); var source=project(owner); var now=clock.instant();
+        String first="{\"attachments\":[{\"id\":501,\"name\":\"截图.png\",\"assetType\":\"IMAGE\"}]}";
+        String second="{\"attachments\":[{\"id\":502,\"name\":\"剧本.md\",\"assetType\":\"TEXT\"}]}";
+        projects.insertMessage(new GeneratedId(),source.id(),"USER","TEXT","看截图",first,"first-file","DONE",now);
+        projects.insertMessage(new GeneratedId(),source.id(),"USER","TEXT","",second,"second-file","DONE",now);
+        projects.updateDraft(owner,source.id(),"还没有发送的附件说明");
+        var target=service.fork(owner,source.id(),key());
+        var copied=conversations.messagesToFork(target.id(),0);
+        assertEquals(2,copied.size());
+        assertEquals(json.readTree(first),json.readTree(copied.getFirst().payloadJson()));
+        assertEquals(json.readTree(second),json.readTree(copied.getLast().payloadJson()));
+        assertEquals(List.of("看截图",""),copied.stream().map(row->row.content()).toList());
+        assertTrue(copied.stream().allMatch(row->"USER".equals(row.role()) && row.clientMessageId()==null));
+        assertNull(target.draftText());
+        assertEquals(conversations.messagesToFork(source.id(),0).stream().map(row->row.payloadJson()).toList(),
+                copied.stream().map(row->row.payloadJson()).toList());
+        assertEquals(0,count("business_task",target.id()));
+        assertEquals(0,count("billing_authorization",target.id()));
+    }
+
+    @Test void forkKeepsPublicProcessAsHistoryWithoutCopyingOrStartingItsTask() {
+        long owner=user();var source=project(owner);
+        String process="{\"chatProcess\":{\"activities\":[{\"id\":\"phase-1\",\"label\":\"正在生成回复…\",\"status\":\"DONE\",\"elapsedMs\":500}],\"draft\":null}}";
+        projects.insertMessage(new GeneratedId(),source.id(),"AGENT","TEXT","公开回复",process,null,"DONE",clock.instant());
+        var target=service.fork(owner,source.id(),key());
+        var copied=conversations.messagesToFork(target.id(),0);
+        assertEquals(1,copied.size());
+        assertEquals(json.readTree(process),json.readTree(copied.getFirst().payloadJson()));
+        assertEquals("公开回复",copied.getFirst().content());
+        assertEquals(0,count("business_task",target.id()));
+        assertEquals(0,count("billing_authorization",target.id()));
+    }
+
     @Test void forkCopiesCreationCanvasSettingsWithNullAnalysisVersion() {
         long owner = user(); var source = project(owner);
         assertEquals(1, elementBindings.upsert(new ElementBindingRow(source.id(), "CB1", null, "PLOT", "REPLACE", null,

@@ -33,7 +33,7 @@ const pageSize = usePageSize("vimix.tasks.pageSize");
 const query = computed(() => taskListQuery(filters.value, page.value, pageSize.value));
 const visible = ref(!document.hidden);
 const autoRefresh = ref(true);
-const { tasks, total, loading, error, refresh } = useTaskList(query, visible, autoRefresh);
+const { tasks, total, loading, error, connectionMessage, refresh } = useTaskList(query, visible, autoRefresh);
 const selected = ref(new Set<number>());
 const chosenTasks = computed(() => tasks.value.filter(task => selected.value.has(task.id)));
 const retryCount = computed(() => chosenTasks.value.filter(canRetryTask).length);
@@ -102,6 +102,7 @@ function requestCancel(tasks: typeof chosenTasks.value): void {
     <TaskFiltersForm :value="filters" :creators="creators" :creators-loading="creatorsLoading" @apply="replaceQuery($event, 1)" />
     <div v-if="creatorsError" class="load-error" role="status">博主筛选加载失败：{{ creatorsError }}<button type="button" class="link-btn" :disabled="creatorsLoading" @click="refreshCreators">重试</button></div>
     <div v-if="error" class="load-error" role="status">{{ error }}<button type="button" class="link-btn" :disabled="loading" @click="refresh">重新加载</button></div>
+    <p v-if="connectionMessage" class="retry-message" role="status">{{ connectionMessage }}</p>
     <section class="records" aria-label="任务管理" :aria-busy="loading">
       <div class="table-toolbar">
         <div class="bulk-actions">
@@ -117,7 +118,7 @@ function requestCancel(tasks: typeof chosenTasks.value): void {
       </div>
       <p v-if="retryMessage" class="retry-message" role="status">{{ retryMessage }}</p>
       <TaskTable :tasks="tasks" :selected="selected" :loading="loading" :busy="busy" :empty-text="emptyText"
-        @toggle="toggle" @toggle-all="toggleAll" @retry="retry([$event])" @cancel="requestCancel([$event])" @remove="requestDelete([$event])" @activity="activityId = $event" />
+        @toggle="toggle" @toggle-all="toggleAll" @retry="retry([$event])" @cancel="requestCancel([$event])" @remove="requestDelete([$event])" @activity="activityId = $event" @refresh="refresh" />
       <CollectionPagination v-model="page" v-model:page-size="pageSize" :total="total" :loading="loading" label="任务列表分页" />
     </section>
     <TaskActivityDialog :task-id="activityId" @close="activityId = null" />

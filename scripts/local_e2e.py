@@ -1,7 +1,7 @@
 """本机端到端联测（P08）：使用开发账号、开发沙箱支付与开发模拟模型走完整业务链路。
 
 只在 local 环境运行；所有结果都带开发标记，不代表真实模型或支付已验证。
-用法：python scripts\\local_e2e.py [--creator-url URL]
+用法：python scripts\\local_e2e.py --run --creator-url URL
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from acceptance_support import add_run_flag, require_run, development_credentials, require_dev_preferences, require_dev_quote
 
 BASE = "http://127.0.0.1:18080/api/v1"
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -42,8 +43,8 @@ class Api:
 
 
 def wait(predicate, timeout: float = 120, interval: float = 1.5):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         value = predicate()
         if value:
             return value
@@ -53,11 +54,15 @@ def wait(predicate, timeout: float = 120, interval: float = 1.5):
 
 def main(argv: list[str]) -> int:
     sys.stdout.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--creator-url", default="https://www.douyin.com/user/MS4wLjABAAAAGhTVHcr1tmaen43gOCk7JxI2ZHioZL3UzgmydgHUFFQ")
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_run_flag(parser)
+    parser.add_argument("--creator-url", required=True, help="显式指定本轮验收博主主页；不会借用某台机器的固定样本")
     args = parser.parse_args(argv)
+    require_run(parser, args)
     api = Api()
-    api.token = api.ok("POST", "/auth/login/password", {"identifier": "demo", "password": "Vimix-Demo-2026"})["token"]
+    username, password = development_credentials()
+    api.token = api.ok("POST", "/auth/login/password", {"identifier": username, "password": password})["token"]
+    models = require_dev_preferences(api, ("TEXT", "IMAGE", "VIDEO"))
     print("✓ 登录开发账号")
 
     credits = api.ok("GET", "/credits")
@@ -78,7 +83,7 @@ def main(argv: list[str]) -> int:
     project = api.ok("POST", "/projects", {"creatorId": creator["id"], "mode": "SAME_STYLE", "title": "联测洗面奶视频"})["project"]
     pid = project["id"]
     api.ok("POST", f"/projects/{pid}/messages", {"text": "参考这个博主的风格，为我的洗面奶准备一条视频方案",
-                                                  "clientMessageId": uuid.uuid4().hex, "maxPoints": 20})
+                                                  "clientMessageId": uuid.uuid4().hex, "textModelId": models["TEXT"], "maxPoints": 20})
     messages = wait(lambda: (lambda ms: ms if any(m["kind"] == "PLAN" for m in ms) and all(m["status"] != "RUNNING" for m in ms) else None)(
         api.ok("GET", f"/projects/{pid}/messages")), timeout=180)
     plan = next(m["plan"] for m in messages if m["kind"] == "PLAN")
@@ -87,6 +92,7 @@ def main(argv: list[str]) -> int:
     print("✓ 方案卡片 v%s，%s 个镜头" % (plan["versionNo"], plan["shotCount"]))
 
     quote = api.ok("GET", f"/plans/{plan['id']}/quote")
+    require_dev_quote(quote)
     print("✓ 报价", [(l["kind"], l["modelName"], l["units"], int(l["subtotalMicro"]) / 1e6) for l in quote["lines"]],
           "阻断项", quote["blockers"])
     task = api.ok("POST", f"/plans/{plan['id']}/confirm", {"idempotencyKey": uuid.uuid4().hex,

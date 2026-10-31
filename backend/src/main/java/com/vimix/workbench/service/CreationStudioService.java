@@ -32,6 +32,8 @@ public class CreationStudioService {
     private final AssetService assets;
     private final JsonMapper json;
     private final Clock clock;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private StudioVideoBindingService videoBindings;
     private static final TypeReference<Map<String,Object>> DOCUMENT_TYPE = new TypeReference<>() { };
 
     public CreationStudioService(CreationStudioMapper studio, ProjectMapper projects, ProjectService projectService,
@@ -79,7 +81,11 @@ public class CreationStudioService {
     public PlanDetail mediaPlan(long userId, long projectId, MediaPlan request) {
         lockOwned(userId,projectId);
         var draft=mediaDraft(userId,request);
-        return plans.saveStudio(userId,projectId,new PlanDraft(draft.title(),null,draft.prompt(),null,null,null,null,draft.shots(),draft.ratio()),draft.kind());
+        var binding=captureVideo(projectId,request.expectedRevision(),request);
+        var plan=plans.saveStudio(userId,projectId,new PlanDraft(draft.title(),null,draft.prompt(),null,null,null,null,draft.shots(),draft.ratio()),draft.kind());
+        if(binding==null)studio.markMedia(plan.plan().id());
+        else videoBindings.bind(projectId,plan.shots().getFirst().id(),binding);
+        return plan;
     }
 
     @Transactional
@@ -89,13 +95,24 @@ public class CreationStudioService {
             throw bad("请选择1至300个分镜视频");
         String title=required(request.title(),100,"批量视频标题");
         List<ShotDraft> shots=new ArrayList<>();String ratio=null;
+        var bindings=new ArrayList<StudioVideoBindingService.Captured>();
+        boolean hasBindings=request.items().stream().anyMatch(item->item!=null&&item.studioShotId()!=null);
         for(var item:request.items()) {
             var draft=mediaDraft(userId,item);
+            if(hasBindings&&item.studioShotId()==null)throw bad("批量分镜视频缺少镜头关联");
+            bindings.add(captureVideo(projectId,request.expectedRevision(),item));
             if(!"VIDEO".equals(draft.kind()) || draft.shots().size()!=1)throw bad("批量视频只能包含单镜视频输入");
             if(ratio!=null&&!ratio.equals(draft.ratio()))throw bad("同一批视频需使用相同画幅");
             ratio=draft.ratio();shots.addAll(draft.shots());
         }
-        return plans.saveStudio(userId,projectId,new PlanDraft(title,null,title,null,null,null,null,shots,ratio),"VIDEO");
+        var plan=plans.saveStudio(userId,projectId,new PlanDraft(title,null,title,null,null,null,null,shots,ratio),"VIDEO");
+        for(int i=0;i<bindings.size();i++)if(bindings.get(i)!=null)videoBindings.bind(projectId,plan.shots().get(i).id(),bindings.get(i));
+        return plan;
+    }
+    private StudioVideoBindingService.Captured captureVideo(long projectId,Long expectedRevision,MediaPlan input){
+        if(input.studioShotId()==null)return null;
+        if(videoBindings==null)throw new IllegalStateException("分镜视频关联服务不可用");
+        return videoBindings.capture(projectId,expectedRevision,input);
     }
     private record MediaDraft(String title,String prompt,String ratio,String kind,List<ShotDraft> shots) { }
     private MediaDraft mediaDraft(long userId,MediaPlan request) {
@@ -131,6 +148,12 @@ public class CreationStudioService {
     }
 
     /** Batch preparation is free; the existing IMAGE quote and confirm workflow authorizes execution. */
+    @Transactional(readOnly = true)
+    public List<PlanDetail> assetPlanHistory(long userId,long projectId) {
+        projectService.get(userId,projectId);
+        return studio.assetPlanIds(projectId).stream().map(id->plans.detail(userId,id)).toList();
+    }
+
     @Transactional
     public PlanDetail assetPlans(long userId, long projectId, AssetPlans request) {
         lockOwned(userId, projectId);
@@ -173,8 +196,14 @@ public class CreationStudioService {
             requested.put(key,item);
             String prompt = required(item.prompt(), 4000, "设定提示词");
             List<Long> references = checkedImageReferences(userId, item.referenceAssetIds());
+            var definition=definitionsByKey.get(key);
+            String kind=definition==null ? "设定" : switch(Objects.toString(definition.get("kind"),"")) {
+                case "character" -> "角色"; case "scene" -> "场景"; case "prop" -> "物品"; default -> "设定";
+            };
+            String subject=definition==null ? "设定图" : kind + " · " + Objects.toString(definition.get("name"),"未命名设定");
+            if(subject.length()>500)subject=subject.substring(0,500);
             shots.add(new ShotDraft(1000, prompt.length() > 1000 ? prompt.substring(0, 1000) : prompt,
-                    null, null, null, references.isEmpty() && item.identitySourceKey()==null ? "TEXT_TO_IMAGE" : "IMAGE_EDIT", prompt, null, references));
+                    null, subject, null, references.isEmpty() && item.identitySourceKey()==null ? "TEXT_TO_IMAGE" : "IMAGE_EDIT", prompt, null, references));
         }
         String title = request.title() == null || request.title().isBlank() ? "批量创作设定图"
                 : required(request.title(), 100, "作品标题");
@@ -200,6 +229,13 @@ public class CreationStudioService {
             throw bad("创作空间文档版本无效");
         if(document.get("script")!=null && (!(document.get("script") instanceof String value) || value.length()>50000))
             throw bad("剧本最多50000字");
+        if(document.get("scriptBrief")!=null)CreationStudioScriptPolicy.brief(document.get("scriptBrief"),false);
+        if(document.get("scriptDraft")!=null&&(!(document.get("scriptDraft") instanceof String draft)||draft.length()>50000))throw bad("剧本草稿最多50000字");
+        if(document.get("scriptRecommendationIdea")!=null&&(!(document.get("scriptRecommendationIdea") instanceof String idea)||idea.length()>4000))throw bad("剧本推荐来源最多4000字");
+        if(document.get("scriptBackup")!=null) {
+            if(!(document.get("scriptBackup") instanceof Map<?,?> backup)||!(backup.get("script") instanceof String oldScript)||oldScript.length()>50000
+                    ||!(backup.get("createdAt") instanceof String createdAt)||createdAt.length()>100)throw bad("剧本备份结构无效");
+        }
         for(String key:List.of("assets","shots")) {
             Object value=document.get(key);
             if(value!=null && (!(value instanceof List<?> list) || list.size()>(300)))

@@ -48,7 +48,7 @@ public class AnalysisSubmissionService {
     }
 
     public Submission accept(long userId, String key, String type, long resourceId, Resolved resolved, long points) {
-        return accept(userId, key, type, resourceId, resolved, points, null, null);
+        return accept(userId, key, type, resourceId, resolved, points, null, null, false);
     }
 
     /** 已接收的同一次提交回放原快照，即使目录中的模型随后被停用。 */
@@ -64,7 +64,38 @@ public class AnalysisSubmissionService {
         String content = seriesName + "\n" + analysisIds.stream().sorted().distinct().map(String::valueOf)
                 .collect(java.util.stream.Collectors.joining(","));
         String key = prefix + Tokens.sha256(content).substring(0, 32);
-        return accept(userId, key, "DISTILL", creatorId, resolved, points, prefix, "distill:" + creatorId + ":" + clientKey);
+        return accept(userId, key, "DISTILL", creatorId, resolved, points, prefix, "distill:" + creatorId + ":" + clientKey, false);
+    }
+
+    public Submission acceptReferenceDistill(long userId, long videoId, String clientKey, String seriesName,
+            List<Long> analysisIds, Resolved resolved, long points) {
+        String prefix = referenceDistillPrefix(videoId, clientKey);
+        String key = prefix + distillContentHash(seriesName, analysisIds);
+        return accept(userId, key, "DISTILL", videoId, resolved, points, prefix, null, true);
+    }
+
+    public Optional<TaskRow> replayReferenceDistill(long userId, long videoId, String clientKey, String seriesName,
+            List<Long> analysisIds, Long modelId, long points) {
+        String prefix = referenceDistillPrefix(videoId, clientKey);
+        String key = prefix + distillContentHash(seriesName, analysisIds);
+        var existing = submissions.distillByClientKey(userId, prefix);
+        existing.ifPresent(task -> {
+            validateReplay(task, modelId, points);
+            if (!key.equals(task.idempotencyKey())) {
+                throw new BusinessException(ErrorCode.CONFLICT, "相同提交标识的规则名称或样本不同，请核实原请求");
+            }
+        });
+        return existing;
+    }
+
+    private static String referenceDistillPrefix(long videoId, String clientKey) {
+        return "distill:reference:" + videoId + ":" + Tokens.sha256(clientKey).substring(0, 32) + ":";
+    }
+
+    public static String distillContentHash(String seriesName, List<Long> analysisIds) {
+        String content = seriesName + "\n" + analysisIds.stream().sorted().distinct().map(String::valueOf)
+                .collect(java.util.stream.Collectors.joining(","));
+        return Tokens.sha256(content).substring(0, 32);
     }
 
     /** 已接收的样本可以退出目录，原请求仍须返回原任务；新提交随后再检查报告可见性。 */
@@ -86,9 +117,9 @@ public class AnalysisSubmissionService {
     }
 
     private Submission accept(long userId, String key, String type, long resourceId, Resolved resolved, long points,
-            String distillPrefix, String legacyKey) {
+            String distillPrefix, String legacyKey, boolean referenceDistill) {
         Submission result = transactions.execute(ignored -> {
-            if ("ANALYSIS".equals(type)) {
+            if ("ANALYSIS".equals(type) || referenceDistill) {
                 submissions.lockReference(userId, resourceId).orElseThrow(BusinessException::notFound);
             } else {
                 submissions.lockCreator(userId, resourceId).orElseThrow(BusinessException::notFound);
@@ -115,16 +146,17 @@ public class AnalysisSubmissionService {
                     resolved.model().isDev()));
             var now = clock.instant();
             GeneratedId id = new GeneratedId();
-            Long referenceId = "ANALYSIS".equals(type) ? resourceId : null;
+            boolean analysis = "ANALYSIS".equals(type);
+            Long referenceId = analysis || referenceDistill ? resourceId : null;
             taskCreation.create(id, new TaskRow(0, userId, null, null, type, "QUEUED", key, null, referenceId,
-                    authorization.id(), resolved.model().id(), resolved.price().id(), 0, referenceId == null ? 2 : 3,
+                    authorization.id(), resolved.model().id(), resolved.price().id(), 0, analysis ? 3 : 2,
                     null, null, null, null, resolved.model().isDev(), now, now), now);
-            List<String> steps = referenceId == null ? List.of("MODEL_START", "DISTILL")
-                    : List.of("MEDIA_FETCH", "MODEL_START", "ANALYSIS");
+            List<String> steps = analysis ? List.of("MEDIA_FETCH", "MODEL_START", "ANALYSIS")
+                    : List.of("MODEL_START", "DISTILL");
             for (int i = 0; i < steps.size(); i++) {
                 tasks.insertStep(new GeneratedId(), id.value(), i + 1, steps.get(i), null, null);
             }
-            if (referenceId != null) references.updateAnalysisStatus(referenceId, "RUNNING");
+            if (analysis) references.updateAnalysisStatus(referenceId, "RUNNING");
             return new Submission(tasks.find(id.value()).orElseThrow(), true);
         });
         if (result == null) throw new IllegalStateException("分析任务提交未返回结果");

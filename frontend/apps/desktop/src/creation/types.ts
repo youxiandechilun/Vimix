@@ -13,6 +13,11 @@ export interface CreationAsset {
   /** A fixed identity/setting cannot be edited, replaced or regenerated until explicitly unlocked. */
   identityLocked?: boolean;
   imageUrl?: string;
+  /** User reference input is separate from the finished project cover. */
+  /** Candidate already adopted as this cover; prevents repeat adoption after refresh. */
+  imageCandidateId?: number;
+  mainReferenceAssetId?: number;
+  mainReferenceImageUrl?: string;
   /** Provenance of a finished setting image; absent for legacy reference-only links. */
   imageSource?: "UPLOAD" | "LIBRARY" | "GENERATED";
   /** Optional link to an uploaded Vimix asset. */
@@ -88,6 +93,9 @@ export interface CreationShot {
   excludedAssetIds?: string[];
   imageUrl?: string;
   videoUrl?: string;
+  /** Owned preview media, including imported originals; these are not executable generation candidates. */
+  imageAssetId?: number;
+  videoAssetId?: number;
   imageCandidateId?: number;
   videoCandidateId?: number;
   /** A real controlled first-frame image, bound to the exact authored shot input. */

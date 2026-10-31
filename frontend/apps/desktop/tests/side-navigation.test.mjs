@@ -58,7 +58,7 @@ test("博主与会话在工作台、任务、库、设置和账号页面常驻�
   assert.equal(router.currentRoute.value.path, "/workbench/10");
 });
 
-test("创作空间可独立展开，二级入口保留当前项目且原工作台不跳转或丢失聊天", async context => {
+test("创作空间入口不误用工作台项目，进入工坊后保留工坊项目且原聊天不丢失", async context => {
   const { view, router } = await mount(context);
   const chat = link(view, "原聊天"), studio = button(view, "创作空间");
   assert.equal(studio.props["aria-expanded"], false);
@@ -67,17 +67,18 @@ test("创作空间可独立展开，二级入口保留当前项目且原工作�
   assert.equal(router.currentRoute.value.path, "/workbench/10");
   assert.equal(link(view, "原聊天"), chat);
   assert.equal(link(view, "创作总览").props.href, "/studio?section=overview");
-  assert.equal(link(view, "创作工坊").props.href, "/studio/10?section=creative&tab=script");
-  assert.equal(link(view, "影像工坊").props.href, "/studio/10?section=media&tab=image");
+  assert.equal(link(view, "创作工坊").props.href, "/studio?section=creative&tab=write");
+  assert.equal(link(view, "影像工坊").props.href, "/studio?section=media&tab=image");
   assert.equal(link(view, "项目管理").props.href, "/studio/projects");
   await click(link(view, "影像工坊"));
-  assert.equal(router.currentRoute.value.path, "/studio/10");
+  assert.equal(router.currentRoute.value.path, "/studio");
   assert.equal(router.currentRoute.value.query.section, "media");
   assert.equal(router.currentRoute.value.query.tab, "image");
   assert.ok(classHas(link(view, "影像工坊"), "active"));
+  await router.push('/studio/22?section=media&tab=image'); await settle();
   await click(link(view, "创作工坊"));
-  assert.equal(router.currentRoute.value.path, "/studio/10");
-  assert.equal(router.currentRoute.value.query.tab, "script");
+  assert.equal(router.currentRoute.value.path, "/studio/22");
+  assert.equal(router.currentRoute.value.query.tab, "write");
   assert.ok(classHas(link(view, "创作工坊"), "active"));
   await click(link(view, "创作总览"));
   assert.equal(router.currentRoute.value.fullPath, "/studio?section=overview");
@@ -92,7 +93,7 @@ test("创作空间可独立展开，二级入口保留当前项目且原工作�
 test("创作空间兼容旧tab链接，显式section优先，进入studio自动展开正确二级", async context => {
   const { view, router } = await mount(context);
   for (const [path, selected] of [
-    ["/studio/22?tab=video", "影像工坊"], ["/studio/22?tab=cast", "创作工坊"],
+    ["/studio/22?tab=video", "影像工坊"], ["/studio/22?tab=write", "创作工坊"], ["/studio/22?tab=cast", "创作工坊"],
     ["/studio/22?tab=storyboard", "创作工坊"], ["/studio/22", "创作总览"],
     ["/studio/22?section=media&tab=script", "影像工坊"], ["/studio/projects?section=media", "项目管理"],
   ]) {
@@ -106,7 +107,7 @@ test("创作空间兼容旧tab链接，显式section优先，进入studio自动�
   assert.equal(link(view, "创作工坊"), undefined);
   await router.push("/studio/22?section=creative&tab=script"); await settle();
   assert.ok(link(view, "创作工坊"));
-  assert.equal(link(view, "创作工坊").props.href, "/studio/22?section=creative&tab=script");
+  assert.equal(link(view, "创作工坊").props.href, "/studio/22?section=creative&tab=write");
 });
 
 test("保留原一级分组展开交互、二级入口和设置导航结构", async context => {

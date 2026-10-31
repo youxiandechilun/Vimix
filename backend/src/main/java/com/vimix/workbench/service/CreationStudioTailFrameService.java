@@ -60,7 +60,10 @@ public class CreationStudioTailFrameService {
             throw unavailable("视频结果已过期，请先核实原作品");
         // This shared business resolver also checks the retained work when a candidate is SAVED.
         ObjectRow source=candidates.resolve(userId,candidate.id());Path input=checkedPath(source,userId,"VIDEO");
-        Long cached=mapper.cachedAsset(userId,projectId,candidate.id(),request.aspectRatio()).orElse(null);
+        int planned=mapper.visibleDuration(userId,projectId,candidate.id()).filter(duration->duration>0)
+                .orElseThrow(()->unavailable("原视频缺少已确认的镜头可见时长，未提取尾帧"));
+        long visibleEnd=VideoFramePreparation.visibleEnd(planned,source.durationMs());
+        Long cached=mapper.cachedAsset(userId,projectId,candidate.id(),request.aspectRatio(),visibleEnd).orElse(null);
         if(cached!=null) {
             try {AssetRow asset=assets.get(userId,cached);ObjectRow object=checkedAsset(asset,userId);
                 return result(asset,object,request,true);
@@ -69,7 +72,7 @@ public class CreationStudioTailFrameService {
         Path base=properties.dataPath().resolve("temporary/studio-tail-frames").toAbsolutePath().normalize(),work=null;
         try {
             Files.createDirectories(base);work=Files.createTempDirectory(base,"tail-");
-            Path frame=frames.lastFrame(input,work,"last-frame",request.aspectRatio()).toAbsolutePath().normalize();
+            Path frame=frames.lastFrame(input,work,"last-frame",request.aspectRatio(),visibleEnd).toAbsolutePath().normalize();
             if(!frame.startsWith(work)||!Files.isRegularFile(frame,LinkOption.NOFOLLOW_LINKS)||!frame.toRealPath().startsWith(work.toRealPath())||Files.size(frame)==0)
                 throw unavailable("本机末帧未能提取，原视频保留");
             AssetRow uploaded;
@@ -77,7 +80,7 @@ public class CreationStudioTailFrameService {
                 uploaded=assets.upload(userId,AssetType.IMAGE,new UploadSource("tail-"+candidate.id()+".png",Files.size(frame),stream),"视频"+candidate.id()+"末帧");
             }
             ObjectRow object=checkedAsset(uploaded,userId);
-            if(mapper.cache(userId,projectId,candidate.id(),request.aspectRatio(),uploaded.id(),clock.instant())<1)
+            if(mapper.cache(userId,projectId,candidate.id(),request.aspectRatio(),visibleEnd,uploaded.id(),clock.instant())<1)
                 throw new BusinessException(ErrorCode.CONFLICT,"尾帧关联未能保存，请重新核实");
             return result(uploaded,object,request,false);
         } catch(IOException failure){throw unavailable("本机末帧文件不可用，原视频保留");}

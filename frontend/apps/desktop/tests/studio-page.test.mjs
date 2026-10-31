@@ -31,7 +31,7 @@ let diagnosticPageHost;
 const waitFor = async predicate => {
   const until = Date.now() + 5000;
   while (!predicate() && Date.now() < until) { await flush(); await new Promise(resolve => setTimeout(resolve, 5)); }
-  assert.ok(predicate(), "expected studio page state was not rendered in time: "+(diagnosticPageHost?textOf(diagnosticPageHost.body).slice(-2500):""));
+  assert.ok(predicate(), "expected studio page state was not rendered in time: "+(diagnosticPageHost?textOf(diagnosticPageHost.host).slice(-3500):""));
 };
 const deferred = () => { let resolve; const promise = new Promise(yes => { resolve = yes; }); return { promise, resolve }; };
 let ownerSequence = 50000;
@@ -83,8 +83,11 @@ async function setup(context, options = {}) {
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) } });
   context.after(() => { if (originalStorage) Object.defineProperty(globalThis, "localStorage", originalStorage); else delete globalThis.localStorage; });
   const records = new Map([8, 9].map(id => [id, { projectId: id, revision: 3, document: structuredClone(options.document ?? emptyStudio()) }]));
-  const calls = { put: [], post: [], links: [], assetPlans: [], quotes: [], confirm: 0, confirmArgs: [], history: [], messages: [], saveCandidate: [], move: [], asset: [] };
+  const calls = { put: [], post: [], compose: [], links: [], assetPlans: [], quotes: [], confirm: 0, confirmArgs: [], history: [], messages: [], saveCandidate: [], move: [], asset: [] };
   const mediaPlans = new Map(), mediaResults = [];
+  context.mock.method(studioGenerationTransport,"assetPlans",async()=>[]);
+  context.mock.method(creativeApi,"mediaHistory",(...args)=>creativeApi.studioHistory(...args));
+  context.mock.method(workbenchApi,"mediaMessages",(...args)=>workbenchApi.studioMessages(...args));
   context.mock.method(http, "get", async path => {
     if (/\/projects\/\d+\/studio$/.test(path)) return structuredClone(records.get(Number(path.split("/")[4])));
     throw Error(`Unexpected GET ${path}`);
@@ -96,9 +99,10 @@ async function setup(context, options = {}) {
     records.set(id, next); return next;
   });
   context.mock.method(http, "post", async (path, body) => {
+    if(path.endsWith('/studio/compose')){calls.compose.push([path,structuredClone(body)]);return{id:9000,taskType:'COMPOSE',status:'SUCCEEDED',isDev:false};}
     if(path.endsWith("/studio/candidate-links/resolve")){
       calls.links.push([path,structuredClone(body)]);
-      const rows=options.history?(await options.history(Number(path.split("/")[4]),"CANDIDATE",1)).candidates:mediaResults;
+      const rows=options.linkCandidates?await options.linkCandidates():options.history?(await options.history(Number(path.split("/")[4]),"CANDIDATE",1)).candidates:mediaResults;
       return body.items.map(item=>({...item,candidate:rows.filter(row=>row.planVersionId===item.planVersionId&&row.shotId===item.shotId&&row.kind===item.kind&&(!item.candidateId||item.candidateId===row.candidateId)).sort((a,b)=>b.candidateId-a.candidateId)[0]??null,unavailableReason:null}));
     }
     calls.post.push([path, structuredClone(body)]);
@@ -119,7 +123,7 @@ async function setup(context, options = {}) {
   context.mock.method(workbenchApi, "create", async input => { if(options.create)return options.create(input);records.set(55,{projectId:55,revision:0,document:emptyStudio()});return { project: { id: 55, title: input.title }, selections: [], latestPlan: null }; });
   context.mock.method(workbenchApi, "get", async id => options.lookup ? options.lookup(id) : { project: { id, title: `项目${id}` } });
   context.mock.method(workbenchApi, "messages", async () => []);
-  context.mock.method(workbenchApi, "studioMessages", async (...args) => { calls.messages.push(args); return options.messages ? options.messages(...args) : []; });
+  context.mock.method(workbenchApi, "studioMessages", async (...args) => { calls.messages.push(args); const messages=options.messages ? await options.messages(...args) : [];return [...messages,...(calls.compose.length?[{task:{id:9000,taskType:'COMPOSE',status:'SUCCEEDED',isDev:false,candidates:[{id:9900,kind:'VIDEO',status:'AVAILABLE',shotId:null,shotNo:null,url:'/composed-full-film.mp4',isDev:false}]}}]:[])]; });
   context.mock.method(workbenchApi, "plan", async id => mediaPlans.get(id) ?? planFixture());
   context.mock.method(workbenchApi, "quote", async (id, stage) => { calls.quotes.push([id,stage]); return options.quote ? options.quote(id,stage) : quoteFixture(id,stage,mediaPlans.get(id)?.shots); });
   context.mock.method(workbenchApi, "confirm", async (...args) => {
@@ -152,6 +156,7 @@ async function setup(context, options = {}) {
   Object.assign(Object.getPrototypeOf(host.host), { pause() {}, load() {}, removeAttribute(name) { delete this.props[name]; } });
   await flush();
   diagnosticPageHost=host;
+  if(router.currentRoute.value.query.tab==="storyboard" && button(host,"高级编辑"))await click(button(host,"高级编辑"));
   return { ...host, router, session, records, storage, calls, notices, mediaPlans, mediaResults };
 }
 
@@ -189,10 +194,10 @@ test("示例剧本本地识别后按已授权兼容流程编排，原生快照�
   const host = await setup(context);
   await click(button(host, "载入示例"));
   assert.match(labeled(host, "剧本文本").value, /林夏/);
-  await click(button(host, "本地标记识别")); await flush();
+  await click(button(host, "下一步")); await flush();
   assert.equal(host.router.currentRoute.value.query.tab, "cast");
   assert.ok(textOf(host.host).includes("林夏"));
-  await click(button(host, "进入分镜制作")); await flush();
+  await click(host.nodes().find(node=>node.props.role==="tab"&&textOf(node).includes("分镜生成"))); await flush();
   await click(button(host, "开始编排")); await flush();
   assert.ok(button(host, "生成视频"));
   assert.equal(button(host, "生成视频").props.disabled, false);
@@ -325,11 +330,13 @@ test("改动作后旧镜头不能生成，重新识别后可明确选择本地�
   const script = labeled(host, "剧本文本");
   script.props.onInput({ target: { value: script.value.replace("把杯子放回桌面", "转身走向门口") } }); await flush();
   await host.router.push("/studio/8?tab=storyboard"); await flush();
+  if(button(host,"高级编辑"))await click(button(host,"高级编辑"));
   assert.equal(button(host, "AI 编排分镜").props.disabled, true);
   await host.router.push("/studio/8?tab=script"); await flush();
-  await click(button(host, "本地标记识别")); await flush();
+  await click(button(host, "下一步")); await flush();
   const tab = host.nodes().find(node => node.props.role === "tab" && textOf(node).includes("分镜生成"));
   await click(tab); await flush();
+  if(button(host,"高级编辑"))await click(button(host,"高级编辑"));
   assert.equal(button(host, "AI 编排分镜").props.disabled, false);
   assert.equal(button(host, "生成视频").props.disabled, true);
   assert.equal(button(host,"重新编排"),undefined);assert.ok(button(host,"本地重新编排"));assert.equal(labeled(host,"重新编排分镜"),undefined);
@@ -410,6 +417,7 @@ test("总览创作和影像三个section共享当前项目与草稿，跨工坊�
   const enterCreative = host.nodes().filter(node => node.tag === "button" && textOf(node).startsWith("进入工坊"))[0];
   await click(enterCreative); await flush();
   assert.equal(host.router.currentRoute.value.params.projectId, "8"); assert.equal(host.router.currentRoute.value.query.section, "creative");
+  await click(button(host,"去输入已有剧本"));await flush();
   const revisedScript = document.script + "\n林夏望向门外。";
   labeled(host, "剧本文本").props.onInput({ target: { value: revisedScript } }); await flush();
   await host.router.push("/studio/8?section=overview"); await flush();
@@ -431,7 +439,7 @@ test("本页单镜首帧实际生成并固定后驱动视频，静态与运动�
   document.assets = document.assets.map((asset, index) => ({ ...asset, assetId: index + 21, imageUrl: "/actual-asset-" + (index + 21) + ".png" }));
   const host = await setup(context, { path: "/studio/8?section=creative&tab=storyboard", document, mediaResults: true });
   const journalKey = `vimix.studio.shot-runs.v1:${host.session.profile.id}:8`;
-  await click(button(host, "生成本镜图片"));
+  await click(button(host, "生成本镜头图片"));
   await waitFor(() => host.calls.saveCandidate.length === 1 && host.records.get(8).document.shots[0].firstFrameAssetId === 9001
     && JSON.parse(host.storage.get(journalKey)).queue === null);
   assert.equal(host.router.currentRoute.value.query.section, "creative"); assert.equal(host.router.currentRoute.value.query.tab, "storyboard");
@@ -443,7 +451,7 @@ test("本页单镜首帧实际生成并固定后驱动视频，静态与运动�
   assert.deepEqual(imageInput.referenceAssetIds, refs); assert.deepEqual(host.calls.saveCandidate, [7001]); assert.deepEqual(host.calls.move, [15001]);
   const savedShot = host.records.get(8).document.shots[0];
   assert.equal(savedShot.firstFrameUrl, "/controlled-asset-9001.png"); assert.match(savedShot.firstFrameSignature, /^[a-f0-9]{64}$/); assert.equal(savedShot.durationSeconds, 15);
-  await click(labeled(host, "显示分镜视频")); await click(button(host, "生成本镜视频"));
+  await click(labeled(host, "显示分镜视频")); await click(button(host, "生成本镜头视频"));
   await waitFor(() => host.calls.confirm === 2 && JSON.parse(host.storage.get(journalKey)).queue === null);
   const videoInput = host.calls.post.find(([path]) => path.endsWith("/media-plans"))[1].items[0];
   assert.equal(videoInput.prompt, compileShotPrompt(document.shots[0], document.assets, document.settings.visualStyle));
@@ -498,7 +506,7 @@ test("本页native可保存300秒原时长，实际6秒模型阻止提交而不�
   const saved=host.records.get(8).document;assert.equal(saved.shots[0].durationSeconds,300);assert.equal(saved.originalStoryboard.currentShots[0].durationSeconds,300);
   assert.equal(saved.shots[0].timeline[0].endSeconds,5);assert.equal(saved.shots[0].videoCandidateId,902);assert.doesNotThrow(()=>readStudio(saved));
   assert.match(textOf(host.host),/超过当前模型 6 秒上限/);assert.equal(button(host,"生成视频").props.disabled,true);assert.equal(await click(button(host,"生成视频")),false);
-  await click(labeled(host,"显示分镜视频"));await flush();assert.equal(button(host,"生成本镜视频").props.disabled,true);
+  await click(labeled(host,"显示分镜视频"));await flush();assert.equal(button(host,"生成本镜头视频").props.disabled,true);
   assert.equal(host.calls.post.length,0);assert.equal(host.calls.quotes.length,0);assert.equal(host.calls.confirm,0);
 });
 
@@ -517,7 +525,7 @@ test("本页native场景/全文真实更新current，原timeline全文改写拒�
 
 test("等待模型能力时native编辑改变冻结镜头，迟到生成意图不准备或确认旧输入",async context=>{
   const capability=deferred(),document=nativeDocumentFixture(),host=await setup(context,{path:"/studio/8?tab=storyboard",document,preferences:capability.promise});
-  await click(labeled(host,"显示分镜视频"));await click(button(host,"生成本镜视频"));await flush();
+  await click(labeled(host,"显示分镜视频"));await click(button(host,"生成本镜头视频"));await flush();
   labeled(host,"当前镜头时长").props.onChange({target:{value:"6"}});await flush();
   capability.resolve([{kind:"VIDEO",status:"OK",effective:{id:12,maxDurationSeconds:30}}]);await flush();await waitFor(()=>/草稿已更新/.test(textOf(host.host)));
   assert.equal(host.calls.post.length,0);assert.equal(host.calls.quotes.length,0);assert.equal(host.calls.confirm,0);assert.equal(Number(labeled(host,"当前镜头时长").value),6);
@@ -576,7 +584,7 @@ test("整条分镜提交后真实候选按本地镜头回填，修改镜头语�
       assert.deepEqual(mapping.runs.map(run=>run.backendShotId),plan.shots.map(shot=>shot.id));
       return quoteFixture(id,stage,plan.shots);
     },
-    history: async (_id, kind, page) => ({ total: plan?.shots.length??0, page, pageSize: 12, candidates: plan ? plan.shots.map((shot, index) => ({
+    history: async (_id, kind, page) => ({ total: plan && host.calls.confirm ? plan.shots.length : 0, page, pageSize: 12, candidates: plan && host.calls.confirm ? plan.shots.map((shot, index) => ({
       candidateId: 600 + index, kind:"VIDEO", title: `镜头${index + 1}真实结果`, status: "AVAILABLE", taskStatus: "SUCCEEDED",
       planVersionId: plan.plan.id, shotId: shot.id, shotNo: shot.shotNo, previewUrl: `/board-${index + 1}.mp4`,
       thumbnailUrl: null, generatedAt: "2026-10-27T00:00:00.000Z", expiresAt: "2099-01-01T00:00:00.000Z", selectedForCompose: false,
@@ -634,8 +642,8 @@ test("视频模型上限6秒只阻止15秒镜头的视频，本页首帧图片�
     preferences: [{ kind: "VIDEO", status: "OK", effective: { id: 12, maxDurationSeconds: 6 } }],
   });
   assert.equal(Number(labeled(host, "当前镜头时长").value), 15);
-  assert.equal(button(host, "生成本镜图片").props.disabled, false);
-  await click(button(host, "生成本镜图片"));
+  assert.equal(button(host, "生成本镜头图片").props.disabled, false);
+  await click(button(host, "生成本镜头图片"));
   const key = `vimix.studio.shot-runs.v1:${host.session.profile.id}:8`;
   await waitFor(() => host.calls.saveCandidate.length === 1 && host.records.get(8).document.shots[0].firstFrameAssetId === 9001
     && JSON.parse(host.storage.get(key)).queue === null);
@@ -643,8 +651,8 @@ test("视频模型上限6秒只阻止15秒镜头的视频，本页首帧图片�
   assert.equal(host.calls.post[0][1].prompt, compileFirstFramePrompt(document.shots[0], document.assets, document.settings.visualStyle));
   assert.equal(host.calls.post[0][1].kind, "IMAGE"); assert.equal(host.calls.post[0][1].firstFrameAssetId, null);
   await click(labeled(host, "显示分镜视频")); await flush();
-  assert.equal(button(host, "生成本镜视频").props.disabled, true);
-  assert.equal(await click(button(host, "生成本镜视频")), false);
+  assert.equal(button(host, "生成本镜头视频").props.disabled, true);
+  assert.equal(await click(button(host, "生成本镜头视频")), false);
   assert.equal(host.router.currentRoute.value.query.tab, "storyboard");
   assert.equal(Number(labeled(host, "当前镜头时长").value), 15);
   assert.equal(host.calls.post.length, 1); assert.equal(host.calls.quotes.length, 1); assert.equal(host.calls.confirm, 1);
@@ -726,6 +734,132 @@ test("批次报价读取失败保持原方案，继续队列核实价格后只�
   assert.equal(host.calls.confirmArgs[0][2],"100");assert.deepEqual(host.calls.confirmArgs[0][5],{videoModelId:12});
 });
 
+test("生成视频按钮自动续查暂停批次，恢复后清除旧错误且只提交原方案一次",async context=>{
+  let estimates=0;
+  const host=await setup(context,{path:"/studio/8?tab=storyboard",document:documentFixture(),mediaResults:true,
+    quote:async(id,stage)=>{if(++estimates===1)throw Error("费用读取中断");return quoteFixture(id,stage,host.mediaPlans.get(id).shots);}});
+  await click(button(host,"生成视频"));
+  await waitFor(()=>!!button(host,"继续原队列")&&/费用读取中断/.test(textOf(host.host)));
+  const original=structuredClone(shotJournal(host));
+  assert.equal(host.calls.confirm,0);
+  await click(button(host,"生成视频"));
+  await waitFor(()=>host.calls.confirm===1&&shotJournal(host)?.queue===null);
+  assert.equal(host.calls.post.length,1);
+  assert.deepEqual(host.calls.quotes,[[original.queue.batchPlanId,"DIRECT_VIDEO"],[original.queue.batchPlanId,"DIRECT_VIDEO"]]);
+  assert.equal(host.calls.confirmArgs[0][0],original.queue.batchPlanId);
+  assert.doesNotMatch(textOf(host.host),/费用读取中断|请先继续或清除原队列/);
+});
+
+test("全片生成按钮在所有实际镜头交付后自动按文档顺序合成并展示成片",async context=>{
+  const host=await setup(context,{path:'/studio/8?tab=storyboard',document:documentFixture(),mediaResults:true});
+  await click(button(host,'生成视频'));
+  await waitFor(()=>!!button(host,'查看正片') && !button(host,'查看正片').props.disabled);
+  await click(button(host,'查看正片'));
+  await waitFor(()=>!!labeled(host,'完整正片'));
+  assert.equal(host.calls.confirm,1);assert.equal(host.calls.compose.length,1);
+  const prepared=host.calls.post.find(([path])=>path.endsWith('/studio/media-plans'))[1],request=host.calls.compose[0][1];
+  assert.ok(Number.isSafeInteger(prepared.expectedRevision));assert.ok(prepared.items.every(item=>typeof item.studioShotId==='string'));
+  assert.deepEqual(request.items.map(item=>item.shotId),host.records.get(8).document.shots.map(shot=>shot.id));
+  assert.deepEqual(request.items.map(item=>item.candidateId),host.mediaResults.map(item=>item.candidateId));
+  assert.equal(labeled(host,'完整正片').props.src,'/composed-full-film.mp4');
+  assert.match(textOf(host.host),/完整正片/);
+  assert.ok(button(host,'返回分镜'));
+});
+
+function recoveryStoryboardDocument(){
+  const document=emptyStudio();document.script=Array.from({length:28},(_,index)=>`【场景：房间${index+1}】\n林夏：这是第${index+1}个房间。`).join("\n\n");
+  const parsed=parseScreenplay(document.script);document.beats=parsed.beats;document.assets=parsed.assets;document.analysedScript=document.script;document.storyboardSourceScript=document.script;
+  document.shots=buildStoryboards(parsed.beats,{targetDurationSeconds:6});document.settings.durationSeconds=6;
+  assert.equal(document.shots.length,28);return document;
+}
+
+async function setupPartialVideoRecovery(context,{manual=false}={}){
+  let host,accepted=false,task,checks=0;
+  const delivered=index=>{const plan=[...host.mediaPlans.values()][0],shot=plan.shots[index];return {candidateId:81000+index,kind:"VIDEO",title:`镜头${index+1}`,status:"AVAILABLE",taskStatus:"PARTIAL",
+    planVersionId:plan.plan.id,shotId:shot.id,shotNo:index+1,previewUrl:`/original-provider-${index+1}.mp4`,thumbnailUrl:null,generatedAt:"2026-10-30T06:00:00Z",expiresAt:"2099-01-01T00:00:00Z",isDev:false};};
+  const recoverCalls=[];
+  context.mock.method(workbenchApi,"recoverTaskResults",async id=>{
+    recoverCalls.push(id);checks++;
+    if(manual&&checks===1)return {taskId:id,items:task.steps.slice(12).map(step=>({stepNo:step.stepNo,status:"RUNNING",candidateId:null,message:"原请求仍在处理",retrievedAt:null,expiresAt:null}))};
+    for(let index=12;index<28;index++)if(!host.mediaResults.some(row=>row.candidateId===81000+index))host.mediaResults.push(delivered(index));
+    task={...task,canRecoverResult:false,recoveryInProgress:false,recoveredResultCount:16};
+    return {taskId:id,items:task.steps.slice(12).map(step=>({stepNo:step.stepNo,status:"RECOVERED",candidateId:81000+step.shotNo-1,message:"已按原任务找回",retrievedAt:"2026-10-30T06:05:00Z",expiresAt:"2099-01-01T00:00:00Z"}))};
+  });
+  host=await setup(context,{path:"/studio/8?tab=storyboard",document:recoveryStoryboardDocument(),
+    history:async(_,kind,page=1)=>({candidates:(host?.mediaResults??[]).slice((page-1)*12,page*12),total:host?.mediaResults.length??0,page,pageSize:12}),
+    linkCandidates:()=>host?.mediaResults??[],
+    messages:()=>accepted?[{id:151,createdAt:"2026-10-30T06:00:00Z",task}]:[],
+    confirm:async planId=>{
+      const plan=host.mediaPlans.get(planId);for(let index=0;index<12;index++)host.mediaResults.push(delivered(index));
+      task={id:151,taskType:"GENERATION",planVersionId:planId,generationStage:"DIRECT_VIDEO",status:"PARTIAL",canRecoverResult:true,recoveryInProgress:false,
+        candidates:[],isDev:false,steps:plan.shots.map((shot,index)=>({stepNo:index+1,stepType:"VIDEO",shotNo:index+1,status:index<12?"SUCCEEDED":"FAILED",errorCode:index<12?null:"MEDIA_RECONCILIATION_EXPIRED",errorMessage:index<12?null:"原视频下载超时"}))};
+      accepted=true;return {id:151,projectId:8,planVersionId:planId,status:"PARTIAL"};
+    }});
+  await click(button(host,"收起高级编辑"));
+  return {host,recoverCalls,delivered};
+}
+
+test("默认一键出片12/28部分交付时自动找回原任务并合成，期间只确认一次生成",async context=>{
+  const {host,recoverCalls}=await setupPartialVideoRecovery(context);
+  await click(button(host,"一键生成视频"));
+  await waitFor(()=>host.calls.compose.length===1);
+  assert.deepEqual(recoverCalls,[151]);assert.equal(host.calls.confirm,1);assert.equal(host.calls.post.length,1);assert.equal(host.calls.quotes.length,1);
+  assert.equal(host.calls.compose[0][1].items.length,28);
+  assert.deepEqual(host.calls.compose[0][1].items.map(item=>item.candidateId),Array.from({length:28},(_,index)=>81000+index));
+  assert.match(textOf(host.host),/28 \/ 28 镜已生成/);assert.equal(host.calls.assetPlans.length,0);
+  await click(button(host,"查看正片"));await waitFor(()=>!!labeled(host,"完整正片"));assert.equal(labeled(host,"完整正片").props.src,"/composed-full-film.mp4");
+  assert.equal(host.nodes().some(node=>node.props.role==="dialog"||node.props["aria-modal"]),false);
+});
+
+test("原任务仍在处理时默认页面提供免费找回按钮，手动找回全部后直接合成不再生成",async context=>{
+  const {host,recoverCalls}=await setupPartialVideoRecovery(context,{manual:true});
+  await click(button(host,"一键生成视频"));
+  await waitFor(()=>recoverCalls.length===1&&!!button(host,"核实并找回结果")&&!button(host,"核实并找回结果").props.disabled);
+  assert.match(textOf(host.host),/12 \/ 28 镜已生成/);assert.ok(button(host,"继续生成剩余 16 镜"));assert.equal(host.calls.compose.length,0);assert.equal(host.calls.confirm,1);
+  assert.equal(button(host,"重试失败镜头 16"),undefined);
+  await click(button(host,"核实并找回结果"));
+  await waitFor(()=>host.calls.compose.length===1);
+  assert.deepEqual(recoverCalls,[151,151]);assert.equal(host.calls.confirm,1);assert.equal(host.calls.post.length,1);assert.equal(host.calls.quotes.length,1);
+  assert.equal(host.calls.compose[0][1].items.length,28);assert.deepEqual(host.calls.compose[0][1].items.map(item=>item.candidateId),Array.from({length:28},(_,index)=>81000+index));
+  await click(button(host,"查看正片"));await waitFor(()=>!!labeled(host,"完整正片"));assert.equal(labeled(host,"完整正片").props.src,"/composed-full-film.mp4");
+});
+
+test("生成视频按钮核实未知提交时复用原标识，不另建方案或重复报价",async context=>{
+  let attempts=0;
+  const host=await setup(context,{path:"/studio/8?tab=storyboard",document:documentFixture(),confirm:async()=>{
+    if(++attempts===1)throw Error("提交响应中断");
+    const plan=[...host.mediaPlans.values()][0];
+    for(const shot of plan.shots)host.mediaResults.push({candidateId:1600+shot.shotNo,kind:"VIDEO",status:"AVAILABLE",taskStatus:"SUCCEEDED",planVersionId:plan.plan.id,shotId:shot.id,shotNo:shot.shotNo,previewUrl:`/direct-recovered-${shot.shotNo}.mp4`,expiresAt:"2099-01-01T00:00:00Z",isDev:false});
+    return {id:800,status:"QUEUED"};
+  }});
+  await click(button(host,"生成视频"));
+  await waitFor(()=>host.calls.confirm===1&&!!shotJournal(host)?.runs[0]?.submission&&!!button(host,"继续原队列"));
+  const original=structuredClone(host.calls.confirmArgs[0]);
+  await click(button(host,"生成视频"));
+  await waitFor(()=>host.calls.confirm===2&&shotJournal(host)?.queue===null);
+  assert.deepEqual(host.calls.confirmArgs[1],original);
+  assert.equal(host.calls.post.length,1);assert.equal(host.calls.quotes.length,1);
+  assert.doesNotMatch(textOf(host.host),/提交响应中断|请先继续或清除原队列/);
+});
+
+test("报价期间改镜头后再次生成自动替换未提交旧队列，只按当前内容提交",async context=>{
+  const estimate=deferred();let estimates=0;
+  const host=await setup(context,{path:"/studio/8?tab=storyboard",document:documentFixture(),mediaResults:true,
+    quote:async(id,stage)=>++estimates===1?estimate.promise:quoteFixture(id,stage,host.mediaPlans.get(id).shots)});
+  await click(button(host,"生成视频"));await waitFor(()=>host.calls.quotes.length===1);
+  const originalPlan=[...host.mediaPlans.values()][0];
+  labeled(host,"分镜画面描述").props.onInput({target:{value:"咖啡店窗边，两人对视后收起信件"}});await flush();
+  estimate.resolve(quoteFixture(originalPlan.plan.id,"DIRECT_VIDEO",originalPlan.shots));
+  await waitFor(()=>/分镜或首帧已变化/.test(textOf(host.host))&&!!button(host,"继续原队列"));
+  assert.equal(host.calls.confirm,0);
+  await click(button(host,"生成视频"));
+  await waitFor(()=>host.calls.confirm===1&&shotJournal(host)?.queue===null);
+  assert.equal(host.calls.post.length,2);assert.equal(host.calls.quotes.length,2);
+  assert.notEqual(host.calls.confirmArgs[0][0],originalPlan.plan.id);
+  assert.match(host.calls.post[1][1].items[0].prompt,/咖啡店窗边，两人对视后收起信件/);
+  assert.doesNotMatch(textOf(host.host),/分镜或首帧已变化|请先继续或清除原队列/);
+});
+
 test("运行任务阻止新分镜生成，明确费用错误不留下未知提交记录",async context=>{
   let running=true;
   const host=await setup(context,{path:"/studio/8?tab=storyboard",document:documentFixture(),messages:()=>running?[{task:{id:9,planVersionId:199,status:"RUNNING",generationStage:"DIRECT_VIDEO",candidates:[]}}]:[],confirm:async()=>{throw new ApiError("CREDIT_SHORTFALL","积分不足",400,null,"");}});
@@ -759,7 +893,7 @@ test("分镜提交完成后切换页面不被旧提示覆盖，保留原项目�
 
 test("本机单张设定点击生成后创建项目，保存草稿并恢复原生成意图",async context=>{
   const host=await setup(context,{path:"/studio?section=creative&tab=script"});
-  await click(button(host,"载入示例"));await click(button(host,"本地标记识别"));await flush();
+  await click(button(host,"载入示例"));await click(button(host,"下一步"));await flush();
   await click(button(host,"创作设定图"));await flush();
   assert.ok(labeled(host,"新建创作项目"));assert.equal(host.calls.confirm,0);
   await click(button(host,"创建项目"));await flush();
@@ -788,8 +922,9 @@ function captureDownload(context){
 test("真实分镜页全片校准独立走TR文字任务，主动apply保留raw/pack/媒体且不要求本地备份",async context=>{
   const ai=await mockCalibrationTransport(context),document=nativeCalibrationFixture(),before=structuredClone(document);
   const host=await setup(context,{path:"/studio/8?tab=storyboard",document,preferences:calibrationPreferences});
-  await click(button(host,"校准全片素材与场景"));await waitFor(()=>!!button(host,"开始校准")&&!button(host,"开始校准").props.disabled);
-  assert.equal(ai.run.length,0);await click(button(host,"开始校准"));await waitFor(()=>!!button(host,"应用到当前草稿")&&!button(host,"应用到当前草稿").props.disabled);
+  await click(button(host,"校准全片素材与场景"));await waitFor(()=>ai.run.length===1);
+  assert.equal(host.nodes().some(node=>node.props.role==="dialog"),false);
+  await waitFor(()=>!!button(host,"查看并应用结果"));await click(button(host,"查看并应用结果"));await waitFor(()=>!!button(host,"应用到当前草稿")&&!button(host,"应用到当前草稿").props.disabled);
   assert.equal(ai.run.length,1);assert.equal(ai.run[0][1].operation,"ORIGINAL_STORYBOARD_CALIBRATION");assert.match(ai.run[0][1].originalRequest.system,/全片连续性与参考素材校准员/);assert.equal("outputContract"in ai.run[0][1].originalRequest,false);
   assert.equal(host.records.get(8).document.shots[0].startState,before.shots[0].startState);assert.equal(host.calls.confirm,0);
   await click(button(host,"应用到当前草稿"));await waitFor(()=>host.records.get(8).document.shots[0].startState===calibrationAfterState);
@@ -809,8 +944,8 @@ test("真实分镜JSON入口输出原Wv四字段和原native，不触发AI或项
 
 test("真实PR导出读取原任务回包，在用户随后修改native标题后仍保留校准证据且无新费用",async context=>{
   const ai=await mockCalibrationTransport(context),host=await setup(context,{path:"/studio/8?tab=storyboard",document:nativeCalibrationFixture(),preferences:calibrationPreferences});
-  await click(button(host,"校准全片素材与场景"));await waitFor(()=>!!button(host,"开始校准")&&!button(host,"开始校准").props.disabled);await click(button(host,"开始校准"));await waitFor(()=>!!button(host,"应用到当前草稿")&&!button(host,"应用到当前草稿").props.disabled);
-  await click(button(host,"应用到当前草稿"));await waitFor(()=>host.records.get(8).document.calibrationRecords?.length===1);await click(button(host,"稍后查看"));await flush();
+  await click(button(host,"校准全片素材与场景"));await waitFor(()=>!!button(host,"查看并应用结果"));await click(button(host,"查看并应用结果"));await waitFor(()=>!!button(host,"应用到当前草稿")&&!button(host,"应用到当前草稿").props.disabled);
+  await click(button(host,"应用到当前草稿"));await waitFor(()=>host.records.get(8).document.calibrationRecords?.length===1);await click(button(host,"收起详情"));await flush();
   const title=labeled(host,"镜头标题");assert.ok(title);title.props.onInput({target:{value:"用户校准后改的标题"}});await flush();
   const downloads=captureDownload(context),quoteCount=ai.quote.length;await click(button(host,"导出校准记录"));await waitFor(()=>downloads.blobs.length===1);
   const payload=JSON.parse(await downloads.blobs[0].text());assert.deepEqual(Object.keys(payload),["projectId","attempts"]);assert.equal(payload.projectId,"8");assert.equal(payload.attempts.length,1);assert.equal(payload.attempts[0].content,calibrationReply());assert.equal(downloads.downloads[0].name,"全片校准记录.json");
@@ -836,15 +971,16 @@ async function mockDescriptionTransport(context,{running=false}={}){
 
 test("真实设定页锁定有图声线角色按原优化，关闭期间改剧本风格和成品图后仍只应用用户编辑描述",async context=>{
   const api=await mockDescriptionTransport(context,{running:true}),document=descriptionDocumentFixture(),host=await setup(context,{path:"/studio/8?tab=cast",document,preferences:calibrationPreferences});
-  const optimize=button(host,"AI优化描述");assert.ok(optimize);assert.equal(optimize.props.disabled,false);await click(optimize);await waitFor(()=>!!button(host,"优化描述")&&!button(host,"优化描述").props.disabled);
-  await click(button(host,"优化描述"));await waitFor(()=>!!button(host,"稍后查看"));assert.equal(api.calls.run.length,1);assert.equal(api.calls.run[0][1].operation,"ORIGINAL_ASSET_DESCRIPTION");assert.equal(api.calls.run[0][1].targetAssetId,"description-char");assert.equal(api.calls.run[0][1].originalRequest.outputContract.assetKind,"characters");
-  await click(host.nodes().find(node=>node.props["aria-label"]==="关闭"));await host.router.replace("/studio/8?tab=script");await flush();labeled(host,"剧本文本").props.onInput({target:{value:"用户在等待期间重写的剧本。"}});labeled(host,"自定义剧本视觉风格").props.onInput({target:{value:"用户在等待期间改成纸雕风格。"}});await click(button(host,"保存草稿"));await flush();
-  await host.router.replace("/studio/8?tab=cast");await flush();await click(button(host,"解锁设定"));await click(host.nodes().filter(node=>node.tag==="button"&&textOf(node).trim()==="解锁设定").at(-1));await flush();
+  const optimize=button(host,"AI优化描述");assert.ok(optimize);assert.equal(optimize.props.disabled,false);await click(optimize);await waitFor(()=>api.calls.run.length===1);
+  assert.equal(host.nodes().some(node=>node.props["aria-label"]==="收起任务详情"),false,"启动优化不弹出遮挡页面的窗口");
+  await click(button(host,"任务设置与历史"));await waitFor(()=>!!button(host,"收起详情"));assert.equal(api.calls.run.length,1);assert.equal(api.calls.run[0][1].operation,"ORIGINAL_ASSET_DESCRIPTION");assert.equal(api.calls.run[0][1].targetAssetId,"description-char");assert.equal(api.calls.run[0][1].originalRequest.outputContract.assetKind,"characters");
+  await click(host.nodes().find(node=>node.props["aria-label"]==="收起任务详情"));await host.router.replace("/studio/8?tab=script");await flush();labeled(host,"剧本文本").props.onInput({target:{value:"用户在等待期间重写的剧本。"}});labeled(host,"自定义剧本视觉风格").props.onInput({target:{value:"用户在等待期间改成纸雕风格。"}});await click(button(host,"保存草稿"));await flush();
+  await host.router.replace("/studio/8?tab=cast");await flush();await click(button(host,"修改设定"));await click(host.nodes().filter(node=>node.tag==="button"&&textOf(node).trim()==="解锁设定").at(-1));await flush();
   context.mock.method(assetApi,"upload",async()=>({asset:{id:99,assetType:"IMAGE",url:"/late-uploaded-portrait.png"}}));
   await labeled(host,"上传设定成品图").props.onChange({target:{files:[{name:"portrait.png",type:"image/png"}],value:"portrait.png"}});await flush();
-  const voice=host.nodes().find(node=>node.tag==="textarea"&&String(node.props.placeholder).startsWith("声线、语气、语速"));assert.ok(voice);voice.props.onInput({target:{value:"等待期间用户调整的固定声线"}});await flush();await click(button(host,"固定设定"));
+  const voice=host.nodes().find(node=>node.tag==="textarea"&&String(node.props.placeholder).startsWith("声线、语气、语速"));assert.ok(voice);voice.props.onInput({target:{value:"等待期间用户调整的固定声线"}});await flush();await click(button(host,"保护设定（可选）"));
   api.finish();await click(button(host,"AI优化描述"));await waitFor(()=>!!button(host,"应用描述")&&!button(host,"应用描述").props.disabled);
-  const preview=labeled(host,"优化后的素材描述");assert.ok(preview);preview.props.onInput({target:{value:"  用户在预览中亲自改好的角色描述。  "}});await flush();
+  const preview=labeled(host,"优化描述结果");assert.ok(preview);preview.props.onInput({target:{value:"  用户在预览中亲自改好的角色描述。  "}});await flush();
   assert.equal(labeled(host,"AI任务原文快照"),undefined);await click(button(host,"应用描述"));await waitFor(()=>host.records.get(8).document.assets[0].description==="用户在预览中亲自改好的角色描述。");
   const saved=host.records.get(8).document,target=saved.assets[0];assert.equal(saved.script,"用户在等待期间重写的剧本。");assert.equal(saved.settings.visualStyle,"用户在等待期间改成纸雕风格。");assert.equal(target.identityLocked,true);assert.equal(target.assetId,99);assert.equal(target.imageUrl,"/late-uploaded-portrait.png");assert.equal(target.voiceDescription,"等待期间用户调整的固定声线");assert.deepEqual(target.referenceAssetIds,[12]);assert.deepEqual(target.referenceImages,["/ref.png"]);assert.deepEqual(saved.assets[1],document.assets[1]);
   assert.equal(api.calls.run.length,1);assert.equal(api.calls.quote.length,1);assert.equal(host.calls.confirm,0);assert.equal(host.calls.assetPlans.length,0);assert.equal(host.calls.post.length,0);assert.ok(host.notices.includes("AI描述已应用"));
@@ -852,16 +988,17 @@ test("真实设定页锁定有图声线角色按原优化，关闭期间改剧�
 
 test("真实设定页优化后用户改目标原描述，读取旧任务只展示拒绝覆盖且无第二次收费",async context=>{
   const api=await mockDescriptionTransport(context),host=await setup(context,{path:"/studio/8?tab=cast",document:descriptionDocumentFixture(false),preferences:calibrationPreferences});
-  await click(button(host,"AI优化描述"));await waitFor(()=>!!button(host,"优化描述")&&!button(host,"优化描述").props.disabled);await click(button(host,"优化描述"));await waitFor(()=>!!button(host,"应用描述")&&!button(host,"应用描述").props.disabled);await click(host.nodes().find(node=>node.props["aria-label"]==="关闭"));
-  labeled(host,"设定描述").props.onInput({target:{value:"用户后来改好的目标原描述"}});await flush();await click(button(host,"AI优化描述"));await flush();
-  const history=host.nodes().find(node=>node.tag==="button"&&String(node.props.class)==="history-row"&&textOf(node).includes("#752"));assert.ok(history);await click(history);await waitFor(()=>/目标设定.*已变化/.test(textOf(host.body)));
-  assert.equal(button(host,"应用描述").props.disabled,true);assert.equal(labeled(host,"优化后的素材描述"),undefined);assert.equal(api.calls.run.length,1);assert.equal(host.calls.confirm,0);
-  await click(host.nodes().find(node=>node.props["aria-label"]==="关闭"));assert.equal(labeled(host,"设定描述").props.value,"用户后来改好的目标原描述");
+  await click(button(host,"AI优化描述"));await waitFor(()=>!!button(host,"应用描述")&&!button(host,"应用描述").props.disabled);
+  assert.equal(host.nodes().some(node=>node.props["aria-label"]==="收起任务详情"),false);
+  labeled(host,"设定描述").props.onInput({target:{value:"用户后来改好的目标原描述"}});await flush();await click(button(host,"任务设置与历史"));await flush();
+  const history=host.nodes().find(node=>node.tag==="button"&&String(node.props.class)==="history-row"&&textOf(node).includes("#752"));assert.ok(history);await click(history);await waitFor(()=>/目标设定.*已变化/.test(textOf(host.host)));
+  assert.equal(button(host,"应用描述").props.disabled,true);assert.equal(labeled(host,"优化后的素材描述").props.readonly,true);assert.equal(api.calls.run.length,1);assert.equal(host.calls.confirm,0);
+  await click(host.nodes().find(node=>node.props["aria-label"]==="收起任务详情"));assert.equal(labeled(host,"设定描述").props.value,"用户后来改好的目标原描述");
 });
 
 async function saveStoryboardPage(host){
   await host.router.replace("/studio/8?tab=script");await flush();await click(button(host,"保存草稿"));await flush();
-  const saved=structuredClone(host.records.get(8).document);await host.router.replace("/studio/8?tab=storyboard");await flush();return saved;
+  const saved=structuredClone(host.records.get(8).document);await host.router.replace("/studio/8?tab=storyboard");await flush();if(button(host,"高级编辑"))await click(button(host,"高级编辑"));return saved;
 }
 async function rebuildLocalPage(host){
   await click(button(host,"本地重新编排"));assert.ok(labeled(host,"重新编排分镜"));await click(button(host,"重新编排"));await waitFor(()=>host.nodes().some(node=>node.props["aria-label"]==="当前镜头时长"));await flush();return saveStoryboardPage(host);
@@ -876,6 +1013,7 @@ test("真实兼容页本地重编排后原生编辑移动拆分删除保存重�
   const duration=moved.shots.reduce((sum,shot)=>sum+shot.durationSeconds,0);await click(button(host,"新增分镜"));const split=await saveStoryboardPage(host);assert.equal(split.shots.length,moved.shots.length+1);assert.equal(split.shots.reduce((sum,shot)=>sum+shot.durationSeconds,0),duration);assert.equal(originalProjectionCurrent(split),true);
   await click(labeled(host,"删除分镜 2"));assert.match(textOf(host.body),/已生成文件、服务器任务及计费记录保留/);await click(button(host,"删除分镜"));const deleted=await saveStoryboardPage(host);assert.equal(deleted.shots.length,moved.shots.length);assert.equal(originalProjectionCurrent(deleted),true);assert.deepEqual(deleted.originalStoryboard.rawShots,raw);assert.deepEqual(deleted.originalStoryboard.packed,packed);assert.equal(deleted.originalStoryboard.responseText,reply);
   await host.router.push("/studio/9?tab=storyboard");await flush();await host.router.push("/studio/8?tab=storyboard");await flush();assert.equal(Number(labeled(host,"当前镜头时长").value),deleted.shots[0].durationSeconds);
+  if(button(host,"高级编辑"))await click(button(host,"高级编辑"));
   await click(button(host,"恢复分镜备份"));await click(button(host,"恢复备份"));const restored=await saveStoryboardPage(host);assert.deepEqual(restored.originalStoryboard,original.originalStoryboard);assert.deepEqual(restored.shots,original.shots);assert.equal(originalProjectionCurrent(restored),true);assert.equal(host.calls.confirm,0);assert.equal(host.calls.post.length,0);
 });
 
@@ -885,21 +1023,73 @@ test("真实兼容本地编排采用6秒能力后只提交DIRECT_VIDEO视频，�
   assert.equal(host.calls.post.length,1);assert.ok(host.calls.post[0][0].endsWith("/studio/media-plans"));assert.equal(host.calls.post[0][1].items.length,built.shots.length);assert.ok(host.calls.post[0][1].items.every(item=>item.kind==="VIDEO"&&item.durationSeconds<=6));assert.ok(host.calls.quotes.every(([,stage])=>stage==="DIRECT_VIDEO"));assert.equal(host.calls.confirmArgs[0][3],"DIRECT_VIDEO");assert.equal(host.calls.assetPlans.length,0);
 });
 
-async function mockCompatibleStoryboardTransport(context,getDocument){
+async function mockCompatibleStoryboardTransport(context,getDocument,options={}){
   const {studioAiTransport}=await server.ssrLoadModule("/src/composables/use-studio-ai.ts"),calls={run:[],quote:[],get:[]};let latest;
   context.mock.method(studioAiTransport,"quote",async(id,input)=>{calls.quote.push([id,structuredClone(input)]);return{...input,modelName:"兼容文字模型",priceVersionId:7,rateUncachedInput:2,rateOutput:8,rateCacheRead:.5,rateCacheWrite:2.5,isDev:false};});
   context.mock.method(studioAiTransport,"run",async(id,input)=>{calls.run.push([id,structuredClone(input)]);const source=structuredClone(getDocument()),characters=source.assets.filter(asset=>asset.kind==="character"&&!asset.identityId).map(asset=>asset.name);
     const shots=source.beats.map((beat,index)=>({title:`兼容镜头${index+1}`,scene:beat.sceneName||source.assets.find(asset=>asset.kind==="scene")?.name||"客厅",visual:beat.text,durationSeconds:6,characters,props:[],startState:`${characters[0]}在${beat.sceneName||"客厅"}，姿态未知`,endState:`${characters[0]}在${beat.sceneName||"客厅"}，姿态与持物未知`,transition:"rebuild",shotSize:"中景",camera:"固定",sources:[{beatId:beat.id,start:0,end:beat.text.length,startSeconds:0,endSeconds:6}]}));
-    latest={taskId:753,projectId:id,operation:input.operation,clientRequestId:input.clientRequestId,sourceRevision:input.expectedRevision,sourceScript:source.script,status:"SUCCEEDED",textModelId:input.textModelId,priceVersionId:input.priceVersionId,isDev:false,result:{shots,warnings:[],modelResponse:JSON.stringify({shots}),compatibility:{version:1,origin:"VIMIX_COMPAT",operation:input.operation,stage:"DIRECT",planningDurationSeconds:15,maxShotDurationSeconds:6,videoCapabilityKnown:true,sourceScope:{assets:source.assets,settings:source.settings,shots:source.shots}}},errorCode:null,errorMessage:null,createdAt:"2026-10-27T12:00:00Z",updatedAt:"2026-10-27T12:01:00Z"};return latest;});
+    const status=options.status?.(calls.run.length)??"SUCCEEDED";
+    latest={taskId:752+calls.run.length,projectId:id,operation:input.operation,clientRequestId:input.clientRequestId,sourceRevision:input.expectedRevision,sourceScript:source.script,status,textModelId:input.textModelId,priceVersionId:input.priceVersionId,isDev:false,result:status==="SUCCEEDED"?{shots,warnings:[],modelResponse:JSON.stringify({shots}),compatibility:{version:1,origin:"VIMIX_COMPAT",operation:input.operation,stage:"DIRECT",planningDurationSeconds:15,maxShotDurationSeconds:6,videoCapabilityKnown:true,sourceScope:{assets:source.assets,settings:source.settings,shots:source.shots}}}:null,errorCode:status==="FAILED"?"STUDIO_MODEL_FAILED":null,errorMessage:status==="FAILED"?"本轮文字任务未完成，原草稿未修改":null,createdAt:"2026-10-27T12:00:00Z",updatedAt:"2026-10-27T12:01:00Z"};return latest;});
   context.mock.method(studioAiTransport,"get",async(id,taskId)=>{calls.get.push([id,taskId]);return latest;});context.mock.method(studioAiTransport,"recent",async()=>latest?[latest]:[]);return calls;
 }
+
+function finishedStoryboardInput(){
+  const document=documentFixture();document.shots=[];document.storyboardSourceScript="";
+  document.assets.forEach((asset,index)=>Object.assign(asset,{assetId:900+index,imageUrl:`/owned-setting-${index}.png`,imageSource:"LIBRARY",description:`用户确认的${asset.name}设定`}));
+  return document;
+}
+
+test("角色与场景下一步在已确认失败后真正重试分镜，保留剧本和设定且不重新制作图片",async context=>{
+  let host;const document=finishedStoryboardInput(),before=JSON.parse(JSON.stringify(document));
+  const ai=await mockCompatibleStoryboardTransport(context,()=>host.records.get(8).document,{status:count=>count===1?"FAILED":"SUCCEEDED"});
+  host=await setup(context,{path:"/studio/8?tab=cast",document,preferences:[...calibrationPreferences,{kind:"VIDEO",status:"OK",effective:{id:12,maxDurationSeconds:6}}]});
+  await click(button(host,"下一步：生成分镜"));await waitFor(()=>ai.run.length===1&&textOf(host.host).includes("生成失败"));
+  const originalKey=ai.run[0][1].clientRequestId;
+  assert.equal(host.records.get(8).document.shots.length,0);
+  await host.router.replace("/studio/8?tab=cast");await flush();
+  const retry=button(host,"下一步：生成分镜");assert.ok(retry);assert.equal(retry.props.disabled,false);
+  retry.props.onClick();retry.props.onClick();
+  await waitFor(()=>ai.run.length===2&&host.records.get(8).document.shots.length>0);
+  assert.notEqual(ai.run[1][1].clientRequestId,originalKey);assert.deepEqual(ai.run.map(([,input])=>input.operation),["STORYBOARD","STORYBOARD"]);
+  assert.ok(ai.run[1][1].expectedRevision>=ai.run[0][1].expectedRevision);
+  const saved=host.records.get(8).document;assert.equal(saved.script,before.script);assert.equal(saved.analysedScript,before.analysedScript);assert.deepEqual(saved.assets,before.assets);
+  assert.equal(saved.originalStoryboard.provenance,"VIMIX_COMPAT");assert.equal(originalProjectionCurrent(saved),true);
+  assert.equal(host.calls.assetPlans.length,0);assert.equal(host.calls.confirm,0);assert.equal(host.nodes().some(node=>node.props.role==="dialog"||node.props["aria-modal"]),false);
+});
+
+for(const status of ["RUNNING","UNKNOWN"])test(`角色与场景下一步遇到${status}原分镜任务时保留请求且不重复提交`,async context=>{
+  let host;const document=finishedStoryboardInput();
+  const ai=await mockCompatibleStoryboardTransport(context,()=>host.records.get(8).document,{status:()=>status});
+  host=await setup(context,{path:"/studio/8?tab=cast",document,preferences:calibrationPreferences});
+  await click(button(host,"下一步：生成分镜"));await waitFor(()=>ai.run.length===1);
+  const original=structuredClone(ai.run[0][1]);
+  await host.router.replace("/studio/8?tab=cast");await flush();
+  const next=button(host,"下一步：生成分镜");assert.ok(next);assert.equal(next.props.disabled,true);
+  next.props.onClick();await flush();
+  assert.equal(ai.run.length,1);assert.deepEqual(ai.run[0][1],original);
+  assert.equal(button(host,"重试生成分镜"),undefined);assert.equal(host.records.get(8).document.shots.length,0);assert.equal(host.calls.confirm,0);
+});
+
+test("失败进度中的重试生成分镜按钮后台保存新结果，错误只展示一次且不重做设定图",async context=>{
+  let host;const document=finishedStoryboardInput(),assets=JSON.parse(JSON.stringify(document.assets));
+  const ai=await mockCompatibleStoryboardTransport(context,()=>host.records.get(8).document,{status:count=>count===1?"FAILED":"SUCCEEDED"});
+  host=await setup(context,{path:"/studio/8?tab=cast",document,preferences:[...calibrationPreferences,{kind:"VIDEO",status:"OK",effective:{id:12,maxDurationSeconds:6}}]});
+  await click(button(host,"下一步：生成分镜"));await waitFor(()=>!!button(host,"重试生成分镜"));
+  assert.equal(textOf(host.host).split("本轮文字任务未完成，原草稿未修改").length-1,1);
+  const failedKey=ai.run[0][1].clientRequestId;
+  await click(button(host,"重试生成分镜"));await waitFor(()=>ai.run.length===2&&host.records.get(8).document.shots.length>0);
+  assert.notEqual(ai.run[1][1].clientRequestId,failedKey);assert.equal(host.router.currentRoute.value.query.tab,"storyboard");
+  assert.equal(originalProjectionCurrent(host.records.get(8).document),true);assert.deepEqual(host.records.get(8).document.assets,assets);
+  assert.equal(host.calls.assetPlans.length,0);assert.equal(host.calls.confirm,0);assert.doesNotMatch(textOf(host.host),/本轮文字任务未完成，原草稿未修改/);
+  assert.equal(host.nodes().some(node=>node.props.role==="dialog"||node.props["aria-modal"]),false);
+});
 
 test("真实15秒兼容AI结果主动应用后生成native快照，可直接编辑且旧稿与原modelResponse保留",async context=>{
   let host;const ai=await mockCompatibleStoryboardTransport(context,()=>host.records.get(8).document),document=documentFixture();document.settings.inference={template:"短剧专用15秒分镜",preferredDuration:15,stateReviewMode:"fast"};
   host=await setup(context,{path:"/studio/8?tab=storyboard",document,preferences:[...calibrationPreferences,{kind:"VIDEO",status:"OK",effective:{id:12,maxDurationSeconds:6}}]});
-  await click(button(host,"AI 编排分镜"));await waitFor(()=>!!button(host,"生成分镜")&&!button(host,"生成分镜").props.disabled);await click(button(host,"生成分镜"));await waitFor(()=>!!button(host,"应用到当前草稿")&&!button(host,"应用到当前草稿").props.disabled);
+  await click(button(host,"AI 编排分镜"));await waitFor(()=>!!button(host,"查看并应用结果"));await click(button(host,"查看并应用结果"));await waitFor(()=>!!button(host,"应用到当前草稿")&&!button(host,"应用到当前草稿").props.disabled);
   assert.equal(ai.run.length,1);assert.equal(ai.run[0][1].operation,"STORYBOARD");assert.ok(labeled(host,"原始模型回复"));assert.equal(host.records.get(8).document.originalStoryboard,undefined);
-  await click(button(host,"应用到当前草稿"));await waitFor(()=>host.records.get(8).document.originalStoryboard?.provenance==="VIMIX_COMPAT");await click(button(host,"稍后查看"));
+  await click(button(host,"应用到当前草稿"));await waitFor(()=>host.records.get(8).document.originalStoryboard?.provenance==="VIMIX_COMPAT");await click(button(host,"收起详情"));
   const saved=host.records.get(8).document;assert.equal(originalProjectionCurrent(saved),true);assert.ok(saved.shots.every(shot=>shot.durationSeconds===6));assert.deepEqual(saved.storyboardBackup.shots,JSON.parse(JSON.stringify(document.shots)));assert.match(saved.originalStoryboard.responseText,/modelResponse/);
   labeled(host,"当前镜头景别").props.onInput({target:{value:"用户改成近景"}});await flush();const edited=await saveStoryboardPage(host);assert.equal(edited.originalStoryboard.currentShots[0].timeline[0].shotSize,"用户改成近景");assert.equal(originalProjectionCurrent(edited),true);assert.equal(ai.run.length,1);assert.equal(host.calls.confirm,0);
 });
@@ -909,4 +1099,216 @@ test("真实兼容镜头改3秒同步缩放native时间轴，保存后仍受6秒
   const before=await rebuildLocalPage(host);assert.equal(Number(labeled(host,"当前镜头时长").props.max),6);labeled(host,"当前镜头时长").props.onChange({target:{value:"3"}});await flush();const after=await saveStoryboardPage(host);
   assert.equal(after.shots[0].durationSeconds,3);assert.equal(after.shots[0].timeline.at(-1).endSeconds,3);assert.equal(after.originalStoryboard.currentShots[0].durationSeconds,3);assert.equal(after.originalStoryboard.currentShots[0].timeline.at(-1).endSeconds,3);assert.equal(originalProjectionCurrent(after),true);
   const sourceRanges=shot=>shot.timeline.map(({startSeconds,endSeconds,...piece})=>piece);assert.deepEqual(sourceRanges(after.shots[0]),sourceRanges(before.shots[0]));assert.equal(host.calls.confirm,0);
+});
+
+test("上传替换剧本后下一步同步项目，移除旧角色场景物品并保留当前角色上传图", async context => {
+  const document = documentFixture();
+  const lin = document.assets.find(asset => asset.name === "林夏");
+  Object.assign(lin, { assetId: 301, imageUrl: "/uploads/current.png", imageSource: "UPLOAD",
+    mainReferenceAssetId: 302, mainReferenceImageUrl: "/uploads/reference.png" });
+  document.assets.push(
+    { id: "old-chen", kind: "character", name: "陈默", description: "旧人物" },
+    { id: "old-station", kind: "scene", name: "车站", description: "旧场景" },
+    { id: "old-letter", kind: "prop", name: "信封", description: "旧道具" });
+  const host = await setup(context, { document });
+  const source = "【场景：实验室】\n道具：样本盒\n林夏：样本找到了。\n顾川：开始实验。";
+  const input = host.nodes().find(node => node.tag === "input" && node.props.accept?.includes(".txt"));
+  await input.props.onChange({ target: { files: [{ name: "实验.txt", size: 100, text: async () => source }], value: "实验.txt" } }); await flush();
+  await click(button(host, "替换剧本文本")); await flush();
+  assert.equal(labeled(host, "剧本文本").value, source);
+  await click(button(host, "下一步")); await waitFor(() => host.router.currentRoute.value.query.tab === "cast");
+  const saved = readStudio(host.records.get(8).document);
+  assert.deepEqual(saved.assets.map(a => a.name).sort(), ["实验室", "样本盒", "林夏", "顾川"].sort());
+  assert.deepEqual(saved.assets.find(a => a.id === lin.id), lin);
+  assert.equal(saved.analysedScript, source); assert.equal(saved.assetScope.script, source);
+  assert.equal(host.calls.post.length, 0); assert.equal(host.calls.confirm, 0);
+  assert.match(host.notices.at(-1), /移除4项/);
+  await host.router.replace("/studio/8?tab=script"); await flush();
+  await click(button(host, "下一步")); await flush();
+  assert.equal(host.records.get(8).document.assets.length, 4);
+});
+
+test("已有完整设定时一键只制作三类缺图，统一请求且不重复识别文字",async context=>{
+  const document=documentFixture();
+  document.assets=[
+    {id:"a",kind:"character",name:"苏宁",description:"青年，灰色外套"},
+    {id:"b",kind:"character",name:"顾川",description:"青年，黑色短发"},
+    {id:"s",kind:"scene",name:"实验室",description:"冷光实验台"},
+    {id:"p",kind:"prop",name:"样本盒",description:"透明密封盒"},
+    {id:"u",kind:"prop",name:"用户封面",description:"用户上传",assetId:809,imageUrl:"/owned.png",imageSource:"UPLOAD"},
+  ];
+  const api=await mockDescriptionTransport(context);
+  const host=await setup(context,{path:"/studio/8?tab=cast",document});
+  await click(button(host,"一键生成制作"));await waitFor(()=>host.calls.confirm===1);
+  assert.equal(api.calls.run.length,0);assert.equal(host.calls.assetPlans.length,1);
+  const request=host.calls.assetPlans[0][1];
+  assert.deepEqual(request.items.map(item=>item.assetKey),["a","b","s","p"]);
+  assert.match(request.title,/角色2.*场景1.*物品1/);
+  assert.match(request.title,/苏宁、顾川、实验室、样本盒/);
+  assert.equal(host.records.get(8).document.assets.find(item=>item.id==="u").assetId,809);
+  assert.equal(host.nodes().some(node=>node.props["aria-label"]==="关闭"),false);
+  await click(button(host,"查看明细"));await flush();
+  assert.match(textOf(host.host),/角色 · 苏宁/);assert.match(textOf(host.host),/场景 · 实验室/);assert.match(textOf(host.host),/物品 · 样本盒/);
+});
+
+test("下一步列出三项缺图并只制作场景和信，回填后进入原五镜且不重复识别人物",async context=>{
+  const document=documentFixture();document.shots=Array.from({length:5},(_,index)=>({...document.shots[0],id:`keep-${index}`,title:`原镜头${index+1}`}));
+  document.assets=[
+    {id:"a",kind:"character",name:"林夏",description:"用户女主",assetId:21,imageUrl:"/owned-woman.png",imageSource:"LIBRARY"},
+    {id:"b",kind:"character",name:"陈默",description:"用户男主",assetId:22,imageUrl:"/owned-man.png",imageSource:"LIBRARY"},
+    {id:"s1",kind:"scene",name:"雨夜的咖啡店",description:"雨夜无人咖啡店"},
+    {id:"s2",kind:"scene",name:"清晨的车站",description:"清晨无人车站"},
+    {id:"letter",kind:"prop",name:"信",description:"米白折叠信封"},
+  ];
+  const originalShots=JSON.parse(JSON.stringify(document.shots)),originalCharacters=structuredClone(document.assets.slice(0,2));
+  const api=await mockDescriptionTransport(context),host=await setup(context,{path:"/studio/8?tab=cast",document,mediaResults:true});
+  context.mock.method(studioGenerationTransport,"prepare",async(id,input)=>{
+    host.calls.assetPlans.push([id,structuredClone(input)]);
+    const detail={plan:{id:201,projectId:id,outputKind:"IMAGE",aspectRatio:input.aspectRatio,status:"DRAFT"},shots:input.items.map((item,index)=>({id:300+index,shotNo:index+1,planVersionId:201,prompt:item.prompt})),shotAssets:Object.fromEntries(input.items.map((item,index)=>[300+index,item.referenceAssetIds]))};
+    host.mediaPlans.set(201,detail);return detail;
+  });
+  const next=button(host,"生成 3 项设定图并进入分镜");assert.ok(next);assert.equal(next.props.disabled,false);
+  assert.match(textOf(host.host),/待制作：雨夜的咖啡店、清晨的车站、信/);
+  await click(next);await waitFor(()=>host.router.currentRoute.value.query.tab==="storyboard");
+  assert.equal(api.calls.run.length,0);assert.equal(host.calls.assetPlans.length,1);assert.equal(host.calls.confirm,1);
+  assert.deepEqual(host.calls.assetPlans[0][1].items.map(item=>item.assetKey),["s1","s2","letter"]);
+  const saved=readStudio(host.records.get(8).document);assert.deepEqual(saved.shots,originalShots);assert.deepEqual(saved.assets.slice(0,2),originalCharacters);
+  assert.ok(saved.assets.slice(2).every(asset=>asset.assetId&&asset.imageSource==="GENERATED"));
+  assert.equal(host.nodes().some(node=>node.props.role==="dialog"||node.props["aria-modal"]),false);
+});
+
+test("下一步核实期间双击只保留同一次准备，修改设定后不为未核对的新版本启动图片",async context=>{
+  const document=documentFixture();document.assets.forEach(asset=>asset.description=asset.name);
+  let held=false;const gate=deferred();
+  const host=await setup(context,{path:"/studio/8?tab=cast",document,history:async()=>{if(held)await gate.promise;return{candidates:[],total:0,page:1,pageSize:12};}});
+  held=true;const next=button(host,`生成 ${document.assets.length} 项设定图并进入分镜`);assert.ok(next);
+  next.props.onClick();next.props.onClick();await flush();assert.equal(host.calls.assetPlans.length,0);
+  const name=labeled(host,"角色名称")||host.nodes().find(node=>node.tag==="input"&&node.props.value==="林夏");
+  assert.ok(name);name.props.onInput({target:{value:"用户改名"}});gate.resolve();await flush();
+  assert.equal(host.calls.assetPlans.length,0);assert.equal(host.calls.confirm,0);assert.match(textOf(host.host),/剧本或设定已变化/);
+});
+
+test("下一步图片响应未知后继续原制作沿用原确认key，不重复创建设定方案",async context=>{
+  const document=documentFixture();document.assets.forEach(asset=>asset.description=asset.name);
+  const host=await setup(context,{path:"/studio/8?tab=cast",document,confirm:async()=>{throw new ApiError('NETWORK_ERROR','原请求响应未知');}});
+  await click(button(host,`生成 ${document.assets.length} 项设定图并进入分镜`));await waitFor(()=>host.calls.confirm===1&&!!button(host,"继续原制作"));
+  const first=host.calls.confirmArgs[0];await click(button(host,"继续原制作"));await waitFor(()=>host.calls.confirm===2);
+  assert.equal(host.calls.assetPlans.length,1);assert.deepEqual(host.calls.confirmArgs[1],first);
+  assert.equal(host.router.currentRoute.value.query.tab,"cast");
+});
+
+test("下一步等待读取时更换主参考图，不按未核对的新参考下单",async context=>{
+  const document=documentFixture();document.assets.forEach(asset=>asset.description=asset.name);
+  let held=false;const gate=deferred();
+  const host=await setup(context,{path:"/studio/8?tab=cast",document,history:async()=>{if(held)await gate.promise;return{candidates:[],total:0,page:1,pageSize:12};}});
+  held=true;const next=button(host,`生成 ${document.assets.length} 项设定图并进入分镜`);next.props.onClick();await flush();
+  const input=labeled(host,"上传设定主参考图");assert.ok(input);
+  context.mock.method(assetApi,"upload",async()=>({asset:{id:887,name:"新参考",assetType:"IMAGE",url:"/new-main-reference.png"}}));
+  await input.props.onChange({target:{files:[{name:"new.png",type:"image/png"}],value:"new.png"}});await flush();
+  gate.resolve();await flush();assert.equal(host.calls.assetPlans.length,0);assert.equal(host.calls.confirm,0);
+  assert.match(textOf(host.host),/剧本或设定已变化/);
+});
+
+test("手动AI编排点击后后台运行，设置与历史只能页内展开，原运行任务不重复提交",async context=>{
+ let latest,requests=0;
+ const {studioAiTransport}=await server.ssrLoadModule("/src/composables/use-studio-ai.ts");
+ const document=documentFixture();document.settings.inference={template:"短剧专用15秒分镜",preferredDuration:15,stateReviewMode:"fast"};
+ context.mock.method(studioAiTransport,"quote",async(_id,input)=>({...input,modelName:"隔离文字模型",priceVersionId:7,rateUncachedInput:2,rateOutput:8,rateCacheRead:.5,rateCacheWrite:2.5,isDev:false}));
+ context.mock.method(studioAiTransport,"run",async(id,input)=>{
+  requests++;latest={taskId:79,projectId:id,operation:input.operation,status:"RUNNING",sourceScript:document.script,sourceRevision:input.expectedRevision,
+   clientRequestId:input.clientRequestId,textModelId:3,priceVersionId:7,isDev:false,result:null,errorCode:null,errorMessage:null,createdAt:"2026-10-28T05:40:00Z",updatedAt:"2026-10-28T05:40:00Z"};
+  return latest;
+ });
+ context.mock.method(studioAiTransport,"get",async()=>latest);
+ context.mock.method(studioAiTransport,"recent",async()=>latest?[latest]:[]);
+ const host=await setup(context,{path:"/studio/8?tab=storyboard",document,preferences:calibrationPreferences});
+ await click(button(host,"AI 编排分镜"));await waitFor(()=>requests===1);
+ assert.equal(host.nodes().some(n=>n.props.role==="dialog"||n.props["aria-modal"]),false);
+ assert.equal(labeled(host,"创作任务设置与结果"),undefined);assert.match(textOf(host.host),/编排分镜/);
+ await click(button(host,"任务设置与历史"));await flush();
+ assert.ok(labeled(host,"创作任务设置与结果"));
+ assert.equal(host.nodes().some(n=>n.props.role==="dialog"||n.props["aria-modal"]),false);
+ assert.equal(textOf(host.body),"");
+ await click(labeled(host,"收起任务详情"));await flush();
+ assert.equal(labeled(host,"创作任务设置与结果"),undefined);assert.equal(requests,1);
+});
+
+
+const scriptCreationBriefFixture=()=>({idea:"两个陌生人在车站归还一把旧雨伞",characterCount:2,sceneCount:1,durationSeconds:45,genre:"温暖日常",characters:"林夏与陈默",scenes:"车站，保持同一场景",props:"旧雨伞",dialogueStyle:"自然简短"});
+const createdScreenplay="【场景：车站】\n林夏：这是你的伞吗？\n陈默接过旧雨伞，轻轻点头。\n陈默：是的，谢谢你还记得。";
+async function mockScriptCreationTransport(context,readDocument){
+  const {studioAiTransport}=await server.ssrLoadModule("/src/composables/use-studio-ai.ts");
+  const calls={quote:[],run:[],get:[],briefs:[]};let latest;
+  context.mock.method(studioAiTransport,"quote",async(id,input)=>{calls.quote.push([id,structuredClone(input)]);return {...input,modelName:"隔离剧本模型",priceVersionId:7,rateUncachedInput:2,rateOutput:8,rateCacheRead:.5,rateCacheWrite:2.5,isDev:false};});
+  context.mock.method(studioAiTransport,"run",async(id,input)=>{
+    calls.run.push([id,structuredClone(input)]);const frozen=structuredClone(readDocument(id));
+    assert.ok(["SCRIPT_CREATE","SCRIPT_RECOMMEND"].includes(input.operation));assert.equal(input.originalRequest,undefined);calls.briefs.push(frozen.scriptBrief);
+    latest={taskId:7700+calls.run.length,projectId:id,operation:input.operation,status:"SUCCEEDED",sourceScript:frozen.script,sourceScriptDraft:frozen.scriptDraft??"",scriptBrief:frozen.scriptBrief,sourceRevision:input.expectedRevision,
+      clientRequestId:input.clientRequestId,textModelId:input.textModelId,priceVersionId:input.priceVersionId,isDev:false,result:input.operation==="SCRIPT_RECOMMEND"?{scriptRecommendation:{...frozen.scriptBrief,characterCount:3,sceneCount:2,durationSeconds:80,characters:"林夏、陈默、站务员",scenes:"先站台，后车站出口",props:"一把旧雨伞",dialogueStyle:"口语简短，结尾留白"},warnings:[]}:{screenplay:createdScreenplay,warnings:[]},errorCode:null,errorMessage:null,createdAt:"2026-10-30T05:00:00Z",updatedAt:"2026-10-30T05:00:00Z"};return latest;
+  });
+  context.mock.method(studioAiTransport,"get",async(_id,id)=>{calls.get.push(id);return latest;});
+  context.mock.method(studioAiTransport,"recent",async()=>latest?[latest]:[]);return calls;
+}
+
+test("创作剧本按钮后台生成并自动保存草稿，使用前不改变已有剧本设定分镜",async context=>{
+  let host;const api=await mockScriptCreationTransport(context,id=>host.records.get(id).document);
+  const document=documentFixture();document.scriptBrief=scriptCreationBriefFixture();const before=JSON.parse(JSON.stringify(document));
+  host=await setup(context,{path:"/studio/8?section=creative&tab=write",document,preferences:calibrationPreferences});
+  await click(button(host,"AI 一键创作剧本"));
+  await waitFor(()=>host.records.get(8).document.scriptDraft===createdScreenplay&&!!button(host,"使用剧本并继续")&&!button(host,"使用剧本并继续").props.disabled);
+  const saved=host.records.get(8).document;assert.equal(saved.script,before.script);assert.deepEqual(saved.assets,before.assets);assert.deepEqual(saved.shots,before.shots);assert.equal(saved.calibrationRecords.at(-1).operation,"SCRIPT_CREATE");
+  assert.equal(labeled(host,"创作剧本文本").props.value,createdScreenplay);assert.equal(api.run.length,1);assert.equal(host.calls.confirm,0);assert.equal(host.calls.assetPlans.length,0);assert.equal(host.calls.post.length,0);
+  assert.equal(host.nodes().some(node=>node.props.role==="dialog"||node.props["aria-modal"]),false);
+  await click(button(host,"使用剧本并继续"));await flush();
+  const modal=host.nodes().find(node=>node.props.role==="dialog");assert.ok(modal);assert.match(textOf(modal),/使用新剧本/);assert.equal(modal.parent.props.class?.includes?.("drawer")??false,false);
+  assert.equal(host.records.get(8).document.script,before.script);
+  await click(button(host,"使用新剧本"));await waitFor(()=>host.router.currentRoute.value.query.tab==="script");
+  const used=host.records.get(8).document;assert.equal(used.script,createdScreenplay);assert.equal(used.scriptBackup.script,before.script);assert.deepEqual(used.assets,before.assets);assert.deepEqual(used.shots,before.shots);assert.equal(used.scriptBrief.durationSeconds,45);assert.ok(used.settings.durationSeconds<=30);
+});
+
+test("空项目生成剧本后直接使用进入剧本输入，不出现替换确认或图片调用",async context=>{
+  let host;const api=await mockScriptCreationTransport(context,id=>host.records.get(id).document);
+  const document={...emptyStudio(),scriptBrief:scriptCreationBriefFixture()};
+  host=await setup(context,{path:"/studio/8?section=creative&tab=write",document,preferences:calibrationPreferences});
+  await click(button(host,"AI 一键创作剧本"));await waitFor(()=>host.records.get(8).document.scriptDraft===createdScreenplay&&!button(host,"使用剧本并继续").props.disabled);
+  assert.equal(host.records.get(8).document.script,"");await click(button(host,"使用剧本并继续"));await waitFor(()=>host.router.currentRoute.value.query.tab==="script");
+  assert.equal(host.records.get(8).document.script,createdScreenplay);assert.equal(labeled(host,"剧本文本").props.value,createdScreenplay);assert.equal(host.nodes().some(node=>node.props.role==="dialog"),false);
+  assert.equal(api.run.length,1);assert.equal(host.calls.post.length,0);assert.equal(host.calls.confirm,0);assert.equal(host.calls.assetPlans.length,0);
+});
+
+test("本机新草稿的一键创作自动创建项目并携带创作要求继续同一次剧本任务",async context=>{
+  let host;const api=await mockScriptCreationTransport(context,id=>host.records.get(id).document);
+  host=await setup(context,{path:"/studio?section=creative&tab=write",preferences:calibrationPreferences});
+  labeled(host,"故事想法").props.onInput({target:{value:"车站里两个人归还雨伞"}});await flush();
+  labeled(host,"角色数量").props.onInput({target:{value:"2"}});await flush();labeled(host,"场景数量").props.onInput({target:{value:"1"}});await flush();
+  await click(button(host,"AI 一键创作剧本"));await waitFor(()=>host.records.get(55)?.document.scriptDraft===createdScreenplay);
+  assert.equal(workbenchApi.create.mock.calls.length,1);assert.equal(workbenchApi.create.mock.calls[0].arguments[0].workspace,"STUDIO");
+  assert.equal(host.router.currentRoute.value.path,"/studio/55");assert.equal(host.router.currentRoute.value.query.tab,"write");
+  assert.equal(host.records.get(55).document.scriptBrief.idea,"车站里两个人归还雨伞");assert.equal(host.records.get(55).document.scriptBrief.sceneCount,1);assert.equal(host.records.get(55).document.script,"");assert.equal(api.run.length,1);assert.equal(api.run[0][0],55);
+  assert.equal(host.calls.post.length,0);assert.equal(host.calls.confirm,0);assert.equal(host.calls.assetPlans.length,0);assert.equal(host.nodes().some(node=>node.props.role==="dialog"),false);
+});
+
+
+test("一句想法先推荐设定，用户修改人物场景物品后显式创作才生成最终剧本",async context=>{
+  let host;const api=await mockScriptCreationTransport(context,id=>host.records.get(id).document);
+  const document={...emptyStudio(),scriptBrief:{...scriptCreationBriefFixture(),characters:"",scenes:"",props:"",dialogueStyle:""}};
+  host=await setup(context,{path:"/studio/8?section=creative&tab=write",document,preferences:calibrationPreferences});
+  await click(button(host,"推荐人物与场景"));await waitFor(()=>host.records.get(8).document.scriptBrief.characters==="林夏、陈默、站务员"&&!button(host,"AI 一键创作剧本").props.disabled);
+  const recommended=host.records.get(8).document;assert.equal(recommended.scriptBrief.characterCount,3);assert.equal(recommended.scriptBrief.sceneCount,2);assert.equal(recommended.scriptDraft,undefined);assert.equal(recommended.script,"");
+  assert.equal(recommended.calibrationRecords.at(-1).operation,"SCRIPT_RECOMMEND");assert.deepEqual(api.run.map(([,input])=>input.operation),["SCRIPT_RECOMMEND"]);await flush();assert.equal(api.run.length,1);
+  for(const [label,value] of [["人物与关系要求","只要林夏和陈默，不出现站务员"],["场景与切换要求","全部发生在站台，不切换场景"],["剧本重要物品","把旧雨伞换成纸盒"]]){labeled(host,label).props.onInput({target:{value}});await flush();}
+  labeled(host,"角色数量").props.onInput({target:{value:"2"}});await flush();labeled(host,"场景数量").props.onInput({target:{value:"1"}});await flush();
+  assert.equal(api.run.length,1);await click(button(host,"AI 一键创作剧本"));await waitFor(()=>host.records.get(8).document.scriptDraft===createdScreenplay);
+  assert.deepEqual(api.run.map(([,input])=>input.operation),["SCRIPT_RECOMMEND","SCRIPT_CREATE"]);assert.equal(api.briefs[1].characterCount,2);assert.equal(api.briefs[1].sceneCount,1);assert.equal(api.briefs[1].characters,"只要林夏和陈默，不出现站务员");assert.equal(api.briefs[1].scenes,"全部发生在站台，不切换场景");assert.equal(api.briefs[1].props,"把旧雨伞换成纸盒");
+  assert.equal(host.records.get(8).document.script,"");assert.equal(host.calls.post.length,0);assert.equal(host.calls.confirm,0);assert.equal(host.calls.assetPlans.length,0);assert.equal(host.nodes().some(node=>node.props.role==="dialog"),false);
+});
+
+test("新草稿只凭故事想法推荐时自动创建一次项目，不顺带生成剧本",async context=>{
+  let host;const api=await mockScriptCreationTransport(context,id=>host.records.get(id).document);
+  host=await setup(context,{path:"/studio?section=creative&tab=write",preferences:calibrationPreferences});
+  labeled(host,"故事想法").props.onInput({target:{value:"失物招领处归还一件物品"}});await flush();await click(button(host,"推荐人物与场景"));
+  await waitFor(()=>host.records.get(55)?.document.scriptBrief.characters==="林夏、陈默、站务员"&&!button(host,"AI 一键创作剧本").props.disabled);
+  assert.equal(workbenchApi.create.mock.calls.length,1);assert.equal(host.router.currentRoute.value.path,"/studio/55");assert.deepEqual(api.run.map(([,input])=>input.operation),["SCRIPT_RECOMMEND"]);
+  assert.equal(host.records.get(55).document.scriptBrief.idea,"失物招领处归还一件物品");assert.equal(host.records.get(55).document.scriptDraft,undefined);assert.equal(host.records.get(55).document.script,"");await flush();assert.equal(api.run.length,1);
+  assert.equal(host.calls.post.length,0);assert.equal(host.calls.confirm,0);assert.equal(host.calls.assetPlans.length,0);assert.equal(host.nodes().some(node=>node.props.role==="dialog"),false);
 });

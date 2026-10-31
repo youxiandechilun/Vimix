@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class StudioVideoCapacityGateTest {
     @Test @Timeout(15) void twoProjectsShareFiftyActiveSlotsAndAcceptanceDoesNotReleaseTheSlot() throws Exception {
@@ -42,6 +43,7 @@ class StudioVideoCapacityGateTest {
             long admitted=0;for(var future:futures)if(future.get(2,TimeUnit.SECONDS))admitted++;
             assertEquals(51,admitted);assertEquals(50,f.maximum.get());
         }
+        assertNoRetainedGates(f.gate);
     }
 
     @Test @Timeout(10) void countAndCommittedBeginAreOneAccountCriticalSectionButAnotherUserIsIndependent() throws Exception {
@@ -64,6 +66,7 @@ class StudioVideoCapacityGateTest {
                 verify(f.completion,never()).begin(3,501);
             } finally { commit.countDown();stopSecond.set(true); }
         }
+        assertNoRetainedGates(f.gate);
     }
 
     @Test void restartReadsExistingUnknownRowsAndOnlyTerminalCompletionFreesCapacity() {
@@ -92,6 +95,7 @@ class StudioVideoCapacityGateTest {
             assertFalse(f.gate.begin(7,3,500,stopped::get));
             verify(f.completion,never()).begin(anyLong(),anyLong());assertEquals(50,f.active(7));
             assertEquals("STEP_CLOSED".equals(reason)?"CANCELLED":"QUEUED",f.steps.get(500L).status());
+            assertNoRetainedGates(f.gate);
         }
     }
 
@@ -102,6 +106,7 @@ class StudioVideoCapacityGateTest {
         try { assertFalse(f.gate.begin(7,3,500,()->false));assertTrue(Thread.currentThread().isInterrupted()); }
         finally { Thread.interrupted(); }
         verify(f.completion,never()).begin(anyLong(),anyLong());
+        assertNoRetainedGates(f.gate);
     }
 
     @Test void failedBeginDoesNotInventAnInMemoryReservationAndWrongOwnerCannotUseTheGate() {
@@ -111,6 +116,47 @@ class StudioVideoCapacityGateTest {
         assertFalse(f.gate.begin(7,2,500,()->false));assertEquals(49,f.active(7));
         assertTrue(f.gate.begin(7,2,501,()->false));assertEquals(50,f.active(7));
         assertFalse(f.gate.begin(99,2,500,()->false));verify(f.tasks,never()).countOwnedActiveVideoSteps(99);
+        assertNoRetainedGates(f.gate);
+    }
+
+    @Test void completedUsersAndFailuresDoNotAccumulateGates() {
+        var f=new Fixture();
+        for(long user=1;user<=200;user++) {
+            f.task(user,user,user);f.step(user,user,"QUEUED");
+            assertTrue(f.gate.begin(user,user,user,()->false));
+            assertNoRetainedGates(f.gate);
+        }
+        f.task(501,501,501);f.step(501,501,"QUEUED");
+        doThrow(new IllegalStateException("begin failed")).when(f.completion).begin(501,501);
+        assertThrows(IllegalStateException.class,()->f.gate.begin(501,501,501,()->false));
+        assertNoRetainedGates(f.gate);
+        assertThrows(IllegalArgumentException.class,()->f.gate.begin(502,502,502,()->{throw new IllegalArgumentException("stopped failed");}));
+        assertNoRetainedGates(f.gate);
+    }
+
+    @Test @Timeout(10) void oneLeavingWaiterCannotReplaceTheMonitorOfOtherCallers() throws Exception {
+        var f=new Fixture();f.task(2,7,10);
+        for(int index=0;index<50;index++)f.step(100+index,2,"RUNNING");
+        f.step(500,2,"QUEUED");f.step(501,2,"QUEUED");
+        var release=new CountDownLatch(1);var firstWait=new CountDownLatch(1);
+        f.pause.set(millis->{firstWait.countDown();assertTrue(release.await(5,TimeUnit.SECONDS));});
+        try(var threads=Executors.newVirtualThreadPerTaskExecutor()) {
+            var waiting=threads.submit(()->f.gate.begin(7,2,500,()->false));
+            assertTrue(firstWait.await(5,TimeUnit.SECONDS));
+            var gates=(Map<?,?>)ReflectionTestUtils.getField(f.gate,"users");
+            Object retained=gates.get(7L);
+            try {
+                assertFalse(f.gate.begin(7,2,501,()->true));
+                assertSame(retained,gates.get(7L));
+                f.status(100,"SUCCEEDED");
+            } finally {release.countDown();}
+            assertTrue(waiting.get(5,TimeUnit.SECONDS));
+        }
+        assertNoRetainedGates(f.gate);
+    }
+
+    private static void assertNoRetainedGates(StudioVideoCapacityGate gate) {
+        assertTrue(((Map<?,?>)ReflectionTestUtils.getField(gate,"users")).isEmpty(),"结束的账号不能永久占用锁对象");
     }
 
     private static final class Fixture {

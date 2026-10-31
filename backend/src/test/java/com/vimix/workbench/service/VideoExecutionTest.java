@@ -41,6 +41,9 @@ class VideoExecutionTest {
         var shot=new ShotRow(1,1,1,3000,"拿起杯子再放回","欢迎。",null,"杯子落在桌面声","IMAGE_TO_VIDEO","向前伸手拿起杯子",null,false,e.json());
         String image=VideoPromptCompiler.image(shot,true,true),video=VideoPromptCompiler.video(shot,true);
         assertTrue(image.contains("人物甲站在桌前，双手自然垂下")); assertFalse(image.contains("向前伸手拿起杯子"));
+        assertTrue(image.contains("按后续动作的最大高度和宽度设计"));
+        assertTrue(image.contains("当前仍只画0秒起始姿态"));
+        assertTrue(image.contains("局部特写时只保障该局部"));
         assertTrue(image.contains("全部输入参考")); assertTrue(video.contains("『欢迎。』")); assertTrue(video.contains("杯子落在桌面声"));
         assertTrue(video.contains("0.5—1.7秒")); assertTrue(video.contains("禁止在生成模型内切黑白"));
         assertTrue(video.contains("不倒回上一阶段")); assertTrue(video.contains("展示杯子后放回桌面"));

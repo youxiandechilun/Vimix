@@ -105,6 +105,17 @@ public class AnalysisController {
         return ApiResponse.ok(rules.byCreator(user.userId(), id));
     }
 
+    @GetMapping("/references/{id}/rules")
+    public ApiResponse<List<RuleView>> referenceRules(CurrentUser user, @PathVariable long id) {
+        return ApiResponse.ok(rules.byReference(user.userId(), id));
+    }
+
+    @PostMapping("/references/{id}/rules/distill")
+    public ApiResponse<TaskRow> distillReference(CurrentUser user, @PathVariable long id, @Valid @RequestBody DistillRequest r) {
+        return ApiResponse.ok(analysisTasks.startReferenceDistill(user.userId(), id, r.seriesName(), r.analysisIds(),
+                r.modelId(), r.maxPoints(), r.idempotencyKey()));
+    }
+
     @PatchMapping("/rules/{id}/name")
     public ApiResponse<RuleView> renameRule(CurrentUser user, @PathVariable long id,
             @Valid @RequestBody RenameRuleRequest r) {

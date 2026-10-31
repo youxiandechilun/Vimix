@@ -45,6 +45,10 @@ public class GenerationResumeService {
     private GenerationLateRecoveryMapper lateRecoveries;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private GenerationQualityMapper quality;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private SpeechTimingService speechTiming;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private SourceAudioStrategy sourceAudio;
 
     public GenerationResumeService(TaskMapper tasks, ProjectMapper projects, GenerationReviewMapper review,
             GenerationInputMapper inputs, GenerationContinuationMapper continuations, AutomaticVideoMapper automatic,
@@ -165,6 +169,7 @@ public class GenerationResumeService {
                     }
                 }
                 automatic.insert(target.value(),userId,source.projectId(),source.planVersionId(),prepared.mode(),now);
+                if(sourceAudio!=null&&sourceAudio.frozen(source))sourceAudio.inherit(source,tasks.find(target.value()).orElseThrow());
                 continuations.insert(taskId,target.value(),now);
                 GeneratedId message=new GeneratedId();
                 projects.insertMessage(message,source.projectId(),"AGENT","TASK",
@@ -207,7 +212,7 @@ public class GenerationResumeService {
         Map<Long,GenerationQualityMapper.Row> approvedReused=new HashMap<>();
         List<UnitPlan> missing=new ArrayList<>();
         List<String> blockers=new ArrayList<>();
-        if ("AUDIO_TIMING_BLOCKED".equals(source.errorCode()))
+        if ("AUDIO_TIMING_BLOCKED".equals(source.errorCode()) && (speechTiming==null || !speechTiming.canAutoResume(source)))
             blockers.add("配音长度不适合原镜头，请调整时长或语速并保存新方案；已交付结果与冻结时码保留，不能按旧时码直接续跑视频");
         var qualityRows=quality==null ? List.<GenerationQualityMapper.Row>of() : quality.byTask(taskId);
         if (qualityRows.stream().anyMatch(r->"REWORK".equals(r.state())))

@@ -1,6 +1,6 @@
 import { open, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
-import { parseUnitRequest, type UnitRequest, type UnitResult, type UnitRoute } from "./contracts.js";
+import { parseUnitRequest, UNIT_ID_PATTERN, type UnitRequest, type UnitResult, type UnitRoute } from "./contracts.js";
 
 /** 最小恢复信息；不保存模型密钥、提示词、图片或工具参数。单元令牌只用于内部回执。 */
 export interface UnitReceipt {
@@ -62,7 +62,7 @@ export async function readReceipt(dir: string): Promise<UnitReceipt> {
 
 /** 所有递归清理必须在已校验的单元目录内。 */
 export function unitDirectory(root: string, unitId: string): string {
-  if (!/^[A-Za-z0-9_-]{8,64}$/.test(unitId) || unitId.trim() !== unitId) throw new Error("非法单元标识");
+  if (!UNIT_ID_PATTERN.test(unitId) || unitId.trim() !== unitId) throw new Error("非法单元标识");
   const dir = path.resolve(root, unitId);
   if (path.dirname(dir) !== path.resolve(root)) throw new Error("单元目录越界");
   return dir;

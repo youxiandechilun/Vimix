@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LazyVideoThumbnail from "@/components/common/LazyVideoThumbnail.vue";
 import ContentTransition from "@/components/common/ContentTransition.vue";
 import PageHeader from "@/components/common/PageHeader.vue";
 import CollectionPagination from "@/components/common/CollectionPagination.vue";
@@ -148,8 +149,8 @@ function recoveryLink(): void {
     <div v-else :class="view">
       <article v-for="w in works" :key="w.id" class="work card">
         <div class="thumb" @click="router.push(`/works/${w.id}`)">
-          <video v-if="w.workType === 'VIDEO' && w.previewUrl" :src="w.previewUrl + '#t=0.5'" preload="metadata" muted />
-          <img v-else-if="w.workType === 'IMAGE' && w.previewUrl" :src="w.previewUrl" :alt="w.title" />
+          <LazyVideoThumbnail v-if="w.workType === 'VIDEO' && w.previewUrl" :src="w.previewUrl + '#t=0.5'" preload="metadata" muted />
+          <img loading="lazy" decoding="async" v-else-if="w.workType === 'IMAGE' && w.previewUrl" :src="w.previewUrl" :alt="w.title" />
           <div v-else-if="w.workType === 'AUDIO'" class="audio-preview" @click.stop><VIcon name="volume" :size="32" /><audio v-if="w.previewUrl" :src="w.previewUrl" :aria-label="`试听 ${w.title}`" controls preload="none" /><span v-else class="muted">音频暂不可用</span></div>
           <p v-else class="txt">{{ w.textContent }}</p>
           <span v-if="w.durationMs" class="dur">{{ duration(w.durationMs) }}</span>

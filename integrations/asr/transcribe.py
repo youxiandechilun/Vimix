@@ -95,7 +95,6 @@ def main(argv: list[str]) -> int:
                     str(args.audio), language=args.language, vad_filter=True, beam_size=5, condition_on_previous_text=False,
                     temperature=0.0,
                 )
-                segments = list(segments)
                 simplify = OpenCC("t2s").convert
                 out = []
                 for s in segments:

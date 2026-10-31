@@ -62,6 +62,11 @@ public class GenerationService {
     private final AutomaticVideoMapper automatic;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.vimix.workbench.mapper.GenerationQualityMapper quality;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private SourceAudioStrategy sourceAudio;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    @org.springframework.context.annotation.Lazy
+    private AutomaticRepairService automaticRepairs;
 
     public GenerationService(PlanService plans, GenerationPlanner planner, BillingService billing, TaskMapper tasks,
             ProjectMapper projectMapper, GenerationRunner runner, TransactionTemplate transactions, JsonMapper json,
@@ -186,6 +191,7 @@ public class GenerationService {
             throw new BusinessException(ErrorCode.AUTHORIZATION_CHANGED,"内容验收模型或授权上限已变化，请重新确认",quote);
         if (quote.lines().stream().filter(l->"SPEECH".equals(l.kind())).anyMatch(l->!Long.valueOf(l.modelId()).equals(req.speechModelId())))
             throw new BusinessException(ErrorCode.AUTHORIZATION_CHANGED,"口播配音模型已变化，请重新确认",quote);
+        if(automaticRepairs!=null)automaticRepairs.guardRework(userId,plan,quote);
         List<AuthorizationRow> auths = new ArrayList<>();
         java.util.Map<Integer,AuthorizationRow> reviewAuths=new java.util.LinkedHashMap<>();
         try {
@@ -260,6 +266,7 @@ public class GenerationService {
                 }
                 if (auto) {
                     if (automatic == null) throw new IllegalStateException("自动成片配置不可用");
+                    if (sourceAudio != null) sourceAudio.freeze(userId,plan.projectId(),taskId.value(),plan.id(),plans.detail(userId,plan.id()).shots());
                     automatic.insert(taskId.value(), userId, plan.projectId(), plan.id(), quote.stage(), now);
                 }
                 GeneratedId message = new GeneratedId();
@@ -274,7 +281,9 @@ public class GenerationService {
                         json.writeValueAsString(new TaskCard(taskId.value())), null, "DONE", now);
                 tasks.link(taskId.value(), message.value(), null, null, null, now);
                 projectMapper.updateStatus(plan.projectId(), "GENERATING", now);
-                return tasks.find(taskId.value()).orElseThrow();
+                var created=tasks.find(taskId.value()).orElseThrow();
+                if(automaticRepairs!=null)automaticRepairs.onGenerationCreated(userId,plan,quote,req,created);
+                return created;
             });
         } catch (RuntimeException ex) {
             auths.forEach(a -> billing.releaseUnused(a.id()));

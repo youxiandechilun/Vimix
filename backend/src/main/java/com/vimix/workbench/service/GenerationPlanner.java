@@ -86,6 +86,9 @@ public class GenerationPlanner {
     private GenerationQualityPolicy qualityPolicy;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.vimix.audio.service.LocalSpeechAvailability speechAvailability;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    @org.springframework.context.annotation.Lazy
+    private ElementCanvasService elementCanvas;
 
     public GenerationPlanner(ModelCatalogService catalog, AssetService assets, CreditAccountService credits,
             ProfileService profiles, GenerationReviewService review) {
@@ -215,7 +218,7 @@ public class GenerationPlanner {
         if (speechUnits>0) line(userId,Kind.SPEECH,null,speechUnits,lines,blockers,units,assetMap);
         long total = lines.stream().mapToLong(QuoteLine::subtotalMicro).sum();
         long available = credits.summary(userId).availableMicro();
-        return new Quote(plan.plan().id(), lines, total, available, Math.max(0, total - available), blockers, units, stage);
+        return new Quote(plan.plan().id(), lines, total, available, Math.max(0, total - available), blockers, sceneIntent(userId,plan,units), stage);
     }
 
     /** 影像工坊单镜：首帧与外观参考分别冻结，仅调用视频模型。 */
@@ -330,7 +333,25 @@ public class GenerationPlanner {
         ReviewQuote quality = qualityPolicy==null ? null : qualityPolicy.quote(userId,plan.plan().id(),videoCount,blockers);
         if (quality!=null) total+=quality.maxMicro();
         long available = credits.summary(userId).availableMicro();
-        return new Quote(plan.plan().id(), lines, total, available, Math.max(0, total - available), blockers, units, stage,quality);
+        return new Quote(plan.plan().id(), lines, total, available, Math.max(0, total - available), blockers, sceneIntent(userId,plan,units), stage,quality);
+    }
+
+    private List<UnitPlan> sceneIntent(long userId,PlanDetail plan,List<UnitPlan> units) {
+        if(elementCanvas==null || !"VIDEO".equals(plan.plan().outputKind()))return units;
+        var view=elementCanvas.view(userId,plan.plan().projectId());
+        if(view==null || !"REFERENCE".equals(view.source()))return units;
+        var selected=new LinkedHashSet<Long>();
+        for(var element:view.elements())if("SCENE".equals(element.element().type())&&"REPLACE".equals(element.action())
+                &&!element.stale()&&element.replacement()!=null)selected.addAll(element.replacement().assetIds());
+        if(selected.isEmpty())return units;
+        return units.stream().map(unit->{
+            if(!Set.of("IMAGE","VIDEO").contains(unit.stepType()))return unit;
+            var bound=plan.shotAssets().getOrDefault(unit.shotId(),List.of()).stream().filter(selected::contains).toList();
+            if(bound.isEmpty())return unit;
+            String prompt=VideoPromptCompiler.sceneReplacement(unit.prompt(),VideoExecution.read(unit.executionJson()),bound);
+            return new UnitPlan(unit.stepNo(),unit.stepType(),unit.shotId(),unit.shotNo(),unit.method(),unit.inputAssetId(),unit.fromPreviousImage(),
+                    prompt,unit.durationMs(),unit.referenceAssetIds(),unit.inputCandidateId(),unit.dependencyStepNo(),unit.inputMode(),unit.executionJson());
+        }).toList();
     }
 
     private static void appendSpeechUnits(ShotRow shot,List<UnitPlan> units,List<String> blockers) {

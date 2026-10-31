@@ -41,6 +41,22 @@ public class VideoFramePreparation {
                 "-vf","reverse,"+VideoFrameSize.of(aspectRatio).fit(),"-frames:v","1","-c:v","png","-update","1"));
     }
 
+    /** The visible clip can end before the provider file; never continue from unseen later action. */
+    public Path lastFrame(Path input,Path workDir,String name,String aspectRatio,long visibleEndMs) {
+        if(visibleEndMs<=0)throw new IllegalArgumentException("缺少已确认的镜头可见时长");
+        long start=Math.max(0,visibleEndMs-1000),window=visibleEndMs-start;
+        String offset=String.format(java.util.Locale.ROOT,"%.3f",start/1000.0);
+        String duration=String.format(java.util.Locale.ROOT,"%.3f",window/1000.0);
+        return run(input,workDir,name+".png",List.of("-ss",offset,"-t",duration,"-i",input.toString(),"-map","0:v:0",
+                "-vf","trim=duration="+duration+",setpts=PTS-STARTPTS,reverse,"+VideoFrameSize.of(aspectRatio).fit(),
+                "-frames:v","1","-c:v","png","-update","1"));
+    }
+
+    public static long visibleEnd(int plannedDurationMs,Long actualDurationMs) {
+        if(plannedDurationMs<=0)throw new IllegalArgumentException("缺少已确认的镜头可见时长");
+        return actualDurationMs!=null&&actualDurationMs>0?Math.min(plannedDurationMs,actualDurationMs):plannedDurationMs;
+    }
+
     public Path video(Path input, Path workDir, String name) {
         return video(input,workDir,name,"9:16");
     }

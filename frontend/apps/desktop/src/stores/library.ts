@@ -31,6 +31,11 @@ export const useLibrary = defineStore("library", () => {
     if (version === workRefreshVersion && token === getToken()) workGroups.value = groups;
   }
 
+  function reset(): void {
+    refreshVersion++; workRefreshVersion++;
+    creators.value = []; projects.value = []; studioProjects.value = []; workGroups.value = []; loaded.value = false;
+  }
+
   function projectsOf(creatorId: number | null): Project[] {
     return projects.value.filter((p) => p.creatorId === creatorId && p.workspace !== "STUDIO");
   }
@@ -39,5 +44,5 @@ export const useLibrary = defineStore("library", () => {
     return creators.value.find((c) => c.id === id);
   }
 
-  return { creators, projects, studioProjects, loaded, workGroups, refresh, refreshWorkGroups, projectsOf, creator };
+  return { creators, projects, studioProjects, loaded, workGroups, refresh, refreshWorkGroups, reset, projectsOf, creator };
 });

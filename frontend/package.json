@@ -3,6 +3,7 @@
   "private": true,
   "packageManager": "pnpm@8.15.4",
   "scripts": {
+    "test": "pnpm --filter @vimix/admin test && pnpm --filter @vimix/desktop test",
     "typecheck": "pnpm -r typecheck",
     "build": "pnpm -r build"
   },

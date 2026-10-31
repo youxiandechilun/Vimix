@@ -67,6 +67,7 @@ test("校准和导出是显式事件，浏览不启动AI；空记录禁导出，
     visualStyle: "电影写实", durationSeconds: 15, aspectRatio: "16:9", valid: true, validationErrors: [], busy: false, stale: false,
     aiEnabled: true, calibrationCount: 0, "onCalibrate-film": () => calls.push("calibrate"), "onExport-calibration": () => calls.push("export") });
   assert.deepEqual(calls, []);
+  await click(button(view,"高级编辑"));
   assert.equal(button(view, "导出校准记录").props.disabled, true);
   assert.equal(await click(button(view, "导出校准记录")), false);
   await click(button(view, "校准全片素材与场景")); assert.deepEqual(calls, ["calibrate"]);

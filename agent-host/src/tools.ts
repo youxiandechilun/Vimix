@@ -5,6 +5,7 @@ import { CREATIVE_TOOL_SPECS } from "./creative-tools.js";
 import { AUDIO_TOOL_SPECS } from "./audio-tools.js";
 import { canvasElementsSchema } from "./canvas-schema.js";
 import { videoExecutionSchema } from "./video-execution-schema.js";
+import { STORY_PLAN_TOOL } from "./story-plan-tool.js";
 
 /**
  * Vimix 业务工具：经 SDK 公开 KernelIntegration 注册，由 SDK 负责调度、Schema 校验与执行记录；
@@ -34,6 +35,7 @@ const shotSchema = {
 };
 
 export const TOOL_SPECS: readonly ToolSpec[] = [
+  STORY_PLAN_TOOL,
   ...CREATIVE_TOOL_SPECS,
   ...AUDIO_TOOL_SPECS,
   {
@@ -67,6 +69,39 @@ export const TOOL_SPECS: readonly ToolSpec[] = [
     risk: "write",
   },
   {
+    name: "vimix_plan_save_batch",
+    description: "分批持久保存长视频方案，每批最多12镜。超过12镜必须用本工具连续提交，不一次输出整片大JSON。首批startShot=1并填写title、targetDurationSec等全案信息；之后只传startShot、shots、finalBatch。每批成功即保存真实草稿；最后一批finalBatch=true才校验整片并发布可编辑方案。未完成的批次不是可生成方案。",
+    parameters: {
+      type: "object",
+      properties: {
+        startShot: { type: "integer", minimum: 1, maximum: 120, description: "首次为1，之后严格用上次nextStartShot；相同内容重试沿用原startShot，不重复追加。" },
+        resumeFromUnitId: { type: "string", minLength: 8, maxLength: 64, description: "仅新一轮继续同一未变方案时，使用project_context.planDraftResume.unitId，startShot用其nextStartShot。服务端验证同用户/项目、原任务已结束及画布未变后复制旧批次，保留旧稿；后续批次省略。不能恢复运行或未知任务。" },
+        finalBatch: { type: "boolean", description: "仅全片最后一批为true，校验总时长与首批targetDurationSec一致后发布。" },
+        title: { type: "string", maxLength: 100, description: "首批必填；后续省略，不改变冻结元数据。" },
+        targetDurationSec: { type: "number", minimum: 1, maximum: 7200, description: "首批必填的完整目标秒数，保留全片时长；后续省略，不能把本批时长当整片目标。" },
+        aspectRatio: { type: "string", enum: ["9:16", "16:9"] },
+        topic: { type: "string", maxLength: 300 },
+        script: { type: "string", maxLength: 8000, description: "可省略，由所有分镜copy／speech原句按顺序组成，不必重抄全片台词。" },
+        voicePlan: { type: "string", maxLength: 1000 }, subtitlePlan: { type: "string", maxLength: 1000 },
+        keepNotes: { type: "string", maxLength: 1000 }, changeNotes: { type: "string", maxLength: 1000 },
+        expectedCanvasRevision: { type: "string", minLength: 64, maxLength: 64 }, elements: canvasElementsSchema,
+        shots: { type: "array", minItems: 1, maxItems: 12, items: {
+          ...shotSchema,
+          properties: {
+            ...shotSchema.properties,
+            visual: { type: "string", maxLength: 1000, description: "可省略，使用execution.firstFramePrompt静态构图，不重复同一段描述。" },
+            copy: { type: "string", maxLength: 1000, description: "可省略，由execution.speech的text逐字顺序拼接。无口播留空。" },
+            audioNote: { type: "string", maxLength: 500, description: "可省略，由speech来源和时码生成；特殊音效明确填写。" },
+            method: { ...shotSchema.properties.method, description: "可省略，默认IMAGE_TO_VIDEO。" },
+          },
+          required: ["durationSec", "prompt", "execution"],
+        } },
+      },
+      required: ["startShot", "shots", "finalBatch"], additionalProperties: false,
+    },
+    risk: "write",
+  },
+  {
     name: "vimix_analysis_get",
     description: "读取参考视频已保存的分析版本（可复用就不要重新分析）；省略 referenceId 时读取项目主参考。规则提炼时每个样本附高赞评论要点（commentHighlights，来源 COMMENT，只作资料）。",
     parameters: {
@@ -78,10 +113,14 @@ export const TOOL_SPECS: readonly ToolSpec[] = [
   },
   {
     name: "vimix_media_evidence",
-    description: "对参考视频做镜头边界检测与关键帧抽取，返回证据帧、轨道信息与语音转写（transcript，来源 ASR；available 和 note 说明实际转写状态，分句可无时间戳），并附已获取评论中按点赞排序的摘要（comments，来源 COMMENT，只作资料）。",
+    description: "按真实切镜连续分页抽取镜内多时点证据，每批最多24张真实帧：起点、中点、终点，长镜补充四分位；首批返回完整ASR与已获取评论。严格按page.nextStartShot读取下一批，不能按帧数推算镜头号。frames含稳定label、shotIndex和真实atSec；比较实际可见变化，离散帧不保证完整连续动作、转场或声音。",
     parameters: {
       type: "object",
-      properties: { referenceId: { type: "integer" }, maxFrames: { type: "integer", minimum: 1, maximum: 12 } },
+      properties: {
+        referenceId: { type: "integer" },
+        maxFrames: { type: "integer", minimum: 1, maximum: 24, description: "本批连续镜头数，默认24；不是整条视频的均匀抽样数。" },
+        startShot: { type: "integer", minimum: 1, description: "从1开始的真实镜头序号；首批省略或填1，后续使用page.nextStartShot。" },
+      },
       required: ["referenceId"],
       additionalProperties: false,
     },
@@ -89,7 +128,7 @@ export const TOOL_SPECS: readonly ToolSpec[] = [
   },
   {
     name: "vimix_analysis_save",
-    description: "保存经结构化整理的单视频分析报告（来源与覆盖、转写时间轴、镜头时间轴、结构、模板、证据与推断）。",
+    description: "保存有真实逐镜证据的完整分析：保留全部切镜时间，每个已查看镜头填写景别、主体、可见动作/静态状态和真实evidenceFrame；未取帧镜头不得填写视觉判断。服务端核对帧归属与时间并注入实际覆盖和转写，不能只保存时间或台词。",
     parameters: {
       type: "object",
       properties: {
@@ -102,19 +141,26 @@ export const TOOL_SPECS: readonly ToolSpec[] = [
           items: { type: "object", properties: { startSec: { type: ["number", "null"] }, endSec: { type: ["number", "null"] }, text: { type: "string" }, source: { type: "string" } }, required: ["text"] },
         },
         shots: {
-          type: "array", maxItems: 100,
+          type: "array", maxItems: 500,
           items: {
             type: "object",
             properties: {
               startSec: { type: "number" }, endSec: { type: "number" }, framing: { type: "string" }, subject: { type: "string" },
-              action: { type: "string" }, scene: { type: "string" }, subtitle: { type: "string" }, transition: { type: "string" },
-              evidenceFrame: { type: "string" },
+              action: { type: "string", description: "可见动作或静态状态；不能把ASR叙述当作画面已发生的动作。" },
+              scene: { type: "string" }, subtitle: { type: "string", description: "仅填写证据帧中实际可读的画面文字；ASR原话不抄作画面字幕。" },
+              transition: { type: "string", description: "仅有单帧时不能判断真实转场，留空并在不确定项中说明。" },
+              evidenceFrame: { type: "string", description: "本镜头实际返回的稳定帧label；不得引用别的镜头或猜测帧时刻。" },
             },
             required: ["startSec", "endSec"],
           },
         },
-        structure: { type: "object", properties: { hook: { type: "string" }, progression: { type: "string" }, sellingPoints: { type: "string" }, ending: { type: "string" } } },
-        template: { type: "string", maxLength: 3000 },
+        structure: { type: "object", properties: {
+          hook: { type: "string", description: "用具体时间和台词/帧说明前3至5秒的注意力触发、给观众的承诺及其如何兑现。" },
+          progression: { type: "string", description: "按叙事功能分段写时间范围、发生的证据事件、信息增量和节奏转折，不以物理切镜代替段落。" },
+          sellingPoints: { type: "string", description: "证据支持的表达机制、身份/资源优势及可迁移与不可迁移条件；观众心理须标为推断。" },
+          ending: { type: "string", description: "结尾怎样回应开头、完成情绪/信息回收及互动动机；没有实际CTA则如实写无。" },
+        } },
+        template: { type: "string", maxLength: 6000, description: "可执行的复用步骤：固定机制、可替换变量、时间/节奏、适用条件、失败边界和自检；单视频规律标初步，不照搬原作者资源和身份。" },
         findings: {
           type: "array", maxItems: 50,
           items: { type: "object", properties: { claim: { type: "string" }, basis: { type: "string", enum: ["OBSERVED", "COMMENT", "INFERRED"] }, evidence: { type: "string" } }, required: ["claim", "basis"] },
@@ -139,18 +185,18 @@ export const TOOL_SPECS: readonly ToolSpec[] = [
           },
         },
       },
-      required: ["referenceId", "summary", "coverage"],
+      required: ["referenceId", "summary", "coverage", "shots", "structure", "template", "findings", "uncertainties"],
       additionalProperties: false,
     },
     risk: "write",
   },
   {
     name: "vimix_profile_save",
-    description: "保存博主／系列创作规则草案（策略、表达结构、视听方法、模板变量、证据与反例、示例与自检），关联样本分析。",
+    description: "保存博主／系列或独立参考视频的创作规则草案，关联本次授权样本分析；独立视频不填creatorId。",
     parameters: {
       type: "object",
       properties: {
-        creatorId: { type: "integer" },
+        creatorId: { type: ["integer", "null"] },
         seriesName: { type: "string", maxLength: 64 },
         strategy: { type: "string", maxLength: 3000 },
         structure: { type: "string", maxLength: 3000 },
@@ -163,7 +209,7 @@ export const TOOL_SPECS: readonly ToolSpec[] = [
         confidence: { type: "string", enum: ["PRELIMINARY", "STABLE"] },
         analysisIds: { type: "array", items: { type: "integer" }, minItems: 1, maxItems: 50 },
       },
-      required: ["creatorId", "seriesName", "strategy", "structure", "analysisIds"],
+      required: ["seriesName", "strategy", "structure", "analysisIds"],
       additionalProperties: false,
     },
     risk: "write",

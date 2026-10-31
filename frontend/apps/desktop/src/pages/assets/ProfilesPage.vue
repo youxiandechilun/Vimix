@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LazyVideoThumbnail from "@/components/common/LazyVideoThumbnail.vue";
 import ContentTransition from "@/components/common/ContentTransition.vue";
 import { computed, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
 import { useReturnRefresh } from "@/composables/useReturnRefresh";
@@ -243,8 +244,8 @@ async function confirmDelete(): Promise<void> {
             <p v-else-if="pickerError" class="muted">{{ pickerError }} <button type="button" class="link-btn" @click="loadPicker">重试</button></p>
             <div v-else class="picker-grid">
               <button v-for="a in pickable" :key="a.id" type="button" class="pick-asset" :class="{ chosen: items.some(i => i.assetId === a.id) }" :aria-pressed="items.some(i => i.assetId === a.id)" @click="pick(a)">
-                <img v-if="a.assetType === 'IMAGE' && a.url" :src="a.url" :alt="a.name" />
-                <video v-else-if="a.url" :src="a.url + '#t=0.1'" preload="metadata" muted />
+                <img loading="lazy" decoding="async" v-if="a.assetType === 'IMAGE' && a.url" :src="a.url" :alt="a.name" />
+                <LazyVideoThumbnail v-else-if="a.url" :src="a.url + '#t=0.1'" preload="metadata" muted />
                 <span class="ellipsis">{{ a.name }}</span>
                 <VIcon v-if="items.some(i => i.assetId === a.id)" name="check-circle" class="picked" :size="20" />
               </button>
@@ -258,7 +259,7 @@ async function confirmDelete(): Promise<void> {
         <label class="field">{{ editType === 'PERSON' ? '人物名称' : '商品名称' }}<input v-model="name" class="input" maxlength="50" placeholder="为这份资料起个名字" required /></label>
         <label class="field">文字说明<textarea v-model="description" class="input" rows="2" maxlength="200" placeholder="简要介绍，方便之后查找和使用" /></label>
         <label class="field">{{ editType === 'PRODUCT' ? '商品特点与使用说明' : '外貌与表现特征' }}<textarea v-model="facts" class="input" rows="3" maxlength="500" :placeholder="editType === 'PRODUCT' ? '填写真实的规格、卖点和使用方式' : '填写外貌、穿着、气质等需要保持的特征'" /></label>
-        <div><div class="media-heading"><strong>参考素材 <span class="muted">{{ items.length }}</span></strong><button type="button" class="link-btn" @click="openPicker"><VIcon name="plus" :size="15" />选择已有素材</button></div><div class="angles"><div v-for="(i, idx) in items" :key="i.assetId" class="angle"><div class="angle-image"><img v-if="i.url && i.assetType === 'IMAGE'" :src="i.url" :alt="i.assetName" /><video v-else-if="i.url" :src="i.url + '#t=0.1'" preload="metadata" muted /><button type="button" class="remove-angle" :aria-label="`移除 ${i.assetName}`" @click="items.splice(idx, 1)"><VIcon name="close" :size="13" /></button></div><input v-model="i.angleLabel" class="input angle-label" placeholder="角度，如：正面" :aria-label="`${i.assetName} 的角度`" maxlength="50" /></div><button v-if="!items.length" type="button" class="add-media" @click="openPicker"><VIcon name="image" :size="24" /><span>添加图片或视频，补充不同角度</span><VIcon name="plus" :size="18" /></button></div></div>
+        <div><div class="media-heading"><strong>参考素材 <span class="muted">{{ items.length }}</span></strong><button type="button" class="link-btn" @click="openPicker"><VIcon name="plus" :size="15" />选择已有素材</button></div><div class="angles"><div v-for="(i, idx) in items" :key="i.assetId" class="angle"><div class="angle-image"><img loading="lazy" decoding="async" v-if="i.url && i.assetType === 'IMAGE'" :src="i.url" :alt="i.assetName" /><LazyVideoThumbnail v-else-if="i.url" :src="i.url + '#t=0.1'" preload="metadata" muted /><button type="button" class="remove-angle" :aria-label="`移除 ${i.assetName}`" @click="items.splice(idx, 1)"><VIcon name="close" :size="13" /></button></div><input v-model="i.angleLabel" class="input angle-label" placeholder="角度，如：正面" :aria-label="`${i.assetName} 的角度`" maxlength="50" /></div><button v-if="!items.length" type="button" class="add-media" @click="openPicker"><VIcon name="image" :size="24" /><span>添加图片或视频，补充不同角度</span><VIcon name="plus" :size="18" /></button></div></div>
       </form>
       </ContentTransition>
       <template #footer><button v-if="pickerOpen" type="button" class="btn primary" @click="pickerOpen = false">完成选择</button><template v-else><button v-if="currentId" type="button" class="btn profile-delete-detail" :disabled="using || saving || deleting" @click="requestDeleteCurrent"><VIcon name="trash" :size="16" />删除资料</button><button v-if="currentId" type="button" class="btn soft use-button" :disabled="using || saving" @click="useInCreation">{{ using ? '正在加入…' : '用于创作' }}</button><button type="button" class="btn" :disabled="saving" @click="closeEditor">取消</button><button type="submit" form="profile-form" class="btn primary" :disabled="saving || !name.trim()">{{ saving ? '保存中…' : '保存资料' }}</button></template></template>

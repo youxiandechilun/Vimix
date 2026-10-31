@@ -1,6 +1,5 @@
 import importlib.util
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import io
 import json
 from pathlib import Path
 import subprocess
@@ -45,6 +44,16 @@ class NativeRequestTest(unittest.TestCase):
         result=transport.exchange(spec)
         self.assertEqual(body,self.request);self.assertEqual(len(body),result['uploaded']);self.assertEqual(200,result['http'])
         self.assertEqual('{"结果":"已收到"}',(self.root/'response').read_text(encoding='utf-8'))
+    def test_large_image_sized_body_can_finish_within_the_existing_request_deadline(self):
+        # A base64 image can make a chat request several MiB. TCP controls upload
+        # pressure; the transport must not spend the request deadline pacing it.
+        body=(b'{"image":"'+b'A'*(6*1024*1024)+b'"}')
+        file=self.root/'large-request';file.write_bytes(body)
+        spec=self.spec();spec.update(method='POST',bodyFile=str(file),timeoutSec=10)
+        result=transport.exchange(spec)
+        self.assertEqual(body,self.request)
+        self.assertEqual(len(body),result['uploaded'])
+        self.assertEqual(200,result['http'])
     def test_stream_arrives_before_response_finishes(self):
         spec=self.spec();spec['stream']=True
         process=subprocess.Popen([sys.executable,'-I',str(SCRIPT)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)

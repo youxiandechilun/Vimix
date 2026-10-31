@@ -15,6 +15,12 @@ public final class AnalysisModels {
     /** 实际转写工具返回的覆盖状态；空分句可以是无音轨或无人声，不等于转写失败。 */
     public record TranscriptionCoverage(boolean available, String note) { }
 
+    /** 由实际取帧工具记录的时刻，不由模型填写或按报告行号推算。 */
+    public record EvidenceFrame(String label, int shotIndex, double atSec) { }
+
+    public record VisualCoverage(int totalShots, int sampledShots, int describedShots, boolean complete,
+            List<EvidenceFrame> frames) { }
+
     public record ShotObservation(Double startSec, Double endSec, String framing, String subject, String action,
             String scene, String subtitle, String transition, String evidenceFrame) {
     }
@@ -38,7 +44,12 @@ public final class AnalysisModels {
     /** elements 为后加字段：旧报告读取时为 null。 */
     public record VideoAnalysisReport(String coverage, List<TranscriptSegment> transcript, List<ShotObservation> shots,
             Structure structure, String template, List<Finding> findings, List<String> uncertainties,
-            List<VideoElement> elements, TranscriptionCoverage transcription) {
+            List<VideoElement> elements, TranscriptionCoverage transcription, VisualCoverage visualCoverage) {
+        public VideoAnalysisReport(String coverage, List<TranscriptSegment> transcript, List<ShotObservation> shots,
+                Structure structure, String template, List<Finding> findings, List<String> uncertainties,
+                List<VideoElement> elements, TranscriptionCoverage transcription) {
+            this(coverage, transcript, shots, structure, template, findings, uncertainties, elements, transcription, null);
+        }
     }
 
     public record AnalysisRow(long id, long referenceVideoId, long userId, int versionNo, String status,
@@ -56,8 +67,13 @@ public final class AnalysisModels {
             String evidence, String counterExamples, String examples, String checklist, String confidence) {
     }
 
-    public record RuleRow(long id, long userId, long creatorId, String seriesName, Long currentVersionId,
+    public record RuleRow(long id, long userId, Long creatorId, Long referenceVideoId, String seriesName, Long currentVersionId,
             Instant createdAt) {
+        @org.apache.ibatis.annotations.AutomapConstructor
+        public RuleRow { }
+        public RuleRow(long id, long userId, long creatorId, String seriesName, Long currentVersionId, Instant createdAt) {
+            this(id, userId, creatorId, null, seriesName, currentVersionId, createdAt);
+        }
     }
 
     public record RuleVersionRow(long id, long ruleId, int versionNo, String status, String bodyJson,

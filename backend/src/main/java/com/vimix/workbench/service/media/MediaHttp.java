@@ -4,7 +4,6 @@ import com.vimix.common.config.SecretResolver;
 import com.vimix.common.config.VimixProperties;
 import com.vimix.modelcfg.model.ModelRows.ModelRow;
 import com.vimix.workbench.service.media.MediaAdapter.UnknownResultException;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.InetAddress;
@@ -21,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
@@ -100,32 +100,37 @@ final class MediaHttp {
         return submit(request, model.protocol());
     }
 
-    /** multipart/form-data 提交（如 OpenAI 图片编辑）；files 的值为本地受控文件，语义同 {@link #post}。 */
-    /** files 允许同名字段重复（如多张 image[]），按列表顺序写入。 */
+    /** multipart 按列表顺序流式读取受控文件，支持同名 image[]；临时压缩图保留至提交结束。 */
     JsonNode postMultipart(ModelRow model, String path, Map<String, String> fields, List<Map.Entry<String, Path>> files) {
         String boundary = "vimix" + UUID.randomUUID().toString().replace("-", "");
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        var parts = new ArrayList<HttpRequest.BodyPublisher>();
+        var temporary = new ArrayList<Path>();
         try {
             for (Map.Entry<String, String> e : fields.entrySet()) {
-                out.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + e.getKey() + "\"\r\n\r\n"
-                        + e.getValue() + "\r\n").getBytes(StandardCharsets.UTF_8));
+                parts.add(HttpRequest.BodyPublishers.ofString("--" + boundary + "\r\nContent-Disposition: form-data; name=\""
+                        + e.getKey() + "\"\r\n\r\n" + e.getValue() + "\r\n", StandardCharsets.UTF_8));
             }
             for (Map.Entry<String, Path> e : files) {
                 Path original=e.getValue(),file=MediaUploadImage.compact(original);
-                try {
-                    out.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + e.getKey() + "\"; filename=\""
-                            + file.getFileName() + "\"\r\nContent-Type: " + mime(file) + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
-                    out.write(Files.readAllBytes(file));
-                    out.write("\r\n".getBytes(StandardCharsets.UTF_8));
-                } finally {if(!file.equals(original))Files.deleteIfExists(file);}
+                if (!file.equals(original)) temporary.add(file);
+                parts.add(HttpRequest.BodyPublishers.ofString("--" + boundary + "\r\nContent-Disposition: form-data; name=\""
+                        + e.getKey() + "\"; filename=\"" + file.getFileName() + "\"\r\nContent-Type: " + mime(file) + "\r\n\r\n",
+                        StandardCharsets.UTF_8));
+                parts.add(HttpRequest.BodyPublishers.ofFile(file));
+                parts.add(HttpRequest.BodyPublishers.ofString("\r\n", StandardCharsets.UTF_8));
             }
-            out.write(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+            parts.add(HttpRequest.BodyPublishers.ofString("--" + boundary + "--\r\n", StandardCharsets.UTF_8));
+            HttpRequest request = request(model, path).header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                    .POST(HttpRequest.BodyPublishers.concat(parts.toArray(HttpRequest.BodyPublisher[]::new))).build();
+            return submit(request, model.protocol());
         } catch (IOException ex) {
             throw new IllegalStateException("读取输入素材失败");
+        } finally {
+            for (Path file : temporary) {
+                try { Files.deleteIfExists(file); }
+                catch (IOException ex) { log.warn("输入素材临时副本清理失败 type={}", ex.getClass().getSimpleName()); }
+            }
         }
-        HttpRequest request = request(model, path).header("Content-Type", "multipart/form-data; boundary=" + boundary)
-                .POST(HttpRequest.BodyPublishers.ofByteArray(out.toByteArray())).build();
-        return submit(request, model.protocol());
     }
 
     Reply get(ModelRow model, String path) throws InterruptedException {

@@ -3,12 +3,14 @@ import { createHash, randomUUID } from "node:crypto";
 import vm from "node:vm";
 import ts from "typescript";
 
-const originalRoot = process.env.LAOMA_ORIGINAL_ROOT ?? "C:/Users/chilun/Desktop/老马/analysis/extracted/renderer-dist";
+export const originalRoot = process.env.LAOMA_ORIGINAL_ROOT?.trim() || null;
 export async function hasOriginalArtifacts() {
+  if (!originalRoot) return false;
   try { await Promise.all(["main.js","chunk-EHNCYQAV.js","chunk-7ZDGY5JI.js","chunk-5IELXOV3.js"].map(name=>access(`${originalRoot}/${name}`))); return true; }
   catch { return false; }
 }
 async function sourceFile(name, sha256) {
+  if (!originalRoot) throw Error("Set LAOMA_ORIGINAL_ROOT to the verified original renderer directory");
   const buffer = await readFile(`${originalRoot}/${name}`);
   if (sha256 && createHash("sha256").update(buffer).digest("hex") !== sha256) throw Error(`Original source changed: ${name}`);
   return ts.createSourceFile(name, buffer.toString("utf8"), ts.ScriptTarget.ESNext, true);

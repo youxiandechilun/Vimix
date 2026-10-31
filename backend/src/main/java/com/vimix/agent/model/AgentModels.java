@@ -1,6 +1,7 @@
 package com.vimix.agent.model;
 
 import java.util.List;
+import java.util.Map;
 
 /** Spring Boot ↔ agent-host 内部契约（与 agent-host/src/contracts.ts 对应）。 */
 public final class AgentModels {
@@ -23,7 +24,7 @@ public final class AgentModels {
 
     public record UnitRequest(String unitId, String unitToken, String billingAccount, String purpose, UnitRoute route, String instructions,
             String text, List<UnitImage> images, List<String> skillNames, List<InlineSkill> inlineSkills,
-            List<String> tools, int maxSteps) {
+            List<String> tools, int maxSteps, Map<String,Object> outputSchema) {
     }
 
     public record UnitResult(String unitId, String status, String finalText, String error,

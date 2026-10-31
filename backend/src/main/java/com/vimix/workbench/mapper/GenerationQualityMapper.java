@@ -14,6 +14,8 @@ public interface GenerationQualityMapper {
             +"#{r.modelId},#{r.policyJson},#{r.reviewTaskId},#{r.state},#{r.reportJson},#{r.createdAt},#{r.updatedAt})")
     int insert(@Param("r") Row row);
     @Select("SELECT "+COLUMNS+" FROM generation_quality_review WHERE step_id=#{id}") Optional<Row> find(long id);
+    @Select("SELECT "+COLUMNS+" FROM generation_quality_review WHERE step_id=#{stepId} AND user_id=#{userId} AND task_id=#{taskId} FOR UPDATE")
+    Optional<Row> lockOwned(long userId,long taskId,long stepId);
     @Select("SELECT "+COLUMNS+" FROM generation_quality_review WHERE task_id=#{id} ORDER BY step_id") List<Row> byTask(long id);
     @Select("SELECT "+COLUMNS+" FROM generation_quality_review WHERE review_task_id=#{id}") Optional<Row> byReviewTask(long id);
     @Select("SELECT "+COLUMNS+" FROM generation_quality_review WHERE state='RUNNING' ORDER BY updated_at LIMIT 50") List<Row> running();
@@ -24,6 +26,8 @@ public interface GenerationQualityMapper {
     int start(long stepId,long childId,Instant now);
     @Update("UPDATE generation_quality_review SET state=#{state},report_json=#{report},updated_at=#{now} WHERE step_id=#{stepId} AND state IN ('PENDING','RUNNING')")
     int finish(long stepId,String state,String report,Instant now);
+    @Update("UPDATE generation_quality_review SET state=#{state},report_json=#{report},updated_at=#{now} WHERE step_id=#{stepId} AND user_id=#{userId} AND task_id=#{taskId} AND state='NEEDS_REVIEW' AND report_json=CAST(#{expectedReport} AS JSON)")
+    int reparse(long userId,long taskId,long stepId,String expectedReport,String state,String report,Instant now);
     @Update("UPDATE generation_quality_review SET state='ACCEPTED',updated_at=#{now} WHERE step_id=#{stepId} AND user_id=#{userId} AND state IN ('REWORK','NEEDS_REVIEW')")
     int accept(long userId,long stepId,Instant now);
 }

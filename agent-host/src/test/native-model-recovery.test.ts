@@ -64,7 +64,36 @@ for (const adapter of adapters) {
     assert.ok(fixture.traces[0]?.includes("model.recovery.completed:模型连接已恢复"));
     await fixture.assertClean();
   });
+
+  test(`${adapter} 最后一帧JSON在EOF截断时仍恢复完整响应`, { timeout: 15_000 }, async context => {
+    let calls = 0;
+    const fixture = await harness(context, (_body, _req, response) => {
+      calls++; response.writeHead(200, { "Content-Type": "text/event-stream" });
+      response.end(calls === 1 ? partial(adapter) + 'data: {"unfinished":"split' : completed(adapter));
+    });
+    const unitId = `u_eof_json_${adapter.replaceAll("-", "_")}`;
+    await fixture.runner.run(request(unitId, fixture.baseUrl, adapter));
+    assert.equal(calls, 2);
+    assertResult(fixture.results[0]?.body, unitId, "恢复完成");
+    assert.deepEqual(billingCallbacks(fixture.callbacks).recorded.map(item => item.outcome.status), ["unknown", "settled"]);
+    await fixture.assertClean();
+  });
 }
+
+test("断流恢复遇预算拒绝立即停止，不绕过授权或丢掉原unknown用量", { timeout: 15_000 }, async context => {
+  let calls = 0;
+  const fixture = await harness(context, (_body, _req, response) => {
+    calls++; fixture.faults.denyAuthorization = true;
+    response.writeHead(200, { "Content-Type": "text/event-stream" }); response.end(partial("openai-responses"));
+  });
+  await fixture.runner.run(request("u_recovery_budget_stop", fixture.baseUrl));
+  assert.equal(calls, 1);
+  assert.equal(fixture.results[0]?.body.status, "failed");
+  const outcomes = billingCallbacks(fixture.callbacks).recorded.map(item => item.outcome.status);
+  assert.ok(outcomes.includes("unknown"));
+  assert.equal(outcomes.includes("settled"), false);
+  await fixture.assertClean();
+});
 
 test("恢复保留原工具结果，不重跑此前已成功的业务工具", { timeout: 15_000 }, async context => {
   let calls = 0;

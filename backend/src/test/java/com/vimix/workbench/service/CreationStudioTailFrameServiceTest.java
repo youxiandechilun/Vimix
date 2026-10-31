@@ -56,6 +56,7 @@ class CreationStudioTailFrameServiceTest {
     private Map<Long,ObjectRow> objectRows;
     private Map<Long,AssetRow> assetRows;
     private Map<String,Long> cache;
+    private Map<String,Long> cacheWindows;
     private List<byte[]> uploaded;
     private ObjectRow video;
 
@@ -65,15 +66,16 @@ class CreationStudioTailFrameServiceTest {
         var properties=mock(VimixProperties.class);when(properties.dataPath()).thenReturn(directory);
         when(properties.publicBaseUrl()).thenReturn("http://127.0.0.1:18080");when(properties.credentialKey()).thenReturn("local-test-credential");
         storage=new StorageService(objects,mock(MediaProbe.class),properties,Clock.fixed(now,ZoneOffset.UTC));
-        objectRows=new HashMap<>();assetRows=new HashMap<>();cache=new HashMap<>();uploaded=new ArrayList<>();
+        objectRows=new HashMap<>();assetRows=new HashMap<>();cache=new HashMap<>();cacheWindows=new HashMap<>();uploaded=new ArrayList<>();
         when(objects.find(anyLong())).thenAnswer(call->Optional.ofNullable(objectRows.get(call.getArgument(0))));
         when(projects.get(7,4)).thenReturn(new ProjectRow(4,7,null,"SAME_STYLE","NONE","项目","DRAFT",null,null,null,null,null,now,now,"STUDIO"));
         when(mapper.lockCandidate(7,4,21)).thenReturn(Optional.of(candidate(7,"VIDEO","AVAILABLE",false,now.plusSeconds(60))));
-        when(mapper.cachedAsset(eq(7L),eq(4L),eq(21L),anyString())).thenAnswer(call->Optional.ofNullable(cache.get(call.getArgument(3))));
-        when(mapper.cache(eq(7L),eq(4L),eq(21L),anyString(),anyLong(),any())).thenAnswer(call->{cache.put(call.getArgument(3),call.getArgument(4));return 1;});
+        when(mapper.visibleDuration(7,4,21)).thenReturn(Optional.of(1000));
+        when(mapper.cachedAsset(eq(7L),eq(4L),eq(21L),anyString(),anyLong())).thenAnswer(call->java.util.Objects.equals(cacheWindows.get(call.getArgument(3)),call.getArgument(4))?Optional.ofNullable(cache.get(call.getArgument(3))):Optional.empty());
+        when(mapper.cache(eq(7L),eq(4L),eq(21L),anyString(),anyLong(),anyLong(),any())).thenAnswer(call->{cache.put(call.getArgument(3),call.getArgument(5));cacheWindows.put(call.getArgument(3),call.getArgument(4));return 1;});
         when(assets.get(eq(7L),anyLong())).thenAnswer(call->{var row=assetRows.get(call.getArgument(1));if(row==null)throw BusinessException.notFound();return row;});
         video=file(31,"TEMPORARY","video/mp4",new byte[]{9,8,7,6});when(candidates.resolve(7,21)).thenReturn(video);
-        when(frames.lastFrame(any(),any(),eq("last-frame"),anyString())).thenAnswer(call->{Path work=call.getArgument(1);return Files.write(work.resolve("last-frame.png"),decodedFrame);});
+        when(frames.lastFrame(any(),any(),eq("last-frame"),anyString(),anyLong())).thenAnswer(call->{Path work=call.getArgument(1);return Files.write(work.resolve("last-frame.png"),decodedFrame);});
         var sequence=new AtomicLong(70);
         when(assets.upload(eq(7L),eq(AssetType.IMAGE),any(),anyString())).thenAnswer(call->{
             UploadSource source=call.getArgument(2);byte[] bytes=source.stream().readAllBytes();uploaded.add(bytes);
@@ -99,9 +101,9 @@ class CreationStudioTailFrameServiceTest {
         assertFalse(first.cached());assertEquals(71,first.asset().id());assertEquals("IMAGE",first.asset().assetType());
         assertTrue(first.asset().url().startsWith("http://127.0.0.1:18080/api/v1/public/files/1071?"));
         assertArrayEquals(decodedFrame,uploaded.getFirst());assertEquals(71,cache.get("9:16"));
-        verify(frames).lastFrame(eq(storage.path(video)),any(),eq("last-frame"),eq("9:16"));
+        verify(frames).lastFrame(eq(storage.path(video)),any(),eq("last-frame"),eq("9:16"),eq(1000L));
         var second=service.extract(7,4,portrait);assertTrue(second.cached());assertEquals(first.asset().id(),second.asset().id());
-        verify(frames,times(1)).lastFrame(any(),any(),anyString(),anyString());verify(assets,times(1)).upload(anyLong(),any(),any(),anyString());
+        verify(frames,times(1)).lastFrame(any(),any(),anyString(),anyString(),anyLong());verify(assets,times(1)).upload(anyLong(),any(),any(),anyString());
         verify(mapper,times(2)).lockCandidate(7,4,21);verify(candidates,times(2)).resolve(7,21);
         try(var children=Files.list(directory.resolve("temporary/studio-tail-frames"))){assertEquals(0,children.count());}
         assertTrue(Files.exists(storage.path(video)));
@@ -113,6 +115,15 @@ class CreationStudioTailFrameServiceTest {
         Files.delete(storage.path(objectRows.get(assetRows.get(first.asset().id()).objectId())));
         var repaired=service.extract(7,4,portrait);assertFalse(repaired.cached());assertNotEquals(first.asset().id(),repaired.asset().id());
         assertEquals(repaired.asset().id(),cache.get("9:16"));assertEquals(landscape.asset().id(),cache.get("16:9"));
+    }
+
+    @Test void oldEofCacheWithoutAVisibleWindowIsIgnoredAndMissingFrozenDurationFailsClosed() {
+        var first=service.extract(7,4,portrait);cacheWindows.clear();
+        var refreshed=service.extract(7,4,portrait);assertFalse(refreshed.cached());assertNotEquals(first.asset().id(),refreshed.asset().id());
+        verify(frames,times(2)).lastFrame(any(),any(),anyString(),anyString(),eq(1000L));
+        when(mapper.visibleDuration(7,4,21)).thenReturn(Optional.empty());
+        assertThrows(BusinessException.class,()->service.extract(7,4,portrait));
+        verify(frames,times(2)).lastFrame(any(),any(),anyString(),anyString(),anyLong());
     }
 
     @Test void crossAccountCandidateWrongKindDevelopmentAndExpiredAreRejectedBeforeExtractionOrUpload() {
@@ -134,18 +145,18 @@ class CreationStudioTailFrameServiceTest {
         when(candidates.resolve(7,21)).thenReturn(saved);assertNotNull(service.extract(7,4,portrait).asset());
         when(candidates.resolve(7,21)).thenThrow(new BusinessException(ErrorCode.CANDIDATE_EXPIRED,"已保存作品已过期"));
         assertThrows(BusinessException.class,()->service.extract(7,4,portrait));
-        verify(frames,times(1)).lastFrame(any(),any(),anyString(),anyString());
+        verify(frames,times(1)).lastFrame(any(),any(),anyString(),anyString(),anyLong());
     }
 
     @Test void unsafeOrMissingSourceAndInvalidFrameOutputNeverReachAssetUploadAndOnlyOwnWorkspaceIsRemoved() throws Exception {
         Files.delete(storage.path(video));assertThrows(BusinessException.class,()->service.extract(7,4,portrait));verifyNoInteractions(frames,assets);
         Files.write(storage.path(video),new byte[]{9,8,7,6});
         Path outside=Files.write(directory.resolve("outside.png"),decodedFrame);
-        when(frames.lastFrame(any(),any(),anyString(),anyString())).thenReturn(outside);
+        when(frames.lastFrame(any(),any(),anyString(),anyString(),anyLong())).thenReturn(outside);
         assertThrows(BusinessException.class,()->service.extract(7,4,portrait));assertTrue(Files.exists(outside));
         verify(assets,never()).upload(anyLong(),any(),any(),anyString());
         try(var children=Files.list(directory.resolve("temporary/studio-tail-frames"))){assertEquals(0,children.count());}
-        when(frames.lastFrame(any(),any(),anyString(),anyString())).thenThrow(new IllegalStateException("ffmpeg failed"));
+        when(frames.lastFrame(any(),any(),anyString(),anyString(),anyLong())).thenThrow(new IllegalStateException("ffmpeg failed"));
         assertThrows(BusinessException.class,()->service.extract(7,4,portrait));assertTrue(Files.exists(storage.path(video)));
     }
 
@@ -154,7 +165,7 @@ class CreationStudioTailFrameServiceTest {
             var first=executor.submit(()->service.extract(7,4,portrait));var second=executor.submit(()->service.extract(7,4,portrait));
             assertEquals(first.get().asset().id(),second.get().asset().id());
         }
-        verify(frames,times(1)).lastFrame(any(),any(),anyString(),anyString());verify(assets,times(1)).upload(anyLong(),any(),any(),anyString());
+        verify(frames,times(1)).lastFrame(any(),any(),anyString(),anyString(),anyLong());verify(assets,times(1)).upload(anyLong(),any(),any(),anyString());
         var annotation=CreationStudioTailFrameMapper.class.getMethod("lockCandidate",long.class,long.class,long.class).getAnnotation(Select.class);
         assertTrue(String.join(" ",annotation.value()).contains("FOR UPDATE"));
         for(var constructor:CreationStudioTailFrameService.class.getConstructors())for(Class<?> type:constructor.getParameterTypes())

@@ -66,12 +66,18 @@ export async function mountComponent(context, component, initialProps, { plugins
   const props = ref(initialProps);
   const host = new Element();
   const app = renderer.createApp({ setup: () => () => h(component, props.value) });
-  for (const plugin of plugins) app.use(plugin);
-  app.mount(host);
-  await settle();
-  context.after(async () => { app.unmount(); await settle(); await settle(); for (const [key, descriptor] of previous) {
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete globalThis[key];
-  } });
+  let disposed = false, mounted = false;
+  const dispose = async () => {
+    if (disposed) return;
+    disposed = true;
+    try { if (mounted) app.unmount(); await settle(); await settle(); }
+    finally { for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete globalThis[key];
+    } }
+  };
+  context.after(dispose);
+  try { for (const plugin of plugins) app.use(plugin); app.mount(host); mounted = true; await settle(); }
+  catch (cause) { await dispose(); throw cause; }
   return { host, body, props, nodes: () => [...walk(host), ...walk(body)],
     key(key) { for (const callback of listeners.get("keydown") ?? []) callback({ key, preventDefault() {} }); },
     documentEvent(name, event) { for (const callback of listeners.get(name) ?? []) callback(event); },

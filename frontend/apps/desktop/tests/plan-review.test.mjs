@@ -10,6 +10,9 @@ after(() => server.close());
 const PlanCard = (await server.ssrLoadModule("/src/components/workbench/PlanCard.vue")).default;
 const PlanEditor = (await server.ssrLoadModule("/src/pages/workbench/PlanEditorPage.vue")).default;
 const { workbenchApi, assetApi, modelApi } = await server.ssrLoadModule("/src/api/modules.ts");
+const { useSession } = await server.ssrLoadModule("/src/stores/session.ts");
+const { useToast } = await server.ssrLoadModule("/src/stores/toast.ts");
+const { ApiError } = await server.ssrLoadModule("/src/api/http.ts");
 const button = (view, label) => view.nodes().find(node => node.tag === "button" && textOf(node).trim() === label);
 const labeled = (view, label) => view.nodes().find(node => node.props["aria-label"] === label);
 const shot = (no, durationMs = 1000) => ({ id: 50 + no, planVersionId: 6, shotNo: no, durationMs, visual: `用户指定第${no}秒画面`,
@@ -18,6 +21,74 @@ const detail = () => ({ plan: { id: 6, projectId: 8, versionNo: 1, status: "DRAF
   title: "逐秒创作方案", scriptText: "保留逐秒口播原文", voicePlan: "原定口播", subtitlePlan: "底部字幕", changeNotes: "", keepNotes: "保留原顺序" },
   shots: [1, 2, 3, 4].map(no => shot(no)), shotAssets: { "51": [901] } });
 const summary = (overrides = {}) => ({ ...detail().plan, shotCount: 4, totalDurationMs: 4000, isDev: false, ...overrides });
+const timingTask = () => ({ id:100,taskType:"GENERATE",planVersionId:6,generationStage:"SMART",status:"PARTIAL",canResume:false,
+  steps:[{stepNo:1,stepType:"SPEECH",status:"FAILED",errorCode:"AUDIO_TIMING_BLOCKED"}],candidates:[],
+  audioTimingRepair:{shotNo:1,windowDurationMs:3100,actualDurationMs:3760,shotDurationMs:3170,startMs:0,endMs:3100,speed:1,suggestedSpeed:1.22} });
+
+async function confirmedEditor(context, options = {}) {
+  const original = { ...detail(), plan: { ...detail().plan, status: "CONFIRMED" }, firstFrameAssets: { "51":902 } };
+  const before = JSON.stringify(original), writes = [], errors = [];
+  const pinia = createPinia(); setActivePinia(pinia); const session = useSession(pinia); session.profile = { id:1,nickname:"原账号" };
+  let saved;
+  context.mock.method(workbenchApi,"plan",async id=>{
+    if(session.profile?.id!==1)throw Error("新账号不能读取原方案");
+    return id===7&&saved?saved:original;
+  });
+  context.mock.method(workbenchApi,"messages",async()=>[{task:timingTask(),chatTask:null}]);
+  context.mock.method(assetApi,"get",async id=>({asset:{id,assetType:"IMAGE",name:`素材${id}`,url:`/asset-${id}`}}));
+  context.mock.method(modelApi,"preferences",async()=>[]);
+  context.mock.method(workbenchApi,"quote",async()=>assert.fail("编辑或保存新版本不应自动报价"));
+  context.mock.method(workbenchApi,"confirm",async()=>assert.fail("编辑或保存不能启动媒体生成"));
+  context.mock.method(workbenchApi,"editPlan",async(id,body)=>{
+    writes.push([id,JSON.parse(JSON.stringify(body))]);
+    if(options.save)return options.save(id,body);
+    saved={plan:{...original.plan,...body,id:7,status:"DRAFT",versionNo:2},
+      shots:body.shots.map((item,index)=>({...item,id:71+index,shotNo:index+1,planVersionId:7})),
+      shotAssets:{"71":[901]},firstFrameAssets:{"71":902}};return saved;
+  });
+  context.mock.method(useToast(pinia),"error",text=>errors.push(text));
+  const router=createRouter({history:createMemoryHistory(),routes:[{path:"/workbench/:projectId/plan",component:{render:()=>null}}]});
+  await router.push(options.path??"/workbench/8/plan?plan=6");
+  const view=await mountComponent(context,PlanEditor,{}, {plugins:[pinia,router]});await settle();await settle();
+  return {view,session,router,original,before,writes,errors};
+}
+
+test("确认版本先保持只读，显式编辑为新版本后保存保留素材与首帧，不改变原任务方案",async context=>{
+  const app=await confirmedEditor(context);
+  assert.equal(labeled(app.view,"本段字幕").props.readonly,true);
+  await click(button(app.view,"编辑为新版本"));assert.equal(labeled(app.view,"本段字幕").props.readonly,false);
+  labeled(app.view,"本段字幕").props["onUpdate:modelValue"]("新版本字幕");labeled(app.view,"本段字幕").props.onInput();
+  await settle();
+  await click(button(app.view,"保存为新版本"));await settle();await settle();
+  assert.equal(app.writes.length,1);assert.equal(app.writes[0][0],6);
+  assert.deepEqual(app.writes[0][1].shots[0].assetIds,[901]);assert.equal(app.writes[0][1].shots[0].firstFrameAssetId,902);
+  assert.equal(app.writes[0][1].shots[0].copyText,"第1秒原定口播");assert.equal(app.writes[0][1].shots[0].subtitle,"新版本字幕");
+  assert.equal(JSON.stringify(app.original),app.before);assert.equal(app.original.plan.status,"CONFIRMED");
+  assert.equal(app.router.currentRoute.value.query.plan,"7");assert.ok(button(app.view,"生成完整视频"));
+  assert.equal(workbenchApi.quote.mock.calls.length,0);assert.equal(workbenchApi.confirm.mock.calls.length,0);
+});
+
+test("调整配音入口可直接进入新版本编辑，过期保存保留本地修改且不替换原版",async context=>{
+  const app=await confirmedEditor(context,{path:"/workbench/8/plan?plan=6&edit=new&shotNo=1",save:async()=>{throw new ApiError("VERSION_CONFLICT","方案已更新，请重新核对",409,null,"");}});
+  assert.equal(labeled(app.view,"本段字幕").props.readonly,false);
+  assert.match(textOf(app.view.host),/实际配音 3.76 秒/);assert.match(textOf(app.view.host),/保存后形成新方案版本/);
+  labeled(app.view,"本段字幕").props["onUpdate:modelValue"]("保留的未保存调整");labeled(app.view,"本段字幕").props.onInput();
+  await settle();
+  await click(button(app.view,"保存为新版本"));
+  assert.equal(app.router.currentRoute.value.query.plan,"6");assert.equal(labeled(app.view,"本段字幕").props.value,"保留的未保存调整");
+  assert.match(app.errors.at(-1),/方案已更新/);assert.equal(JSON.stringify(app.original),app.before);
+});
+
+test("新版本保存期间切换账号，迟到结果不能打开旧账号新方案或恢复旧编辑",async context=>{
+  let resolve;const pending=new Promise(yes=>{resolve=yes;});
+  const app=await confirmedEditor(context,{path:"/workbench/8/plan?plan=6&edit=new",save:async()=>pending});
+  labeled(app.view,"本段字幕").props["onUpdate:modelValue"]("旧账号编辑");labeled(app.view,"本段字幕").props.onInput();
+  await settle();void click(button(app.view,"保存为新版本"));await settle();assert.equal(app.writes.length,1);
+  app.session.profile={id:2,nickname:"新账号"};await settle();await settle();
+  resolve({...app.original,plan:{...app.original.plan,id:7,status:"DRAFT",versionNo:2}});await settle();await settle();
+  assert.equal(app.router.currentRoute.value.query.plan,"6");assert.match(textOf(app.view.host),/新账号不能读取原方案/);
+  assert.doesNotMatch(textOf(app.view.host),/旧账号编辑/);assert.equal(JSON.stringify(app.original),app.before);
+});
 
 test("最新方案卡读取同一版本，展示逐段时间、画幅、画面和口播，查看或展开不提交生成", async context => {
   context.mock.method(workbenchApi, "plan", async id => { assert.equal(id, 6); return { ...detail(), plan: { ...detail().plan, aspectRatio: "16:9" } }; });

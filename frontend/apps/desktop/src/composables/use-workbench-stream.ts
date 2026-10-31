@@ -1,19 +1,30 @@
-import { computed, onScopeDispose, ref, watch, type Ref } from "vue";
+import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from "vue";
 import { workbenchApi } from "@/api/modules";
 import { ApiError } from "@/api/http";
 import type { MessageView } from "@/types/content";
+import type { ChatProcess } from "@/types/chat-process";
 import type { ChatDraftSnapshot, WorkbenchStreamEvent } from "@/types/workbench-stream";
 import { consumeWorkbenchStream } from "./workbench-stream";
+import { advanceChatProcess } from "./chat-process-state";
 
 /** 仅订阅已有任务的临时正文；断线只重读GET快照，绝不重新提交模型请求。 */
 export function useWorkbenchStream(projectId: Ref<number | null>, identity: Ref<number | null>, snapshots: Ref<MessageView[]>,
   refresh: () => Promise<void>, completed: () => Promise<void>) {
   const drafts = ref(new Map<number, ChatDraftSnapshot>());
+  const retainedProcesses = shallowRef(new Map<number, { taskId: number; process: ChatProcess }>());
   const messages = computed(() => snapshots.value.map(message => {
     const draft = drafts.value.get(message.id);
-    if (!draft || message.role !== "AGENT" || message.kind !== "TEXT" || message.status !== "RUNNING"
-      || message.chatTask?.id !== draft.taskId) return message;
+    if (message.role !== "AGENT" || message.kind !== "TEXT") return message;
+    const retained = retainedProcesses.value.get(message.id);
+    const matched = draft?.taskId === message.chatTask?.id;
+    // Persisted terminal data corrects the preview. A lagging GET without process must not erase it.
+    const remembered = !message.chatTask || retained?.taskId === message.chatTask.id ? retained?.process : undefined;
+    const process = message.status !== "RUNNING" ? message.process ?? remembered
+      : advanceChatProcess(message.process ?? remembered, matched ? draft?.process : undefined);
+    if (!draft || message.status !== "RUNNING" || message.chatTask?.id !== draft.taskId)
+      return process && process !== message.process ? { ...message, process } : message;
     return { ...message, content: draft.content,
+      process,
       chatTask: { ...message.chatTask, progressText: draft.progressText || message.chatTask.progressText } };
   }));
   const streaming = computed(() => snapshots.value.some(message => message.role === "AGENT" && message.kind === "TEXT"
@@ -64,23 +75,48 @@ export function useWorkbenchStream(projectId: Ref<number | null>, identity: Ref<
     return active && version === expected && projectId.value === id && identity.value === owner;
   }
   function put(snapshot: ChatDraftSnapshot): void {
+    if (!acceptDraft(snapshot)) return;
     const previous = latestDrafts().get(snapshot.messageId);
     if (!previous || snapshot.revision > previous.revision) {
       const next = new Map(latestDrafts());
-      next.set(snapshot.messageId, snapshot);
+      next.set(snapshot.messageId, mergeSnapshot(previous, snapshot));
       paint(next);
     }
+  }
+  function acceptDraft(snapshot: ChatDraftSnapshot): boolean {
+    const message = snapshots.value.find(message => message.id === snapshot.messageId);
+    return !message || message.role === "AGENT" && message.kind === "TEXT" && message.status === "RUNNING"
+      && message.chatTask?.id === snapshot.taskId;
+  }
+  function mergeSnapshot(previous: ChatDraftSnapshot | undefined, snapshot: ChatDraftSnapshot): ChatDraftSnapshot {
+    const sameTask = previous?.taskId === snapshot.taskId;
+    const retained = retainedProcesses.value.get(snapshot.messageId);
+    const before = advanceChatProcess(retained?.taskId === snapshot.taskId ? retained.process : undefined, sameTask ? previous?.process : undefined);
+    const process = advanceChatProcess(before, snapshot.process);
+    return { ...snapshot, content: sameTask && !snapshot.content && previous.content ? previous.content : snapshot.content,
+      ...(process ? { process } : {}) };
   }
   function receive(event: WorkbenchStreamEvent, expected: number, id: number, owner: number): void {
     if (!current(expected, id, owner) || event.projectId !== id) return;
     if (event.type === "chat.sync") {
-      // 每次新连接的完整集合为权威，允许服务重启后revision重新开始。
-      paint(new Map(event.drafts.map(draft => [draft.messageId, draft])));
+      // 重连或宿主重启的空临时集合不能撤掉已经收到的正文。保留仍运行消息，允许新连接revision重新开始。
+      const running = new Map(snapshots.value.filter(message => message.status === "RUNNING").map(message => [message.id, message.chatTask?.id]));
+      const next = new Map([...latestDrafts()].filter(([id, value]) => running.get(id) === value.taskId)
+        .map(([id, value]) => [id, { ...value, revision: 0 }]));
+      for (const value of event.drafts) {
+        if (!acceptDraft(value)) continue;
+        const previous = next.get(value.messageId);
+        next.set(value.messageId, mergeSnapshot(previous, value));
+      }
+      paint(next);
     } else if (event.type === "chat.snapshot") put(event);
     else {
       void Promise.all([refresh(), completed()]).then(() => {
         if (!current(expected, id, owner)) return;
-        const next = new Map(latestDrafts()); next.delete(event.messageId); paint(next);
+        const latest = snapshots.value.find(message => message.id === event.messageId);
+        if (latest && latest.status !== "RUNNING") {
+          const next = new Map(latestDrafts()); next.delete(event.messageId); paint(next);
+        }
       }).catch(() => undefined);
       return;
     }
@@ -132,20 +168,33 @@ export function useWorkbenchStream(projectId: Ref<number | null>, identity: Ref<
         if (failures >= 6) return; // 继续普通消息GET轮询以恢复最终结果。
         reconnect = setTimeout(() => {
           reconnect = null;
-          void refresh().then(() => { if (current(expected, id, owner)) ensure(); }).catch(() => undefined);
+          void refresh().catch(() => undefined).finally(() => { if (current(expected, id, owner)) ensure(); });
         }, Math.min(10_000, 1_000 * 2 ** (failures - 1)));
       }
     })();
   }
-  watch([projectId, identity], () => { stop(); drafts.value = new Map(); failures = 0; }, { flush: "sync" });
+  watch([projectId, identity], () => { stop(); drafts.value = new Map(); retainedProcesses.value = new Map(); failures = 0; }, { flush: "sync" });
   watch([streaming, projectId, identity], ([value]) => {
     if (value) ensure(); else { stop(); drafts.value = new Map(); failures = 0; }
   }, { immediate: true });
   watch(snapshots, list => {
+    // Capture queued frame data before a terminal GET stops the stream and cancels that frame.
+    const retained = new Map<number, { taskId: number; process: ChatProcess }>();
+    for (const message of list) {
+      if (message.role !== "AGENT" || message.kind !== "TEXT") continue;
+      const live = latestDrafts().get(message.id);
+      const before = retainedProcesses.value.get(message.id);
+      const taskId = message.chatTask?.id ?? before?.taskId ?? live?.taskId;
+      if (taskId === undefined) continue;
+      const temporary = advanceChatProcess(before?.taskId === taskId ? before.process : undefined, live?.taskId === taskId ? live.process : undefined);
+      const process = message.status === "RUNNING" ? advanceChatProcess(message.process, temporary) : message.process ?? temporary;
+      if (process) retained.set(message.id, { taskId, process });
+    }
+    retainedProcesses.value = retained;
     const runningIds = new Set(list.filter(message => message.status === "RUNNING").map(message => message.id));
     drafts.value = new Map([...drafts.value].filter(([messageId]) => runningIds.has(messageId)));
     if (pendingDrafts) pendingDrafts = new Map([...pendingDrafts].filter(([messageId]) => runningIds.has(messageId)));
-  });
-  onScopeDispose(() => { active = false; stop(); drafts.value = new Map(); });
+  }, { flush: "sync" });
+  onScopeDispose(() => { active = false; stop(); drafts.value = new Map(); retainedProcesses.value = new Map(); });
   return { messages };
 }

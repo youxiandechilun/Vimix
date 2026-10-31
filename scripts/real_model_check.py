@@ -5,7 +5,7 @@
 2. 密钥值写入 data\\secrets\\host.env（KEY=VALUE），并重启 host；
 3. source/host/backend 已启动，开发账号已有博主与参考视频（scripts\\local_e2e.py）。
 
-用法：python scripts\\real_model_check.py --model <模型代码> [--reference <参考视频ID>] [--skip-analysis]
+用法：python scripts\\real_model_check.py --run --model <模型代码> [--reference <参考视频ID>] [--skip-analysis]
 输出：docs\\03_验收\\真实模型联调\\<模型代码>-<日期>.md（只含计量元数据，不含密钥与正文）。
 """
 
@@ -22,6 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from local_e2e import BASE, OPENER, Api, wait  # noqa: E402
+from acceptance_support import add_run_flag, require_run, development_credentials
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "docs" / "03_验收" / "真实模型联调"
@@ -110,14 +111,17 @@ def check_rule_skill(api: Api, admin: AdminApi, model: dict, creator: dict, draf
 
 def main(argv: list[str]) -> int:
     sys.stdout.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_run_flag(parser)
     parser.add_argument("--model", required=True)
     parser.add_argument("--reference", type=int, default=None)
     parser.add_argument("--skip-analysis", action="store_true")
     args = parser.parse_args(argv)
+    require_run(parser, args)
 
     admin = AdminApi()
-    admin.token = admin.ok("POST", "/auth/login", {"username": "admin", "password": "Vimix-Admin-2026"})["token"]
+    username, password = development_credentials(admin=True)
+    admin.token = admin.ok("POST", "/auth/login", {"username": username, "password": password})["token"]
     view = next((v for v in admin.ok("GET", "/models") if v["model"]["code"] == args.model), None)
     if view is None or view["model"]["kind"] != "TEXT":
         raise SystemExit(f"未找到文本模型 {args.model}，请先在管理后台新增并发布价格")
@@ -126,7 +130,8 @@ def main(argv: list[str]) -> int:
         raise SystemExit("该模型未启用或没有价格版本")
 
     api = Api()
-    api.token = api.ok("POST", "/auth/login/password", {"identifier": "demo", "password": "Vimix-Demo-2026"})["token"]
+    username, password = development_credentials()
+    api.token = api.ok("POST", "/auth/login/password", {"identifier": username, "password": password})["token"]
     creators = api.ok("GET", "/creators")
     if not creators:
         raise SystemExit("开发账号还没有博主，请先运行 scripts\\local_e2e.py")

@@ -6,7 +6,7 @@ import { componentServer, mountComponent, click, textOf, settle } from "./helper
 const server = await componentServer(resolve(import.meta.dirname, ".."), { hoistStatic: false });
 after(() => server.close());
 const { useStudioAi } = await server.ssrLoadModule("/src/composables/use-studio-ai.ts");
-const StudioAiDialog = (await server.ssrLoadModule("/src/components/studio/StudioAiDialog.vue")).default;
+const StudioAiPanel = (await server.ssrLoadModule("/src/components/studio/StudioAiPanel.vue")).default;
 const CastStudio = (await server.ssrLoadModule("/src/components/studio/CastStudio.vue")).default;
 const { modelApi } = await server.ssrLoadModule("/src/api/modules.ts");
 const { ApiError } = await server.ssrLoadModule("/src/api/http.ts");
@@ -21,6 +21,8 @@ const model = (id, extra = {}) => ({ id, kind: "TEXT", displayName: "文字模�
 const quote = input => ({ ...input, modelName: "文字模型" + input.textModelId, priceVersionId: 7, rateUncachedInput: 2, rateOutput: 8, rateCacheRead: .5, rateCacheWrite: 2.5, isDev: false });
 const job = (request, extra = {}) => ({ taskId: 90, projectId: 8, operation: request.operation, sourceRevision: request.expectedRevision, sourceScript: script, status: "RUNNING", textModelId: request.textModelId, priceVersionId: request.priceVersionId, isDev: false, result: null, errorCode: null, errorMessage: null, createdAt: "2026-10-27T12:00:00Z", updatedAt: "2026-10-27T12:00:00Z", clientRequestId: request.clientRequestId, ...extra });
 const assetResult = { assets: [{ kind: "character", name: "林夏", description: "短发青年", sourceText: "林夏" }], warnings: [] };
+const until = async condition => { for (let i = 0; i < 100 && !condition(); i++) await new Promise(resolve => setTimeout(resolve, 2)); assert.ok(condition()); };
+const screenplayBrief = () => ({idea:"两个人在深夜车站归还一把伞",characterCount:2,sceneCount:1,durationSeconds:60,genre:"温暖",characters:"",scenes:"车站",props:"雨伞",dialogueStyle:"自然简短"});
 
 async function setup(context, overrides = {}) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage"), storage = new Map([["vimix.token", "studio-ai-test"]]);
@@ -43,7 +45,7 @@ async function setup(context, overrides = {}) {
       save: async () => { calls.save++; if (overrides.save) return overrides.save({ revision, document }); revision.value++; return true; },
       apply: async (application, task) => { calls.apply.push({ application, task }); if (overrides.apply) await overrides.apply(application, task); },
     });
-    return () => h(StudioAiDialog, { controller: ai });
+    return () => h(StudioAiPanel, { controller: ai });
   } });
   const view = await mountComponent(context, Harness, {});
   return { view, ai, ownerId, projectId, revision, document, calls, storage };
@@ -93,7 +95,7 @@ test("AI窗口不展示报价步骤，模型与积分上限变更后点击开始
   await ai.show("ASSETS"); await flush();
   assert.deepEqual(ai.models.value.map(model => model.id), [3, 4]); assert.equal(ai.modelId.value, 3);
   assert.equal(ai.reasoningEffort.value, "medium"); assert.equal(calls.run.length, 0); assert.equal(calls.save, 0);
-  assert.doesNotMatch(textOf(view.body), /价格版本|百万 Token|获取当前报价|这是最多可使用的积分/);
+  assert.doesNotMatch(textOf(view.host), /价格版本|百万 Token|获取当前报价|这是最多可使用的积分/);
   ai.setMaxPoints(0); await settle(); assert.equal(ai.canConfirm.value, false); await ai.confirm(); assert.equal(calls.run.length, 0);
   ai.setMaxPoints(25); ai.selectModel(4); await flush();
   assert.equal(ai.quote.value, null); assert.equal(ai.canStart.value, true);
@@ -101,7 +103,7 @@ test("AI窗口不展示报价步骤，模型与积分上限变更后点击开始
   assert.equal(calls.run.length, 1); assert.equal(calls.run[0].input.expectedRevision, 4);
   assert.equal(calls.run[0].input.maxPoints, 25); assert.equal(calls.run[0].input.priceVersionId, 7); assert.equal(calls.run[0].input.textModelId, 4);
   assert.equal(calls.apply.length, 0); assert.equal(JSON.stringify(document.value), before);
-  assert.match(textOf(view.body), /结果已就绪，等待应用/);
+  assert.match(textOf(view.host), /结果已就绪，等待应用/);
   await click(button(view, "应用到当前草稿")); await flush();
   assert.equal(calls.apply.length, 1); assert.equal(calls.apply[0].application.assets.some(asset => asset.id === "old" && asset.assetId === 18), true);
   assert.equal(JSON.stringify(document.value), before); // Only the caller's explicit apply callback may write its document.
@@ -199,13 +201,13 @@ test("进行中任务自动轮询为待应用结果，完成后不自动改稿�
   const state = await setup(context, { pollIntervalMs: 5, get: async (id, taskId, signal, calls) => { await gate.promise; return job(calls.run[0].input, { status: "SUCCEEDED", result: assetResult }); } });
   await state.ai.show("ASSETS"); await state.ai.confirm();
   await flush();
-  assert.match(textOf(state.view.body), /已等待 .*正在处理/);
+  assert.match(textOf(state.view.host), /已等待 .*正在处理/);
   gate.resolve();
   for (let attempt = 0; attempt < 50 && state.ai.activeJob.value?.status !== "SUCCEEDED"; attempt++) await new Promise(resolve => setTimeout(resolve, 2));
   await flush();
   assert.equal(state.ai.activeJob.value.status, "SUCCEEDED"); assert.ok(state.calls.get.length >= 1);
   assert.equal(state.calls.run.length, 1); assert.equal(state.calls.apply.length, 0); assert.equal(state.ai.canApply.value, true);
-  assert.match(textOf(state.view.body), /结果已就绪，等待应用/);
+  assert.match(textOf(state.view.host), /结果已就绪，等待应用/);
 });
 
 test("返回其他请求任务不能认领已授权请求或清除恢复记录", async context => {
@@ -362,7 +364,7 @@ test("AI补全入口展示新增和修正预览，应用保持原图和辅助参
   await click(button(state.view, "开始补全")); await flush();
   assert.equal(state.calls.run.length, 1); assert.equal(state.calls.run[0].input.operation, "ASSET_AUDIT");
   assert.equal(state.ai.canApply.value, true); assert.equal(state.calls.apply.length, 0);
-  assert.match(textOf(state.view.body), /新增 1 个设定，补充 1 个已有设定/);
+  assert.match(textOf(state.view.host), /新增 1 个设定，补充 1 个已有设定/);
   assert.equal(await state.ai.applyResult(), true); assert.equal(state.calls.apply.length, 1);
   const original = state.calls.apply[0].application.assets.find(asset => asset.id === "old");
   assert.equal(original.description, "补全的物品描述"); assert.equal(original.assetId, 18); assert.equal(original.imageUrl, "/user.png");
@@ -481,5 +483,172 @@ test("原生来源标记决定REFINE路由，兼容快照保真实targets，真�
 
 test("兼容模型失败原回包只读保留可查看，不自动纠错再收费",async context=>{
   const raw="  上游非法JSON {shots:[ \n完整诊断留存  ",state=await setup(context,{options:{originalWorkflowOnly:true},run:async(_id,input)=>job(input,{status:"FAILED",result:{modelResponse:raw,modelResponseTruncated:true},errorCode:"MODEL_VALIDATION",errorMessage:"分镜结果未通过来源检查"})});
-  await state.ai.show("STORYBOARD_SPLIT");await state.ai.start();await flush();assert.equal(state.ai.canApply.value,false);assert.equal(state.calls.run.length,1);assert.equal(state.calls.apply.length,0);assert.equal(labelled(state.view,"原始模型回复").props.value,raw);assert.ok([true,""].includes(labelled(state.view,"原始模型回复").props.readonly));assert.match(textOf(state.view.body),/原始回复（部分）/);assert.match(textOf(state.view.body),/分镜结果未通过来源检查/);assert.equal(state.ai.canResumeContinuation.value,false);
+  await state.ai.show("STORYBOARD_SPLIT");await state.ai.start();await flush();assert.equal(state.ai.canApply.value,false);assert.equal(state.calls.run.length,1);assert.equal(state.calls.apply.length,0);assert.equal(labelled(state.view,"原始模型回复").props.value,raw);assert.ok([true,""].includes(labelled(state.view,"原始模型回复").props.readonly));assert.match(textOf(state.view.host),/原始回复（部分）/);assert.match(textOf(state.view.host),/分镜结果未通过来源检查/);assert.equal(state.ai.canResumeContinuation.value,false);
+});
+
+function compatibleJob(state,input){
+  const document=JSON.parse(JSON.stringify(state.document.value));
+  return job(input,{status:"SUCCEEDED",result:{warnings:[],shots:document.beats.map(beat=>({
+    title:"当前剧本的镜头",scene:beat.sceneName||"咖啡店",visual:beat.text,durationSeconds:6,characters:[],
+    startState:"人物在场景中",endState:"对白完成",transition:"rebuild",sources:[{beatId:beat.id,start:0,end:beat.text.length,startSeconds:0,endSeconds:6}]})),
+    compatibility:{version:1,origin:"VIMIX_COMPAT",operation:input.operation,stage:"DIRECT",planningDurationSeconds:15,maxShotDurationSeconds:6,videoCapabilityKnown:true,
+      sourceScope:{assets:document.assets,settings:document.settings,shots:document.shots}}}});
+}
+
+test("兼容分镜成功应用自身新镜头后不再将原快照不同误报为生成失败",async context=>{
+  let state;state=await setup(context,{run:async(_id,input)=>compatibleJob(state,input),apply:async application=>{
+    state.document.value={...state.document.value,assets:application.assets,beats:application.beats,shots:application.shots,
+      storyboardSourceScript:application.sourceScript,originalStoryboard:application.originalStoryboard,storyboardGroups:application.storyboardGroups};
+  }});
+  await state.ai.show("STORYBOARD");await state.ai.start();assert.equal(state.ai.canApply.value,true);
+  assert.equal(await state.ai.applyResult(),true);await flush();
+  assert.ok(state.document.value.shots.length);assert.equal(state.ai.appliedTaskIds.value.has(90),true);
+  assert.equal(state.ai.resultError.value,"");assert.equal(state.ai.resultSourceChanged.value,false);assert.equal(state.ai.canApply.value,false);
+  assert.doesNotMatch(textOf(state.view.host),/分镜生成期间.*已变化/);
+  state.document.value.shots[0].title="应用后继续手动编辑";await flush();
+  await state.ai.resume(90);assert.equal(state.ai.resultError.value,"");assert.equal(state.calls.apply.length,1);
+});
+
+test("当前草稿的持久应用记录恢复已应用状态，未应用旧结果仍阻止覆盖本地镜头",async context=>{
+  let state;state=await setup(context,{run:async(_id,input)=>compatibleJob(state,input)});
+  await state.ai.show("STORYBOARD");await state.ai.start();
+  const retained=JSON.parse(JSON.stringify(state.ai.activeJob.value));state.document.value.shots=buildStoryboards(state.document.value.beats,{targetDurationSeconds:6});await flush();
+  assert.equal(state.ai.canApply.value,false);assert.equal(state.ai.resultSourceChanged.value,true);assert.match(state.ai.resultError.value,/已变化/);
+  assert.equal(await state.ai.applyResult(),false);assert.equal(state.calls.apply.length,0);
+  state.document.value.calibrationRecords=[{taskId:90,operation:"ASSET_AUDIT",sourceScript:script,createdAt:retained.updatedAt,warnings:[]}];await flush();
+  assert.equal(state.ai.appliedTaskIds.value.has(90),false);assert.equal(state.ai.resultSourceChanged.value,true);
+  state.document.value.calibrationRecords[0].operation="STORYBOARD";await flush();
+  assert.equal(state.ai.appliedTaskIds.value.has(90),true);assert.equal(state.ai.resultError.value,"");assert.equal(state.ai.canApply.value,false);
+  assert.equal(state.calls.apply.length,0);assert.equal(state.calls.run.length,1);
+});
+
+test("无效来源快照仍是当前结果错误，不归类为已保留的旧版冲突",async context=>{
+  let state;state=await setup(context,{run:async(_id,input)=>{
+    const value=compatibleJob(state,input);value.result.compatibility.version=2;return value;
+  }});
+  await state.ai.show("STORYBOARD");await state.ai.start();await flush();
+  assert.equal(state.ai.canApply.value,false);assert.equal(state.ai.resultSourceChanged.value,false);
+  assert.match(state.ai.resultError.value,/来源快照无效/);assert.equal(state.calls.apply.length,0);
+});
+
+
+test("创作剧本可从空剧本发起正式文字任务，冻结创作要求并只准备可编辑剧本",async context=>{
+  const brief=screenplayBrief(),screenplay="【场景：深夜车站】\n林夏：你的伞。\n陈默：谢谢，我一直记得。";
+  const state=await setup(context,{options:{originalWorkflowOnly:true},run:async(_id,input)=>job(input,{sourceScript:"",scriptBrief:brief,sourceScriptDraft:"",status:"SUCCEEDED",result:{screenplay,warnings:[]}})});
+  state.document.value={...state.document.value,script:"",analysedScript:"",beats:[],scriptBrief:brief,scriptDraft:""};
+  const assets=JSON.stringify(state.document.value.assets);
+  await state.ai.show("SCRIPT_CREATE",undefined,{background:true});assert.equal(state.ai.canStart.value,true);assert.equal(state.ai.unavailableOperation.value,false);
+  await state.ai.start();assert.equal(state.calls.run.length,1);assert.equal(state.calls.run[0].input.operation,"SCRIPT_CREATE");assert.equal(state.calls.run[0].input.originalRequest,undefined);
+  assert.equal(state.ai.canApply.value,true);assert.equal(state.ai.application.value.screenplay,screenplay);assert.equal(state.document.value.script,"");assert.equal(JSON.stringify(state.document.value.assets),assets);
+  assert.equal(await state.ai.applyResult(),true);assert.equal(state.calls.apply[0].application.screenplay,screenplay);
+});
+
+test("剧本创作要求或草稿被用户编辑后保留AI结果且阻止覆盖",async context=>{
+  const brief=screenplayBrief(),screenplay="【场景：车站】\n林夏：谢谢。";
+  const state=await setup(context,{run:async(_id,input)=>job(input,{scriptBrief:brief,sourceScriptDraft:"初稿",status:"SUCCEEDED",result:{screenplay}})});
+  state.document.value={...state.document.value,scriptBrief:brief,scriptDraft:"初稿"};
+  await state.ai.show("SCRIPT_CREATE");await state.ai.start();assert.equal(state.ai.canApply.value,true);
+  state.document.value.scriptDraft="我自己正在写的新内容";await flush();assert.equal(state.ai.canApply.value,false);assert.match(state.ai.resultError.value,/草稿已变化/);assert.equal(await state.ai.applyResult(),false);
+  state.document.value.scriptDraft="初稿";state.document.value.scriptBrief={...brief,idea:"新故事"};await flush();assert.equal(state.ai.canApply.value,false);assert.equal(state.calls.apply.length,0);assert.equal(state.ai.activeJob.value.result.screenplay,screenplay);
+});
+
+test("空故事要求不报价或提交，非文本或空白剧本结果不能应用",async context=>{
+  const state=await setup(context,{run:async(_id,input)=>job(input,{scriptBrief:screenplayBrief(),sourceScriptDraft:"",status:"SUCCEEDED",result:{screenplay:"   "}})});
+  state.document.value={...state.document.value,scriptBrief:{...screenplayBrief(),idea:""},scriptDraft:""};
+  await state.ai.show("SCRIPT_CREATE");assert.equal(state.ai.canStart.value,false);assert.equal(state.calls.quote.length,0);await state.ai.start();assert.equal(state.calls.run.length,0);
+  state.document.value.scriptBrief=screenplayBrief();await state.ai.start();assert.equal(state.calls.run.length,1);assert.equal(state.ai.canApply.value,false);assert.match(state.ai.resultError.value,/剧本为空/);
+});
+
+test("返回其他创作要求的任务不会冒充本次剧本结果",async context=>{
+  const state=await setup(context,{run:async(_id,input)=>job(input,{scriptBrief:{...screenplayBrief(),characterCount:3},sourceScriptDraft:"",status:"SUCCEEDED",result:{screenplay:"【场景：车站】\n甲：好。"}})});
+  state.document.value={...state.document.value,scriptBrief:screenplayBrief(),scriptDraft:""};
+  await state.ai.show("SCRIPT_CREATE");await state.ai.start();assert.equal(state.calls.run.length,1);assert.equal(state.ai.activeJob.value,null);assert.equal(state.ai.uncertain.value,true);assert.equal(state.calls.apply.length,0);
+});
+
+
+test("一句想法先生成可编辑推荐，未确认前不生成最终剧本或修改现有素材",async context=>{
+  const brief={...screenplayBrief(),characters:"",scenes:"",props:"",dialogueStyle:""};
+  const recommendation={...brief,characterCount:3,sceneCount:2,durationSeconds:90,characters:"林夏、陈默和站务员",scenes:"站台切换到车站出口",props:"旧雨伞",dialogueStyle:"简短自然，结尾留白"};
+  const state=await setup(context,{options:{originalWorkflowOnly:true},run:async(_id,input)=>job(input,{sourceScript:"",scriptBrief:brief,sourceScriptDraft:"",status:"SUCCEEDED",result:{scriptRecommendation:recommendation,warnings:[]}})});
+  state.document.value={...state.document.value,script:"",analysedScript:"",scriptBrief:brief,scriptDraft:""};const assets=JSON.stringify(state.document.value.assets);
+  await state.ai.show("SCRIPT_RECOMMEND",undefined,{background:true});assert.equal(state.ai.canStart.value,true);await state.ai.start();
+  assert.equal(state.calls.run.length,1);assert.equal(state.calls.run[0].input.operation,"SCRIPT_RECOMMEND");assert.deepEqual({...state.ai.application.value.scriptRecommendation},recommendation);
+  assert.equal(state.ai.application.value.screenplay,undefined);assert.equal(state.document.value.scriptDraft,"");assert.equal(JSON.stringify(state.document.value.assets),assets);assert.equal(await state.ai.applyResult(),true);assert.equal(state.calls.apply[0].application.screenplay,undefined);
+});
+
+test("推荐结果保留原故事想法并验证人数时长，用户编辑后不能被旧推荐覆盖",async context=>{
+  const brief=screenplayBrief(),recommendation={...brief,characters:"林夏与陈默",scenes:"同一车站",props:"雨伞",dialogueStyle:"自然简短"};
+  const state=await setup(context,{run:async(_id,input)=>job(input,{scriptBrief:brief,sourceScriptDraft:"",status:"SUCCEEDED",result:{scriptRecommendation:recommendation}})});
+  state.document.value={...state.document.value,scriptBrief:brief,scriptDraft:""};await state.ai.show("SCRIPT_RECOMMEND");await state.ai.start();assert.equal(state.ai.canApply.value,true);
+  state.ai.activeJob.value={...state.ai.activeJob.value,result:{scriptRecommendation:{...recommendation,idea:"模型擅自换成其他故事"}}};await flush();assert.equal(state.ai.canApply.value,false);assert.match(state.ai.resultError.value,/改变了原故事想法/);
+  state.ai.activeJob.value={...state.ai.activeJob.value,result:{scriptRecommendation:{...recommendation,characterCount:0}}};await flush();assert.equal(state.ai.canApply.value,false);assert.match(state.ai.resultError.value,/角色数量/);
+  state.ai.activeJob.value={...state.ai.activeJob.value,result:{scriptRecommendation:recommendation}};state.document.value.scriptBrief={...brief,props:"新增用户指定物品"};await flush();assert.equal(state.ai.canApply.value,false);assert.match(state.ai.resultError.value,/创作要求/);assert.equal(state.calls.apply.length,0);
+});
+
+test("推荐后用户修改设定，显式创作才按新设定生成剧本",async context=>{
+  const brief=screenplayBrief(),recommendation={...brief,characterCount:3,characters:"林夏、陈默、站务员"};let state;
+  state=await setup(context,{run:async(_id,input)=>{
+    const frozen=JSON.parse(JSON.stringify(state.document.value.scriptBrief));
+    return job(input,{taskId:input.operation==="SCRIPT_RECOMMEND"?90:91,scriptBrief:frozen,sourceScriptDraft:"",status:"SUCCEEDED",result:input.operation==="SCRIPT_RECOMMEND"?{scriptRecommendation:recommendation}:{screenplay:"【场景：车站】\n林夏：给你。\n陈默：谢谢。"}});
+  },apply:async application=>{if(application.scriptRecommendation)state.document.value.scriptBrief={...application.scriptRecommendation};}});
+  state.document.value={...state.document.value,scriptBrief:brief,scriptDraft:""};await state.ai.show("SCRIPT_RECOMMEND");await state.ai.start();assert.equal(await state.ai.applyResult(),true);
+  assert.equal(state.calls.run.length,1);state.document.value.scriptBrief={...state.document.value.scriptBrief,characterCount:2,characters:"只保留林夏与陈默"};
+  await state.ai.show("SCRIPT_CREATE");await state.ai.start();assert.deepEqual(state.calls.run.map(call=>call.input.operation),["SCRIPT_RECOMMEND","SCRIPT_CREATE"]);assert.equal(state.ai.activeJob.value.scriptBrief.characterCount,2);assert.equal(state.ai.activeJob.value.scriptBrief.characters,"只保留林夏与陈默");assert.ok(state.ai.application.value.screenplay);
+});
+
+
+test("只读恢复任务面板只查询模型和历史，不为导航准备新报价或提交任务",async context=>{
+ const state=await setup(context);await state.ai.show("STORYBOARD",undefined,{background:true,readOnly:true});
+ assert.equal(state.calls.recent.length,1);assert.equal(state.calls.quote.length,0);assert.equal(state.calls.run.length,0);
+ assert.equal(state.ai.open.value,false);assert.equal(state.ai.canStart.value,true);
+});
+
+test("提交超时保留原收据并在后台使用同一请求键恢复，不重复保存或授权", async context => {
+  const state = await setup(context, { pollIntervalMs: 3, run: async (_id, input, _signal, calls) => {
+    if (calls.run.length === 1) throw new ApiError("TIMEOUT", "响应超时", 0, null, "");
+    return job(input, { status: "SUCCEEDED", result: assetResult });
+  } });
+  await state.ai.show("ASSETS"); await state.ai.confirm();
+  assert.equal(state.ai.uncertain.value, true); assert.equal(state.ai.error.value, "");
+  assert.match(state.ai.connectionMessage.value, /后台核实/);
+  const original = structuredClone(state.calls.run[0].input);
+  state.ai.close();
+  await until(() => state.ai.activeJob.value?.status === "SUCCEEDED");
+  assert.equal(state.calls.run.length, 2); assert.deepEqual(state.calls.run[1].input, original);
+  assert.equal(state.calls.save, 1); assert.equal(state.ai.open.value, false);
+  assert.equal(state.ai.connectionMessage.value, ""); assert.equal(state.calls.apply.length, 0);
+});
+
+test("恢复任务GET暂时失败后继续后台轮询，中性重连提示不冒充任务失败", async context => {
+  const state = await setup(context, { pollIntervalMs: 3, get: async (_id, _task, _signal, calls) => {
+    if (calls.get.length < 3) throw new ApiError("NETWORK", "连接中断", 0, null, "");
+    return job(calls.run[0].input, { status: "SUCCEEDED", result: assetResult });
+  } });
+  await state.ai.show("ASSETS"); await state.ai.confirm();
+  await state.ai.resume(90);
+  assert.equal(state.ai.error.value, ""); assert.match(state.ai.connectionMessage.value, /连接暂时中断/);
+  assert.equal(state.view.nodes().some(node => node.props.role === "alert"), false);
+  await until(() => state.ai.activeJob.value?.status === "SUCCEEDED");
+  assert.equal(state.calls.run.length, 1); assert.equal(state.calls.get.length, 3);
+});
+
+test("鉴权和参数拒绝真实保留且不自动重连，未知任务不能新建收费重试", async context => {
+  const state = await setup(context, { pollIntervalMs: 3, get: async () => { throw new ApiError("FORBIDDEN", "当前账号无权访问", 403, null, ""); } });
+  await state.ai.show("ASSETS"); await state.ai.confirm(); await state.ai.resume(90);
+  assert.equal(state.ai.error.value, "当前账号无权访问"); assert.equal(state.ai.connectionMessage.value, "");
+  const reads = state.calls.get.length; await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(state.calls.get.length, reads); assert.equal(state.ai.canRetryFailed.value, false);
+  await state.ai.retryFailed(); assert.equal(state.calls.run.length, 1);
+});
+
+test("设定识别等终态失败可按当前草稿显式重试，新键与新授权保留原任务历史", async context => {
+  const state = await setup(context, { run: async (_id, input, _signal, calls) => job(input, calls.run.length === 1
+    ? { status: "FAILED", errorCode: "STUDIO_MODEL_TIMEOUT", errorMessage: "上游中断" }
+    : { taskId: 91, status: "SUCCEEDED", result: assetResult }) });
+  await state.ai.show("ASSETS"); await state.ai.confirm();
+  const original = state.calls.run[0].input;
+  assert.equal(state.ai.canRetryFailed.value, true); assert.ok(button(state.view, "按当前草稿重试"));
+  await state.ai.retryFailed();
+  assert.equal(state.calls.run.length, 2); assert.notEqual(state.calls.run[1].input.clientRequestId, original.clientRequestId);
+  assert.equal(state.calls.save, 2); assert.equal(state.ai.activeJob.value.taskId, 91); assert.equal(state.calls.apply.length, 0);
 });

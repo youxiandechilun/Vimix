@@ -125,7 +125,7 @@ test("真实本机HTTP在模型完成前收到正文，工具完成后不再停�
   await fixture.assertClean();
 });
 
-test("CHAT断流自动恢复时先撤销失败草稿，完整快照不拼接两次模型尝试", { timeout: 15_000 }, async context => {
+test("CHAT断流自动恢复保留已显示文字并标未完成，正式结果只取成功尝试", { timeout: 15_000 }, async context => {
   let calls = 0;
   const fixture = await harness(context, (_body, _request, response) => {
     calls++;
@@ -138,9 +138,9 @@ test("CHAT断流自动恢复时先撤销失败草稿，完整快照不拼接两�
   assert.equal(calls, 2);
   assertResult(fixture.results[0]?.body, unitId, "恢复后的完整回复");
   const received = snapshots(fixture.callbacks);
-  assert.ok(received.some(value => Array.isArray(value.messages) && value.messages.length === 0
-    && String(value.progressText).includes("正在自动重连")));
-  assert.equal(text(received.at(-1) ?? {}), "恢复后的完整回复");
+  assert.ok(received.some(value => text(value).includes("失败尝试的半截内容")
+    && text(value).includes("本段输出未完成")));
+  assert.match(text(received.at(-1) ?? {}), /失败尝试的半截内容[\s\S]*本段输出未完成[\s\S]*恢复后的完整回复/);
   assert.ok(received.every(value => !text(value).includes("失败尝试的半截内容恢复后的完整回复")));
   const billing = billingCallbacks(fixture.callbacks);
   assert.equal(new Set(billing.authorized.map(charge => charge.runId)).size, 1);

@@ -104,6 +104,25 @@ class ModelPreferenceMysqlTest {
         assertThrows(BusinessException.class, () -> catalog.resolve(5, Kind.IMAGE, null));
     }
 
+    @Test void conditionalLocalInitializationCannotOverwriteAnExplicitSelectionAndCanFillAnEmptySpeechRow() {
+        var jdbc=new JdbcTemplate(source);var now=Clock.systemUTC().instant();
+        for(long id: new long[]{6,7,8})jdbc.update("INSERT INTO user_account(id,nickname,created_at,updated_at) VALUES (?,'本机默认隔离测试',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))",id);
+        jdbc.update("INSERT INTO model_config(id,code,display_name,kind,protocol,provider,base_url,model_id,enabled,created_at,updated_at) VALUES"
+                +" (10,'cloud-voice-default-proof','用户选择的云端配音','SPEECH','openai-speech','cloud','https://cloud.invalid/v1','voice',1,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3)),"
+                +" (12,'local-voice-default-proof','本机配音','SPEECH','openai-speech','local','http://127.0.0.1:18091/v1','qwen3-tts-1.7b-local',1,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))");
+        assertEquals(1,mapper.initializePreference(6,"TRANSCRIPTION",null,now));
+        assertNull(mapper.preferences(6).getFirst().modelConfigId());
+        mapper.upsertPreference(7,"SPEECH",10L,null,now);
+        assertEquals(0,mapper.initializeEmptySpeechPreference(7,12,now));
+        assertEquals(0,mapper.initializePreference(7,"SPEECH",12L,now));
+        assertEquals(10L,mapper.preferences(7).getFirst().modelConfigId());
+        mapper.upsertPreference(8,"SPEECH",null,null,now);
+        assertEquals(1,mapper.initializeEmptySpeechPreference(8,12,now));
+        assertEquals(12L,mapper.preferences(8).getFirst().modelConfigId());
+        assertEquals(0,mapper.initializePreference(8,"SPEECH",10L,now));
+        assertEquals(12L,mapper.preferences(8).getFirst().modelConfigId());
+    }
+
     private void script(String file) throws Exception {
         Path root = Files.isDirectory(Path.of("database")) ? Path.of("database") : Path.of("..", "database");
         try (Connection connection = source.getConnection(); Reader reader = Files.newBufferedReader(root.resolve(file))) {

@@ -2,10 +2,10 @@
 
 使用 Qwen 官方 `Qwen3-TTS-12Hz-1.7B-CustomVoice`，通过本机回环 HTTP 接口接入 Vimix 的 `openai-speech` 协议。Whisper 使用另一个短生命周期进程，两者通过 `data/run/local-audio-gpu.lock` 串行使用显卡；一次请求完成后进程退出，释放模型显存。
 
-## 当前部署
+## 已验证的部署方式
 
-- Python 3.12 独立环境：`E:\Vimix\data\runtime\speech-venv`。
-- GPU 运行库：官方 PyTorch 2.8.0／torchaudio 2.8.0，CUDA 12.8 版，支持 RTX 5060 的 Blackwell 架构。
+- Python 3.12 独立环境：仓库内 `data/runtime/speech-venv`（Windows 使用 `Scripts/python.exe`，其他平台使用 `bin/python`）。
+- 一套已验证的 GPU 运行库为官方 PyTorch 2.8.0／torchaudio 2.8.0、CUDA 12.8、RTX 5060。其他硬件应按自身驱动和 PyTorch 支持重新验证，不能把这台开发机器的组合当成通用硬件要求。
 - 配音模型：`data/models/speech/Qwen3-TTS-12Hz-1.7B-CustomVoice`，官方版本 `0c0e3051f131929182e2c023b9537f8b1c68adfe`。
 - Whisper：`data/models/whisper/large-v3`，CUDA／float16，独立 `.venv`，不自动降级到 CPU 或小模型。
 - 服务地址：`http://127.0.0.1:18091/v1`，只监听本机回环地址。
@@ -13,7 +13,7 @@
 
 ## 启停
 
-在 `E:\Vimix` 中执行：
+从当前仓库根目录执行；下面是 Windows 命令：
 
 ```powershell
 .venv\Scripts\python.exe scripts\manage.py start speech
@@ -21,7 +21,9 @@
 .venv\Scripts\python.exe scripts\manage.py stop speech
 ```
 
-模型完整下载后，统一的 `manage.py start` 也会启动 speech。Whisper 由后端在收到转写任务时按需启动，不需要常驻端口。这里没有添加 Windows 开机任务。
+模型完整下载后，统一的 `manage.py start`、`start backend` 或 `start desktop` 也会启动 speech。Whisper 由后端在收到转写任务时按需启动，不需要常驻端口。这里没有添加 Windows 开机任务。
+
+子进程沿用启动服务所用的 Python 解释器。FFmpeg 使用 `--ffmpeg`、`VIMIX_FFMPEG` 或 PATH 配置，不依赖特定机器的工具目录。
 
 ## 使用
 
@@ -50,7 +52,17 @@ data\runtime\speech-venv\Scripts\python.exe -m pip install -r integrations\speec
 
 服务生成时强制离线加载，不发送口播文案到云端。首次模型文件下载需要联网，模型下载和本机生成是不同阶段。
 
-实际 CUDA 生成验证成功后，可通过 `configure_vimix.py` 登记到 Vimix。`--local-bootstrap` 使用仓库已有本机数据库部署配置，仅允许 local 环境与回环数据库，只登记固定的本机供应商、配音模型及零价格，记录 `LOCAL_SPEECH_DEPLOY` 审计；不改变管理员、用户、登录会话或其他模型。Web 管理接口模式则使用 `VIMIX_ADMIN_USERNAME`／`VIMIX_ADMIN_PASSWORD`。
+实际 CUDA 生成验证成功后，可通过 `configure_vimix.py` 登记到 Vimix。`--local-bootstrap` 使用仓库已有本机数据库部署配置，仅允许 local 环境与回环数据库，只登记固定的本机供应商、配音模型及零价格，记录 `LOCAL_SPEECH_DEPLOY` 审计；不改变管理员、用户、登录会话或其他模型。Web 管理接口模式则使用 `VIMIX_ADMIN_USERNAME`／`VIMIX_ADMIN_PASSWORD`，必须显式提供密码，脚本不再内置管理员密码。
+
+登记会修改本机配置，必须显式添加 `--run`。`--select-demo` 还会改变验收账号的语音偏好，未指定时保留原偏好。账号从验收环境变量或本机开发 seed 读取，不在脚本复制密码。
+
+```powershell
+.venv\Scripts\python.exe integrations\speech\configure_vimix.py --help
+.venv\Scripts\python.exe integrations\speech\configure_vimix.py --run --local-bootstrap
+.venv\Scripts\python.exe scripts\manage.py check integrations
+```
+
+自动 `check integrations` 只运行离线替身测试，不下载模型、不生成配音、不执行上述登记，也不证明 CUDA 已可用。下载、实际生成验证、登记配置与自动回归应分别记录结果。
 
 ## 日志与诊断
 

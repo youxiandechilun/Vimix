@@ -1,4 +1,4 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { ServerResponse } from "node:http";
 
 /**
  * 本机开发模拟模型（仅 local 环境）：实现 OpenAI Chat Completions 流式协议，供 SDK 原生 provider 调用。
@@ -23,8 +23,19 @@ function marker(system: string, name: string): string | null {
 function tryJson(text: string): Record<string, unknown> | null {
   const start = text.indexOf("{");
   if (start < 0) return null;
+  let depth = 0, quoted = false, escaped = false, end = text.length;
+  for (let i = start; i < text.length; i++) {
+    const char = text[i];
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') quoted = false;
+    } else if (char === '"') quoted = true;
+    else if (char === "{") depth++;
+    else if (char === "}" && --depth === 0) { end = i + 1; break; }
+  }
   try {
-    const value: unknown = JSON.parse(text.slice(start));
+    const value: unknown = JSON.parse(text.slice(start, end));
     return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
   } catch {
     return null;
@@ -206,6 +217,7 @@ function decide(purpose: string, system: string, messages: ChatMessage[], tools:
 
   if (purpose === "STUDIO") {
     const input = tryJson(userText) ?? {};
+    if (input.operation === "SCRIPT_CREATE" || input.operation === "SCRIPT_RECOMMEND") throw new Error("开发模拟模型不创作剧本，请选择真实文字模型；未提供固定示例或伪造创作结果。");
     const script = typeof input.script === "string" ? input.script : "";
     const warnings = ["开发模拟：仅用于验证任务、费用与结构回填，不代表真实模型的剧本理解或画面质量。"];
     if (input.operation === "ASSETS") {
@@ -233,12 +245,18 @@ function decide(purpose: string, system: string, messages: ChatMessage[], tools:
 
   if (purpose === "ANALYSIS") {
     const referenceId = Number(marker(system, "参考视频ID") ?? "0");
+    const evidencePages = toolResults.map(tryJson).filter((item): item is Record<string, unknown> => item !== null && Array.isArray(item.shots));
+    const latestPage = studioRecord(evidencePages.at(-1)?.page);
     if (!done("vimix_media_evidence") && tools.has("vimix_media_evidence")) {
-      return { call: { name: "vimix_media_evidence", args: { referenceId, maxFrames: 6 } } };
+      return { call: { name: "vimix_media_evidence", args: { referenceId, maxFrames: 24, startShot: 1 } } };
+    }
+    if (latestPage.hasMore === true && Number(latestPage.nextStartShot) > 0 && tools.has("vimix_media_evidence")) {
+      return { call: { name: "vimix_media_evidence", args: { referenceId, maxFrames: 24, startShot: Number(latestPage.nextStartShot) } } };
     }
     if (!done("vimix_analysis_save") && tools.has("vimix_analysis_save")) {
-      const evidence = tryJson(toolResults[0] ?? "") ?? {};
+      const evidence = evidencePages[0] ?? {};
       const cuts = Array.isArray(evidence.shots) ? (evidence.shots as { startSec: number; endSec: number }[]) : [];
+      const sampled = new Set(evidencePages.flatMap(page => studioRows(page.frames).map(frame => Number(frame.shotIndex))));
       return {
         call: {
           name: "vimix_analysis_save",
@@ -246,9 +264,14 @@ function decide(purpose: string, system: string, messages: ChatMessage[], tools:
             referenceId,
             contentType: "口播／生活方式",
             summary: "（开发模拟）开场提问引入，中段展示细节，结尾互动收束。",
-            coverage: `已分析镜头 ${cuts.length} 段；未接入转写与音频解释能力，口播与音乐判断为未分析。`,
+            coverage: `（开发模拟）镜头时间轴 ${cuts.length} 段，已读取 ${sampled.size} 镜证据帧；描述是模拟数据，非真实画面识别。实际转写由服务端保留。`,
             transcript: [],
-            shots: cuts.slice(0, 20).map((c, i) => ({ startSec: c.startSec, endSec: c.endSec, framing: i === 0 ? "近景" : "中景", subject: "人物", action: "面向镜头讲述", evidenceFrame: `frame-${i + 1}` })),
+            shots: cuts.map((c, i) => ({ startSec: c.startSec, endSec: c.endSec,
+              framing: sampled.has(i + 1) ? "（开发模拟）中景" : null,
+              subject: sampled.has(i + 1) ? "（开发模拟）人物" : null,
+              action: sampled.has(i + 1) ? "（开发模拟）人物站立" : null,
+              scene: sampled.has(i + 1) ? "（开发模拟）室内" : null,
+              evidenceFrame: sampled.has(i + 1) ? `frame-${i + 1}` : null })),
             structure: { hook: "开场直接抛出问题", progression: "细节特写推进", sellingPoints: "以真实使用呈现", ending: "引导评论互动" },
             template: "【钩子提问】→【细节特写】→【使用演示】→【互动收尾】，主体与卖点可替换。",
             findings: [{ claim: "开场 3 秒内出现人物正脸", basis: "OBSERVED", evidence: "frame-1" }, { claim: "节奏偏快", basis: "INFERRED", evidence: "镜头平均时长" }],
@@ -269,8 +292,9 @@ function decide(purpose: string, system: string, messages: ChatMessage[], tools:
   }
 
   if (purpose === "DISTILL") {
-    const creatorId = Number(marker(system, "博主ID") ?? "0");
-    const series = marker(system, "系列") ?? "默认系列";
+    const creator = marker(system, "博主ID");
+    const creatorId = creator === null ? null : Number(creator);
+    const series = marker(system, "规则名称") ?? marker(system, "系列") ?? "默认系列";
     const ids = (marker(system, "分析ID") ?? "").split(",").map((v) => Number(v)).filter((v) => v > 0);
     if (!done("vimix_analysis_get") && tools.has("vimix_analysis_get")) {
       return { call: { name: "vimix_analysis_get", args: { analysisIds: ids } } };
@@ -280,7 +304,7 @@ function decide(purpose: string, system: string, messages: ChatMessage[], tools:
         call: {
           name: "vimix_profile_save",
           args: {
-            creatorId, seriesName: series, analysisIds: ids, confidence: ids.length >= 3 ? "STABLE" : "PRELIMINARY",
+            creatorId, seriesName: series, analysisIds: ids, confidence: creatorId !== null && ids.length >= 3 ? "STABLE" : "PRELIMINARY",
             strategy: "（开发模拟）面向日常护理人群，以真实体验切入。", structure: "提问开场 → 细节 → 演示 → 互动",
             audiovisual: "近景为主、自然光、快切 3—5 秒一镜", variables: "主题、主体、卖点事实、场景",
             evidence: `样本分析 ${ids.length} 条`, counterExamples: "样本不足时不视为稳定习惯",
@@ -293,6 +317,8 @@ function decide(purpose: string, system: string, messages: ChatMessage[], tools:
   }
 
   const wantsPlan = /方案|分镜|脚本|视频|做一条|准备|复刻|生成|拍/.test(userText);
+  if (wantsPlan && tools.has("vimix_plan_save_batch") && !tools.has("vimix_plan_save"))
+    return { text: "（开发模拟）当前模拟器不支持长视频分批编排，未保存方案；请选择可用的真实文字模型。" };
   if (wantsPlan && tools.has("vimix_plan_save")) {
     if (!done("vimix_project_get") && tools.has("vimix_project_get")) {
       return { call: { name: "vimix_project_get", args: {} } };
@@ -309,13 +335,18 @@ function sse(res: ServerResponse, payload: unknown): void {
   res.write(`data: ${JSON.stringify(payload)}\n\n`);
 }
 
-export async function handleDevSimulator(req: IncomingMessage, res: ServerResponse, body: unknown): Promise<void> {
+export async function handleDevSimulator(res: ServerResponse, body: unknown): Promise<void> {
   const request = (body ?? {}) as { model?: string; messages?: ChatMessage[]; tools?: { function?: { name?: string } }[] };
   const messages = Array.isArray(request.messages) ? request.messages : [];
   const system = messages.filter((m) => m.role === "system").map((m) => textOf(m.content)).join("\n");
   const purpose = marker(system, "单元用途") ?? "CHAT";
   const tools = new Set((request.tools ?? []).map((t) => t.function?.name ?? "").filter(Boolean));
   const decision = decide(purpose, system, messages, tools);
+  if (purpose === "STUDIO" && tools.has("submit_result") && decision.text) {
+    // Development fixtures use the same native structured-output protocol as production.
+    decision.call = { name: "submit_result", args: JSON.parse(decision.text) as Record<string, unknown> };
+    delete decision.text;
+  }
   const promptChars = messages.reduce((n, m) => n + textOf(m.content).length + JSON.stringify(m.tool_calls ?? "").length, 0);
   const prompt = Math.max(1, Math.ceil(promptChars / 2));
   const hasToolTurn = messages.some((m) => m.role === "tool");

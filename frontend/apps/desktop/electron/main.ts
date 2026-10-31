@@ -1,11 +1,11 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
-import { access, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCapturePlan } from "./capture.js";
 import { registerSourceAccountIpc } from "./sourceAccounts.js";
 import { registerProjectExportIpc } from "./projectExport.js";
 import { localProjectRendererAllowed, registerLocalProjectIpc } from "./localProjectIpc.js";
+import { downloadFile } from "./fileDownload.js";
 
 /**
  * Electron 主进程：无边框窗口、窗口控制、文件下载与抖音原站登录会话交接。
@@ -56,38 +56,8 @@ ipcMain.handle("window:close", (event) => BrowserWindow.fromWebContents(event.se
 ipcMain.handle("app:config", () => ({ apiBase, platform: process.platform, version: app.getVersion() }));
 
 /** 下载受控签名地址到用户设置的下载目录；只接受业务后端地址。 */
-ipcMain.handle("file:download", async (_event, url: unknown, fileName: unknown, directory: unknown) => {
-  if (typeof url !== "string" || !url.startsWith(apiBase + "/api/v1/public/files/")) {
-    return { ok: false, message: "下载地址无效" };
-  }
-  const safeName = String(fileName ?? "vimix-file").replace(/[\\/:*?"<>|]/g, "_").slice(0, 120) || "vimix-file";
-  const dir = typeof directory === "string" && directory.trim() ? directory : app.getPath("downloads");
-  try {
-    const response = await fetch(url);
-    if (!response.ok) return { ok: false, message: `下载失败（HTTP ${response.status}）` };
-    await mkdir(dir, { recursive: true });
-    const target = await uniquePath(dir, safeName);
-    await writeFile(target, Buffer.from(await response.arrayBuffer()));
-    return { ok: true, path: target };
-  } catch {
-    return { ok: false, message: "下载失败，请检查目录权限或磁盘空间" };
-  }
-});
-
-/** 同名文件不覆盖：依次追加 (1)、(2)… */
-async function uniquePath(dir: string, name: string): Promise<string> {
-  const ext = path.extname(name);
-  const base = name.slice(0, name.length - ext.length);
-  for (let i = 0; i < 1000; i++) {
-    const candidate = path.join(dir, i === 0 ? name : `${base} (${i})${ext}`);
-    try {
-      await access(candidate);
-    } catch {
-      return candidate;
-    }
-  }
-  return path.join(dir, `${base}-${Date.now()}${ext}`);
-}
+ipcMain.handle("file:download", (_event, url: unknown, fileName: unknown, directory: unknown) =>
+  downloadFile({ apiBase, url, fileName, directory, defaultDirectory: app.getPath("downloads") }));
 
 ipcMain.handle("dialog:choose-directory", async (event, current: unknown) => {
   const win = BrowserWindow.fromWebContents(event.sender);

@@ -151,6 +151,26 @@ class OpenAiMediaAdapterTest {
     }
 
     @Test
+    void compressedMultipartFileRemainsReadableUntilTheRequestFinishes() throws Exception {
+        var image = new BufferedImage(1000, 600, BufferedImage.TYPE_INT_RGB);
+        var random = new java.util.Random(43);
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) image.setRGB(x, y, random.nextInt(0x1000000));
+        }
+        Path source = dir.resolve("large-reference.png");
+        try { ImageIO.write(image, "png", source.toFile()); }
+        finally { image.flush(); }
+        byte[] original = Files.readAllBytes(source);
+        assertTrue(original.length > 1024 * 1024);
+        Submission result = adapter().submit(input(model("openai-image", 0), Kind.IMAGE, 0, source));
+        assertTrue(Files.size(result.resultFile()) > 0);
+        String body = lastBodies.get("/v1/images/edits");
+        assertTrue(body.contains("Content-Type: image/jpeg\r\n\r\n"));
+        assertTrue(body.length() > 100_000, "流式请求必须实际读取压缩图正文");
+        org.junit.jupiter.api.Assertions.assertArrayEquals(original, Files.readAllBytes(source));
+    }
+
+    @Test
     void imageToVideoSendsFirstFrameThenPollsUntilDoneAndTrims() throws Exception {
         Path in = dir.resolve("first.png");
         Files.write(in, png);

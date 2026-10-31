@@ -17,6 +17,7 @@ import os
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -95,7 +96,7 @@ class SpeechEngine:
                 body.write_text(json.dumps(request, ensure_ascii=False), encoding="utf-8")
                 wav = folder / "speech.wav"
                 with (folder / "worker.log").open("wb") as log:
-                    process = subprocess.Popen([str(ROOT / "data/runtime/speech-venv/Scripts/python.exe"),
+                    process = subprocess.Popen([sys.executable,
                         "-I", str(ROOT / "integrations/speech/worker.py"), "--request", str(body), "--output", str(wav),
                         "--model-dir", str(self.model_dir), "--precision", self.precision],
                         stdout=log, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
@@ -134,7 +135,7 @@ def main():
     parser.add_argument("--port", type=int, default=18091)
     parser.add_argument("--precision", choices=("bf16", "nf4"), default="bf16")
     parser.add_argument("--model-dir", type=Path, default=ROOT / "data/models/speech/Qwen3-TTS-12Hz-1.7B-CustomVoice")
-    parser.add_argument("--ffmpeg", default=shutil.which("ffmpeg") or str(Path("E:/tools/ffmpeg-9.0.2-essentials_build/bin/ffmpeg.exe")))
+    parser.add_argument("--ffmpeg", default=os.environ.get("VIMIX_FFMPEG") or shutil.which("ffmpeg") or "ffmpeg")
     args = parser.parse_args()
     token_path = ROOT / "data/secrets/local-speech-token.txt"
     token_path.parent.mkdir(parents=True, exist_ok=True)

@@ -1,12 +1,13 @@
 """易支付本机联调（假网关）：验证跳转签名、主动查询到账、异步通知到账与篡改拒绝，结束后恢复原支付通道。
 
 假网关实现通用 epay 协议的 submit.php／api.php 并按同一 MD5 规则签名；不代表任何真实平台已联调通过。
-用法：python scripts\\epay_local_check.py（需 backend 已启动，仅 local）
+用法：python scripts\\epay_local_check.py --run（需 backend 已启动，仅 local）
 """
 
 from __future__ import annotations
 
 import hashlib
+import argparse
 import json
 import sys
 import threading
@@ -18,6 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from local_e2e import BASE, OPENER, Api  # noqa: E402
 from real_model_check import AdminApi  # noqa: E402
+from acceptance_support import add_run_flag, require_run, development_credentials
 
 KEY = "local-epay-test-key"
 PID = "1001"
@@ -75,9 +77,14 @@ def notify(order_no: str, money: str, tamper: bool = False) -> str:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_run_flag(parser)
+    args = parser.parse_args()
+    require_run(parser, args)
     sys.stdout.reconfigure(encoding="utf-8")
     admin = AdminApi()
-    admin.token = admin.ok("POST", "/auth/login", {"username": "admin", "password": "Vimix-Admin-2026"})["token"]
+    username, password = development_credentials(admin=True)
+    admin.token = admin.ok("POST", "/auth/login", {"username": username, "password": password})["token"]
     before = next(c for c in admin.ok("GET", "/payment-channels") if c["channel"] == "ONLINE")
     # 密钥不会从接口返回，已存在的易支付配置不能在联调后无损恢复。
     if before["provider"] == "EPAY":
@@ -92,7 +99,8 @@ def main() -> int:
                                                       "config": {"gateway": f"http://127.0.0.1:{PORT}/", "payTypes": ["alipay", "wxpay"],
                                                                  "notifyBaseUrl": "http://127.0.0.1:18080"}})
         api = Api()
-        api.token = api.ok("POST", "/auth/login/password", {"identifier": "demo", "password": "Vimix-Demo-2026"})["token"]
+        username, password = development_credentials()
+        api.token = api.ok("POST", "/auth/login/password", {"identifier": username, "password": password})["token"]
         overview = api.ok("GET", "/credits")
         results.append(("支付状态", overview["payment"]["provider"] == "EPAY" and overview["payment"]["payTypes"] == ["alipay", "wxpay"],
                         json.dumps(overview["payment"], ensure_ascii=False)))

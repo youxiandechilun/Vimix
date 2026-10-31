@@ -2,11 +2,12 @@ import { access,readFile } from "node:fs/promises";
 import { createHash,randomUUID } from "node:crypto";
 import vm from "node:vm";
 import ts from "typescript";
+import { originalRoot as root } from "./laoma-original-host.mjs";
 
-const root=process.env.LAOMA_ORIGINAL_ROOT??"C:/Users/chilun/Desktop/老马/analysis/extracted/renderer-dist";
-export async function hasOriginalAssetArtifacts(includeModels=true){try{await Promise.all(["main.js","chunk-EHNCYQAV.js",...(includeModels?["chunk-5IELXOV3.js"]:[])].map(name=>access(`${root}/${name}`)));return true;}catch{return false;}}
+export async function hasOriginalAssetArtifacts(includeModels=true){if(!root)return false;try{await Promise.all(["main.js","chunk-EHNCYQAV.js",...(includeModels?["chunk-5IELXOV3.js"]:[])].map(name=>access(`${root}/${name}`)));return true;}catch{return false;}}
 const hash=value=>createHash("sha256").update(value).digest("hex");
 async function selected(name,sha,records){
+  if(!root)throw Error("Set LAOMA_ORIGINAL_ROOT to the verified original renderer directory");
   const bytes=await readFile(`${root}/${name}`);if(hash(bytes)!==sha)throw Error(`Original source changed: ${name}`);
   const source=ts.createSourceFile(name,bytes.toString("utf8"),ts.ScriptTarget.ESNext,true),wanted=new Map(records.map(item=>[item.name,item])),code=[];
   function take(node,variable=false){const item=wanted.get(node.name?.getText(source));if(!item)return;const raw=node.getText(source);

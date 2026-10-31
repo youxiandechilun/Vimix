@@ -57,4 +57,25 @@ class WorkbenchAudioAttachmentsControllerTest {
                 .andExpect(status().isBadRequest());
         verifyNoInteractions(chat);
     }
+
+    @Test void fileOnlyMessagePreservesEmptyTextAndAttachmentIdsAtTheHttpBoundary() throws Exception {
+        mvc.perform(post("/api/v1/projects/3/messages")
+                .requestAttr(AuthInterceptor.USER_ATTR, new CurrentUser(7))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"text\":\"\",\"clientMessageId\":\"file-only\",\"attachmentAssetIds\":[31,42]}"))
+                .andExpect(status().isOk());
+        var request = ArgumentCaptor.forClass(ChatService.SendRequest.class);
+        verify(chat).send(eq(7L), eq(3L), request.capture());
+        assertEquals("", request.getValue().text());
+        assertEquals(List.of(31L, 42L), request.getValue().attachmentAssetIds());
+    }
+
+    @Test void moreThanSixteenAttachmentsIsRejectedBeforeChatOrBilling() throws Exception {
+        mvc.perform(post("/api/v1/projects/3/messages")
+                .requestAttr(AuthInterceptor.USER_ATTR, new CurrentUser(7))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"text\":\"\",\"clientMessageId\":\"too-many\",\"attachmentAssetIds\":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17]}"))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(chat);
+    }
 }

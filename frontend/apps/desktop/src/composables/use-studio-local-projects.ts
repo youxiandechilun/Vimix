@@ -1,6 +1,7 @@
 import { computed, onBeforeUnmount, ref, watch, type Ref } from "vue";
 import { errorMessage, getToken } from "@/api/http";
 import { readStudio, type StudioDocument } from "@/creation/studio-document";
+import { studioDraftFingerprint } from "@/creation/studio-draft-fingerprint";
 
 export interface StudioLocalRevision { projectId:number;title:string;revision:string;shots:number }
 export interface StudioLocalPending { projectId:number;title:string;createdAt:string }
@@ -23,7 +24,7 @@ export function useStudioLocalProjects(options:Options){
   const valid=(context:Context)=>!disposed&&active===context&&options.ownerId.value===context.owner&&options.projectId.value===context.id&&getToken()===context.token&&directory.value===context.directory;
   const settingsKey=(owner:number)=>`vimix.local-project-settings.v1:${owner}`;
   function persistSettings(){if(loadingSettings||!options.ownerId.value)return;try{localStorage.setItem(settingsKey(options.ownerId.value),JSON.stringify({directory:directory.value,concurrency:concurrency.value,retryCount:retryCount.value}));}catch{error.value="本地项目设置未能保存";}}
-  function signature(){return JSON.stringify({title:options.title.value,document:readStudio(options.document.value)});}
+  function signature(){return studioDraftFingerprint(options.title.value,options.document.value);}
   async function writeDraft(context=active){
     if(!native||!context||!valid(context)||!context.loaded||context.blocked||draftRecovery.value||!options.ready.value)return false;
     try{const next=signature();if(next===context.signature)return true;
@@ -39,7 +40,7 @@ export function useStudioLocalProjects(options:Options){
     const context:Context={owner:options.ownerId.value,id:options.projectId.value,token:getToken()!,directory:directory.value,sequence:mine,loaded:false,blocked:false,signature:""};active=context;
     try{const record=await native.readDraft(context.id,context.token,context.directory);if(!valid(context))return;
       if(record){if(record.project.id!==context.id)throw Error("本地草稿不属于当前项目");const recovered=readStudio(record.project.document);
-        const prior=JSON.stringify({title:record.project.title,document:recovered});
+        const prior=studioDraftFingerprint(record.project.title,recovered);
         const cloudSavedAt=options.updatedAt?.value,newer=!cloudSavedAt||Date.parse(record.savedAt)>Date.parse(cloudSavedAt);
         if(newer&&prior!==signature())draftRecovery.value={projectId:context.id,title:record.project.title,savedAt:record.savedAt,document:recovered};
         else{context.signature=prior;draftSavedAt.value=record.savedAt;}}
@@ -99,12 +100,16 @@ export function useStudioLocalProjects(options:Options){
     const recovery=draftRecovery.value,context=active;if(!recovery||!context||!valid(context)||recovery.projectId!==context.id)return null;
     // The caller obtains confirmation in its centered modal before invoking this method.
     const restored=apply?readStudio(JSON.parse(JSON.stringify(recovery.document))):null;
-    if(apply&&native){try{const before=signature(),recoveryBefore=JSON.stringify(recovery),title=options.title.value,document=JSON.parse(JSON.stringify(readStudio(options.document.value)));
-      await native.saveDraft(context.id,title,document,context.token,context.directory);if(!valid(context))return null;
-      if(before!==signature()||draftRecovery.value!==recovery||JSON.stringify(draftRecovery.value)!==recoveryBefore){error.value="备份期间当前稿或恢复记录已变化，原恢复稿未应用";return null;}}
+    if(native){try{const before=signature(),recoveryBefore=JSON.stringify(recovery),title=options.title.value,document=JSON.parse(JSON.stringify(readStudio(options.document.value)));
+      // Native saves archive the previous local draft before atomically replacing it.
+      // Both choices must finish this write before acknowledging the recovery prompt.
+      const saved=await native.saveDraft(context.id,title,document,context.token,context.directory);if(!valid(context))return null;
+      if(before!==signature()||draftRecovery.value!==recovery||JSON.stringify(draftRecovery.value)!==recoveryBefore){error.value="备份期间当前稿或恢复记录已变化，原恢复稿未应用";return null;}
+      draftSavedAt.value=saved.savedAt;}
       catch(cause){if(valid(context))error.value=errorMessage(cause);return null;}}
     draftRecovery.value=null;
-    if(!apply)void writeDraft(context);return restored;
+    if(!apply){context.signature=signature();error.value="";}
+    return restored;
   }
   async function saveCheckpoint(episodeId:string|null,raw:string|null){const context=active;if(!native||!context||!valid(context))return false;try{await native.saveCheckpoint(context.id,episodeId,raw,context.token,context.directory);return valid(context);}catch(cause){if(valid(context))error.value=errorMessage(cause);return false;}}
   async function readCheckpoint(episodeId:string|null){const context=active;if(!native||!context||!valid(context))return null;try{const raw=await native.readCheckpoint(context.id,episodeId,context.token,context.directory);return valid(context)?raw:null;}catch(cause){if(valid(context))error.value=errorMessage(cause);return null;}}

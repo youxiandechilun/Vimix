@@ -18,6 +18,8 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 public class AgentHostClient {
 
+    public record Recovery(String unitId, String state, boolean executionEnded, boolean billingConfirmed) {}
+
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3))
             .proxy(HttpClient.Builder.NO_PROXY).build();
     private final JsonMapper json;
@@ -51,6 +53,50 @@ public class AgentHostClient {
             return post("/units/" + unitId + "/cancel", "{}").statusCode() == 200;
         } catch (BusinessException ex) {
             return false;
+        }
+    }
+
+    /** Only queries or redelivers the original receipt; never starts a new model run. */
+    public Recovery recovery(String unitId, boolean redeliver) {
+        String path = "/units/" + java.net.URLEncoder.encode(unitId, java.nio.charset.StandardCharsets.UTF_8)
+                + (redeliver ? "/recover" : "/recovery");
+        HttpResponse<String> response;
+        if (redeliver) response = post(path, "{}");
+        else {
+            HttpRequest request = HttpRequest.newBuilder(URI.create(properties.agentHostUrl() + path))
+                    .timeout(Duration.ofSeconds(5)).header("X-Internal-Token", properties.internalToken()).GET().build();
+            try { response = http.send(request, HttpResponse.BodyHandlers.ofString()); }
+            catch (IOException ex) { throw new BusinessException(ErrorCode.AGENT_UNAVAILABLE, "原任务服务暂不可达"); }
+            catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new BusinessException(ErrorCode.AGENT_UNAVAILABLE, "原任务核实已中断");
+            }
+        }
+        if (response.statusCode() == 404) return new Recovery(unitId, "UNAVAILABLE", false, false);
+        if (response.statusCode() != 200 && response.statusCode() != 202)
+            throw new BusinessException(ErrorCode.AGENT_UNAVAILABLE, "暂时无法核实原任务");
+        try {
+            JsonNode result = json.readTree(response.body());
+            if (!unitId.equals(result.path("unitId").asString())) throw new IllegalArgumentException("unit identity");
+            String state = result.path("state").asString();
+            if (!java.util.Set.of("RUNNING", "DELIVERY_PENDING", "DELIVERED", "UNAVAILABLE", "STOPPED").contains(state))
+                throw new IllegalArgumentException("recovery state");
+            return new Recovery(unitId, state, result.path("executionEnded").asBoolean(false), result.path("billingConfirmed").asBoolean(false));
+        } catch (RuntimeException invalid) {
+            throw new BusinessException(ErrorCode.AGENT_UNAVAILABLE, "原任务状态暂不可用");
+        }
+    }
+
+    public boolean stopWaiting(String unitId) {
+        HttpResponse<String> response = post("/units/" + java.net.URLEncoder.encode(unitId,
+                java.nio.charset.StandardCharsets.UTF_8) + "/stop-waiting", "{}");
+        if (response.statusCode() != 200) throw new BusinessException(ErrorCode.CONFLICT, "原任务仍可能执行，请先核实原任务");
+        try {
+            JsonNode result = json.readTree(response.body());
+            return unitId.equals(result.path("unitId").asString()) && result.path("executionEnded").asBoolean(false)
+                    && java.util.Set.of("STOPPED", "ALREADY_STOPPED").contains(result.path("state").asString());
+        } catch (RuntimeException invalid) {
+            throw new BusinessException(ErrorCode.AGENT_UNAVAILABLE, "原任务停止状态暂未确认，请再次核实");
         }
     }
 

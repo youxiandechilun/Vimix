@@ -6,7 +6,7 @@ source/host/backend 已启动，开发账号已有博主（scripts\\local_e2e.py
 商品图建成一份商品资料并选入项目，要求每个镜头都出现该商品：验证“资料图 → 图像编辑出本镜首帧 → 图生视频（资料图作参考图）”
 后各镜商品外观一致。生成后对每镜抽帧（开头／中间／结尾），与商品图、编辑首帧拼成对比图。
 
-用法：python scripts\\real_media_check.py --image <商品图片.jpg|png> [--shots 3]
+用法：python scripts\\real_media_check.py --run --image <商品图片.jpg|png> [--shots 3]
 输出：docs\\03_验收\\真实模型联调\\media-<日期>[-n].md 与同名 -frames.jpg（只含任务、计费与结果元数据，不含密钥）。
 """
 
@@ -24,6 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from demo_content import upload  # noqa: E402
 from local_e2e import OPENER, Api, wait  # noqa: E402
+from acceptance_support import add_run_flag, require_run, development_credentials
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "docs" / "03_验收" / "真实模型联调"
@@ -31,13 +32,18 @@ OUT = ROOT / "docs" / "03_验收" / "真实模型联调"
 
 def main(argv: list[str]) -> int:
     sys.stdout.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_run_flag(parser)
     parser.add_argument("--image", required=True, type=Path)
     parser.add_argument("--shots", type=int, default=3)
     args = parser.parse_args(argv)
+    require_run(parser, args)
+    if not args.image.is_file() or not 1 <= args.shots <= 20:
+        parser.error("--image 必须是现有文件，--shots 必须在 1—20 之间")
 
     api = Api()
-    api.token = api.ok("POST", "/auth/login/password", {"identifier": "demo", "password": "Vimix-Demo-2026"})["token"]
+    username, password = development_credentials()
+    api.token = api.ok("POST", "/auth/login/password", {"identifier": username, "password": password})["token"]
     creators = api.ok("GET", "/creators")
     if not creators:
         raise SystemExit("开发账号还没有博主，请先运行 scripts\\local_e2e.py")

@@ -91,6 +91,43 @@ class CreationStudioAiServiceTest {
         assertEquals(20,quote.priceVersionId());assertEquals(30,quote.maxPoints());assertEquals("文字模型",quote.modelName());
         assertEquals(BigDecimal.TEN,quote.rateOutput());verifyNoInteractions(billing,units,creation);
     }
+    @Test void screenplayCreationFreezesBriefAndDraftUsesExistingIdempotencyAndNeverWritesUserScript(){
+        String sourceJson=json.writeValueAsString(Map.of("schemaVersion",1,"script","","scriptDraft","用户正在编辑的旧草稿", "scriptBrief",CreationStudioScriptPolicyTest.brief(),
+                "assets",List.of(Map.of("id","unused","kind","prop","name","旧素材","imageUrl","https://unused.invalid/image"))));
+        var source=new com.vimix.workbench.model.CreationStudioModels.Row(4,2,sourceJson,now);
+        when(documents.find(4)).thenReturn(Optional.of(source));when(documents.lock(4)).thenReturn(Optional.of(source));
+        var request=new RunRequest("SCRIPT_CREATE",2,"request_test_1",10L,20L,"high",30L);
+        var quote=service.quote(7,4,new QuoteRequest("SCRIPT_CREATE",10L,"high",30L));assertEquals("SCRIPT_CREATE",quote.operation());
+        var job=service.run(7,4,request);assertEquals("",job.sourceScript());assertEquals("用户正在编辑的旧草稿",job.sourceScriptDraft());
+        assertEquals(CreationStudioScriptPolicyTest.brief(),job.scriptBrief());
+        var start=ArgumentCaptor.forClass(AgentUnitService.StartRequest.class);verify(units).start(start.capture());
+        assertTrue(start.getValue().text().contains("scriptBrief"));assertFalse(start.getValue().text().contains("unused.invalid"));
+        assertTrue(start.getValue().instructions().contains("影视编剧"));assertTrue(start.getValue().tools().isEmpty());
+        assertEquals(CreationStudioOutputSchema.forOperation("SCRIPT_CREATE"),start.getValue().outputSchema());
+        assertTrue(start.getValue().instructions().contains("submit_result"));
+        assertEquals(job.taskId(),service.run(7,4,request).taskId());verify(billing,times(1)).authorize(notNull());verify(units,times(1)).start(any());
+        verify(documents,never()).insert(anyLong(),anyString(),any());verify(documents,never()).update(anyLong(),anyLong(),anyString(),any());
+    }
+    @Test void invalidScreenplayBriefCannotReserveBudgetOrLaunchModel(){
+        var brief=CreationStudioScriptPolicyTest.brief();brief.put("characterCount",200);
+        var source=new com.vimix.workbench.model.CreationStudioModels.Row(4,2,json.writeValueAsString(Map.of("script","","scriptBrief",brief)),now);
+        when(documents.find(4)).thenReturn(Optional.of(source));when(documents.lock(4)).thenReturn(Optional.of(source));
+        assertThrows(BusinessException.class,()->service.run(7,4,new RunRequest("SCRIPT_CREATE",2,"request_test_1",10L,20L,"high",30L)));
+        verifyNoInteractions(billing,units,creation);
+    }
+    @Test void ideaRecommendationHasSeparateTaskAndPreservesFrozenBriefAndUserDraftWithoutImages(){
+        var brief=CreationStudioScriptPolicyTest.brief();brief.put("characters","");brief.put("scenes","");brief.put("props","");brief.put("dialogueStyle","");
+        var source=new com.vimix.workbench.model.CreationStudioModels.Row(4,2,json.writeValueAsString(Map.of("script","","scriptDraft","尚未确认的草稿","scriptBrief",brief)),now);
+        when(documents.find(4)).thenReturn(Optional.of(source));when(documents.lock(4)).thenReturn(Optional.of(source));
+        var quote=service.quote(7,4,new QuoteRequest("SCRIPT_RECOMMEND",10L,"high",30L));assertEquals("SCRIPT_RECOMMEND",quote.operation());
+        var request=new RunRequest("SCRIPT_RECOMMEND",2,"request_test_1",10L,20L,"high",30L);var job=service.run(7,4,request);
+        assertEquals(brief,job.scriptBrief());assertEquals("尚未确认的草稿",job.sourceScriptDraft());assertEquals("SCRIPT_RECOMMEND",job.operation());
+        var start=ArgumentCaptor.forClass(AgentUnitService.StartRequest.class);verify(units).start(start.capture());
+        assertTrue(start.getValue().text().contains("SCRIPT_RECOMMEND"));assertTrue(start.getValue().instructions().contains("等待用户调整后再创作剧本"));assertTrue(start.getValue().tools().isEmpty());
+        assertEquals(CreationStudioOutputSchema.forOperation("SCRIPT_RECOMMEND"),start.getValue().outputSchema());
+        assertEquals(job.taskId(),service.run(7,4,request).taskId());verify(billing,times(1)).authorize(notNull());verify(units,times(1)).start(any());
+        verify(documents,never()).update(anyLong(),anyLong(),anyString(),any());
+    }
     @Test void nullableTargetPreservesLegacyRequestBytesAndNewTargetsAffectHash() {
         String legacy="{\"operation\":\"ASSETS\",\"expectedRevision\":2,\"clientRequestId\":\"request_test_1\",\"textModelId\":10,\"priceVersionId\":20,\"reasoningEffort\":\"high\",\"maxPoints\":30}";
         assertEquals(legacy,json.writeValueAsString(REQUEST));
@@ -137,7 +174,7 @@ class CreationStudioAiServiceTest {
         var request=new RunRequest("ORIGINAL_ASSET_DESCRIPTION",2,"request_test_1",10L,20L,"high",30L,"actor",null,frozen);
         var job=service.run(7,4,request);assertEquals(new DescriptionTarget("actor","character"," 原目标 "," 原描述 "),job.targetAsset());
         var start=ArgumentCaptor.forClass(AgentUnitService.StartRequest.class);verify(units).start(start.capture());
-        assertEquals(frozen.get("system"),start.getValue().instructions());assertEquals(frozen.get("content"),start.getValue().text());
+        assertEquals(frozen.get("system"),start.getValue().instructions());assertEquals(frozen.get("content"),start.getValue().text());assertNull(start.getValue().outputSchema());
         assertEquals(8192,start.getValue().maxOutputTokens());assertTrue(start.getValue().exactInstructions());assertNull(start.getValue().expectedRouteProof());
         String raw=" \n{\"characters\":[ 未闭合原描述回包";service.complete(unit(),task.get(),new UnitResult("u","completed",raw,null,"run1",true));
         var reply=ArgumentCaptor.forClass(String.class);verify(rows).result(eq(42L),reply.capture(),any());assertEquals(raw,json.readTree(reply.getValue()).path("originalResponse").asString());
@@ -208,6 +245,7 @@ class CreationStudioAiServiceTest {
         var start=ArgumentCaptor.forClass(AgentUnitService.StartRequest.class);verify(units).start(start.capture());
         assertEquals(6,json.readTree(start.getValue().text()).path("settings").path("durationSeconds").asInt());
         assertEquals(6,json.readTree(start.getValue().text()).path("maxShotDurationSeconds").asInt());
+        assertEquals(CreationStudioOutputSchema.forOperation("STORYBOARD"),start.getValue().outputSchema());
         var authorization=ArgumentCaptor.forClass(BillingService.AuthorizationRequest.class);verify(billing).authorize(authorization.capture());
         assertEquals("STUDIO",authorization.getValue().purpose());assertEquals(10,authorization.getValue().modelConfigId());
     }
@@ -231,6 +269,16 @@ class CreationStudioAiServiceTest {
         assertFalse(start.getValue().instructions().contains("PRIVATE_SENTINEL"));assertFalse(start.getValue().text().contains("PRIVATE_SENTINEL"));assertFalse(start.getValue().text().contains("private.invalid"));
         var provider=json.readTree(start.getValue().text());assertEquals("VIMIX_COMPAT",provider.path("compatibility").path("origin").asString());assertEquals("PLAN",provider.path("compatibility").path("stage").asString());
         assertTrue(start.getValue().images().isEmpty());verify(billing,times(1)).authorize(notNull());verify(units,times(1)).start(any());
+        assertEquals(CreationStudioOutputSchema.forOperation("STORYBOARD_SPLIT"),start.getValue().outputSchema());
+        assertTrue(start.getValue().instructions().contains("submit_result"));assertTrue(start.getValue().tools().isEmpty());
+    }
+    @Test void nativeIdentificationDispatchesOnlyItsDeclaredOutputSchemaWithoutBusinessTools() {
+        service.run(7,4,REQUEST);
+        var start=ArgumentCaptor.forClass(AgentUnitService.StartRequest.class);verify(units).start(start.capture());
+        assertEquals(CreationStudioOutputSchema.forOperation("ASSETS"),start.getValue().outputSchema());
+        assertTrue(start.getValue().instructions().contains("submit_result"));
+        assertTrue(start.getValue().tools().isEmpty());assertTrue(start.getValue().skills().isEmpty());
+        verify(documents,never()).update(anyLong(),anyLong(),anyString(),any());
     }
     @Test void incompatibleOrIncompleteSourceFailsBeforeAuthorizationAndInvalidReplyKeepsOneRawReceipt() {
         var source=compatibleDocument();var malformed=new LinkedHashMap<>(source);malformed.put("beats",List.of());
@@ -317,6 +365,7 @@ class CreationStudioAiServiceTest {
         var result=service.run(7,4,request);
         var start=ArgumentCaptor.forClass(AgentUnitService.StartRequest.class);verify(units).start(start.capture());
         assertEquals(exactSystem,start.getValue().instructions());assertEquals(exactContent,start.getValue().text());
+        assertNull(start.getValue().outputSchema());
         assertTrue(start.getValue().exactInstructions());assertNull(start.getValue().maxOutputTokens());
         assertTrue(start.getValue().tools().isEmpty());assertEquals(4,start.getValue().maxSteps());
         assertEquals("ORIGINAL_STORYBOARD",result.operation());
@@ -337,7 +386,7 @@ class CreationStudioAiServiceTest {
         var request=new RunRequest("ORIGINAL_ASSETS",2,"request_test_1",10L,20L,"high",30L,null,null,frozen);
         var job=service.run(7,4,request);
         var start=ArgumentCaptor.forClass(AgentUnitService.StartRequest.class);verify(units).start(start.capture());
-        assertEquals(system,start.getValue().instructions());assertEquals(content,start.getValue().text());
+        assertEquals(system,start.getValue().instructions());assertEquals(content,start.getValue().text());assertNull(start.getValue().outputSchema());
         assertTrue(start.getValue().exactInstructions());assertEquals(8192,start.getValue().maxOutputTokens());
         assertEquals("ORIGINAL_ASSETS",job.operation());assertEquals(frozen,job.originalRequest());
         assertEquals(job.taskId(),service.run(7,4,request).taskId());verify(units,times(1)).start(any());
@@ -393,6 +442,34 @@ class CreationStudioAiServiceTest {
         request.put("sourceScript","林夏拿起信。");request.put("sourceAssets",List.of());request.put("sourceSettings",Map.of());
         request.put("input",Map.of("chunk","林夏拿起信。","template","标准分镜","project",Map.of("id","4")));
         return request;
+    }
+    @Test void runningJobProjectsBoundHostRetryWithoutPublishingRawProviderText() {
+        service.run(7,4,REQUEST);
+        var unit=unit();
+        when(tasks.unitByTask(42)).thenReturn(Optional.of(new AgentUnitRow(unit.unitId(),unit.userId(),unit.taskId(),unit.projectId(),unit.purpose(),unit.tokenHash(),unit.status(),null,null,null,null,null,null,null,false,"模型连接暂时中断，正在自动重连（第 1/3 次）",now,null)));
+        assertEquals("模型连接暂时中断，正在自动重连（第 1/3 次）",service.get(7,4,42).progressText());
+        when(tasks.unitByTask(42)).thenReturn(Optional.of(new AgentUnitRow(unit.unitId(),999,unit.taskId(),unit.projectId(),unit.purpose(),unit.tokenHash(),unit.status(),null,null,null,null,null,null,null,false,"private text",now,null)));
+        assertEquals("正在准备模型请求…",service.get(7,4,42).progressText());
+    }
+    @Test void modelTimeLimitHasSpecificControlledTerminalReasonAndDoesNotKeepRetryStage() {
+        service.run(7,4,REQUEST);
+        service.complete(unit(),task.get(),new UnitResult("u","failed","","Run time limit reached", "run1",true));
+        assertEquals("STUDIO_MODEL_TIMEOUT",task.get().errorCode());
+        var result=service.get(7,4,42);assertNull(result.progressText());assertTrue(result.errorMessage().startsWith("模型响应超时"));
+        verify(documents,never()).update(anyLong(),anyLong(),anyString(),any());
+    }
+    @Test void knownUpstreamFailureCodesKeepAuthenticationDistinctFromRecoverableTransportProblems() {
+        service.run(7,4,REQUEST);
+        for(String code:List.of("UPSTREAM_RESPONSE_INTERRUPTED","UPSTREAM_UNAVAILABLE","UPSTREAM_RATE_LIMITED","UPSTREAM_AUTH_FAILED","UPSTREAM_USAGE_UNCONFIRMED")) {
+            service.complete(unit(),task.get(),new UnitResult("u","failed","",code,"run1",true));
+            assertEquals(code,task.get().errorCode());
+            var result=service.get(7,4,42);
+            assertFalse(result.errorMessage().contains("UPSTREAM_"));
+            assertEquals(com.vimix.agent.model.TextModelFailure.from(code).message(),result.errorMessage());
+        }
+        service.complete(unit(),task.get(),new UnitResult("u","failed","","Provider JSON ended before completion","run1",true));
+        assertEquals("UPSTREAM_RESPONSE_INTERRUPTED",task.get().errorCode());
+        verify(documents,never()).update(anyLong(),anyLong(),anyString(),any());
     }
     private RunRequest originalRun(Map<String,Object> request) {
         return new RunRequest("ORIGINAL_STORYBOARD",2,"request_test_1",10L,20L,"high",30L,null,null,request);

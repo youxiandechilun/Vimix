@@ -57,6 +57,7 @@ async function mounted(context) {
     "onGenerate-shot": (shot, stage) => events.push(["single", shot, stage]),
     "onGenerate-range": input => events.push(["range", input]), "onPick-first-frame": id => events.push(["pick", id]),
   });
+  await click(button(view,"高级编辑"));
   await click(labelled(view, "选择分镜 2"));
   return { view, events, document };
 }
@@ -65,7 +66,7 @@ test("真实尾帧明确标为前镜实际末帧，显式本镜图片生成先�
   const { view, events } = await mounted(context);
   assert.match(textOf(view.host), /前镜实际末帧/);
   assert.ok(view.nodes().some(node => node.tag === "img" && node.props.src === "/actual-tail.png"));
-  await click(button(view, "生成本镜图片"));
+  await click(button(view, "生成本镜头图片"));
   assert.deepEqual(events[0], ["update", ["rebuild", "rebuild"]]);
   assert.equal(events[1][0], "single"); assert.equal(events[1][1].transition, "rebuild"); assert.equal(events[1][2], "image");
   assert.equal(events[1][1].firstFrameSource, undefined); assert.equal(events[1][1].firstFrameSourceCandidateId, undefined);
@@ -74,7 +75,7 @@ test("真实尾帧明确标为前镜实际末帧，显式本镜图片生成先�
 
 test("范围首帧和素材首帧选择先切独立重建，范围视频仍保持承接语义", async context => {
   await context.test("范围首帧", async current => {
-    const images = await mounted(current); await click(button(images.view, "生成范围首帧"));
+    const images = await mounted(current); await click(button(images.view, "生成所选镜头图片"));
     assert.deepEqual(images.events[0], ["update", ["rebuild", "rebuild"]]); assert.equal(images.events[1][0], "range");
     assert.equal(images.events[1][1].stage, "image");
   });
@@ -84,7 +85,7 @@ test("范围首帧和素材首帧选择先切独立重建，范围视频仍保�
     assert.deepEqual(picked.events[1], ["pick", picked.document.shots[1].id]);
   });
   await context.test("范围视频", async current => {
-    const videos = await mounted(current); await click(button(videos.view, "生成范围视频"));
+    const videos = await mounted(current); await click(button(videos.view, "生成所选镜头视频"));
     assert.equal(videos.events.length, 1); assert.equal(videos.events[0][0], "range"); assert.equal(videos.events[0][1].stage, "video");
     assert.equal(videos.view.props.value.shots[1].transition, "continue");
   });

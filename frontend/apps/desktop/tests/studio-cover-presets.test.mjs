@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { after, test } from "node:test";
 import { resolve } from "node:path";
@@ -38,20 +39,36 @@ test("15张内置封面路径遵循应用BASE_URL，资源完整且为有效WebP
   }
 });
 
-test("8张原版风格图与图片风格声明逐一对应，剧本16种风格沿用对应原图", async () => {
+test("图片工坊保留8张原版风格图，声明与资源逐一对应", async () => {
   const expected = ["cinema.jpg", "fantasy.jpg", "illustration.jpg", "chinese.jpg", "cyber.jpg", "anime3d.webp", "portrait.jpg", "concept.jpg"].sort();
   const prefix = `${server.config.env.BASE_URL}studio/reference-styles/`;
   assert.equal(IMAGE_STYLE_PRESETS.length, 8);
   assert.deepEqual(IMAGE_STYLE_PRESETS.map(preset => { assert.ok(preset.cover.startsWith(prefix)); return preset.cover.slice(prefix.length); }).sort(), expected);
-  assert.equal(SCRIPT_STYLE_PRESETS.length, 16);
-  assert.equal(new Set(SCRIPT_STYLE_PRESETS.map(preset => preset.value)).size, 16);
-  for (const preset of SCRIPT_STYLE_PRESETS) assert.ok(expected.includes(preset.cover.slice(prefix.length)));
   const directory = resolve(root, "public/studio/reference-styles");
   assert.deepEqual((await readdir(directory)).filter(name => /\.(jpg|webp)$/.test(name)).sort(), expected);
   for (const filename of expected) {
     const bytes = await readFile(resolve(directory, filename)); assert.ok(bytes.length > 1000);
     if (filename.endsWith(".jpg")) assert.deepEqual([...bytes.subarray(0, 3)], [255, 216, 255], filename);
     else { assert.equal(bytes.toString("ascii", 0, 4), "RIFF"); assert.equal(bytes.toString("ascii", 8, 12), "WEBP"); }
+  }
+});
+
+test("剧本16种风格各有独立封面，文件内容也不重复，不能以不同路径复用同图", async () => {
+  assert.equal(SCRIPT_STYLE_PRESETS.length, 16);
+  assert.equal(new Set(SCRIPT_STYLE_PRESETS.map(preset => preset.value)).size, 16);
+  assert.equal(new Set(SCRIPT_STYLE_PRESETS.map(preset => preset.cover)).size, 16);
+  const prefix = `${server.config.env.BASE_URL}studio/script-styles/`;
+  const digests = new Set();
+  for (const preset of SCRIPT_STYLE_PRESETS) {
+    assert.ok(preset.cover.startsWith(prefix), `${preset.label} 使用剧本专用示例图`);
+    const bytes = await readFile(resolve(root, "public/studio/script-styles", preset.cover.slice(prefix.length)));
+    assert.ok(bytes.length > 1000, `${preset.label} 封面非空`);
+    assert.equal(bytes.toString("ascii", 0, 4), "RIFF");
+    assert.equal(bytes.toString("ascii", 8, 12), "WEBP");
+    assert.equal(bytes.readUInt32LE(4) + 8, bytes.length);
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    assert.equal(digests.has(digest), false, `${preset.label} 不得重复其它风格的封面内容`);
+    digests.add(digest);
   }
 });
 
@@ -93,19 +110,14 @@ test("剧本风格封面选择只更新visualStyle，原剧本文本和素材保
   assert.equal(host.nodes().find(node => node.props["aria-label"] === "剧本文本").value, "林夏：原句不应因风格选择改变。");
 });
 
-test("剧本AI识别与本地标记识别分别发事件，禁用能力和忙态不发AI请求", async context => {
-  let local = 0, ai = 0;
-  const host = await mountComponent(context, ScriptStudio, { script: "林夏：你好。", visualStyle: "电影写实", beatCount: 0, characterCount: 0, sceneCount: 0, warnings: [], stale: false,
-    onAnalyse: () => local++, "onAi-analyse": () => ai++ });
-  assert.equal(button(host, "AI识别角色、场景与物品"), undefined);
-  await click(button(host, "本地标记识别")); assert.equal(local, 1); assert.equal(ai, 0);
-  host.props.value = { ...host.props.value, aiEnabled: true }; await settle();
-  await click(button(host, "AI识别角色、场景与物品")); assert.equal(ai, 1); assert.equal(local, 1);
-  host.props.value = { ...host.props.value, aiBusy: true }; await settle();
-  assert.equal(await click(button(host, "AI识别处理中…")), false); assert.equal(ai, 1);
-  host.props.value = { ...host.props.value, aiBusy: false, script: "" }; await settle();
-  assert.equal(await click(button(host, "AI识别角色、场景与物品")), false);
-  assert.equal(await click(button(host, "本地标记识别")), false);
+test("剧本页只保留下一步，空剧本阻止进入，风格选择仍可用",async context=>{
+  let next=0,local=0,ai=0;
+  const host=await mountComponent(context,ScriptStudio,{script:"林夏：你好。",visualStyle:"儿童动画风格",beatCount:0,characterCount:0,sceneCount:0,warnings:[],stale:false,aiEnabled:true,
+    onNext:()=>next++,onAnalyse:()=>local++,"onAi-analyse":()=>ai++});
+  assert.equal(button(host,"一键生成全部设定"),undefined);assert.equal(button(host,"AI识别角色、场景与物品"),undefined);
+  assert.equal(button(host,"本地标记识别"),undefined);
+  await click(button(host,"下一步"));assert.equal(next,1);assert.equal(local,0);assert.equal(ai,0);
+  host.props.value={...host.props.value,script:""};await settle();assert.equal(await click(button(host,"下一步")),false);
 });
 
 test("16种原工坊风格不改写旧草稿，切自定义只聚焦，用户输入才更新保存值", async context => {
@@ -205,4 +217,36 @@ test("已关联图片替代示例封面，用户真实素材信息不被封面�
   assert.doesNotMatch(textOf(dialog), /三视图|头肩特写|示例封面/);
   await click(host.nodes().find(node => node.props["aria-label"] === "关闭")); await settle();
   assert.equal(host.nodes().some(node => node.props.role === "dialog"), false);
+});
+
+test("导入剧本读取期间和等待替换确认时不能下一步，确认后使用新文本", async context => {
+  let release, next = 0, host;
+  const reading = new Promise(resolve => { release = resolve; });
+  host = await mountComponent(context, ScriptStudio, { script: "旧剧本", visualStyle: "电影写实", beatCount: 0,
+    characterCount: 0, sceneCount: 0, warnings: [], stale: false, onNext: () => next++,
+    "onUpdate:script": value => { host.props.value = { ...host.props.value, script: value }; } });
+  const input = host.nodes().find(node => node.tag === "input" && node.props.type === "file");
+  const pending = input.props.onChange({ target: { files: [{ name: "新剧本.txt", size: 100, text: () => reading }], value: "新剧本.txt" } });
+  await settle(); assert.equal(button(host, "正在读取剧本…").props.disabled, true);
+  assert.equal(await click(button(host, "正在读取剧本…")), false); assert.equal(next, 0);
+  release("新剧本中的苏宁"); await pending; await settle();
+  assert.equal(button(host, "下一步").props.disabled, true);
+  assert.equal(host.props.value.script, "旧剧本");
+  await click(button(host, "替换剧本文本")); await settle();
+  assert.equal(host.props.value.script, "新剧本中的苏宁");
+  assert.equal(button(host, "下一步").props.disabled, false);
+  await click(button(host, "下一步")); assert.equal(next, 1);
+});
+
+test("导入错误在剧本输入区直接显示并阻止误用旧文本，手动修正后可继续", async context => {
+  const host = await mountComponent(context, ScriptStudio, { script: "旧剧本", visualStyle: "", beatCount: 0,
+    characterCount: 0, sceneCount: 0, warnings: [], stale: false });
+  const input = host.nodes().find(node => node.tag === "input" && node.props.type === "file");
+  await input.props.onChange({ target: { files: [{ name: "剧本.pdf", size: 100 }], value: "剧本.pdf" } }); await settle();
+  const alert = host.nodes().find(node => node.props.role === "alert");
+  assert.match(textOf(alert), /TXT 或 Markdown/);
+  assert.ok(hasClass(alert, "import-error"));
+  assert.equal(button(host, "下一步").props.disabled, true);
+  host.nodes().find(node => node.props["aria-label"] === "剧本文本").props.onInput({ target: { value: "手动修正剧本" } });
+  await settle(); assert.equal(button(host, "下一步").props.disabled, false);
 });

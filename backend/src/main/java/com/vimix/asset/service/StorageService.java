@@ -49,6 +49,8 @@ public class StorageService {
     private final MediaProbe probe;
     private final VimixProperties properties;
     private final Clock clock;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.vimix.workbench.mapper.SpeechTimingAdaptationMapper speechAdaptations;
 
     public StorageService(StorageMapper mapper, MediaProbe probe, VimixProperties properties, Clock clock) {
         this.mapper = mapper;
@@ -176,8 +178,21 @@ public class StorageService {
 
     /** 无有效业务引用时才物理删除；删除失败保留元数据以便重试。 */
     public boolean deleteIfUnreferenced(long objectId) {
+        // Reap at most 32 expired terminal associations for this object; active and saved speech stays pinned.
+        var orphans=new java.util.HashSet<Long>();
+        if(speechAdaptations!=null) for(var expired:speechAdaptations.expiredForObject(objectId,clock.instant()))
+            if(speechAdaptations.deleteExpired(expired.stepId(),clock.instant())==1) {
+                orphans.add(expired.sourceObjectId()); orphans.add(expired.derivedObjectId());
+            }
+        boolean removed=deleteUnreferencedObject(objectId);
+        for(long orphan:orphans) if(orphan!=objectId) deleteUnreferencedObject(orphan);
+        return removed;
+    }
+
+    private boolean deleteUnreferencedObject(long objectId) {
         Optional<ObjectRow> row = mapper.find(objectId);
-        if (row.isEmpty() || mapper.referenceCount(objectId) > 0) {
+        if (row.isEmpty() || mapper.referenceCount(objectId) > 0
+                || speechAdaptations!=null && speechAdaptations.referenceCount(objectId)>0) {
             return false;
         }
         try {

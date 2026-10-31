@@ -90,6 +90,35 @@ class GenerationAutomaticPlannerTest {
         verifyNoInteractions(review);
     }
 
+    @Test void boundReplacementSceneOverridesNarrativeRoomLabelsInFrozenImageAndVideoPromptsOnly() {
+        var e=new com.vimix.workbench.model.VideoExecution("REBUILD","有日常陈设的居家空间","固定机位","人在有日常陈设的居家空间前倾",
+                "前倾未抓袖","后退抓住上臂袖口并站稳",true,List.of(),List.of(),List.of("实际后退并捏住袖口"),
+                new com.vimix.workbench.model.VideoExecution.Continuity("DIRECT","有日常陈设的居家空间","有日常陈设的居家空间","","抬身","退到展示位",null));
+        var shot=withExecution(shot(1,4010),e,null);String original=e.json();
+        var baseline=quote("SMART",List.of(shot),Map.of(1L,List.of(11L,22L)));
+        var canvas=mock(ElementCanvasService.class);var view=mock(ElementCanvasService.CanvasView.class);
+        var element=mock(ElementCanvasService.ElementView.class);var source=mock(com.vimix.analysis.model.AnalysisModels.VideoElement.class);
+        var replacement=mock(ElementCanvasService.Replacement.class);
+        when(source.type()).thenReturn("SCENE");when(element.element()).thenReturn(source);when(element.action()).thenReturn("REPLACE");
+        when(element.replacement()).thenReturn(replacement);when(replacement.assetIds()).thenReturn(List.of(22L));
+        when(view.source()).thenReturn("REFERENCE");when(view.elements()).thenReturn(List.of(element));when(canvas.view(USER,1)).thenReturn(view);
+        org.springframework.test.util.ReflectionTestUtils.setField(planner,"elementCanvas",canvas);
+        var compiled=quote("SMART",List.of(shot),Map.of(1L,List.of(11L,22L)));
+        assertEquals(baseline.totalMicro(),compiled.totalMicro());assertEquals(baseline.lines(),compiled.lines());
+        for(var unit:compiled.units()){
+            assertTrue(unit.prompt().contains("【用户已替换本镜场景】"));assertTrue(unit.prompt().contains("素材22"));
+            assertFalse(unit.prompt().contains("有日常陈设的居家空间"));
+            assertTrue(unit.prompt().contains(unit.stepType().equals("IMAGE")?"前倾未抓袖":"后退抓住上臂袖口并站稳"));
+            assertEquals(original,unit.executionJson(),"真实原方案与连续性键不被编译器重写");
+        }
+        assertEquals(original,shot.executionJson());
+        when(element.action()).thenReturn("KEEP");
+        assertEquals(baseline.units(),quote("SMART",List.of(shot),Map.of(1L,List.of(11L,22L))).units());
+        when(element.action()).thenReturn("REPLACE");
+        var unbound=quote("SMART",List.of(shot),Map.of(1L,List.of(11L)));
+        assertTrue(unbound.units().stream().noneMatch(u->u.prompt().contains("【用户已替换本镜场景】")),"不能将其他镜头的场景强加给本镜");
+    }
+
     @Test
     void continuousQuotesOneFirstImageThenChainsEachVideoToThePreviousVideo() {
         Quote quote = quote("CONTINUOUS", List.of(shot(3, 6000), shot(1, 3000), shot(2, 4500)),

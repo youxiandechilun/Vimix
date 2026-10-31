@@ -6,12 +6,28 @@ import com.vimix.workbench.model.WorkbenchRows.ShotRow;
 /** 图片只编排起始画面，视频编排动作、边界状态和真实台词；配音/后期不再停留在方案说明里。 */
 final class VideoPromptCompiler {
     private static final String ACTUAL_FRAME_POLICY = "【实际末帧优先】输入图是已经交付的真实0秒状态。若它与方案起始姿势不同，"
-            + "必须从图中真实站位、持物手、剑路和运动阶段平滑接入本镜动作，不先倒回方案姿势，不重演已经完成的入场或接招。"
+            + "必须从图中真实站位、肢体姿态、持物关系和运动阶段平滑接入本镜动作，不先倒回方案姿势，不重演已经完成的动作。"
             + "这不允许省略本镜要求的行进路径、关键动作或结果，也不能改写本镜目标。";
     private VideoPromptCompiler() { }
     static String continuationPrompt(String prompt) {
         String value=prompt==null ? "" : prompt;
         return value.contains(ACTUAL_FRAME_POLICY) ? value : value+"\n\n"+ACTUAL_FRAME_POLICY;
+    }
+    /** Narrative place keys may stay stable while the user replaces the actual room. */
+    static String sceneReplacement(String prompt,VideoExecution execution,java.util.List<Long> sceneAssets) {
+        if(sceneAssets.isEmpty())return prompt;
+        String target="本镜已绑定的场景参考图（素材"+sceneAssets.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining("、"))+"）";
+        String value=prompt==null?"":prompt;
+        if(execution!=null && execution.scene()!=null && !execution.scene().isBlank()
+                && java.util.Objects.equals(execution.startScene(),execution.endScene())) {
+            // Same-place movement also uses the replaced room. Only exact place labels are projected; routes,
+            // endpoints, timings, physical actions and acceptance points are retained.
+            value=value.replace(execution.scene(),target);
+            if(execution.startScene()!=null&&!execution.startScene().isBlank())value=value.replace(execution.startScene(),target);
+        }
+        return "【用户已替换本镜场景】"+target+"决定实际空间、门窗位置、背景布局、固有家具、装饰与光线。"
+                +"人物参考只锁定人物及其服饰，不把人物设定图背景混入场景。除本镜另有明确绑定或要求保留的独立商品道具外，不自行添加场景参考中没有的家具或装饰。"
+                +"叙事地点名称仅用于镜头衔接，不能把旧地点的类型或旧布景重新生成；保留以下动作、移动路径与时间要求。\n\n"+value;
     }
     static String image(ShotRow shot, boolean hasReferences, boolean fromPrevious) {
         VideoExecution execution = VideoExecution.read(shot.executionJson());
@@ -26,6 +42,9 @@ final class VideoPromptCompiler {
             } else text.append("第一张输入为前段最后实际画面，保留已经发生的动作结果、实际地点、相对站位和持物手；其他输入为本镜明确引用的素材。切机位只改变观察角度，不能重置动作或把人物提前移到尚未抵达的地点，也不能提前画成本镜的结束动作。\n");
         }
         if (execution != null) {
+            if(execution.motionRequired())text.append("【动态安全构图】本镜的景别与取景目标保持有效。若要求头部或双手完整入画，机位、主体比例与周围留白必须按后续动作的最大高度和宽度设计，"
+                    +"不能只让当前俯身、低头的起始姿态刚好入画，导致抬身或伸臂时出界。保留后退所需的可见空间；有意拍手臂等局部特写时只保障该局部，不强行把画外头部拉入。"
+                    +"这仅用于安排构图空间：当前仍只画0秒起始姿态，不提前画提袖、持物或移动已经完成的结果。\n");
             append(text,"首帧所在场景",execution.startScene()); append(text,"景别",execution.shotSize());
             append(text,"机位",execution.cameraPosition()); append(text,"机位与运镜",execution.camera());
             if (execution.continuity()!=null && execution.continuity().travel())
@@ -55,7 +74,7 @@ final class VideoPromptCompiler {
                 append(text,"切镜依据",link.cutReason());
                 if(link.travel()) text.append("必须从起点开始，连续拍出沿路径移动、经过连接处并抵达终点；不能用跳切、淡化或人物已在终点的首帧代替路程。保持前镜角色身份、相对站位、持物手和运动方向。\n");
             }
-            text.append("人物入场需有可见来路，离场需有实际移动；受伤、落败或物品易手等结果必须有画面中的起因和动作，不能靠下一镜突然换姿态宣告结果。\n");
+            text.append("人物入场需有可见来路，离场需有实际移动；状态变化和物品位置或归属的改变必须有画面中的起因和动作，不能靠下一镜突然换姿态宣告结果。\n");
             for (var cue:execution.speech()) {
                 boolean separate="SYNTHESIZED".equals(cue.source());
                 text.append(cue.startMs()/1000.0).append("—").append(cue.endMs()/1000.0).append("秒，")

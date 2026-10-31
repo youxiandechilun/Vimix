@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, toRef } from "vue";
 import VIcon from "@/components/common/VIcon.vue";
+import TaskRecoveryAction from "@/components/common/TaskRecoveryAction.vue";
+import { interruptedTask, interruptionTitle } from "@/utils/task-interruption";
 import { useSession } from "@/stores/session";
 import { useReferenceAnalysis } from "./use-reference-analysis";
 import type { ReferenceVideo, TaskRow } from "@/types/content";
@@ -18,7 +20,7 @@ const status = computed(() => {
     case "RUNNING": return "正在分析参考视频";
     case "CANCEL_REQUESTED": return "正在取消分析";
     case "UNKNOWN": return "分析结果待核实，请勿重复提交";
-    case "FAILED": return analysis.task.value.errorMessage || "视频分析失败，可重试或更换参考";
+    case "FAILED": return interruptedTask(analysis.task.value) ? interruptionTitle(analysis.task.value) : analysis.task.value.errorMessage || "视频分析失败，可重试或更换参考";
     case "CANCELLED": return "视频分析已取消";
     case "SUCCEEDED": case "PARTIAL": return "分析已结束，但尚无可用分析报告";
     default: return "先分析视频，再根据真实内容复刻";
@@ -29,6 +31,9 @@ const status = computed(() => {
 <template>
   <div class="reference-analysis" :aria-busy="analysis.busy.value || analysis.refreshing.value">
     <p class="analysis-status" role="status">{{ status }}</p>
+    <p v-if="analysis.connectionMessage.value" class="muted" role="status">{{ analysis.connectionMessage.value }}</p>
+    <details v-if="analysis.task.value && interruptedTask(analysis.task.value) && analysis.task.value.errorMessage" class="muted"><summary>查看中断原因</summary><p>{{ analysis.task.value.errorMessage }}</p></details>
+    <TaskRecoveryAction v-if="analysis.task.value" :task-id="analysis.task.value.id" :status="analysis.task.value.status" @refreshed="analysis.refresh" />
     <p v-if="analysis.pollError.value" class="error" role="alert">进度读取失败：{{ analysis.pollError.value }}</p>
     <p v-if="analysis.message.value && !analysis.pending.value" class="error" role="status">{{ analysis.message.value }}</p>
     <template v-if="!analysis.pending.value">

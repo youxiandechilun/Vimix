@@ -25,7 +25,7 @@ const definitions = () => [
   { id: "prop", kind: "prop", name: "信封", description: "牛皮纸信封", referenceAssetIds: [8], referenceImages: ["/aux.png"] },
 ];
 async function cast(context, extra = {}, overrides = {}) {
-  const calls = { generate: [], batches: [], adopt: [], get: [], upload: [] };
+  const calls = { generate: [], batches: [], adopt: [], get: [], upload: [], make: 0, resume: 0 };
   const library = [{ id: 31, name: "素材库成品31", assetType: "IMAGE", url: "/library-31.png" },
     { id: 32, name: "素材库成品32", assetType: "IMAGE", url: "/library-32.png" }];
   context.mock.method(assetApi, "list", async () => ({ list: library, total: library.length }));
@@ -36,6 +36,7 @@ async function cast(context, extra = {}, overrides = {}) {
     "onUpdate:modelValue": value => { view.props.value = { ...view.props.value, modelValue: value }; },
     onGenerate: asset => calls.generate.push(asset), "onGenerate-many": assets => calls.batches.push(assets),
     "onAdopt-result": asset => calls.adopt.push(asset),
+    onMake: () => calls.make++, "onPipeline-resume": () => calls.resume++,
   });
   return { view, calls };
 }
@@ -141,7 +142,8 @@ test("旧主参考仍只作为参考，新显式主参考入口不会冒充素�
   await click(button(view, "成品图 0")); assert.equal(image(view), undefined);
   await click(button(view, "参考图")); assert.equal(image(view)?.props.src, "/legacy-ref.png");
   await click(button(view, "选择主参考图")); await settle(); await click(button(view, "素材库成品32"));
-  await waitFor(() => view.props.value.modelValue[0].assetId === 32);
+  await waitFor(() => view.props.value.modelValue[0].mainReferenceAssetId === 32);
+  assert.equal(view.props.value.modelValue[0].assetId,9);
   assert.equal(view.props.value.modelValue[0].imageSource, undefined); assert.ok(button(view, "成品图 0"));
   assert.equal(image(view)?.props.src, "/library-32.png"); assert.deepEqual(view.props.value.modelValue[0].referenceAssetIds, [8]);
   assert.deepEqual(calls.generate, []);
@@ -154,4 +156,71 @@ test("LIBRARY来源支持持久校验，未知来源被拒绝，固定后的成�
   const { view, calls } = await cast(context, { modelValue: [original] });
   assert.equal(button(view, "上传成品图").props.disabled, true); assert.equal(button(view, "从素材库选择成品图").props.disabled, true);
   assert.equal(await click(button(view, "从素材库选择成品图")), false); assert.deepEqual(calls.get, []);
+});
+
+test("自动回填后详情、角色列表和分类封面同步更新，不再要求手动确认搬入项目",async context=>{
+ const {view,calls}=await cast(context,{autoFill:true,generatedImages:{person:"/generated-person.png"}});
+ await settle();assert.equal(image(view)?.props.src,"/generated-person.png");assert.equal(button(view,"确认并固定设定图"),undefined);
+ view.props.value={...view.props.value,modelValue:view.props.value.modelValue.map(asset=>asset.id==="person"?{...asset,assetId:88,imageUrl:"/project-person.png",imageSource:"GENERATED"}:asset),generatedImages:{}};await settle();await settle();
+ assert.equal(image(view)?.props.src,"/project-person.png");
+ const thumbnails=view.nodes().filter(node=>node.tag==="img").map(node=>node.props.src);
+ assert.ok(thumbnails.filter(src=>src==="/project-person.png").length>=3);
+ assert.equal(calls.generate.length,0);assert.equal(calls.adopt.length,0);
+});
+
+test("三类示例封面不能固定，保护操作在标题下立即解释缺图且保留创作设定图入口", async context => {
+  for (const [label, id] of [["角色", "person"], ["场景", "scene"], ["物品", "prop"]]) {
+    await context.test(label, async child => {
+      const { view, calls } = await cast(child, { autoFill: true }); await category(view, label);
+      const protect = button(view, "保护设定（可选）");
+      assert.match(protect.props.title, /先创作设定图/);
+      assert.equal(await click(protect), true);
+      const alert = view.nodes().find(node => node.props.role === "alert");
+      assert.match(textOf(alert), /还没有可保护的设定图，示例封面不算成品/);
+      assert.match(textOf(alert), /创作设定图.*上传.*素材库/);
+      const detail = view.nodes().find(node => classed(node, "asset-detail"));
+      const grid = detail.children.findIndex(node => classed(node, "detail-grid"));
+      assert.ok(detail.children.indexOf(alert) >= 0 && detail.children.indexOf(alert) < grid, "错误须位于详情表单前，不藏到页面末尾");
+      assert.equal(protect.props["aria-describedby"], "cast-setting-error");
+      assert.equal(view.props.value.modelValue.find(asset => asset.id === id).identityLocked, undefined);
+      assert.equal(button(view, "创作设定图").props.disabled, false);
+      assert.deepEqual(calls.generate, []); assert.deepEqual(calls.adopt, []); assert.deepEqual(calls.upload, []);
+    });
+  }
+});
+
+test("三类关联真实成品后均可保护并通过原解锁确认修改，清除旧缺图错误", async context => {
+  for (const [label, id] of [["角色", "person"], ["场景", "scene"], ["物品", "prop"]]) {
+    await context.test(label, async child => {
+      const { view, calls } = await cast(child, { autoFill: true }); await category(view, label);
+      await click(button(view, "保护设定（可选）"));
+      await selectFinished(view); await waitFor(() => view.props.value.modelValue.find(asset => asset.id === id)?.imageSource === "LIBRARY");
+      await click(button(view, "保护设定（可选）"));
+      assert.equal(view.props.value.modelValue.find(asset => asset.id === id).identityLocked, true);
+      assert.equal(view.nodes().some(node => node.props.role === "alert"), false);
+      assert.equal(labelled(view, "设定描述").props.disabled, true);
+      await click(button(view, "修改设定"));
+      assert.equal(view.props.value.modelValue.find(asset => asset.id === id).identityLocked, true);
+      const dialog = view.nodes().find(node => node.props.role === "dialog" && textOf(node).includes("解锁设定"));
+      assert.ok(dialog);
+      await click(button(view, "解锁设定"));
+      assert.equal(view.props.value.modelValue.find(asset => asset.id === id).identityLocked, false);
+      assert.equal(labelled(view, "设定描述").props.disabled, false);
+      assert.deepEqual(calls.generate, []); assert.deepEqual(calls.adopt, []);
+    });
+  }
+});
+
+test("暂停队列提供继续原制作，调用恢复事件而不新建制作，运行后恢复入口收起", async context => {
+  const { view, calls } = await cast(context, { autoFill: true, pipelinePending: true, pipelineStatus: "等待处理" });
+  assert.equal(button(view, "一键生成制作"), undefined);
+  assert.equal(await click(button(view, "继续原制作")), true);
+  assert.equal(calls.resume, 1); assert.equal(calls.make, 0);
+  assert.deepEqual(calls.generate, []); assert.deepEqual(calls.batches, []);
+  view.props.value = { ...view.props.value, pipelineRunning: true }; await settle();
+  assert.equal(button(view, "继续原制作"), undefined);
+  assert.ok(button(view, "停止制作"));
+  view.props.value = { ...view.props.value, pipelineRunning: false, pipelinePending: false }; await settle();
+  assert.equal(button(view, "继续原制作"), undefined);
+  assert.ok(button(view, "一键生成制作"));
 });

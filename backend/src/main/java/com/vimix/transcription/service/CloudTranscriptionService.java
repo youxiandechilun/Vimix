@@ -45,7 +45,7 @@ public class CloudTranscriptionService {
         this.audio = audio; this.client = client; this.json = json;
     }
 
-    /** 仅明确选择本机 Whisper 才返回 null；未选择、失效配置和未定价都明确失败。 */
+    /** 已选择或由平台初始化的已部署本机 Whisper 返回 null；显式云端选择不会被替换。 */
     public Quote quote(long userId) {
         var preference = catalog.preferences(userId).get(Kind.TRANSCRIPTION.name());
         if (preference == null) throw new BusinessException(ErrorCode.MODEL_UNAVAILABLE,

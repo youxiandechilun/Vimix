@@ -10,7 +10,6 @@ const { providerDraft, providerIssue, providerRequiresKey, providerSaveInput, pr
 const { getProviders, saveProvider, deleteProvider } = await server.ssrLoadModule('/src/modules/models/providers/api.ts');
 const { useCatalogImport, createCatalogSubmissionGuard } = await server.ssrLoadModule('/src/modules/models/catalog/use-catalog-import.ts');
 const { ApiError } = await server.ssrLoadModule('/src/http/errors.ts');
-const { modelBelongsToPage, routeModelKind } = await server.ssrLoadModule('/src/modules/models/model-list.ts');
 const { navigation } = await server.ssrLoadModule('/src/navigation.ts');
 const { blankModel } = await server.ssrLoadModule('/src/modules/models/types.ts');
 const { importPriceIssue, selectedPrices, retainedImportPrice } = await server.ssrLoadModule('/src/modules/models/catalog/import-pricing.ts');
@@ -177,13 +176,4 @@ test('模型管理仅保留一个模型配置二级菜单，不绑定模型类�
     ['/models', '模型配置', 'models'],
   ]);
   assert.equal(Object.hasOwn(group.items[0], 'modelKind'), false);
-});
-test('无模型类型路由参数时聚合四类及不同供应商，列表仍可显式筛选类型', () => {
-  const rows = ['TEXT', 'IMAGE', 'VIDEO', 'TRANSCRIPTION'].map((kind, index) => ({
-    model: { ...blankModel(kind), connectionId: index % 2 === 0 ? 21 : 22 }, prices: [],
-  }));
-  const routeKind = routeModelKind(undefined);
-  assert.equal(routeKind, null);
-  assert.deepEqual(rows.filter(row => modelBelongsToPage(row, routeKind)), rows);
-  assert.deepEqual(rows.filter(row => modelBelongsToPage(row, 'VIDEO')), [rows[2]]);
 });

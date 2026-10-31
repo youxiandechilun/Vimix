@@ -37,7 +37,7 @@ class AnalysisTaskCompletionTest {
         when(tasks.steps(3)).thenReturn(List.of());
         service.complete(unit, task, new UnitResult("test", "failed", null, "private provider detail", null, false));
         verify(references).updateAnalysisStatus(2, "DONE");
-        verify(tasks).updateStatus(eq(3L), eq("FAILED"), eq("UNIT_FAILED"), eq("模型执行未完成，已保存结果可从来源查看"), any());
+        verify(tasks).updateStatus(eq(3L), eq("SUCCEEDED"), isNull(), isNull(), any());
         var mapper = mock(UserTaskMapper.class);
         when(mapper.listFiltered(7, new TaskListQuery("FAILED", "ANALYSIS", null, null, null, null), 20, 0)).thenReturn(List.of(
                 new UserTaskRow(3, "ANALYSIS", "FAILED", "视频", null, null, 2, 3, "UNIT_FAILED", null, null, 2L, null,

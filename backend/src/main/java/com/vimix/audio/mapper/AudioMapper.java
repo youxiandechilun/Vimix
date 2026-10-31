@@ -56,6 +56,7 @@ public interface AudioMapper {
     @Select("SELECT id FROM business_task WHERE task_type='COMPOSE' AND status IN ('QUEUED','RUNNING') AND created_at<#{before}")
     List<Long> interruptedComposes(@Param("before") Instant before);
     @Select("SELECT DISTINCT a.task_id FROM task_audio_input a JOIN business_task t ON t.id=a.task_id"
-            + " WHERE t.status NOT IN ('QUEUED','RUNNING','UNKNOWN','CANCEL_REQUESTED') ORDER BY a.task_id LIMIT 100")
+            + " WHERE t.status NOT IN ('QUEUED','RUNNING','UNKNOWN','CANCEL_REQUESTED')"
+            + " AND NOT EXISTS(SELECT 1 FROM automatic_video_run ar WHERE ar.task_id=t.id AND ar.state IN ('WAITING','COMPOSING')) ORDER BY a.task_id LIMIT 100")
     List<Long> closedPinnedTasks();
 }

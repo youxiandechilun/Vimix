@@ -76,11 +76,14 @@ class GenerationResumeMysqlTest extends ProjectConversationMysqlFixture {
 
     @Test void retryQuotesOnlyUndeliveredVideoAndSharesImageWithoutChargingAgain() {
         var f=source(); plan(f.project,2); // 新草稿不改变原任务和冻结输入。
+        var sourceAudio=mock(SourceAudioStrategy.class);when(sourceAudio.frozen(any())).thenReturn(true);
+        org.springframework.test.util.ReflectionTestUtils.setField(f.service,"sourceAudio",sourceAudio);
         Quote quote=f.service.quote(f.owner,f.source);
         assertEquals(1,quote.units().size()); assertEquals("VIDEO",quote.units().getFirst().stepType());
         assertEquals("视频冻结提示",quote.units().getFirst().prompt()); assertEquals(1_400_000,quote.totalMicro());
         var next=f.service.resume(f.owner,f.source,new GenerationResumeService.Request("retry",quote.totalMicro()));
         assertEquals(f.plan,next.planVersionId()); assertEquals("QUEUED",next.status());
+        verify(sourceAudio).inherit(argThat(t->t.id()==f.source&&t.userId()==f.owner),argThat(t->t.id()==next.id()&&Objects.equals(t.planVersionId(),f.plan)));
         var steps=tasks.steps(next.id()); assertEquals(List.of("SUCCEEDED","QUEUED"),steps.stream().map(StepRow::status).toList());
         assertEquals("REUSED_RESULT",steps.getFirst().errorCode());
         var dependency=generationInputs.dependency(f.owner,steps.get(1).id()).orElseThrow();
@@ -132,10 +135,16 @@ class GenerationResumeMysqlTest extends ProjectConversationMysqlFixture {
 
     @Test void audioTimingPauseRequiresAnEditedPlanAndCannotChargeAContinuationAgainstTheSameWindow() {
         var f=source(); jdbc.update("UPDATE business_task SET error_code='AUDIO_TIMING_BLOCKED' WHERE id=?",f.source);
+        var frozen=generationInputs.find(f.video).orElseThrow();
         var quote=f.service.quote(f.owner,f.source);
         assertTrue(quote.blockers().stream().anyMatch(text->text.contains("调整时长或语速")));
         assertEquals(ErrorCode.CAPABILITY_UNSUPPORTED,assertThrows(BusinessException.class,
                 ()->f.service.resume(f.owner,f.source,new GenerationResumeService.Request("blocked-audio",quote.totalMicro()))).code());
+        var views=new WorkbenchViewService(projects,tasks,planService,f.media,json,clock,mapper(GenerationReviewMapper.class),mapper(AutomaticVideoMapper.class));
+        var view=views.task(tasks.find(f.source).orElseThrow());
+        assertFalse(view.canResume()); assertTrue(view.resumeUnavailableReason().contains("保存新方案"));
+        assertEquals(frozen,generationInputs.find(f.video).orElseThrow());
+        assertTrue(mapper(GenerationContinuationMapper.class).next(f.source).isEmpty());
         verifyNoInteractions(f.billing,f.runner);
     }
 

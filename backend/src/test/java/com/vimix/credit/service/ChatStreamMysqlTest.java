@@ -41,18 +41,20 @@ class ChatStreamMysqlTest extends ChatStreamHttpFixture {
                 assertEquals(200, post(server, owner, "/chat-stream", snapshot(++revision, "live", text)).statusCode());
                 assertEquals(text, stream.next("chat.snapshot").get("content").asString());
                 assertEquals("RUNNING", tasks.find(owner.taskId()).orElseThrow().status());
-                assertEquals("", projects.message(owner.agentMessageId()).orElseThrow().content());
+                assertTrue(projects.message(owner.agentMessageId()).orElseThrow().content().startsWith("真"));
             }
             for (String stage : List.of("正在思考并组织回复…", "正在准备下一步操作…")) {
                 var activity = new UnitChatSnapshot(++revision, List.of(new AssistantDraft("live", text)), stage);
                 assertEquals(200, post(server, owner, "/chat-stream", activity).statusCode());
                 assertEquals(stage, stream.next("chat.snapshot").get("progressText").asString());
             }
+            chatStreams.flush(owner);
+            assertEquals("真实逐块", projects.message(owner.agentMessageId()).orElseThrow().content());
         }
     }
 
     @Test
-    void textArrivesBeforeCompletionAndRecoveryReplacesDiscardedDraftWithoutPersistence() throws Exception {
+    void receivedTextIsDurableAndEmptyActivityCannotEraseItBeforeTheFinalResult() throws Exception {
         var owner = chatting(); var other = chatting();
         try (var server = http(owner.userId(), other.userId()); var stream = connect(server, owner, "owner")) {
             assertEquals(0, stream.next("chat.sync").get("drafts").size());
@@ -62,23 +64,28 @@ class ChatStreamMysqlTest extends ChatStreamHttpFixture {
             assertEquals(owner.taskId(), first.get("taskId").asLong());
             assertEquals("已经开始输出", first.get("content").asString());
             assertEquals("RUNNING", tasks.find(owner.taskId()).orElseThrow().status());
-            assertEquals("", projects.message(owner.agentMessageId()).orElseThrow().content());
+            assertEquals("已经开始输出", projects.message(owner.agentMessageId()).orElseThrow().content());
             assertEquals(0, scalar("SELECT COUNT(*) FROM usage_call WHERE authorization_id=" + owner.userId()));
             var segments = new UnitChatSnapshot(2, List.of(new AssistantDraft("m1", "前一步已完成"),
                     new AssistantDraft("m2", "本步断流前草稿")), "正在生成回复…");
             assertEquals(200, post(server, owner, "/chat-stream", segments).statusCode());
             assertEquals("前一步已完成\n\n本步断流前草稿", stream.next("chat.snapshot").get("content").asString());
-            // SDK discard 后宿主提交完整保留集合；失败内容应立即消失。
-            var discarded = new UnitChatSnapshot(3, List.of(new AssistantDraft("m1", "前一步已完成")),
+            // SDK discard is retained and clearly marked as incomplete, without persisting reasoning or tool parameters.
+            var discarded = new UnitChatSnapshot(3, List.of(new AssistantDraft("m1", "前一步已完成"),
+                    new AssistantDraft("m2", "本步断流前草稿\n\n（本段输出未完成，已保留收到的文字；正在继续原任务。）")),
                     "模型连接暂时中断，正在自动重连（第 1/3 次）");
             assertEquals(200, post(server, owner, "/chat-stream", discarded).statusCode());
-            assertEquals("前一步已完成", stream.next("chat.snapshot").get("content").asString());
-            // 旧帧重投不得覆盖已撤销的草稿。
+            assertTrue(stream.next("chat.snapshot").get("content").asString().contains("本段输出未完成"));
+            chatStreams.flush(owner);
+            assertTrue(projects.message(owner.agentMessageId()).orElseThrow().content().contains("本步断流前草稿"));
+            assertEquals(200, post(server, owner, "/chat-stream", new UnitChatSnapshot(4, List.of(), "正在连接模型…")).statusCode());
+            assertTrue(stream.next("chat.snapshot").get("content").asString().contains("本步断流前草稿"));
+            // A delayed older frame cannot roll back persisted text or the latest preview.
             assertEquals(200, post(server, owner, "/chat-stream", segments).statusCode());
             try (var reconnected = connect(server, owner, "owner")) {
                 var resumed = reconnected.next("chat.sync").get("drafts").get(0);
-                assertEquals(3, resumed.get("revision").asLong());
-                assertEquals("前一步已完成", resumed.get("content").asString());
+                assertEquals(4, resumed.get("revision").asLong());
+                assertTrue(resumed.get("content").asString().contains("本步断流前草稿"));
                 assertFalse(resumed.toString().contains("token"));
                 assertFalse(resumed.toString().contains("sdkMessageId"));
             }
@@ -112,7 +119,7 @@ class ChatStreamMysqlTest extends ChatStreamHttpFixture {
     }
 
     @Test
-    void aRolledBackCompletionKeepsDraftWhileCancellationClearsItAndRejectsLatePreview() throws Exception {
+    void aRolledBackCompletionAndCancellationRequestKeepDraftUntilConfirmedTerminal() throws Exception {
         var owner = chatting(); var other = chatting();
         try (var server = http(owner.userId(), other.userId()); var stream = connect(server, owner, "owner")) {
             stream.next("chat.sync");
@@ -124,16 +131,22 @@ class ChatStreamMysqlTest extends ChatStreamHttpFixture {
                     new UnitResult(owner.unitId(), "completed", "不得发布", null, "run-failed", false)));
             assertEquals("RUNNING", tasks.unit(owner.unitId()).orElseThrow().status());
             assertEquals("RESERVED", billing.authorization(owner.userId()).status());
-            assertEquals("", projects.message(owner.agentMessageId()).orElseThrow().content());
+            assertEquals("保留的草稿", projects.message(owner.agentMessageId()).orElseThrow().content());
             try (var reconnected = connect(server, owner, "owner")) {
                 assertEquals("保留的草稿", reconnected.next("chat.sync").get("drafts").get(0).get("content").asString());
             }
             assertTrue(units(mock(AgentHostClient.class)).cancel(owner.userId(), owner.taskId()));
-            assertEquals("CANCEL_REQUESTED", stream.next("chat.finished").get("status").asString());
+            stream.noEvent();
             assertEquals(200, post(server, owner, "/chat-stream", snapshot(2, "m", "取消后的旧输出")).statusCode());
             try (var reconnected = connect(server, owner, "owner")) {
-                assertEquals(0, reconnected.next("chat.sync").get("drafts").size());
+                assertEquals("保留的草稿", reconnected.next("chat.sync").get("drafts").get(0).get("content").asString());
             }
+            chatStreams.flush(owner);
+            assertEquals("保留的草稿", projects.message(owner.agentMessageId()).orElseThrow().content());
+            sql("UPDATE business_task SET status='CANCELLED' WHERE id=" + owner.taskId());
+            sql("UPDATE project_message SET status='FAILED' WHERE id=" + owner.agentMessageId());
+            chatStreams.finished(tasks.find(owner.taskId()).orElseThrow());
+            assertEquals("CANCELLED", stream.next("chat.finished").get("status").asString());
         }
     }
 
@@ -165,7 +178,7 @@ class ChatStreamMysqlTest extends ChatStreamHttpFixture {
     }
 
     @Test
-    void completePublishesOnlyTheFinalResultAndLateSnapshotsCannotResurrectDrafts() throws Exception {
+    void completePreservesAlreadyReceivedPublicTextAndLateSnapshotsCannotResurrectDrafts() throws Exception {
         var owner = chatting(); var other = chatting();
         try (var server = http(owner.userId(), other.userId()); var stream = connect(server, owner, "owner")) {
             stream.next("chat.sync");
@@ -174,14 +187,14 @@ class ChatStreamMysqlTest extends ChatStreamHttpFixture {
             var result = new UnitResult(owner.unitId(), "completed", "完整正式结果", null, "run-1", false);
             assertEquals(200, post(server, owner, "/result", result).statusCode());
             assertEquals("SUCCEEDED", stream.next("chat.finished").get("status").asString());
-            assertEquals("完整正式结果", projects.message(owner.agentMessageId()).orElseThrow().content());
+            assertEquals("临时草稿\n\n完整正式结果", projects.message(owner.agentMessageId()).orElseThrow().content());
             assertEquals("DONE", projects.message(owner.agentMessageId()).orElseThrow().status());
             assertEquals("RELEASED", billing.authorization(owner.userId()).status());
             assertEquals(200, post(server, owner, "/chat-stream", snapshot(2, "m", "过期内容")).statusCode());
             try (var reconnected = connect(server, owner, "owner")) {
                 assertEquals(0, reconnected.next("chat.sync").get("drafts").size());
             }
-            assertEquals("完整正式结果", projects.message(owner.agentMessageId()).orElseThrow().content());
+            assertEquals("临时草稿\n\n完整正式结果", projects.message(owner.agentMessageId()).orElseThrow().content());
         }
     }
 
@@ -202,7 +215,7 @@ class ChatStreamMysqlTest extends ChatStreamHttpFixture {
             var safe = new UnitChatSnapshot(1, List.of(new AssistantDraft("m", "有效内容")), "正在执行：vimix_project_get");
             assertEquals(200, post(server, owner, "/chat-stream", safe).statusCode());
             assertEquals(ChatProgressText.GENERATING, stream.next("chat.snapshot").get("progressText").asString());
-            assertEquals("", projects.message(owner.agentMessageId()).orElseThrow().content());
+            assertEquals("有效内容", projects.message(owner.agentMessageId()).orElseThrow().content());
         }
     }
 
@@ -225,7 +238,7 @@ class ChatStreamMysqlTest extends ChatStreamHttpFixture {
                     }
                 });
                 assertEquals("RUNNING", tasks.find(owner.taskId()).orElseThrow().status());
-                assertEquals("", projects.message(owner.agentMessageId()).orElseThrow().content());
+                assertEquals(text, projects.message(owner.agentMessageId()).orElseThrow().content());
             } finally { for (var body : bodies) body.close(); }
         }
     }

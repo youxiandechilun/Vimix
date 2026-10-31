@@ -1,4 +1,5 @@
 import { ApiError, http, openEventStream, request } from "./http";
+import type { ProjectImportHistory } from "@/types/project-import";
 import type {
   AuthOptions, Channel, CreditOverview, KindPreference, LedgerEntry, LoginResult, MembershipView, ModelKind, Order,
   PageResult, Profile, Purpose, SendResult, UserSetting,
@@ -57,7 +58,7 @@ export const billingApi = {
     http.post<Order>("/api/v1/orders/credit-package", { skuVersionId, returnContext }),
   buyMembership: (skuVersionId: number, returnContext: string) =>
     http.post<Order>("/api/v1/orders/membership", { skuVersionId, returnContext }),
-  order: (orderNo: string) => http.get<Order>(`/api/v1/orders/${orderNo}`),
+  order: (orderNo: string, signal?: AbortSignal) => http.get<Order>("/api/v1/orders/" + encodeURIComponent(orderNo), signal),
   pay: (orderNo: string, type: string) => http.post<{ orderNo: string; payUrl: string }>(`/api/v1/orders/${orderNo}/pay`, { type }),
   devPay: (orderNo: string) => http.post<{ outcome: string; orderStatus: string }>(`/api/v1/orders/${orderNo}/dev-sandbox-pay`),
 };
@@ -134,6 +135,10 @@ export const referenceApi = {
   analyses: (id: number) => http.get<{ versions: AnalysisRow[]; latestTask: TaskRow | null }>(`/api/v1/references/${id}/analyses`),
   startAnalysis: (id: number, idempotencyKey: string, maxPoints?: number, modelId?: number) =>
     request<TaskRow>(`/api/v1/references/${id}/analysis`, { method: "POST", body: { idempotencyKey, maxPoints, modelId }, timeoutMs: 15_000 }),
+  rules: (id: number) => http.get<RuleView[]>(`/api/v1/references/${id}/rules`),
+  distill: (id: number, seriesName: string, analysisIds: number[], idempotencyKey: string, maxPoints?: number, modelId?: number) =>
+    request<TaskRow>(`/api/v1/references/${id}/rules/distill`, { method: "POST",
+      body: { seriesName, analysisIds, idempotencyKey, maxPoints, modelId }, timeoutMs: 15_000 }),
   analysis: (id: number) => http.get<{ row: AnalysisRow; report: AnalysisReport }>(`/api/v1/analyses/${id}`),
   deleteAnalysis: (id: number) => http.del<null>(`/api/v1/analyses/${id}`),
   deleteAnalyses: (videoId: number) => http.del<null>(`/api/v1/references/${videoId}/analyses`),
@@ -201,6 +206,7 @@ export const workApi = {
 };
 
 export const workbenchApi = {
+  importHistory: (id: number, signal?: AbortSignal) => http.get<ProjectImportHistory | null>(`/api/v1/projects/${id}/import-history`, signal),
   projects: (workspace?: "WORKBENCH" | "STUDIO") => http.get<Project[]>(workspace ? `/api/v1/projects?workspace=${workspace}` : "/api/v1/projects"),
   manageProjects: (keyword: string, archived: boolean, page: number, pageSize: number, signal?: AbortSignal) => {
     const query = new URLSearchParams({ keyword, archived: String(archived), page: String(page), pageSize: String(pageSize) });
@@ -222,18 +228,24 @@ export const workbenchApi = {
     http.post<Selection[]>(`/api/v1/projects/${id}/selections`, { itemType, itemId, selected }),
   remove: (id: number) => http.del<null>(`/api/v1/projects/${id}`),
   messages: (id: number, signal?: AbortSignal) => http.get<MessageView[]>(`/api/v1/projects/${id}/messages`, signal),
+  mediaMessages: (id: number, signal?: AbortSignal) => http.get<MessageView[]>(`/api/v1/projects/${id}/messages?studio=true&workshop=media`, signal),
   studioMessages: (id: number, signal?: AbortSignal) => http.get<MessageView[]>(`/api/v1/projects/${id}/messages?studio=true`, signal),
   stream: (id: number, signal: AbortSignal) => openEventStream(`/api/v1/projects/${id}/messages/stream`, signal),
-  send: (id: number, body: { text: string; clientMessageId: string; textModelId: number | null; reasoningEffort: string | null; maxPoints: number; intent?: "CANVAS_PLAN"; candidateId?: number | null; references?: import("@/types/creative").ChatReference[]; audioIntent?: "ARRANGE" | "TRANSCRIBE"; audioAssetIds?: number[] }) =>
+  send: (id: number, body: { text: string; clientMessageId: string; textModelId: number | null; reasoningEffort: string | null; maxPoints: number; intent?: "CANVAS_PLAN" | "QUICK_PLAN"; candidateId?: number | null; references?: import("@/types/creative").ChatReference[]; audioIntent?: "ARRANGE" | "TRANSCRIBE"; audioAssetIds?: number[]; attachmentAssetIds?: number[] }) =>
     http.post<MessageView[]>(`/api/v1/projects/${id}/messages`, body),
+  outline: (id: number, signal?: AbortSignal) => http.get<import("@/types/content").QuickOutline>(`/api/v1/outlines/${id}`, signal),
+  prepareOutlineVideo: (id: number, body: { clientMessageId: string; textModelId: number | null; reasoningEffort: string | null; maxPoints: number }) =>
+    http.post<import("@/types/content").QuickOutline>(`/api/v1/outlines/${id}/prepare-video`, body),
   context: (id: number, signal?: AbortSignal) => http.get<ContextEstimate>(`/api/v1/projects/${id}/context`, signal),
   plan: (id: number, signal?: AbortSignal) => http.get<PlanDetail>(`/api/v1/plans/${id}`, signal),
   editPlan: (id: number, draft: unknown) => http.put<PlanDetail>(`/api/v1/plans/${id}`, draft),
   quote: (id: number, stage: GenerationStage = "IMAGES", signal?: AbortSignal) => http.get<Quote>(`/api/v1/plans/${id}/quote?stage=${stage}`, signal),
   generationResumeQuote: (taskId: number, signal?: AbortSignal) => http.get<Quote>(`/api/v1/tasks/${taskId}/generation-resume-quote`, signal),
+  automaticRepair: (taskId: number, signal?: AbortSignal) => http.get<import("@/types/content").AutomaticRepairStatus>(`/api/v1/tasks/${taskId}/automatic-repair`, signal),
+  startAutomaticRepair: (taskId: number, expectedMaxMicro: string) => http.post<import("@/types/content").AutomaticRepairStatus>(`/api/v1/tasks/${taskId}/automatic-repair`, { expectedMaxMicro }),
   generationResume: (taskId: number, idempotencyKey: string, expectedTotalMicro: string, expectedReview?: VideoReviewQuote | null) => http.post<TaskView>(`/api/v1/tasks/${taskId}/generation-resume`, { idempotencyKey, expectedTotalMicro: Number(expectedTotalMicro), expectedReview }),
   acceptVideoReview: (taskId: number, stepId: number) => http.post<TaskView>(`/api/v1/tasks/${taskId}/quality/${stepId}/accept`),
-  recoverTaskResults: (taskId: number) => http.post<import("@/types/content").TaskResultRecovery>(`/api/v1/tasks/${taskId}/recover-results`),
+  recoverTaskResults: (taskId: number) => request<import("@/types/content").TaskResultRecovery>(`/api/v1/tasks/${taskId}/recover-results`, { method: "POST", timeoutMs: 600_000 }),
   confirm: (id: number, idempotencyKey: string, expectedTotalMicro: string, stage: GenerationStage = "IMAGES", imageSelections: ImageSelection[] = [], models: { imageModelId?: number; videoModelId?: number; speechModelId?: number; expectedReview?: VideoReviewQuote | null } = {}) =>
     http.post<TaskRow>(`/api/v1/plans/${id}/confirm`, { idempotencyKey, expectedTotalMicro: Number(expectedTotalMicro), stage, imageSelections, ...models }),
   shotQuote: (shotId: number, stage: GenerationStage = "IMAGES", signal?: AbortSignal) => http.get<Quote>(`/api/v1/shots/${shotId}/quote?stage=${stage}`, signal),

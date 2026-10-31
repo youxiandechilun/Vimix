@@ -1,17 +1,21 @@
 import assert from "node:assert/strict";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { ServerResponse } from "node:http";
 import { test } from "node:test";
 import { handleDevSimulator } from "../dev-simulator.js";
 
 async function simulate(input: object): Promise<Record<string, unknown>> {
   let stream = "";
   const response = { writeHead() {}, write(value: string) { stream += value; }, end() {} } as unknown as ServerResponse;
-  await handleDevSimulator({} as IncomingMessage, response, { model: "dev-fixture", messages: [
+  await handleDevSimulator(response, { model: "dev-fixture", messages: [
     { role: "system", content: "单元用途：STUDIO\n只返回JSON" }, { role: "user", content: JSON.stringify(input) }], tools: [] });
   const content = stream.split("\n").filter(line => line.startsWith("data: {")).map(line => JSON.parse(line.slice(6)) as { choices: { delta?: { content?: string } }[] })
     .map(frame => frame.choices[0]?.delta?.content ?? "").join("");
   return JSON.parse(content) as Record<string, unknown>;
 }
+test("开发模拟不以固定剧情冒充剧本创作，真实文字模型使用同一STUDIO消息通道", async () => {
+  await assert.rejects(simulate({ operation: "SCRIPT_CREATE", script: "", scriptBrief: { idea: "一个新的故事" } }), /开发模拟模型不创作剧本/);
+  await assert.rejects(simulate({ operation: "SCRIPT_RECOMMEND", script: "", scriptBrief: { idea: "一个新的故事" } }), /开发模拟模型不创作剧本/);
+});
 
 test("开发模型的角色识别仅返回明确标记的模拟结构与原文字据，不伪造已生成素材", async () => {
   const result = await simulate({ operation: "ASSETS", script: "【场景：雨夜咖啡店】\n林夏：你好。\n旁白：雨还在下。", assets: [] });

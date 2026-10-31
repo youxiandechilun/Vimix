@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 import wave
+import weakref
 
 
 spec = importlib.util.spec_from_file_location("transcribe", Path(__file__).with_name("transcribe.py"))
@@ -74,6 +75,28 @@ class TranscribeTest(unittest.TestCase):
         self.assertEqual("cpu", factory.call_args.kwargs["device"])
         self.assertEqual("int8", factory.call_args.kwargs["compute_type"])
         self.assertEqual("small", result["model"])
+
+    def test_long_transcription_releases_processed_decoder_segments(self):
+        references = []
+
+        class Segment:
+            text = " 测试。 "
+            start, end, no_speech_prob, avg_logprob = 0, 1, .01, -.2
+
+        def segments():
+            for index in range(20):
+                if index >= 3:
+                    self.assertIsNone(references[index - 3](), "processed decoder segments must be released")
+                segment = Segment()
+                references.append(weakref.ref(segment))
+                yield segment
+
+        model = SimpleNamespace(transcribe=lambda *args, **kwargs:
+                                (segments(), SimpleNamespace(language="zh", duration=20)))
+        with tempfile.TemporaryDirectory() as folder:
+            code, result = self.invoke(["--device", "cpu"], Mock(return_value=model), Path(folder))
+        self.assertEqual(0, code)
+        self.assertEqual(20, len(result["segments"]))
 
     def test_installed_decoder_accepts_audio_with_supported_pyav_api(self):
         try:

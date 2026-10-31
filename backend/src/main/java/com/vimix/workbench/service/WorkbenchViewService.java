@@ -52,7 +52,20 @@ public class WorkbenchViewService {
             String errorMessage, String progressText, List<StepView> steps, List<CandidateView> candidates, boolean isDev,
             Long planVersionId, String generationStage, String outputKind, boolean canResume,
             String resumeUnavailableReason, Long continuationTaskId,boolean canRecoverResult,boolean recoveryInProgress,
-            int recoveredResultCount,String recoveryNote,List<QualityView> qualityReviews) {
+            int recoveredResultCount,String recoveryNote,List<QualityView> qualityReviews,SpeechTimingService.Repair audioTimingRepair,boolean canAutoRepair) {
+        public TaskView(long id,String taskType,String status,Integer progressDone,Integer progressTotal,
+                String errorMessage,String progressText,List<StepView> steps,List<CandidateView> candidates,boolean isDev,
+                Long planVersionId,String generationStage,String outputKind,boolean canResume,String resumeUnavailableReason,Long continuationTaskId,
+                boolean canRecoverResult,boolean recoveryInProgress,int recoveredResultCount,String recoveryNote,List<QualityView> qualityReviews,SpeechTimingService.Repair audioTimingRepair) {
+            this(id,taskType,status,progressDone,progressTotal,errorMessage,progressText,steps,candidates,isDev,planVersionId,generationStage,outputKind,canResume,resumeUnavailableReason,continuationTaskId,canRecoverResult,recoveryInProgress,recoveredResultCount,recoveryNote,qualityReviews,audioTimingRepair,false);
+        }
+        public TaskView(long id,String taskType,String status,Integer progressDone,Integer progressTotal,
+                String errorMessage,String progressText,List<StepView> steps,List<CandidateView> candidates,boolean isDev,
+                Long planVersionId,String generationStage,String outputKind,boolean canResume,String resumeUnavailableReason,Long continuationTaskId,
+                boolean canRecoverResult,boolean recoveryInProgress,int recoveredResultCount,String recoveryNote,List<QualityView> qualityReviews) {
+            this(id,taskType,status,progressDone,progressTotal,errorMessage,progressText,steps,candidates,isDev,planVersionId,generationStage,
+                    outputKind,canResume,resumeUnavailableReason,continuationTaskId,canRecoverResult,recoveryInProgress,recoveredResultCount,recoveryNote,qualityReviews,null);
+        }
         public TaskView(long id,String taskType,String status,Integer progressDone,Integer progressTotal,
                 String errorMessage,String progressText,List<StepView> steps,List<CandidateView> candidates,boolean isDev,
                 Long planVersionId,String generationStage,String outputKind,boolean canResume,String resumeUnavailableReason,Long continuationTaskId,
@@ -76,7 +89,21 @@ public class WorkbenchViewService {
     public record QualityView(long stepId,int stepNo,Integer shotNo,String state,VideoQualityReport report) { }
 
     public record MessageView(long id, String role, String kind, String content, String status, Instant createdAt,
-            PlanSummary plan, TaskView task, TaskView chatTask) {
+            PlanSummary plan, TaskView task, TaskView chatTask, List<ChatAttachmentService.View> attachments,
+            com.vimix.workbench.model.ChatStreamModels.ChatProcess process,ProjectOutlineService.View outline) {
+        public MessageView(long id,String role,String kind,String content,String status,Instant createdAt,
+                PlanSummary plan,TaskView task,TaskView chatTask,List<ChatAttachmentService.View> attachments,
+                com.vimix.workbench.model.ChatStreamModels.ChatProcess process) {
+            this(id,role,kind,content,status,createdAt,plan,task,chatTask,attachments,process,null);
+        }
+        public MessageView(long id,String role,String kind,String content,String status,Instant createdAt,
+                PlanSummary plan,TaskView task,TaskView chatTask,List<ChatAttachmentService.View> attachments) {
+            this(id,role,kind,content,status,createdAt,plan,task,chatTask,attachments,null);
+        }
+        public MessageView(long id,String role,String kind,String content,String status,Instant createdAt,
+                PlanSummary plan,TaskView task,TaskView chatTask) {
+            this(id,role,kind,content,status,createdAt,plan,task,chatTask,List.of());
+        }
     }
 
     private final ProjectMapper projectMapper;
@@ -87,12 +114,29 @@ public class WorkbenchViewService {
     private final Clock clock;
     private final GenerationReviewMapper review;
     private final AutomaticVideoMapper automatic;
+    private ChatAttachmentService attachments;
+    private ChatProcessService processes;
+    private SpeechTimingService speechTiming;
+    private ProjectOutlineService outlines;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void configureOutlines(ProjectOutlineService outlines) { this.outlines=outlines; }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void configureAttachments(ChatAttachmentService attachments) { this.attachments = attachments; }
+    @org.springframework.beans.factory.annotation.Autowired
+    public void configureProcesses(ChatProcessService processes) { this.processes = processes; }
+    @org.springframework.beans.factory.annotation.Autowired
+    public void configureSpeechTiming(SpeechTimingService speechTiming) { this.speechTiming = speechTiming; }
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.vimix.workbench.mapper.GenerationContinuationMapper continuations;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.vimix.workbench.mapper.GenerationLateRecoveryMapper lateRecoveries;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.vimix.workbench.mapper.GenerationQualityMapper quality;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    @org.springframework.context.annotation.Lazy
+    private AutomaticRepairService automaticRepairs;
 
     public WorkbenchViewService(ProjectMapper projectMapper, TaskMapper tasks, PlanService plans, CandidateMediaAccess media,
             JsonMapper json, Clock clock, GenerationReviewMapper review) {
@@ -110,12 +154,15 @@ public class WorkbenchViewService {
         this.clock = clock;
         this.review = review;
         this.automatic = automatic;
+        this.processes = new ChatProcessService(null, tasks, json);
     }
 
     public List<MessageView> messages(long projectId) { return messages(projectId, false); }
 
-    public List<MessageView> messages(long projectId, boolean studio) {
-        List<MessageRow> rows = new java.util.ArrayList<>(studio ? projectMapper.recentStudioMessages(projectId, 200) : projectMapper.recentMessages(projectId, 200));
+    public List<MessageView> messages(long projectId, boolean studio) { return messages(projectId,studio,false); }
+
+    public List<MessageView> messages(long projectId, boolean studio, boolean mediaOnly) {
+        List<MessageRow> rows = new java.util.ArrayList<>(mediaOnly ? projectMapper.recentMediaMessages(projectId,200) : studio ? projectMapper.recentStudioMessages(projectId, 200) : projectMapper.recentMessages(projectId, 200));
         Collections.reverse(rows);
         Map<Long, TaskRow> chatTasks = tasks.byProject(projectId).stream().filter(t -> "CHAT".equals(t.taskType())
                 && t.messageId() != null).collect(Collectors.toMap(TaskRow::messageId, t -> t, (a, b) -> b));
@@ -172,9 +219,16 @@ public class WorkbenchViewService {
                 .filter(r->candidates.stream().anyMatch(c->c.id()==r.candidateId() && java.util.Set.of("AVAILABLE","SAVED").contains(c.status())))
                 .map(r->r.stepId()).collect(Collectors.toSet());
         boolean checking=recoveryRows.stream().anyMatch(r->GenerationLateRecoveryService.active(r,now));
-        boolean canResume=autoRun!=null && terminal && next==null && !checking;
+        boolean audioBlocked="AUDIO_TIMING_BLOCKED".equals(t.errorCode());
+        boolean automaticAudioRepair=audioBlocked && speechTiming!=null && speechTiming.canAutoResume(t);
+        boolean canResume=autoRun!=null && terminal && next==null && !checking && (!audioBlocked || automaticAudioRepair);
         String resumeReason=autoRun==null || canResume ? null : next!=null ? "已创建后续任务"
-                : checking ? "正在核实并找回原请求结果" : "UNKNOWN".equals(t.status()) ? "正在核实原请求，请等待核实结束" : null;
+                : checking ? "正在核实并找回原请求结果" : audioBlocked ? "配音超出原确认时段；请调整配音语速，或同时延长镜头与配音时码，保存新方案后生成"
+                : "UNKNOWN".equals(t.status()) ? "正在核实原请求，请等待核实结束" : null;
+        var audioRepair=audioBlocked && speechTiming!=null ? speechTiming.repair(t) : null;
+        if (audioRepair!=null) error=automaticAudioRepair
+                ? "镜头 "+audioRepair.shotNo()+" 的配音超出原窗口，系统可保留完整台词自动适配节奏；继续生成时自动处理，原音频保留。"
+                : SpeechTimingService.message(audioRepair.shotNo(),audioRepair.windowDurationMs(),audioRepair.actualDurationMs());
         boolean canRecover=terminal && next==null && !checking && steps.stream().filter(GenerationLateRecoveryService::eligible)
                 .anyMatch(s->recoveryRows.stream().noneMatch(r->r.stepId()==s.id() && r.candidateId()!=null));
         String recoveryNote=checking ? "正在核实原请求并下载结果，未新增扣费"
@@ -186,7 +240,8 @@ public class WorkbenchViewService {
                                 ? MediaDeliveryProgress.message(s.stepType(),s.status(),s.errorCode()) : s.errorMessage(),
                         s.errorCode(),recoveredIds.contains(s.id()))).toList(), candidates, t.isDev(), t.planVersionId(), stage,
                 t.planVersionId() == null ? null : plans.planRow(t.planVersionId()).outputKind(),canResume,resumeReason,next,
-                canRecover,checking,recoveredIds.size(),recoveryNote,qualityViews);
+                canRecover,checking,recoveredIds.size(),recoveryNote,qualityViews,audioRepair,
+                automaticRepairs!=null&&"VIDEO_QUALITY_BLOCKED".equals(t.errorCode())&&automaticRepairs.canDisplay(t.userId(),t.id()));
     }
 
     private MessageView view(MessageRow m, TaskRow chatTask) {
@@ -209,7 +264,13 @@ public class WorkbenchViewService {
             } catch (NumberFormatException ignored) { /* 仅解释服务端的受控通知标识。 */ }
         }
         TaskView chat = chatTask == null ? null : task(chatTask);
-        return new MessageView(m.id(), m.role(), m.kind(), m.content(), m.status(), m.createdAt(), plan, task, chat);
+        var files = attachments != null && "USER".equals(m.role()) && m.payloadJson() != null
+                ? projectMapper.projectOwner(m.projectId()).map(owner -> attachments.view(owner, m.payloadJson())).orElse(List.of())
+                : List.<ChatAttachmentService.View>of();
+        return new MessageView(m.id(), m.role(), m.kind(), m.content(), m.status(), m.createdAt(), plan, task, chat, files,
+                processes.message(m, chatTask),"OUTLINE".equals(m.kind()) && outlines!=null && m.payloadJson()!=null
+                        ? projectMapper.projectOwner(m.projectId()).map(owner->outlines.get(owner,json.readValue(m.payloadJson(),ProjectOutlineService.Card.class).outlineId())).orElse(null)
+                        : null);
     }
 
     private PlanSummary planSummaryById(long planId) {

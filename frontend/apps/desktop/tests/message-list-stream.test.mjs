@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { defineComponent, h, ref } from "vue";
-import { componentServer, mountComponent, settle, textOf } from "./helpers/component-host.mjs";
+import { click, componentServer, mountComponent, settle, textOf } from "./helpers/component-host.mjs";
 
 const vite = await componentServer(resolve(import.meta.dirname, ".."), { hoistStatic: false });
 after(() => vite.close());
@@ -59,4 +59,33 @@ test("真实HTTP小块经SSE解码和composable在MessageList逐次绘制，终�
   response.write(frame("chat.finished", { projectId: 1, taskId: 7, messageId: 20, status: "SUCCEEDED" }));
   await waitUntil(() => finished === 1 && !textOf(row()).includes("正在生成回复"));
   assert.ok(textOf(row()).includes("真实🙂逐块"));
+});
+
+test("真实保存批次数与实际等待时长一起显示，查看原任务不提交新生成，终态停止计时", async context => {
+  const previousResize = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+  Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: class {
+    constructor() { globalThis.HTMLElement.prototype.scrollTo = function () {}; }
+    observe() {} disconnect() {}
+  } });
+  context.after(() => { if (previousResize) Object.defineProperty(globalThis, "ResizeObserver", previousResize); else delete globalThis.ResizeObserver; });
+  let now = Date.parse("2026-10-29T03:00:00Z"), tick, cleared = 0;
+  context.mock.method(Date, "now", () => now);
+  context.mock.method(globalThis, "setInterval", callback => { tick = callback; return 91; });
+  context.mock.method(globalThis, "clearInterval", id => { if (id === 91) cleared++; });
+  const opened = [];
+  const running = { ...message("我会按完整时长生成分镜"), createdAt: "2026-10-29T02:58:00Z",
+    chatTask: { ...message("").chatTask, progressText: "已保存 12 个分镜 · 63.123 / 378.58 秒，正在继续…" } };
+  const view = await mountComponent(context, MessageList, { messages: [running], userName: "本机测试", userAvatar: null,
+    latestPlanId: null, focusMessageId: null, onViewTask: id => opened.push(id) });
+  assert.match(textOf(view.host), /已保存 12 个分镜 · 63.123 \/ 378.58 秒，正在继续…/);
+  assert.match(textOf(view.host), /已等待 2分00秒/);
+  now += 3000; tick(); await settle();
+  assert.match(textOf(view.host), /已等待 2分03秒/);
+  await click(view.nodes().find(node => node.tag === "button" && textOf(node) === "查看任务"));
+  assert.deepEqual(opened, [7]);
+  view.props.value = { ...view.props.value, messages: [{ ...running, status: "DONE" }] };
+  await settle();
+  assert.equal(textOf(view.host).includes("已等待"), false);
+  assert.equal(view.nodes().some(node => node.tag === "button" && textOf(node) === "查看任务"), false);
+  assert.equal(cleared, 1);
 });

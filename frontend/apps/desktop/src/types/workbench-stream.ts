@@ -1,3 +1,5 @@
+import type { ChatProcess } from "./chat-process";
+
 export interface ChatDraftSnapshot {
   projectId: number;
   taskId: number;
@@ -5,6 +7,7 @@ export interface ChatDraftSnapshot {
   revision: number;
   content: string;
   progressText: string;
+  process?: ChatProcess | null;
 }
 
 export type WorkbenchStreamEvent =

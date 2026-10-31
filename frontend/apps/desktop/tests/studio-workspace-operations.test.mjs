@@ -34,7 +34,7 @@ async function cast(context, extra = {}) {
 }
 
 test("角色列表按名称或描述搜索，全选只选当前可见项，批量只发真实设定事件", async context => {
-  const { view, batches, updates } = await cast(context);
+  const { view, batches, updates } = await cast(context,{modelValue:assets().map(asset=>asset.id==="owned"?{...asset,imageSource:"UPLOAD"}:asset)});
   labelled(view, "搜索设定").props["onUpdate:modelValue"]("短发"); await settle();
   await change(labelled(view, "全选当前列表"));
   await click(view.nodes().find(node => node.tag === "button" && textOf(node).startsWith("批量生成")));
@@ -50,21 +50,14 @@ test("角色列表按名称或描述搜索，全选只选当前可见项，批�
   assert.equal(batches.some(batch => batch.some(asset => asset.id === "owned" || asset.id === "cafe")), false);
 });
 
-test("识别入口由能力开关启用，校对与描述整理为本地操作，提示词使用共享编译器", async context => {
-  let identified = 0;
-  const { view, updates } = await cast(context, { onIdentify: () => identified++ });
-  assert.equal(button(view, "识别角色与场景"), undefined);
-  view.props.value = { ...view.props.value, identificationEnabled: true }; await settle();
-  await click(button(view, "识别角色与场景")); assert.equal(identified, 1);
-  view.props.value = { ...view.props.value, identifying: true }; await settle();
-  assert.equal(await click(button(view, "正在识别…")), false);
-  await click(button(view, "校对素材完整性"));
-  assert.match(textOf(view.body), /本地检查名称、描述、主身份与素材关联/);
-  assert.match(textOf(view.body), /尚未关联可用于生成的参考素材/);
-  const issue = view.nodes().find(node => classed(node, "check-row") && textOf(node).includes("林夏"));
-  await click(issue); await settle();
-  assert.equal(view.nodes().some(node => node.props.role === "dialog"), false);
-  assert.deepEqual(updates, []);
+test("一键制作统一入口，描述整理仍为本地操作，提示词使用共享编译器", async context => {
+  let made=0;
+  const {view,updates}=await cast(context,{onMake:()=>made++});
+  assert.equal(button(view,"识别角色与场景"),undefined);
+  await click(button(view,"一键生成制作"));assert.equal(made,1);
+  view.props.value={...view.props.value,identifying:true};await settle();
+  assert.equal(await click(button(view,"一键生成制作")),false);
+  assert.deepEqual(updates,[]);
   await click(button(view, "本地整理描述"));
   assert.equal(view.props.value.modelValue[0].description, "短发青年\n灰色外套");
   assert.equal(view.props.value.modelValue[0].voiceDescription, "低沉声线");
@@ -193,6 +186,7 @@ async function storyboard(context, extra = {}) {
     onBuild: () => calls.build++, "onAi-build": () => calls.ai++, onPublish: () => calls.publish++, onBack: () => calls.back++,
     "onRequest-assets": () => calls.assets++, "onGenerate-shot": (shot, stage) => calls.generate.push([shot.id, stage]),
   });
+  await click(button(view, "高级编辑"));
   return { view, calls, parsed };
 }
 
@@ -253,9 +247,9 @@ test("分镜图视频分开预览，模板、原文、参考入口与单镜生�
   await click(labelled(view, "显示分镜视频"));
   assert.match(textOf(view.host), /本镜生成视频/);
   assert.ok(view.nodes().some(node => node.tag === "video" && node.props.src === "/real-shot.mp4"));
-  await click(button(view, "生成本镜视频"));
+  await click(button(view, "生成本镜头视频"));
   assert.deepEqual(calls.generate, [[first.id, "video"]]);
-  await click(labelled(view, "显示分镜图")); await click(button(view, "生成本镜图片"));
+  await click(labelled(view, "显示分镜图")); await click(button(view, "生成本镜头图片"));
   assert.deepEqual(calls.generate.at(-1), [first.id, "image"]);
   await click(button(view, "补充参考素材")); assert.equal(calls.assets, 1);
   await click(button(view, "AI 编排分镜")); assert.equal(calls.ai, 1);

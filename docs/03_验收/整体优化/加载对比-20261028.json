@@ -1,0 +1,168 @@
+{
+  "headless": true,
+  "realModelCalls": 0,
+  "realPaymentCalls": 0,
+  "fixtures": "mock GET APIs; local synthetic 1-second mp4",
+  "before": {
+    "initial": {
+      "files": 61,
+      "bytes": 2233758,
+      "studioLoaded": true,
+      "engineLoaded": false,
+      "scriptNames": [
+        "AnalysisReportPage-CxL6Cow5.js",
+        "AppShell-DNzc68Ks.js",
+        "AssetDetailPage-CXr05fZk.js",
+        "AssetsPage-BtY7fUNk.js",
+        "BrandMark-h0Ux8Awm.js",
+        "CodeSender-BVyThtKe.js",
+        "CollectionLayoutSwitch-DQGKvsPk.js",
+        "CollectionPagination-D5mJruJI.js",
+        "ConfirmGenerateDialog-DfDAm_Sz.js",
+        "ContentTransition-CeNDpjnB.js",
+        "CreatorDetailPage-BSGyOAEa.js",
+        "CreatorsPage-B2xaYiuS.js",
+        "CreditLedgerPage-CODIMPTa.js",
+        "FrameThumbnail-BcZpKOiD.js",
+        "LibraryEmpty-D77f1qYm.js",
+        "MembershipPage-CUam3mhD.js",
+        "ModalDialog-eTSKrRya.js",
+        "PageHeader-ByXaeR7q.js",
+        "PageTransition.vue_vue_type_style_index_0_lang-Ct3wH7o5.js",
+        "PendingWorkResults-CyI7STUS.js",
+        "PlanEditorPage-BH1ZWcKg.js",
+        "ProfilesPage-BbLpTUWd.js",
+        "RecoveryPage-DqkuMk__.js",
+        "ReferenceDetailPage-CfSab8xL.js",
+        "ReferencesPage-C0sG0tNy.js",
+        "RulesPage-C_Siwxw2.js",
+        "SettingsPage-TNoZNrAg.js",
+        "StudioPage-DgPjIha5.js",
+        "StudioProjectsPage-C2ztjgl_.js",
+        "TextModelSelect-B18spyif.js",
+        "UploadPanel-YZ97t_kr.js",
+        "UserAvatar-8XGa6cOm.js",
+        "VideoPlayer-CbwZSvwD.js",
+        "WorkDetailPage-3S5Ggl9q.js",
+        "WorkbenchPage-Dhlr1kXp.js",
+        "WorksPage-Boo1NmV_.js",
+        "_plugin-vue_export-helper-C3REMOpr.js",
+        "creative-riCQpFH_.js",
+        "deleted-project-cache-DzOk0ttU.js",
+        "format-BF6Vj-Gs.js",
+        "generation-guard-CRIqxIX7.js",
+        "image-design-handoff-DzcYn_EF.js",
+        "index-Ohe0ZxSO.js",
+        "library-NbK2uHWv.js",
+        "modules-D2HWfytO.js",
+        "preload-helper-PPVm8Dsz.js",
+        "session-Crw8JWMW.js",
+        "theme-CyBuz1WL.js",
+        "toast-dPgjil3H.js",
+        "ui-dANThSP7.js",
+        "use-analysis-deletion-BvQd9K-c.js",
+        "use-direct-analysis-BZM05D0a.js",
+        "use-task-result-recovery-DgsrxGLL.js",
+        "use-workbench-pending-context-DIAQYh-Z.js",
+        "usePayment-CEuGEIvV.js",
+        "useReturnRefresh-C1EgwnCO.js",
+        "useShortfall-DbXElM8A.js",
+        "useSyncPolling-DmYqfNkH.js",
+        "useVideoPageSize-Brt_8mdo.js",
+        "useWorkActions-wjYw1Hne.js",
+        "vue-router-bi1g_aKN.js"
+      ]
+    },
+    "media": {
+      "total": 100,
+      "initialBound": 100,
+      "initialRequests": 100,
+      "afterScrollBound": 100,
+      "afterScrollRequests": 100,
+      "scrollTop": 5522,
+      "scrollbarHidden": true,
+      "lastReachable": true
+    },
+    "pageErrors": [],
+    "unexpectedRequests": [],
+    "mutatingRequests": []
+  },
+  "after": {
+    "initial": {
+      "files": 31,
+      "bytes": 251836,
+      "studioLoaded": false,
+      "engineLoaded": false,
+      "scriptNames": [
+        "AppShell-_W3q2Po3.js",
+        "AssetsPage-BD5UTYks.js",
+        "BrandMark-h0Ux8Awm.js",
+        "CollectionLayoutSwitch-BdGZHy1I.js",
+        "CollectionPagination-D5mJruJI.js",
+        "ContentTransition-CeNDpjnB.js",
+        "CreatorsPage-C3Qf8CgD.js",
+        "LazyVideoThumbnail.vue_vue_type_script_setup_true_lang-Br0OTDiH.js",
+        "LibraryEmpty-DCbZt5-L.js",
+        "ModalDialog-7gu5DQw1.js",
+        "PageHeader-ByXaeR7q.js",
+        "PageTransition.vue_vue_type_style_index_0_lang-Ct3wH7o5.js",
+        "StudioProjectsPage-BK9uBPyD.js",
+        "UploadPanel-DxTQJ4Op.js",
+        "UserAvatar-8XGa6cOm.js",
+        "_plugin-vue_export-helper-C3REMOpr.js",
+        "deleted-project-cache-D4TOn56H.js",
+        "format-BF6Vj-Gs.js",
+        "index-ChY7HTvT.js",
+        "library-Bxo2sOTk.js",
+        "modules-2ni5lvzS.js",
+        "preload-helper-PPVm8Dsz.js",
+        "session-FtMWwC94.js",
+        "theme-Cuw3vFQ-.js",
+        "toast-CkiU-WYM.js",
+        "ui-BId817Nd.js",
+        "use-workbench-pending-context-DIAQYh-Z.js",
+        "usePayment-DPhKHuiJ.js",
+        "useReturnRefresh-f7BcR5lT.js",
+        "useSyncPolling-BtgZX7TY.js",
+        "vue-router-bi1g_aKN.js"
+      ]
+    },
+    "media": {
+      "total": 100,
+      "initialBound": 12,
+      "initialRequests": 12,
+      "afterScrollBound": 24,
+      "afterScrollRequests": 24,
+      "scrollTop": 5522,
+      "scrollbarHidden": true,
+      "lastReachable": true
+    },
+    "pageErrors": [],
+    "unexpectedRequests": [],
+    "mutatingRequests": []
+  },
+  "jsReductionPercent": 88.73,
+  "chunks": {
+    "before": [
+      {
+        "file": "StudioPage-DgPjIha5.js",
+        "bytes": 1321481,
+        "gzipBytes": 459954
+      }
+    ],
+    "after": [
+      {
+        "file": "StudioPage-BB2ZcuFD.js",
+        "bytes": 483075,
+        "gzipBytes": 151320
+      }
+    ],
+    "engines": [
+      {
+        "file": "studio-engines-D2cU1245.js",
+        "bytes": 837864,
+        "gzipBytes": 306467
+      }
+    ]
+  }
+}

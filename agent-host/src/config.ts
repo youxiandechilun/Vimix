@@ -36,13 +36,22 @@ export function loadConfig(): HostConfig {
   loadSecretFile();
   const environment = process.env.VIMIX_ENV ?? "local";
   const internalToken = process.env.VIMIX_INTERNAL_TOKEN ?? "local-internal-token-change-me";
+  if (!internalToken.trim() || /[\r\n]/.test(internalToken)) throw new Error("VIMIX_INTERNAL_TOKEN 不能为空或含换行");
   if (environment !== "local" && internalToken.startsWith("local-")) {
     throw new Error("非本机环境必须配置独立的 VIMIX_INTERNAL_TOKEN");
   }
+  const port = Number(process.env.VIMIX_AGENT_HOST_PORT ?? "18090");
+  if (!Number.isSafeInteger(port) || port < 1 || port > 65535) throw new Error("VIMIX_AGENT_HOST_PORT 必须是有效端口");
+  let backendUrl: URL;
+  try { backendUrl = new URL(process.env.VIMIX_BACKEND_URL ?? "http://127.0.0.1:18080"); }
+  catch { throw new Error("VIMIX_BACKEND_URL 必须是有效 HTTP 地址"); }
+  if (!["http:", "https:"].includes(backendUrl.protocol) || backendUrl.username || backendUrl.password || backendUrl.search || backendUrl.hash) {
+    throw new Error("VIMIX_BACKEND_URL 必须是无凭据、查询参数或片段的 HTTP 地址");
+  }
   return {
-    port: Number(process.env.VIMIX_AGENT_HOST_PORT ?? "18090"),
+    port,
     internalToken,
-    backendUrl: process.env.VIMIX_BACKEND_URL ?? "http://127.0.0.1:18080",
+    backendUrl: backendUrl.href.replace(/\/+$/, ""),
     unitsRoot: path.resolve(process.env.VIMIX_DATA_DIR ?? path.join(projectRoot, "data"), "temporary", "agent-units"),
     environment,
     skillsDir: path.join(projectRoot, "agent-host", "skills"),

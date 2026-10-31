@@ -67,7 +67,7 @@ public class AnalysisTaskRunner {
             if (tasks.claimQueued(task.id(), clock.instant()) != 1) return;
             List<StepRow> steps = tasks.steps(task.id());
             int startIndex = 0;
-            if (task.referenceVideoId() != null) {
+            if ("ANALYSIS".equals(task.taskType()) && task.referenceVideoId() != null) {
                 advance(steps.getFirst(), "RUNNING");
                 var reference = references.get(task.userId(), task.referenceVideoId());
                 if (reference.mediaObjectId() == null) reference = references.fetchMedia(task.userId(), reference.id());
@@ -130,7 +130,7 @@ public class AnalysisTaskRunner {
     }
 
     private void restoreReference(TaskRow task) {
-        if (task.referenceVideoId() != null) {
+        if ("ANALYSIS".equals(task.taskType()) && task.referenceVideoId() != null) {
             referenceMapper.updateAnalysisStatus(task.referenceVideoId(),
                     analyses.latest(task.userId(), task.referenceVideoId()) == null ? "FAILED" : "DONE");
         }

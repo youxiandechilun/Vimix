@@ -1,15 +1,16 @@
 package com.vimix.workbench.service.media;
 
 import com.vimix.common.config.VimixProperties;
+import com.vimix.common.process.BoundedProcess;
 import com.vimix.modelcfg.model.ModelRows.ModelRow;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.springframework.stereotype.Component;
 
 /**
@@ -114,13 +115,11 @@ public class DevMediaAdapter implements MediaAdapter {
 
     private static String run(List<String> command) {
         try {
-            Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
-            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            if (!process.waitFor(180, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
-                return "超时";
-            }
-            return process.exitValue() == 0 ? null : output.substring(0, Math.min(output.length(), 300));
+            var result = BoundedProcess.run(command, 180, 1024 * 1024, true);
+            String output = result.output();
+            return result.exitCode() == 0 ? null : output.substring(0, Math.min(output.length(), 300));
+        } catch (TimeoutException ex) {
+            return "超时";
         } catch (IOException ex) {
             return "未找到 FFmpeg";
         } catch (InterruptedException ex) {

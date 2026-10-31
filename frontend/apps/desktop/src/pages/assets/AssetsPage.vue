@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LazyVideoThumbnail from "@/components/common/LazyVideoThumbnail.vue";
 import ContentTransition from "@/components/common/ContentTransition.vue";
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
 import { useReturnRefresh } from "@/composables/useReturnRefresh";
@@ -244,7 +245,7 @@ async function createText(): Promise<void> {
       </LibraryEmpty>
       <div v-else class="library-collection" :class="layout">
         <article v-for="a in assets" :key="a.id" class="asset-card card" :class="{ selected: selected.has(a.id) }">
-          <RouterLink :to="`/assets/${a.id}`" class="asset-preview" :class="a.assetType.toLowerCase()" :aria-label="`查看素材：${a.name}`"><img v-if="a.assetType === 'IMAGE' && a.url" :src="a.url" :alt="a.name" loading="lazy" /><video v-else-if="a.assetType === 'VIDEO' && a.url" :src="a.url + '#t=0.1'" preload="metadata" muted /><div v-else-if="a.assetType === 'TEXT'" class="text-preview">{{ a.textPreview || '文本素材' }}</div><span v-else class="media-symbol"><VIcon :name="ICON[a.assetType]" :size="36" :stroke="1.5" /><small v-if="a.assetType === 'AUDIO'">音频素材</small></span><span v-if="a.durationMs" class="duration">{{ duration(a.durationMs) }}</span></RouterLink>
+          <RouterLink :to="`/assets/${a.id}`" class="asset-preview" :class="a.assetType.toLowerCase()" :aria-label="`查看素材：${a.name}`"><img v-if="a.assetType === 'IMAGE' && a.url" :src="a.url" :alt="a.name" loading="lazy" /><LazyVideoThumbnail v-else-if="a.assetType === 'VIDEO' && a.url" :src="a.url + '#t=0.1'" preload="metadata" muted /><div v-else-if="a.assetType === 'TEXT'" class="text-preview">{{ a.textPreview || '文本素材' }}</div><span v-else class="media-symbol"><VIcon :name="ICON[a.assetType]" :size="36" :stroke="1.5" /><small v-if="a.assetType === 'AUDIO'">音频素材</small></span><span v-if="a.durationMs" class="duration">{{ duration(a.durationMs) }}</span></RouterLink>
           <button type="button" class="asset-check" :class="{ checked: selected.has(a.id) }" role="checkbox" :aria-checked="selected.has(a.id)" :aria-label="`选择 ${a.name}`" @click="toggle(a.id)"><VIcon v-if="selected.has(a.id)" name="check" :size="13" :stroke="3" /></button>
           <button type="button" class="asset-delete" :disabled="checkingDeletion || deleting" :aria-label="`删除 ${a.name}`" title="删除素材" @click="requestDelete([a])"><VIcon name="trash" :size="15" /></button>
           <div class="asset-info"><div class="asset-title-row"><RouterLink :to="`/assets/${a.id}`" class="asset-name" :title="a.name">{{ a.name }}</RouterLink><span class="tag gray">{{ LABEL[a.assetType] }}</span></div><div class="asset-meta"><span>{{ fileSize(a.sizeBytes) }}</span><span>{{ dateOnly(a.createdAt) }}</span><RouterLink :to="`/assets/${a.id}`" class="asset-open" :aria-label="`查看 ${a.name} 详情`"><VIcon name="arrow-right" :size="16" /></RouterLink></div></div>

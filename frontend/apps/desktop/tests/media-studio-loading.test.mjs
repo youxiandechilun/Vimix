@@ -23,8 +23,8 @@ async function setup(context, mode, task = {}) {
   context.mock.method(modelApi, "preferences", async () => ["IMAGE", "VIDEO"].map((kind,index) => ({ kind, selectedModelId: index+1, effective: { id:index+1, priceReady:true, videoInputCapabilities: { firstFrame: true, maxReferenceImages: 7, referenceImagesWithFirstFrame: true, referenceImagesWithoutFirstFrame: true, referenceImagesReady: true, unavailableReason: null }, inputTypes:["text","image"], maxDurationSeconds:10 }, options:[] })));
   const kind = mode === "image" ? "IMAGE" : "VIDEO";
   const candidate = { candidateId: 20, kind, title: "历史作品", status: "AVAILABLE", taskStatus: "SUCCEEDED", planVersionId: 2, shotId: 1, shotNo: 1, previewUrl: "/old-result", thumbnailUrl: "/old-result", textContent: null, generatedAt: "2026-01-01T00:00:00Z", expiresAt: "2028-01-01T00:00:00Z", selectedForCompose: false, selectedForVideo: false, canRestore: false, restoreUnavailableReason: null, isDev: false };
-  context.mock.method(creativeApi, "studioHistory", async () => ({ candidates: [candidate], total:1 }));
-  context.mock.method(workbenchApi, "studioMessages", async () => [{ createdAt: new Date(Date.now()-12000).toISOString(), task: { id:31, planVersionId:3, status:"RUNNING", progressText:`正在生成${mode === "image" ? "图片" : "视频"}`, progressDone:1, progressTotal:2, generationStage:"IMAGES", candidates:[], ...task } }]);
+  context.mock.method(creativeApi, "mediaHistory", async () => ({ candidates: [candidate], total:1 }));
+  context.mock.method(workbenchApi, "mediaMessages", async () => [{ createdAt: new Date(Date.now()-12000).toISOString(), task: { id:31, planVersionId:3, status:"RUNNING", progressText:`正在生成${mode === "image" ? "图片" : "视频"}`, progressDone:1, progressTotal:2, generationStage:"IMAGES", candidates:[], ...task } }]);
   const pinia = createPinia(); setActivePinia(pinia); useSession(pinia).profile = { id: ++userId, nickname: "测试" };
   const router = createRouter({ history:createMemoryHistory(), routes:[{ path:"/", component:{ render:()=>null } }] }); await router.push("/");
   // The lightweight renderer does not provide browser media and resize APIs.
@@ -82,7 +82,7 @@ test("只取回部分结果的旧任务保留简短找回入口，UNKNOWN仍显�
   assert.match(textOf(host.host),/结果待取回/);
   assert.ok(host.nodes().find(node=>node.tag==="button" && textOf(node).trim()==="找回结果"));
   assert.doesNotMatch(textOf(host.host),/已找回 1 个结果|未扣费/);
-  context.mock.method(workbenchApi,"studioMessages",async()=>[{ createdAt:new Date().toISOString(),
+  context.mock.method(workbenchApi,"mediaMessages",async()=>[{ createdAt:new Date().toISOString(),
     task:{id:31,planVersionId:3,status:"UNKNOWN",generationStage:"SMART",outputKind:"VIDEO",recoveredResultCount:1,candidates:[]} }]);
   await click(host.nodes().find(node=>node.tag==="button" && node.props.title==="刷新结果")); await flush();
   assert.ok(byClass(host,"generation-loading"));

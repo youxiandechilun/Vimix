@@ -41,10 +41,11 @@ const studioSection = computed<"overview" | "creative" | "media">(() => {
   const section = route.query.section;
   if (section === "overview" || section === "creative" || section === "media") return section;
   if (route.query.tab === "image" || route.query.tab === "video") return "media";
-  if (["script", "cast", "storyboard"].includes(String(route.query.tab ?? ""))) return "creative";
+  if (["write", "script", "cast", "storyboard"].includes(String(route.query.tab ?? ""))) return "creative";
   return "overview";
 });
-const studioProjectPath = computed(() => Number.isSafeInteger(currentProjectId.value) && currentProjectId.value > 0 ? `/studio/${currentProjectId.value}` : "/studio");
+// A project ID from the workbench route belongs to that workspace, not to Studio.
+const studioProjectPath = computed(() => inStudio.value && Number.isSafeInteger(currentProjectId.value) && currentProjectId.value > 0 ? `/studio/${currentProjectId.value}` : "/studio");
 watch(() => route.fullPath, () => { if (inStudio.value) studioExpanded.value = true; }, { immediate: true });
 const toast = useToast();
 const chatActions = useChatActions({
@@ -177,7 +178,7 @@ function newCreation(creatorId: number | null): void {
         </button>
         <div v-if="studioExpanded" id="studio-sections" class="children studio-children" role="group" aria-label="创作空间分区">
           <RouterLink :to="{path:'/studio',query:{section:'overview'}}" class="child" :class="{active:inStudio&&!studioProjects&&studioSection==='overview'}"><VIcon name="grid" :size="18" /><span>创作总览</span></RouterLink>
-          <RouterLink :to="{path:studioProjectPath,query:{section:'creative',tab:'script'}}" class="child" :class="{active:inStudio&&!studioProjects&&studioSection==='creative'}"><VIcon name="film" :size="18" /><span>创作工坊</span></RouterLink>
+          <RouterLink :to="{path:studioProjectPath,query:{section:'creative',tab:'write'}}" class="child" :class="{active:inStudio&&!studioProjects&&studioSection==='creative'}"><VIcon name="film" :size="18" /><span>创作工坊</span></RouterLink>
           <RouterLink :to="{path:studioProjectPath,query:{section:'media',tab:'image'}}" class="child" :class="{active:inStudio&&!studioProjects&&studioSection==='media'}"><VIcon name="image" :size="18" /><span>影像工坊</span></RouterLink>
           <RouterLink to="/studio/projects" class="child" :class="{active:studioProjects}"><VIcon name="folder" :size="18" /><span>项目管理</span></RouterLink>
         </div>

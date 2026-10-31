@@ -225,8 +225,9 @@ async function confirm(): Promise<void> {
       <section v-if="quote.review" class="review-budget">
         <strong>逐镜内容验收 · {{ quote.review.modelName }}</strong>
         <p>{{ quote.review.units }} 段，每段文字模型授权最多 {{ points(quote.review.unitBudgetMicro) }} 积分，合计上限 {{ points(quote.review.maxMicro) }} 积分，已计入本次预占。按实际用量结算，未使用预算释放。</p>
-        <p>核对动作、人物、衔接和实际台词；音轨使用本机 Whisper 核对。未通过或无法确认时暂停，保留片段供查看。采样验收无法保证精确口型，同步要求不明确时会提示人工复核。</p>
+        <p>核对动作、人物、衔接和实际台词；音轨使用本机 Whisper 核对。无法在已确认范围内完成时暂停，保留片段供查看。采样验收无法保证精确口型，同步要求不明确时会提示人工复核。</p>
       </section>
+      <p v-if="automatic && !resumeTaskId && !shotId" class="repair-authorization" aria-label="本次AI修复范围">参考复刻内容验收失败且修复条件满足时，AI最多自动修复2轮。文字规划、重生成、复检和已发生费用合计不超过本次确认上限；设定、模型、价格变化或额度不足时暂停。</p>
       <div class="total"><span>本次预占</span><strong>{{ points(quote.totalMicro) }} 积分</strong><span class="muted">可用 {{ points(quote.availableMicro) }} 积分</span></div>
       <div v-if="shortfall" class="note warn" role="alert">积分不足，还差 {{ points(quote.shortfallMicro) }} 积分。请在设置中补充积分后刷新报价。
         <button type="button" class="btn" :disabled="busy" @click="load">刷新报价</button>
@@ -251,6 +252,7 @@ async function confirm(): Promise<void> {
 </template>
 
 <style scoped>
+.repair-authorization{font-size:12px;line-height:1.8;color:var(--muted);margin:12px 0}
 .flow-choice { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; border: 0; padding: 0; margin: 8px 0 14px; }
 .review-budget { margin: 14px 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; font-size: 13px; line-height: 1.7; }.review-budget p { margin: 6px 0 0; color: var(--text-2); }
 .flow-choice legend { font-size: 13px; color: var(--text-2); margin-bottom: 10px; }

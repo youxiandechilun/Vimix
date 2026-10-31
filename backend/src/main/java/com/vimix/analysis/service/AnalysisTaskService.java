@@ -73,7 +73,7 @@ public class AnalysisTaskService implements CompletionHandler {
                 "请分析这条参考视频：「" + ref.title() + "」，作者：" + (ref.sourceAuthorName() == null ? "未知" : ref.sourceAuthorName())
                         + "。原发布文案：" + (ref.description() == null ? "（无）" : ref.description()),
                 List.of(), List.of("vimix-video-analysis"),
-                List.of("vimix_analysis_get", "vimix_media_evidence", "vimix_analysis_save"), 10));
+                List.of("vimix_analysis_get", "vimix_media_evidence", "vimix_analysis_save"), 24));
         return task;
     }
 
@@ -97,6 +97,34 @@ public class AnalysisTaskService implements CompletionHandler {
                 "博主ID：" + creatorId + "\n系列：" + series + "\n分析ID：" + ids
                         + "\n你负责基于所选样本分析整理该系列的创作规则草案并保存，样本少时标为初步。",
                 "请为博主「" + creator.nickname() + "」的「" + series + "」系列整理创作规则，样本 " + analysisIds.size() + " 条。",
+                List.of(), List.of("vimix-blogger-distillation"), List.of("vimix_analysis_get", "vimix_profile_save"), 8));
+        return task;
+    }
+
+    public TaskRow startReferenceDistill(long userId, long referenceId, String seriesName, List<Long> analysisIds,
+            Long modelId, Long maxPoints, String idempotencyKey) {
+        var reference = references.get(userId, referenceId);
+        if (analysisIds == null || analysisIds.size() != 1 || analysisIds.getFirst() == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请选择该视频的一份分析报告提炼规则");
+        }
+        String series = seriesName == null || seriesName.isBlank() ? "单视频创作规则" : seriesName.trim();
+        if (series.length() > 64) throw new BusinessException(ErrorCode.BAD_REQUEST, "规则名称不能超过64个字符");
+        long points = maxPoints == null ? DEFAULT_DISTILL_POINTS : Math.max(1, Math.min(maxPoints, 500));
+        var replay = submissions.replayReferenceDistill(userId, referenceId, idempotencyKey, series, analysisIds, modelId, points);
+        if (replay.isPresent()) return replay.get();
+        var sample = analyses.getVisible(userId, analysisIds.getFirst()).row();
+        if (sample.referenceVideoId() != referenceId) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请选择当前视频的分析报告，不能混用其他视频样本");
+        }
+        Resolved resolved = catalog.resolve(userId, Kind.TEXT, modelId);
+        var submission = submissions.acceptReferenceDistill(userId, referenceId, idempotencyKey, series, analysisIds, resolved, points);
+        TaskRow task = submission.task();
+        if (!submission.created()) return task;
+        runner.dispatch(task, new StartRequest(userId, task, null, "DISTILL", referenceId, null, null, resolved.model(), null,
+                "参考视频ID：" + referenceId + "\n规则名称：" + series + "\n分析ID：" + sample.id()
+                        + "\n这是独立的单视频规则提炼，不属于博主系列。仅基于指定分析版本整理可迁移的创作策略和表达方法，"
+                        + "明确单视频样本和初步置信度，不推断博主稳定风格。保存时creatorId必须省略或为null，名称与分析ID保持上述值。",
+                "请从参考视频「" + reference.title() + "」提炼「" + series + "」规则草案，供后续创作选择采用。",
                 List.of(), List.of("vimix-blogger-distillation"), List.of("vimix_analysis_get", "vimix_profile_save"), 8));
         return task;
     }

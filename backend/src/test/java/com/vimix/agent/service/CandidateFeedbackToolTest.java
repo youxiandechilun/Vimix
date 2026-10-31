@@ -135,6 +135,50 @@ class CandidateFeedbackToolTest {
     }
 
     @Test
+    void fullLengthDraftCanBeSavedWithoutPreexistingAudioOrConfiguredMediaModels() {
+        when(plans.latest(3)).thenReturn(plan(30));
+        when(plans.save(eq(7L), eq(3L), any(), eq("AGENT"), eq(30L), eq(false), eq(30L)))
+                .thenReturn(detail(plan(31)));
+        var args = (tools.jackson.databind.node.ObjectNode) planArgs();
+        args.put("targetDurationSec", 379);
+        var shots = args.putArray("shots");
+        // Six-minute reference remains complete while every generated segment fits the six-second model.
+        for (int i = 0; i < 64; i++) {
+            var shot = planArgs().path("shots").get(0).deepCopy();
+            ((tools.jackson.databind.node.ObjectNode) shot).put("durationSec", i == 63 ? 1 : 6);
+            shots.add(shot);
+        }
+        var reply = service.handle(unit(null), "vimix_plan_save", args);
+        assertFalse(reply.isError());
+        var draft = org.mockito.ArgumentCaptor.forClass(PlanService.PlanDraft.class);
+        verify(plans).save(eq(7L), eq(3L), draft.capture(), eq("AGENT"), eq(30L), eq(false), eq(30L));
+        assertEquals(379_000, draft.getValue().shots().stream().mapToInt(PlanService.ShotDraft::durationMs).sum());
+        assertEquals(64, draft.getValue().shots().size());
+        verifyNoInteractions(audio, catalog);
+        verify(tasks).unitSaved("unit", 31L, null, null);
+    }
+
+    @Test
+    void nativeAndFutureSynthesizedSpeechDoNotRequireAudioFilesToSaveDraft() {
+        when(plans.latest(3)).thenReturn(plan(30));
+        when(plans.save(eq(7L), eq(3L), any(), eq("AGENT"), eq(30L), eq(false), eq(30L)))
+                .thenReturn(detail(plan(31)));
+        for (String source : List.of("NATIVE", "SYNTHESIZED")) {
+            var args = (tools.jackson.databind.node.ObjectNode) planArgs();
+            var shot = (tools.jackson.databind.node.ObjectNode) args.path("shots").get(0);
+            shot.put("copy", "小心河边");
+            var execution = (tools.jackson.databind.node.ObjectNode) shot.path("execution");
+            var speech = execution.putArray("speech").addObject();
+            speech.put("speaker", "男友").put("voice", "ash").put("text", "小心河边")
+                    .put("startMs", 0).put("endMs", 2500).put("source", source)
+                    .put("kind", "NATIVE".equals(source) ? "DIALOGUE" : "OFFSCREEN_DIALOGUE");
+            assertFalse(service.handle(unit(null), "vimix_plan_save", args).isError());
+        }
+        verifyNoInteractions(audio, catalog);
+        verify(tasks, times(2)).unitSaved("unit", 31L, null, null);
+    }
+
+    @Test
     void planAndDistinctCharactersScenesUseOneRevisionCheckedSave() {
         when(plans.latest(3)).thenReturn(plan(30));
         when(elements.savePlanAndElements(eq(7L), eq(3L), any(), eq("AGENT"), eq(30L), eq(false), eq(30L), any()))

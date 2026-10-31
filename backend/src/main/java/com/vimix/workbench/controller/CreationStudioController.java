@@ -36,6 +36,11 @@ public class CreationStudioController {
         return ApiResponse.ok(studio.mediaPlan(user.userId(), id, request));
     }
 
+    @GetMapping("/asset-plans")
+    public ApiResponse<java.util.List<PlanDetail>> assetHistory(CurrentUser user,@PathVariable long id) {
+        return ApiResponse.ok(studio.assetPlanHistory(user.userId(),id));
+    }
+
     @PostMapping("/asset-plans")
     public ApiResponse<PlanDetail> assets(CurrentUser user, @PathVariable long id, @RequestBody AssetPlans request) {
         return ApiResponse.ok(studio.assetPlans(user.userId(), id, request));

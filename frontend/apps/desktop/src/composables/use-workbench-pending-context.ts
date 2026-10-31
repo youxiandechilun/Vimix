@@ -45,6 +45,13 @@ export function useWorkbenchPendingContext(options: Options) {
     const owner = options.ownerId.value, project = options.projectId.value;
     if (owner !== null && project !== null) write(storageKey(owner, project), [...next]);
   }
+  function dismiss(type: string, id: number): void {
+    const key = itemKey(type, id);
+    revisions.set(key, (revisions.get(key) ?? 0) + 1);
+    const next = new Set(consumed.value); next.add(key); consumed.value = next;
+    const owner = options.ownerId.value, project = options.projectId.value;
+    if (owner !== null && project !== null) write(storageKey(owner, project), [...next]);
+  }
   function capture(items: ContextItem[]) {
     return { owner: options.ownerId.value, project: options.projectId.value, epoch,
       entries: items.filter(item => pending(item.itemType, item.itemId)).map(item => {
@@ -60,5 +67,5 @@ export function useWorkbenchPendingContext(options: Options) {
     consumed.value = next;
     write(storageKey(snapshot.owner, targetProject), [...next]);
   }
-  return { pending, include, capture, complete };
+  return { pending, include, dismiss, capture, complete };
 }

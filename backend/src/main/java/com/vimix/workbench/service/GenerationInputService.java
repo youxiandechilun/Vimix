@@ -128,7 +128,9 @@ public class GenerationInputService {
             return mapper.find(row.stepId()).filter(current -> current.inputObjectId()!=null).orElseThrow();
         }
         Path prepared="PREVIOUS_VIDEO_LAST_FRAME".equals(row.inputMode())
-                ? frames.lastFrame(storage.path(object),workDir,"last-frame-"+row.stepId(),row.aspectRatio())
+                ? frames.lastFrame(storage.path(object),workDir,"last-frame-"+row.stepId(),row.aspectRatio(),
+                    VideoFramePreparation.visibleEnd(mapper.find(source.sourceStepId()).filter(previous->"VIDEOS".equals(previous.stage()))
+                        .orElseThrow(()->new BusinessException(ErrorCode.VERSION_CONFLICT,"前镜缺少原任务的冻结可见时长，未提取尾帧")).durationMs(),object.durationMs()))
                 : frames.image(storage.path(object),workDir,"first-frame-"+row.stepId(),row.aspectRatio());
         ObjectRow frozen;
         try (InputStream stream=Files.newInputStream(prepared)) {

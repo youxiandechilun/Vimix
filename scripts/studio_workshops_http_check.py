@@ -11,10 +11,10 @@ import hashlib
 import json
 from pathlib import Path
 import sys
-import urllib.parse
 import uuid
 
 from creation_studio_check import Api, credentials, ROOT
+from acceptance_support import add_run_flag, require_run
 
 
 def digest(value):
@@ -33,9 +33,14 @@ def database_readonly():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    add_run_flag(parser)
+    parser.add_argument("--readonly-project", type=int, help="可选：只读核对一个本人既有项目在验收前后的摘要；不再固定项目9")
     parser.add_argument("--base", default="http://127.0.0.1:18080")
     parser.add_argument("--output", type=Path, default=ROOT / "logs/studio-workshops-http-check.json")
     args = parser.parse_args()
+    require_run(parser, args)
+    if args.readonly_project is not None and args.readonly_project <= 0:
+        parser.error("--readonly-project 必须是正整数")
     api = Api(args.base)
     username, password = credentials()
     api.token = api.call("POST", "/api/v1/auth/login/password", {"identifier": username, "password": password})["token"]
@@ -49,8 +54,9 @@ def main():
     try:
         before_preferences = api.call("GET", "/api/v1/models/preferences")
         before_credits = api.call("GET", "/api/v1/credits")["summary"]
-        original = api.call("GET", "/api/v1/projects/9/studio")
-        summary["readOnlyProject9Before"] = digest(original)
+        if args.readonly_project:
+            original = api.call("GET", f"/api/v1/projects/{args.readonly_project}/studio")
+            summary["readOnlyProjectBefore"] = digest(original)
         created = api.call("POST", "/api/v1/projects", {"creatorId": None, "mode": "SAME_STYLE", "replaceMode": "NONE",
                            "title": "创作工坊接口验收 " + dt.datetime.now().strftime("%Y%m%d %H%M%S")})["project"]
         project_id, user_id = created["id"], created["userId"]
@@ -186,9 +192,11 @@ def main():
         after_credits = api.call("GET", "/api/v1/credits")["summary"]
         assert before_preferences == api.call("GET", "/api/v1/models/preferences")
         assert all(before_credits[key] == after_credits[key] for key in ["balanceMicro", "reservedMicro", "availableMicro"])
-        summary["readOnlyProject9After"] = digest(api.call("GET", "/api/v1/projects/9/studio"))
-        summary["project9Unchanged"] = summary["readOnlyProject9Before"] == summary["readOnlyProject9After"]
-        checked("默认模型偏好和积分余额未变化，原项目9仅只读", project9Unchanged=summary["project9Unchanged"])
+        if args.readonly_project:
+            summary["readOnlyProjectAfter"] = digest(api.call("GET", f"/api/v1/projects/{args.readonly_project}/studio"))
+            summary["readOnlyProjectUnchanged"] = summary["readOnlyProjectBefore"] == summary["readOnlyProjectAfter"]
+            assert summary["readOnlyProjectUnchanged"]
+        checked("默认模型偏好和积分余额未变化，既有项目按显式参数只读", readOnlyProjectUnchanged=summary.get("readOnlyProjectUnchanged"))
         summary["passed"] = True
     except Exception as failure:
         summary["passed"] = False

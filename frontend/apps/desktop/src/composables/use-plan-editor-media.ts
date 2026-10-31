@@ -2,7 +2,7 @@ import { computed, onScopeDispose, ref, watch, type Ref } from "vue";
 import { assetApi, workbenchApi } from "@/api/modules";
 import { getToken } from "@/api/http";
 import type { Asset, CandidateView, PlanDetail, TaskView } from "@/types/content";
-import { unfinishedTask } from "@/utils/generation-guard";
+import { latestAudioRepairTask, mediaBlockingTask } from "@/utils/generation-guard";
 
 export interface PlanShotMedia {
   kind: "IMAGE" | "VIDEO" | "EMPTY";
@@ -19,6 +19,7 @@ export function usePlanEditorMedia(detail: Readonly<Ref<PlanDetail | null>>, own
   const loading = ref(false);
   const failed = ref(false);
   const pendingTask = ref<TaskView | null>(null);
+  const repairTask = ref<TaskView | null>(null);
   const resultsState = ref<"LOADING" | "READY" | "FAILED">("LOADING");
   let sequence = 0;
   let active = true;
@@ -38,6 +39,7 @@ export function usePlanEditorMedia(detail: Readonly<Ref<PlanDetail | null>>, own
     assets.value = {};
     failed.value = false;
     pendingTask.value = null;
+    repairTask.value = null;
     resultsState.value = "LOADING";
     loading.value = Boolean(plan);
     if (!plan) return;
@@ -45,7 +47,9 @@ export function usePlanEditorMedia(detail: Readonly<Ref<PlanDetail | null>>, own
     const readResults = workbenchApi.messages(plan.plan.projectId, signal).then(messages => {
       if (!current()) return;
       resultsState.value = "READY";
-      pendingTask.value = unfinishedTask(messages);
+      pendingTask.value = mediaBlockingTask(messages, plan.plan.id);
+      const repair = latestAudioRepairTask(messages);
+      repairTask.value = repair?.planVersionId === plan.plan.id ? repair : null;
       candidates.value = messages.flatMap(message => message.task?.candidates ?? [])
         .filter(candidate => candidate.planVersionId === plan.plan.id && candidate.shotId !== null
           && (candidate.status === "AVAILABLE" || candidate.status === "SAVED") && Boolean(candidate.url)
@@ -82,5 +86,5 @@ export function usePlanEditorMedia(detail: Readonly<Ref<PlanDetail | null>>, own
 
   watch(scope, () => { void reload(); }, { immediate: true, flush: "sync" });
   onScopeDispose(() => { active = false; sequence++; controller?.abort(); });
-  return { media, loading, failed, pendingTask, reload };
+  return { media, loading, failed, pendingTask, repairTask, reload };
 }

@@ -69,6 +69,8 @@ public class GenerationRunner {
     private StudioVideoCapacityGate videoCapacity;
     @Autowired(required=false) @org.springframework.context.annotation.Lazy
     private GenerationQualityService quality;
+    @Autowired(required=false)
+    private SpeechTimingService speechTiming;
     private final Set<Long> runningTasks = ConcurrentHashMap.newKeySet();
     private final Set<Long> recovering = ConcurrentHashMap.newKeySet();
     private final Set<Long> interruptedRuns = ConcurrentHashMap.newKeySet();
@@ -281,9 +283,14 @@ public class GenerationRunner {
 
     private boolean speechFits(TaskRow task,StepRow step,InputRow input) {
         var result=tasks.candidatesByTask(task.id()).stream().filter(c->Objects.equals(c.stepId(),step.id()) && "AUDIO".equals(c.kind())).findFirst().orElse(null);
-        var duration=result==null || result.objectId()==null ? null : storage.object(result.objectId()).durationMs();
-        if (input!=null && duration!=null && duration>0 && duration<=input.durationMs()+100L) return true;
-        String message="配音长度超出确认时段或时长尚未确认，已保留完整音频并暂停后续生成；请调整镜头时长或配音语速后保存新方案";
+        var file=speechTiming!=null ? speechTiming.source(task,step)
+                : result==null || result.objectId()==null ? null : storage.object(result.objectId());
+        if(file!=null && speechTiming!=null) file=speechTiming.adapt(task,step,file);
+        var duration=file==null ? null : file.durationMs();
+        if (input!=null && SpeechTimingService.fits(input.durationMs(),duration)) return true;
+        if(Thread.currentThread().isInterrupted() || tasks.find(task.id()).map(current->
+                Set.of("CANCEL_REQUESTED","CANCELLED").contains(current.status())).orElse(false)) return false;
+        String message=SpeechTimingService.message(input==null ? 0 : input.shotNo(),input==null ? 0 : input.durationMs(),duration);
         for (var queued:tasks.steps(task.id())) if ("QUEUED".equals(queued.status()))
             completion.finish(task.id(),queued.id(),"FAILED",null,"AUDIO_TIMING_BLOCKED","配音时长未通过，本步骤未提交，未扣生成积分");
         if (quality!=null) quality.cancelUnused(task.id());
@@ -487,11 +494,12 @@ public class GenerationRunner {
         long delay = 3000;
         String lastState = null;
         int attempt = 0;
+        var polling = new MediaPollRecovery(providerTaskId);
         while (clock.instant().isBefore(deadline)) {
             if (tasks.steps(taskId).stream().noneMatch(s -> s.id()==stepId && Set.of("RUNNING","UNKNOWN").contains(s.status()))) {
                 return new MediaAdapter.Poll("UNKNOWN",null,"该生成单位已经结束");
             }
-            MediaAdapter.Poll poll = adapter.poll(input, providerTaskId);
+            MediaAdapter.Poll poll = polling.poll(adapter, input);
             attempt++;
             if (!java.util.Objects.equals(lastState,poll.status()) || poll.errorCode()!=null) {
                 log.info("媒体查询 task={} stepId={} attempt={} status={} code={}",taskId,stepId,attempt,poll.status(),poll.errorCode());

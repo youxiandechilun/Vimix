@@ -1,0 +1,123 @@
+{
+  "generator": "Built-in image_gen",
+  "date": "2026-10-28",
+  "usage": "Bundled visual previews only; never project assets or generation references",
+  "width": 640,
+  "height": 400,
+  "format": "webp",
+  "quality": 86,
+  "covers": [
+    {
+      "key": "modern-realistic",
+      "label": "真人现代短剧",
+      "file": "modern-realistic.webp",
+      "prompt": "Use case: stylized-concept. Asset type: a dedicated visual-style preview cover for a Chinese film creation desktop app. Generate ONE polished landscape 16:10 image, edge-to-edge artwork, with a clear focal subject and composition readable at a tiny 140px thumbnail. No collage, no contact sheet, no text, no letters, no logo, no watermark, no border, no UI. Photorealistic contemporary Chinese short drama film still. Two young adult Chinese people in everyday modern clothing across a cafe table by a large city window; medium close shot, natural realistic skin, nuanced expressions, soft daylight, restrained cinematic warm-neutral grading. Clearly modern realistic live-action photography.",
+      "sha256": "4a49f1595648f3033ba4c0c7839cd01ac1437a8d8f02df2e32967f28c9e7f08a"
+    },
+    {
+      "key": "anime-3d",
+      "label": "国风3D动漫",
+      "file": "anime-3d.webp",
+      "prompt": "Use case: stylized-concept. Asset type: a dedicated visual-style preview cover for a Chinese film creation desktop app. Generate ONE polished landscape 16:10 image, edge-to-edge artwork, with a clear focal subject and composition readable at a tiny 140px thumbnail. No collage, no contact sheet, no text, no letters, no logo, no watermark, no border, no UI. High quality Chinese 3D animated film still. A young adult black-haired Chinese fantasy heroine wearing elegant teal and ivory hanfu stands by a red wooden pavilion and bamboo. Stylized sculpted 3D face, visible fine fabric shading, dimensional soft volumetric morning light, jade and cinnabar palette. Clearly 3D animation, not photography and not 2D.",
+      "sha256": "2460838339167f499da963de26e5d4bb7ede0c1b65b40e8b1331c95e44e03c19"
+    },
+    {
+      "key": "fantasy-2-5d",
+      "label": "日韩2.5D唯美幻想",
+      "file": "fantasy-2-5d.webp",
+      "prompt": "Use case: stylized-concept. Asset type: a dedicated visual-style preview cover for a Chinese film creation desktop app. Generate ONE polished landscape 16:10 image, edge-to-edge artwork, with a clear focal subject and composition readable at a tiny 140px thumbnail. No collage, no contact sheet, no text, no letters, no logo, no watermark, no border, no UI. Beautiful Japanese Korean 2.5D painted fantasy CG artwork. An elegant silver-blue-haired young adult mage in flowing pale blue clothes in an ethereal floating garden with translucent crystalline flowers. Soft painterly gradients, luminous lilac and blue, delicate anime face, light depth of field, refined layered illustration between 2D and 3D.",
+      "sha256": "df39df96765a18c83c08fffc89b3c8154adacfcd35364f67c6d08417d99df0a3"
+    },
+    {
+      "key": "republic-film",
+      "label": "民国电影质感",
+      "file": "republic-film.webp",
+      "prompt": "Use case: stylized-concept. Asset type: a dedicated visual-style preview cover for a Chinese film creation desktop app. Generate ONE polished landscape 16:10 image, edge-to-edge artwork, with a clear focal subject and composition readable at a tiny 140px thumbnail. No collage, no contact sheet, no text, no letters, no logo, no watermark, no border, no UI. Photorealistic vintage Chinese Republican era film still. Adult Chinese woman in a modest patterned qipao beside the window of an elegant 1930s Shanghai wooden tram; period streets outside, warm brown and amber film tones, rich shadow detail, subtle analogue film grain, refined realistic fabrics, believable live-action photography. No readable signage.",
+      "sha256": "1f12d4d46fe5840b2a4141c48d2e17311fd129978bfc091585deaac39643a983"
+    },
+    {
+      "key": "period-realistic",
+      "label": "古风真人短剧",
+      "file": "period-realistic.webp",
+      "prompt": "Use case: stylized-concept. Asset type: dedicated visual-style preview cover for a film creation desktop app. ONE high quality landscape 16:10 full-bleed artwork with a strong focal subject readable at 140 pixels. No collage, no text, no letters, no logos, no watermark, no border, no UI. Photorealistic ancient Chinese costume drama film still, a young adult Chinese man and woman in modest ivory and muted rust hanfu conversing in a refined courtyard framed by a wooden doorway. Natural human faces, real silk textiles, elegant restrained colours, soft side light. Clearly real actors, not CG.",
+      "sha256": "46af8a6cf2237e7dba111ad15c39b50ab3eb29e7f714bd31477a47a3f4d76248"
+    },
+    {
+      "key": "xianxia",
+      "label": "玄幻修仙风格",
+      "file": "xianxia.webp",
+      "prompt": "Use case: stylized-concept. Asset type: dedicated visual-style preview cover for a film creation desktop app. ONE high quality landscape 16:10 full-bleed artwork with a strong focal subject readable at 140 pixels. No collage, no text, no letters, no logos, no watermark, no border, no UI. High quality Eastern Chinese xianxia fantasy 3D cinematic artwork. An adult black-haired sword cultivator in flowing white and teal robes standing on a cliff above misty Chinese karst peaks and a distant floating Chinese palace. Distinctly Chinese architecture and costume. Turquoise morning light and monumental layered space, sophisticated dimensional CG.",
+      "sha256": "858f17c1416017594f0a47e8bc68a9ffab48763adb5a8354dcc5c43d923cb290"
+    },
+    {
+      "key": "kids-animation",
+      "label": "儿童动画风格",
+      "file": "kids-animation.webp",
+      "prompt": "Use case: stylized-concept. Asset type: dedicated visual-style preview cover for a film creation desktop app. ONE high quality landscape 16:10 full-bleed artwork with a strong focal subject readable at 140 pixels. No collage, no text, no letters, no logos, no watermark, no border, no UI. Friendly preschool 3D animated film still of a round orange fox and a plump cream bunny with tiny backpacks planting a flower together in a bright garden. Rounded simple geometric forms, soft plush materials, friendly expressive faces, colourful pastel houses and flowers, sunny soft light. Clearly child-friendly cartoon animation.",
+      "sha256": "7db0ee4e73c1fdfde786cbdaea31b0f9eb4e65914bfc5c895c764cfe36662ca5"
+    },
+    {
+      "key": "romance-anime",
+      "label": "言情动漫风格",
+      "file": "romance-anime.webp",
+      "prompt": "Use case: stylized-concept. Asset type: dedicated visual-style preview cover for a film creation desktop app. ONE high quality landscape 16:10 full-bleed artwork with a strong focal subject readable at 140 pixels. No collage, no text, no letters, no logos, no watermark, no border, no UI. Refined romantic 2D East Asian anime illustration. Two young adult lovers in elegant modern clothes gazing at each other under a translucent umbrella beneath pink flowering trees. Delicate clean fine linework, pastel pink and mint, soft cel shading, expressive eyes, carefully drawn hands. Clearly flat 2D drawn medium, no dialogue bubbles.",
+      "sha256": "f4c88ed53f39715f5571c0843e240e025f7168a9973b14b4a65b69f86df3e5ef"
+    },
+    {
+      "key": "japanese-anime",
+      "label": "日系赛璐璐风",
+      "file": "japanese-anime.webp",
+      "prompt": "Use case: stylized-concept. Asset type: dedicated visual-style preview cover for a film creation desktop app. ONE high quality landscape 16:10 full-bleed artwork with a strong focal subject readable at 140 pixels. No collage, no text, no letters, no logos, no watermark, no border, no UI. Classic Japanese hand drawn 2D cel animation film still. Dark haired young adult woman in a blue jacket at a small coastal train platform, deep blue sea and vivid summer clouds behind. Firm clean dark outlines, distinct flat shadow shapes, hand painted backgrounds, strong blue and white colour blocks. No 3D shading.",
+      "sha256": "0ef2bcbcc02ad447e03dd67d5d91e7ece0c1431878ddd0aee230c9004c742037"
+    },
+    {
+      "key": "chinese-mystery",
+      "label": "新中式怪谈",
+      "file": "chinese-mystery.webp",
+      "prompt": "Use case: stylized-concept. Asset type: dedicated visual-style preview cover for a film creation desktop app. ONE high quality landscape 16:10 full-bleed artwork with a strong focal subject readable at 140 pixels. No collage, no text, no letters, no logos, no watermark, no border, no UI. Atmospheric Chinese mystery cinema still. Empty narrow Chinese old town alley on a damp misty evening, old wooden doors, one red lantern under dark tiled eaves and wet stone reflecting faint amber window light. Desaturated blue-gray, negative space, low light with visible detail. Quiet unease, no monsters, no violence, no gore.",
+      "sha256": "7c46828689e2f0465adf420752fb33213031429d0fe4d8d06691ab65b7564574"
+    },
+    {
+      "key": "daily-vlog",
+      "label": "现代日常Vlog",
+      "file": "daily-vlog.webp",
+      "prompt": "Use case: stylized-concept. Asset type: dedicated visual-style preview cover for a film creation desktop app. ONE high quality landscape 16:10 full-bleed artwork with a strong focal subject readable at 140 pixels. No collage, no text, no letters, no logos, no watermark, no border, no UI. Natural candid everyday Chinese lifestyle vlog photography. Adult Chinese woman in a casual cream sweater preparing pour over coffee in a small airy home kitchen beside a window and green plants. Honest skin texture, real everyday proportions, gentle natural daylight, light handheld candid composition, understated warm colours.",
+      "sha256": "dc7a6dc0cb4d0a8f1bb009c0b8ed84bab97743d079646a6f5d6ca27b0f8a9c38"
+    },
+    {
+      "key": "crime-film",
+      "label": "现代悬疑电影",
+      "file": "crime-film.webp",
+      "prompt": "Use case: stylized-concept. Asset type: dedicated visual-style preview cover for a film creation desktop app. ONE high quality landscape 16:10 full-bleed artwork with a strong focal subject readable at 140 pixels. No collage, no text, no letters, no logos, no watermark, no border, no UI. Photorealistic modern Chinese mystery cinema film still. Adult Chinese investigator in a dark coat beside a rain streaked apartment window, medium shot with softly blurred desk and unmarked notebook foreground. Slate blue tones, motivated low side light, natural skin and fabric, detailed shadows, watchful expression. No weapons, violence or science fiction.",
+      "sha256": "0cf14229cda145c54963e77be3851dc76fda5449066033dde42af9f05d65efd8"
+    },
+    {
+      "key": "western-city",
+      "label": "欧美都市风格",
+      "file": "western-city.webp",
+      "prompt": "Use case: stylized-concept. Asset type: dedicated visual-style preview cover for a film creation desktop app. ONE high quality landscape 16:10 full-bleed artwork with a strong focal subject readable at 140 pixels. No collage, no text, no letters, no logos, no watermark, no border, no UI. Refined Western urban cinema film still. Two adults in everyday stylish coats on a Manhattan-like sidewalk beside an elegant brick corner cafe at dusk. Realistic live action photography, warm amber window light and cool layered city architecture, nuanced faces, subtle film texture. No visible brands or readable signage.",
+      "sha256": "4d77aee9a862bacc941eb8e53df05507c904fb192d5ffefcf399b010af8d6cf4"
+    },
+    {
+      "key": "chibi",
+      "label": "Q版萌系风格",
+      "file": "chibi.webp",
+      "prompt": "Use case: stylized-concept. Asset type: dedicated visual-style preview cover for a film creation desktop app. ONE high quality landscape 16:10 full-bleed artwork with a strong focal subject readable at 140 pixels. No collage, no text, no letters, no logos, no watermark, no border, no UI. Adorable chibi character illustration with soft 3D toy shading. Tiny round young wizard with two and a half head body proportions, oversized head and sparkling eyes, tiny hands and feet, cream lilac cape and small satchel, beside a tiny star creature in a pastel garden. Cute super deformed shapes, pink lavender palette, not normal human proportions.",
+      "sha256": "871d0186f2e9eaa60e6c4b9f177691b51acc28c4610c74f76cf2bbaba9cce068"
+    },
+    {
+      "key": "american-comic",
+      "label": "硬核美漫风",
+      "file": "american-comic.webp",
+      "prompt": "Use case: stylized-concept. Asset type: dedicated visual-style preview cover for a film creation desktop app. ONE high quality landscape 16:10 full-bleed artwork with a strong focal subject readable at 140 pixels. No collage, no text, no letters, no logos, no watermark, no border, no UI. Mature bold American graphic novel illustration. Adult urban heroine in a dark jacket on a dramatic rain wet city rooftop, dynamic three quarter composition. Strong broad black ink contours, angular shapes, limited high contrast red cyan charcoal blocks, controlled printed halftone texture, dramatic hard shadows. No speech balloons, text or weapons.",
+      "sha256": "374a70f6ff86740c2f0bb623e3992f9e6f5f16f29ff108800fc759f74b140ef4"
+    },
+    {
+      "key": "custom",
+      "label": "自定义风格",
+      "file": "custom.webp",
+      "prompt": "Use case: stylized-concept. Asset type: dedicated visual-style preview cover for a film creation desktop app. ONE high quality landscape 16:10 full-bleed artwork with a strong focal subject readable at 140 pixels. No collage, no text, no letters, no logos, no watermark, no border, no UI. Elegant creative studio still life conveying choosing one's own art direction. Open unmarked sketchbook, natural wooden brushes, fan of rich coloured blank artist swatches and small pigment pots on a neutral warm desk. Refined balanced overhead angled framing, tactile paper and paint textures, soft daylight. No writing anywhere, no people.",
+      "sha256": "7d7824666732f1d6e50e3c235b5e662813373a35ec263a2a44d2a8cb4a12d6e2"
+    }
+  ]
+}

@@ -21,7 +21,13 @@ public interface AnalysisMapper {
     String COLUMNS = "id, reference_video_id, user_id, version_no, status, content_type, summary, report_json, model_code,"
             + " task_id, edited_by_user, is_dev, created_at";
     String VERSION_COLUMNS = "id, rule_id, version_no, status, body_json, skill_markdown, sample_count, author, is_dev, created_at";
+    String RULE_COLUMNS = "id, user_id, creator_id, reference_video_id, series_name, current_version_id, created_at";
     String TRANSCRIPT_COLUMNS = "a.reference_video_id, a.id AS analysis_id, r.title, a.version_no, a.report_json";
+
+    record RuleReferenceSource(long id, String title) { }
+
+    @Select("SELECT id, title FROM reference_video WHERE user_id=#{userId} AND id=#{videoId}")
+    Optional<RuleReferenceSource> ruleReferenceSource(@Param("userId") long userId, @Param("videoId") long videoId);
 
     @Select("SELECT " + COLUMNS + " FROM video_analysis WHERE id = #{id} AND user_id = #{userId}")
     Optional<AnalysisRow> find(@Param("userId") long userId, @Param("id") long id);
@@ -89,30 +95,30 @@ public interface AnalysisMapper {
     @Options(useGeneratedKeys = true, keyProperty = "key.id")
     int insert(@Param("key") GeneratedId key, @Param("a") AnalysisRow analysis, @Param("now") Instant now);
 
-    @Select("SELECT id, user_id, creator_id, series_name, current_version_id, created_at FROM creator_rule"
+    @Select("SELECT " + RULE_COLUMNS + " FROM creator_rule"
             + " WHERE user_id = #{userId} AND creator_id = #{creatorId} ORDER BY series_name")
     List<RuleRow> rules(@Param("userId") long userId, @Param("creatorId") long creatorId);
 
-    @Select("SELECT id, user_id, creator_id, series_name, current_version_id, created_at FROM creator_rule"
+    @Select("SELECT " + RULE_COLUMNS + " FROM creator_rule"
             + " WHERE user_id = #{userId} ORDER BY creator_id, series_name")
     List<RuleRow> allRules(@Param("userId") long userId);
 
-    @Select("SELECT id, user_id, creator_id, series_name, current_version_id, created_at FROM creator_rule WHERE id = #{id}"
+    @Select("SELECT " + RULE_COLUMNS + " FROM creator_rule WHERE id = #{id}"
             + " AND user_id = #{userId}")
     Optional<RuleRow> rule(@Param("userId") long userId, @Param("id") long id);
 
-    @Select("SELECT id, user_id, creator_id, series_name, current_version_id, created_at FROM creator_rule WHERE id = #{id}"
+    @Select("SELECT " + RULE_COLUMNS + " FROM creator_rule WHERE id = #{id}"
             + " AND user_id = #{userId} FOR UPDATE")
     Optional<RuleRow> ruleForUpdate(@Param("userId") long userId, @Param("id") long id);
 
     @Update("UPDATE creator_rule SET series_name = #{name} WHERE id = #{id} AND user_id = #{userId}")
     int renameRule(@Param("userId") long userId, @Param("id") long id, @Param("name") String name);
 
-    @Select("SELECT id, user_id, creator_id, series_name, current_version_id, created_at FROM creator_rule"
+    @Select("SELECT " + RULE_COLUMNS + " FROM creator_rule"
             + " WHERE creator_id = #{creatorId} AND series_name = #{series}")
     Optional<RuleRow> ruleBySeries(@Param("creatorId") long creatorId, @Param("series") String seriesName);
 
-    @Select("SELECT id, user_id, creator_id, series_name, current_version_id, created_at FROM creator_rule"
+    @Select("SELECT " + RULE_COLUMNS + " FROM creator_rule"
             + " WHERE user_id = #{userId} AND creator_id = #{creatorId} AND series_name = #{series} FOR UPDATE")
     Optional<RuleRow> ruleBySeriesForUpdate(@Param("userId") long userId, @Param("creatorId") long creatorId,
             @Param("series") String seriesName);
@@ -121,6 +127,25 @@ public interface AnalysisMapper {
             + " #{series}, #{now})")
     int insertRule(@Param("userId") long userId, @Param("creatorId") long creatorId, @Param("series") String seriesName,
             @Param("now") Instant now);
+
+    @Select("SELECT " + RULE_COLUMNS + " FROM creator_rule WHERE user_id=#{userId}"
+            + " AND reference_video_id=#{videoId} ORDER BY series_name")
+    List<RuleRow> referenceRules(@Param("userId") long userId, @Param("videoId") long videoId);
+
+    @Select("SELECT " + RULE_COLUMNS + " FROM creator_rule WHERE user_id=#{userId}"
+            + " AND reference_video_id=#{videoId} AND series_name=#{series} FOR UPDATE")
+    Optional<RuleRow> referenceRuleForUpdate(@Param("userId") long userId, @Param("videoId") long videoId,
+            @Param("series") String seriesName);
+
+    @Select("SELECT " + RULE_COLUMNS + " FROM creator_rule WHERE user_id=#{userId}"
+            + " AND reference_video_id=#{videoId} AND series_name=#{series}")
+    Optional<RuleRow> referenceRuleByName(@Param("userId") long userId, @Param("videoId") long videoId,
+            @Param("series") String seriesName);
+
+    @Insert("INSERT IGNORE INTO creator_rule (user_id, reference_video_id, series_name, created_at)"
+            + " VALUES (#{userId}, #{videoId}, #{series}, #{now})")
+    int insertReferenceRule(@Param("userId") long userId, @Param("videoId") long videoId,
+            @Param("series") String seriesName, @Param("now") Instant now);
 
     @Update("UPDATE creator_rule SET current_version_id = #{versionId} WHERE id = #{id}")
     int setCurrentVersion(@Param("id") long ruleId, @Param("versionId") long versionId);
@@ -160,5 +185,12 @@ public interface AnalysisMapper {
             + " AND (#{historical} OR a.deleted_at IS NULL OR EXISTS (SELECT 1 FROM rule_version_sample s"
             + " JOIN creator_rule_version v ON v.id=s.rule_version_id WHERE v.rule_id=#{ruleId} AND s.analysis_id=a.id))")
     boolean availableRuleSample(@Param("userId") long userId, @Param("creatorId") long creatorId,
+            @Param("ruleId") long ruleId, @Param("analysisId") long analysisId, @Param("historical") boolean historical);
+
+    @Select("SELECT COUNT(*) > 0 FROM video_analysis a JOIN reference_video r ON r.id=a.reference_video_id"
+            + " WHERE a.id=#{analysisId} AND a.user_id=#{userId} AND r.user_id=#{userId} AND r.id=#{videoId}"
+            + " AND (#{historical} OR a.deleted_at IS NULL OR EXISTS (SELECT 1 FROM rule_version_sample s"
+            + " JOIN creator_rule_version v ON v.id=s.rule_version_id WHERE v.rule_id=#{ruleId} AND s.analysis_id=a.id))")
+    boolean availableReferenceRuleSample(@Param("userId") long userId, @Param("videoId") long videoId,
             @Param("ruleId") long ruleId, @Param("analysisId") long analysisId, @Param("historical") boolean historical);
 }

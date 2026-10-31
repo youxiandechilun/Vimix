@@ -7,7 +7,6 @@ import json
 from pathlib import Path
 import sys
 import time
-import re
 
 ROOT = Path(__file__).resolve().parents[2]
 

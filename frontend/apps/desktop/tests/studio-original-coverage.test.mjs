@@ -94,8 +94,20 @@ test("preferOriginalAssets实际ASSET_AUDIT直接启动ORIGINAL_ASSET_COVERAGE�
 });
 
 test("实际轮询结果允许后来改style及上传/固定/新增，但改剧本保留原回复拒绝覆盖",async context=>{
-  const s=await setup(context,{run:input=>job(input,{status:"RUNNING",result:null}),get:latest=>({...latest,status:"SUCCEEDED",result:{originalResponse:raw()}})});await s.start();const phone=s.document.value.assets.find(asset=>asset.id==="phone");Object.assign(phone,{imageUrl:"/later-library.png",assetId:41,imageSource:"LIBRARY",identityLocked:true,referenceImages:["/ref.png"],referenceAssetIds:[42]});s.document.value.settings.visualStyle="用户后来纸雕风格";s.document.value.assets.push({id:"later",kind:"prop",name:"用户后来物品",description:"新增设定"});await s.ai.resume(301);await until(()=>s.ai.canApply.value,s.ai.resultError.value);assert.equal(await s.ai.applyResult(),true);assert.deepEqual(s.calls.apply[0].application.assets.find(asset=>asset.id==="phone"),plain(phone));assert.ok(s.calls.apply[0].application.assets.some(asset=>asset.id==="later"));
-  s.document.value.script+="用户后来改剧本";await flush();assert.equal(s.ai.canApply.value,false);assert.match(s.ai.resultError.value,/剧本已改变/);assert.equal(s.ai.activeJob.value.result.originalResponse,raw());assert.equal(s.calls.run.length,1);
+  const s=await setup(context,{run:input=>job(input,{status:"RUNNING",result:null}),get:latest=>({...latest,status:"SUCCEEDED",result:{originalResponse:raw()}})});
+  await s.start();const phone=s.document.value.assets.find(asset=>asset.id==="phone");
+  Object.assign(phone,{imageUrl:"/later-library.png",assetId:41,imageSource:"LIBRARY",identityLocked:true,referenceImages:["/ref.png"],referenceAssetIds:[42]});
+  s.document.value.settings.visualStyle="用户后来纸雕风格";s.document.value.assets.push({id:"later",kind:"prop",name:"用户后来物品",description:"新增设定"});
+  await s.ai.resume(301);await until(()=>s.ai.canApply.value,s.ai.resultError.value);
+  const originalScript=s.document.value.script;s.document.value.script+="用户后来改剧本";await flush();
+  assert.equal(s.ai.canApply.value,false);assert.match(s.ai.resultError.value,/剧本已改变/);assert.equal(await s.ai.applyResult(),false);
+  assert.equal(s.calls.apply.length,0);assert.equal(s.calls.run.length,1);assert.equal(s.ai.activeJob.value.result.originalResponse,raw());
+  s.document.value.script=originalScript;await until(()=>s.ai.canApply.value,s.ai.resultError.value);
+  assert.equal(await s.ai.applyResult(),true);assert.deepEqual(s.calls.apply[0].application.assets.find(asset=>asset.id==="phone"),plain(phone));
+  assert.ok(s.calls.apply[0].application.assets.some(asset=>asset.id==="later"));
+  s.document.value.script+="应用后继续改剧本";await flush();
+  assert.equal(s.ai.resultError.value,"");assert.equal(s.ai.canApply.value,false);assert.equal(await s.ai.applyResult(),false);
+  assert.equal(s.calls.apply.length,1);assert.equal(s.calls.run.length,1);assert.equal(s.ai.activeJob.value.result.originalResponse,raw());
 });
 
 test("完整性提交断线只恢复冻结原key/body，期间style变化不重新收费或改旧消息",async context=>{

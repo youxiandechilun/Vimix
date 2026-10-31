@@ -22,13 +22,15 @@ public final class UserTaskModels {
     public record UserTaskView(long id, String taskType, String status, String title, String progressText,
             Integer progressDone, Integer progressTotal, String errorMessage, Long referenceVideoId,
             Long projectId, Instant createdAt, Instant updatedAt, Long creatorId, String creatorName,
-            Long inputTokens, Long outputTokens, boolean canCancel, Long analysisId, boolean hasConversation) { }
+            Long inputTokens, Long outputTokens, boolean canCancel, Long analysisId, boolean hasConversation, String errorCode) { }
 
     /** 内部步骤投影；原始异常只用于已知类别识别，不进入公开响应。 */
     public record UserTaskStepRow(long id, int stepNo, String stepType, String status, String errorCode,
             String internalErrorMessage, boolean providerTaskRecorded, Instant startedAt, Instant finishedAt) {
         @Override public String toString() { return "UserTaskStepRow[id=" + id + ", errorCode=" + errorCode + "]"; }
     }
+
+    public record UserTaskStepContent(long stepId, String summary) { }
 
     public record UserTaskStepView(long id, int stepNo, String stepType, String status, String progressText,
             String errorMessage, Instant startedAt, Instant finishedAt) { }

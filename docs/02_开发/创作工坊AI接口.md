@@ -1,12 +1,12 @@
 # 创作工坊 AI 文字操作
 
-实现代码为 `CreationStudioAiController`、`CreationStudioAiService` 和 `CreationStudioAiResult`。这些接口只生成可编辑的文字建议，不生成图片或视频，不直接改写创作草稿。数据库迁移为 `035_creation_studio_ai.sql`；宿主新增 `STUDIO` 单元用途，需要重新构建并重启后端和 agent-host。
+实现代码为 `CreationStudioAiController`、`CreationStudioAiService` 和 `CreationStudioAiResult`。这些接口只生成可编辑的文字建议，不生成图片或视频，不直接改写创作草稿。首次引入迁移为 `035_creation_studio_ai.sql`；当前迁移由统一入口检查，宿主使用 `STUDIO` 单元用途。2026-10-31 已部署 SDK 0.14.1，当前恢复语义见下文，后半部分原日期验收保留原范围。
 
 所有路径位于 `/api/v1/projects/{projectId}/studio/ai`，使用既有账号会话。项目所有权在报价、提交、查询和恢复时检查；模型选择、供应商连接、价格版本、文字预占与 token 实际结算复用原 `ModelCatalogService`、`BillingService`、`AgentUnitService`。
 
-## 报价与确认
+## 核价与提交
 
-`POST /quote` 为免费检查，不创建任务、不授权、不调用模型。
+`POST /quote` 为免费检查，不创建任务、不授权、不调用模型。它是服务端核价合同，不要求在客户端增加报价或 AI 任务遮罩窗口；设置、进度、历史和结果依页面规范在页内展开。
 
 ```json
 {
@@ -119,13 +119,17 @@ interface StudioStoryboardResult {
 
 ## 失败和恢复
 
-开始 SDK 前明确失败或服务重启留下的未启动准备任务会释放未用授权。单元已登记但宿主应答丢失时保留 `UNKNOWN`，等待原任务结果，不能自动再发一次。单元失联沿用既有 AgentUnit 的待核与计量处理。取消沿用 `POST /api/v1/tasks/{taskId}/cancel`。
+开始 SDK 前明确失败或服务重启留下的未启动准备任务会释放未用授权。单元已登记但宿主应答丢失时保留 `UNKNOWN` 和原请求键，继续核实原任务；提交超时不是重新收费的依据。客户端暂时断线保留收据与已读内容，并以最长 30 秒间隔退避查询。取消沿用 `POST /api/v1/tasks/{taskId}/cancel`。
+
+STUDIO 使用 SDK 0.14.1 的有界模型步骤恢复，只重新生成未完成的模型步骤，不执行半截参数，也不重跑此前完成的工具。每个真实请求仍单独授权和计量，失败请求的 unknown 用量继续待核。完整畸形结果、版本冲突、余额和鉴权错误继续明确失败，不能当成临时网络状态隐藏。
+
+用户的“核实原任务”通过 `GET /api/v1/tasks/{taskId}/recovery` 与 `POST /api/v1/tasks/{taskId}/recover` 只重投原回执。终态允许重试时，由原业务页按当前草稿走新授权；旧失联任务结束等待必须先取得宿主持久停止屏障，保留已保存内容和原费用记录。详细状态与安全边界见[任务核实](任务列表与后台分析.md)和[SDK 集成方案](Agent内核SDK集成方案.md)。
 
 模型 JSON 无效、超限、引用无效或原文覆盖失败时以 `STUDIO_RESULT_INVALID` 结束；旧草稿仍保留。已经发生的文字请求按实际用量结算，不宣传“文字模型失败全部免费”。客户端只显示受控错误消息，不回传供应商密钥、连接地址或原始异常。
 
 开发模拟模型增加了对应的有标记结构，仅用于验证接收、计量、恢复和回填，不代表真实模型对剧情的理解或质量。`isDev` 和 `warnings` 必须保留。
 
-## 验证记录
+## 2026-10-27 首次接口验证记录
 
 - 新后端单元与结果验证 18 项通过；真实随机 MySQL 私库验证 3 项通过，覆盖并发同键只创建一次任务与 SDK 调用、结果版本隔离、跨账号拒绝和任务恢复读取。
 - 同轮 `CreationStudioServiceTest` 9 项、`CreationStudioWireFormatTest` 3 项通过；批量准备覆盖1/100边界、超限拒绝、画幅、引用次序、版本与账号隔离。

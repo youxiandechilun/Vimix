@@ -13,6 +13,7 @@ async function setup(context,extra={}) {
   const calls={updates:[],build:0,ai:[],refine:[]};let host;
   host=await mountComponent(context,Storyboard,{shots,assets:parsed.assets,visualStyle:"电影写实",script:source,durationSeconds:15,aspectRatio:"16:9",valid:true,validationErrors:[],busy:false,stale:false,originalWorkflowOnly:true,aiEnabled:true,
     "onUpdate:shots":rows=>{calls.updates.push(rows);host.props.value={...host.props.value,shots:rows};},onBuild:()=>calls.build++,"onAi-build":()=>calls.ai.push("STORYBOARD"),"onAi-split":()=>calls.ai.push("STORYBOARD_SPLIT"),"onAi-detail":()=>calls.ai.push("STORYBOARD_DETAIL"),"onAi-regenerate":()=>calls.ai.push("STORYBOARD_REGENERATE"),"onAi-refine":ids=>calls.refine.push(ids),...extra});
+  await click(button(host,"高级编辑"));
   return{host,calls,shots};
 }
 

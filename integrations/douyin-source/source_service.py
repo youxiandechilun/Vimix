@@ -23,6 +23,8 @@ from adapter import SourceError, F2Adapter
 LOG = logging.getLogger("douyin-source")
 SOURCE_NAME = "f2"
 SOURCE_VERSION = "f6be8c0ffba9a127075bbeafe4838716650b6325"
+MAX_REQUEST_BYTES = 1024 * 1024
+REQUEST_TIMEOUT_SECONDS = 15
 
 
 @dataclass(frozen=True)
@@ -36,6 +38,10 @@ class ServiceConfig:
 class SourceHandler(BaseHTTPRequestHandler):
     config: ServiceConfig
     adapter: F2Adapter
+
+    def setup(self) -> None:
+        super().setup()
+        self.connection.settimeout(REQUEST_TIMEOUT_SECONDS)
 
     def log_message(self, fmt: str, *args: object) -> None:  # 访问日志只记录路径与状态，不含正文
         LOG.info("%s %s", self.command, self.path.split("?")[0])
@@ -51,12 +57,29 @@ class SourceHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if not self._authorized():
             return
-        length = int(self.headers.get("Content-Length") or 0)
         try:
-            body = json.loads(self.rfile.read(length) or b"{}")
+            lengths = self.headers.get_all("Content-Length", [])
+            if self.headers.get("Transfer-Encoding") or len(lengths) > 1:
+                raise ValueError("unsupported request framing")
+            raw_length = lengths[0] if lengths else "0"
+            if not raw_length.isascii() or not raw_length.isdecimal():
+                raise ValueError("invalid content length")
+            length = int(raw_length)
+            if length > MAX_REQUEST_BYTES:
+                self._send(HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                           {"error": {"code": "BAD_REQUEST", "message": "请求内容过大"}})
+                return
+            raw = self.rfile.read(length)
+            if len(raw) != length:
+                raise ValueError("incomplete request body")
+            body = json.loads(raw or b"{}")
             if not isinstance(body, dict):
                 raise ValueError("body must be object")
-        except (ValueError, json.JSONDecodeError):
+        except TimeoutError:
+            self._send(HTTPStatus.REQUEST_TIMEOUT,
+                       {"error": {"code": "BAD_REQUEST", "message": "请求读取超时"}})
+            return
+        except (ValueError, RecursionError):
             self._send(HTTPStatus.BAD_REQUEST, {"error": {"code": "BAD_REQUEST", "message": "请求格式错误"}})
             return
         routes = {
@@ -127,6 +150,8 @@ def main(argv: list[str]) -> int:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        server.server_close()
     return 0
 
 

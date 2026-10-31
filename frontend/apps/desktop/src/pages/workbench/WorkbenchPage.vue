@@ -5,12 +5,13 @@ import { useRoute, useRouter } from "vue-router";
 import ChatHeader from "@/components/workbench/ChatHeader.vue";
 import ChatComposer from "@/components/workbench/ChatComposer.vue";
 import MessageList from "@/components/workbench/MessageList.vue";
+import ImportedProjectHistory from "@/components/workbench/ImportedProjectHistory.vue";
+import TaskActivityDialog from "@/pages/tasks/components/TaskActivityDialog.vue";
 import NewCreationHero from "@/components/workbench/NewCreationHero.vue";
 import SidePanel from "@/components/workbench/SidePanel.vue";
 import ConfirmGenerateDialog from "@/components/workbench/ConfirmGenerateDialog.vue";
 import CandidateEditDialog from "@/components/workbench/CandidateEditDialog.vue";
 import RepeatConfigDialog from "@/components/workbench/RepeatConfigDialog.vue";
-import ReferenceBrief from "@/components/workbench/ReferenceBrief.vue";
 import ReplaceModeBar from "@/components/workbench/ReplaceModeBar.vue";
 import ProjectElementCanvas from "@/components/canvas/ProjectElementCanvas.vue";
 import ModalDialog from "@/components/common/ModalDialog.vue";
@@ -20,6 +21,7 @@ import { assetApi, workbenchApi } from "@/api/modules";
 import { errorMessage, getToken, newKey } from "@/api/http";
 import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useWorkbench } from "@/composables/useWorkbench";
+import { useOutlineVideoPreparation } from "@/composables/use-outline-video-preparation";
 import { useWorkbenchContext } from "@/composables/use-workbench-context";
 import { useWorkbenchDraft } from "@/composables/use-workbench-draft";
 import { useWorkbenchPendingContext } from "@/composables/use-workbench-pending-context";
@@ -33,6 +35,7 @@ import { useLibrary } from "@/stores/library";
 import { useSession } from "@/stores/session";
 import { useToast } from "@/stores/toast";
 import { useUi, type CanvasPlacement } from "@/stores/ui";
+import { canRepairAudioPlan, generationGuardText, mediaBlockingTask, planBlockingTask } from "@/utils/generation-guard";
 import type { Asset, CandidateView, GenerationStage, MessageView, ProjectMode, ReplaceMode, TaskView } from "@/types/content";
 import type { ComposerReference, ImageDesign, ImageDesignReanalysis } from "@/types/creative";
 
@@ -65,6 +68,8 @@ const audioDirty = ref(false);
 const closeAudioConfirm = ref(false);
 const audioCandidate = ref<CandidateView | null>(null);
 const removeProjectConfirm = ref(false);
+const taskActivityId = ref<number | null>(null);
+watch([projectId, () => session.profile?.id], () => { taskActivityId.value = null; });
 const editDesign = ref<ImageDesign | null>(null);
 const projectCandidates = computed(() => [...new Map(wb.messages.value.flatMap(message => message.task?.candidates ?? []).map(candidate => [candidate.id, candidate])).values()]);
 const sending = ref(false);
@@ -92,6 +97,8 @@ const editMode = ref<"modify" | "optimize">("modify");
 const ownerId = computed(() => session.profile?.id ?? null);
 const canvasVisible = computed(() => ui.canvasOpen && projectId.value !== null);
 const canvasMounted = ref(false);
+const elementCanvas = ref<InstanceType<typeof ProjectElementCanvas> | null>(null);
+const preparingPlan = ref(false);
 watch(canvasVisible, visible => { if (visible) canvasMounted.value = true; }, { immediate: true });
 watch(ownerId, () => { ui.setCanvasOpen(false); canvasMounted.value = false; }, { flush: "sync" });
 const { busy: canvasBusy, open: openCanvas } = useWorkbenchCanvasEntry({
@@ -119,6 +126,20 @@ function chooseCanvasPlacement(placement: CanvasPlacement): void {
   if (!canvasVisible.value) void openCanvas();
 }
 
+async function preparePlan(resume = false): Promise<void> {
+  if (!projectId.value || preparingPlan.value || sending.value || selectionBusy.value || deletingProject.value || canvasBusy.value) return;
+  const blocked = planBlockingTask(wb.messages.value);
+  if (blocked) { toast.error(generationGuardText(blocked)); viewTask(blocked.id); return; }
+  const path = route.fullPath, owner = session.profile?.id, token = getToken();
+  const current = () => isCurrentPage(path, owner) && token === getToken();
+  preparingPlan.value = true;
+  try {
+    await openCanvas();
+    await nextTick();
+    if (current() && canvasVisible.value) await elementCanvas.value?.preparePlan(resume);
+  } finally { if (current()) preparingPlan.value = false; }
+}
+
 function showMaterialsPanel(): void {
   ui.setCanvasOpen(false);
   if (!ui.sidePanelOpen) ui.toggleSidePanel();
@@ -134,11 +155,15 @@ async function canvasGenerated(): Promise<void> {
 }
 const candidateScope = computed(() => `${ownerId.value}:${route.fullPath}`);
 let sendEpoch = 0;
-watch(candidateScope, () => { sendEpoch++; }, { flush: "sync" });
+watch(candidateScope, () => { sendEpoch++; preparingPlan.value = false; }, { flush: "sync" });
 watch(candidateScope, () => { focusedTaskId.value = null; }, { flush: "sync" });
 const candidateActions = useCandidateActions(candidateScope, wb.refreshMessages,
   (message, failed) => failed ? toast.error(message) : toast.success(message));
 const currentTextModel = computed(() => wb.textPref.value?.options.find(m => m.id === modelId.value) ?? null);
+const outlineWorkflow = useOutlineVideoPreparation({ ownerId, projectId, messages: wb.messages,
+  model: computed(() => ({ textModelId: modelId.value, reasoningEffort: effort.value, ready: currentTextModel.value?.priceReady === true })),
+  refresh: async () => { await Promise.all([wb.refreshMessages(), wb.refreshDetail()]); },
+  openConfirmation: planId => openConfirmation(planId, "SMART"), viewTask, notify: message => toast.error(message) });
 watch(candidateScope, () => { editCandidate.value = null; editDesign.value = null; confirmPlanId.value = null; references.value = []; audioOpen.value = false; audioDirty.value = false; closeAudioConfirm.value = false; removeProjectConfirm.value = false; }, { flush: "sync" });
 const repeatOpen = ref(false);
 const referencePickerOpen = ref(false);
@@ -168,7 +193,8 @@ const canvasRefreshKey = computed(() => `${mode.value}:${referenceVideoId.value}
 const { sources: selectedSources } = useWorkbenchContext({ selections, ruleVersionId, creatorId, ownerId, projectId });
 const pendingContext = useWorkbenchPendingContext({ ownerId, projectId });
 const pendingAssets = computed(() => wb.selectedAssets.value.filter(asset => pendingContext.pending("ASSET", asset.id)));
-const pendingSources = computed(() => selectedSources.value.filter(source => pendingContext.pending(source.itemType, source.itemId)));
+const pendingSources = computed(() => selectedSources.value.filter(source => source.itemType !== "REFERENCE"
+  && pendingContext.pending(source.itemType, source.itemId)));
 const crumbs = computed(() => [creator.value?.nickname ?? "未选博主", project.value?.title ?? "新建创作"]);
 const focusMessageId = computed(() => {
   if (focusedTaskId.value === null && route.query.message) return Number(route.query.message);
@@ -225,9 +251,11 @@ async function ensureProject(title?: string): Promise<number> {
 }
 
 async function send(): Promise<void> {
-  const content = text.value.trim() || (pendingAssets.value.some(asset => asset.assetType === "IMAGE")
-    ? "请分析本轮图片中的人物、商品、场景、颜色、构图与可见文字，区分可直接观察的特征、推测和需要我补充的商品事实。先给出分析与适合的创作方向，不直接调用图片或视频生成。" : "");
-  if (!content || sending.value || modelSaving.value || selectionBusy.value || deletingProject.value || canvasBusy.value) return;
+  const content = text.value.trim();
+  const attachmentAssetIds = [...new Set([...selections.value.filter(item => item.itemType === "ASSET" && pendingContext.pending("ASSET", item.itemId)).map(item => item.itemId),
+    ...pendingAssets.value.map(asset => asset.id),
+    ...references.value.filter(reference => reference.type === "ASSET").map(reference => reference.id)])];
+  if ((!content && !attachmentAssetIds.length) || sending.value || modelSaving.value || selectionBusy.value || deletingProject.value || canvasBusy.value) return;
   if (!wb.textPref.value?.options.some(model => model.id === modelId.value && model.priceReady)) {
     toast.error("请选择一个可用的文本模型");
     return;
@@ -243,15 +271,17 @@ async function send(): Promise<void> {
   ]);
   const submittedReferenceObjects = new Set(references.value);
   const submittedReferences = references.value.map(({ type, id }) => ({ type, id }));
+  if (attachmentAssetIds.length > 16) { toast.error("每条消息最多附带16个文件，请移除部分附件后发送"); return; }
+  const submittedTitle = content || pendingAssets.value[0]?.name || "附件对话";
   const audioAssetIds = submittedAudioIntent === "TRANSCRIBE"
     ? pendingAssets.value.filter(asset => asset.assetType === "AUDIO").map(asset => asset.id) : [];
   sending.value = true;
   const isNew = !projectId.value;
   try {
-    const id = await ensureProject(content);
+    const id = await ensureProject(submittedTitle);
     if (!current()) return;
     await workbenchApi.send(id, { text: content, clientMessageId: newKey(), textModelId: submittedModelId,
-      reasoningEffort: submittedEffort, maxPoints: maxTextPoints, references: submittedReferences, audioIntent: submittedAudioIntent, audioAssetIds });
+      reasoningEffort: submittedEffort, maxPoints: maxTextPoints, references: submittedReferences, audioIntent: submittedAudioIntent, audioAssetIds, attachmentAssetIds });
     composerDraft.complete(submittedDraft);
     if (!current()) return;
     pendingContext.complete(submittedContext, id);
@@ -274,6 +304,14 @@ async function send(): Promise<void> {
   }
 }
 
+function continueChat(messageId: number): void {
+  const index = wb.messages.value.findIndex(message => message.id === messageId);
+  const previous = index < 0 ? undefined : wb.messages.value.slice(0, index).findLast(message => message.role === "USER");
+  if (!previous?.content) return;
+  if (!text.value.trim()) text.value = `请接着完成这条请求，保留已有内容并从未完成处继续：\n${previous.content}`;
+  void nextTick(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="对话输入"]')?.focus());
+}
+
 function referenceObject(reference: ComposerReference): void {
   if (references.value.some(item => item.type === reference.type && item.id === reference.id)) return;
   if (references.value.length >= 8) { toast.error("每轮最多引用 8 个对象，请移除不需要的引用"); return; }
@@ -284,6 +322,10 @@ function referenceCandidate(candidate: CandidateView): void {
   referenceObject({ type: "CANDIDATE", id: candidate.id, label: candidate.title, previewUrl: candidate.kind === "IMAGE" ? candidate.url : null });
 }
 function referenceAsset(asset: Asset): void { referenceObject({ type: "ASSET", id: asset.id, label: asset.name, previewUrl: asset.assetType === "IMAGE" ? asset.url : null }); }
+function dismissComposerAsset(asset: Asset): void {
+  pendingContext.dismiss("ASSET", asset.id);
+  references.value = references.value.filter(reference => reference.type !== "ASSET" || reference.id !== asset.id);
+}
 async function referenceDesign(design: ImageDesign): Promise<void> {
   const id = projectId.value; if (id === null) return;
   const path = route.fullPath; const owner = session.profile?.id; const token = getToken();
@@ -367,6 +409,7 @@ async function saveSelection(type: string, id: number, selected: boolean): Promi
 }
 
 async function toggleSelection(type: string, id: number, selected: boolean): Promise<void> {
+  if (!selected && type === "REFERENCE" && id === referenceVideoId.value) { pendingContext.dismiss(type, id); return; }
   if (selectionBusy.value || sending.value || deletingProject.value || canvasBusy.value || id <= 0) return;
   selectionBusy.value = true;
   try {
@@ -472,27 +515,40 @@ async function chooseReference(id: number): Promise<void> {
 }
 
 function openConfirmation(planId: number, stage?: GenerationStage, shotId: number | null = null): void {
-  resumeTaskId.value = null;
   const plan = wb.messages.value.find(message => message.plan?.id === planId)?.plan;
   const isImage = ["IMAGE", "POSTER", "PRODUCT_IMAGE"].includes(plan?.outputKind ?? "") || wb.designs.value.some(design => design.planVersionId === planId);
+  const blocked = isImage ? null : mediaBlockingTask(wb.messages.value, planId);
+  if (blocked) { toast.error(generationGuardText(blocked)); viewTask(blocked.id); return; }
+  resumeTaskId.value = null;
   confirmStage.value = stage ?? (isImage ? "IMAGES" : "SMART");
   confirmShotId.value = shotId;
   confirmPlanId.value = planId;
 }
 
 function resumeGeneration(task: TaskView): void {
-  if (!task.canResume || !task.planVersionId || !task.generationStage || task.continuationTaskId || task.recoveryInProgress || resultRecovery.busyIds.value.includes(task.id)) return;
+  if (["QUEUED", "RUNNING", "CANCEL_REQUESTED", "UNKNOWN"].includes(task.status)) { toast.error(generationGuardText(task)); viewTask(task.id); return; }
+  if (canRepairAudioPlan(task)) { repairAudioPlan(task); return; }
+  if (task.continuationTaskId) { viewTask(task.continuationTaskId); return; }
+  if (task.recoveryInProgress || resultRecovery.busyIds.value.includes(task.id)) { toast.error("正在核实并取回原任务结果，请稍候。" ); viewTask(task.id); return; }
+  if (!task.canResume || !task.planVersionId || !task.generationStage) {
+    toast.error(task.resumeUnavailableReason || "原任务缺少可继续的方案或生成设置，请查看任务详情。" ); viewTask(task.id); return;
+  }
   confirmStage.value = task.generationStage;
   confirmShotId.value = null;
   resumeTaskId.value = task.id;
   confirmPlanId.value = task.planVersionId;
 }
 
+function repairAudioPlan(task: TaskView): void {
+  if (!canRepairAudioPlan(task) || !task.planVersionId || !projectId.value) {
+    toast.error(task.resumeUnavailableReason || "原任务状态尚未确认，请先查看原任务。" ); viewTask(task.id); return;
+  }
+  void router.push({ path: `/workbench/${projectId.value}/plan`, query: { plan: String(task.planVersionId), edit: "new",
+    ...(task.audioTimingRepair ? { shotNo: String(task.audioTimingRepair.shotNo) } : {}) } });
+}
+
 function viewTask(taskId: number): void {
-  void wb.refreshMessages();
-  ui.setCanvasOpen(false);
-  focusedTaskId.value = taskId;
-  focusRequestKey.value++;
+  taskActivityId.value = taskId;
 }
 
 function continueVideo(task: TaskView): void {
@@ -504,6 +560,9 @@ function continueVideo(task: TaskView): void {
 async function generated(): Promise<void> {
   confirmPlanId.value = null;
   resumeTaskId.value = null;
+  await Promise.all([wb.refreshDetail(), wb.refreshMessages()]);
+}
+async function refreshRepair(): Promise<void> {
   await Promise.all([wb.refreshDetail(), wb.refreshMessages()]);
 }
 
@@ -539,13 +598,23 @@ async function compose(): Promise<void> {
 
 async function uploadAsset(file: File): Promise<void> {
   if (selectionBusy.value || sending.value || deletingProject.value || canvasBusy.value) return;
-  const type = file.type.startsWith("image/") ? "IMAGE" : file.type.startsWith("video/") ? "VIDEO" : file.type.startsWith("audio/") ? "AUDIO" : null;
-  if (!type) { toast.error("仅支持 JPEG／PNG／WebP、MP4／MOV、MP3／WAV／M4A"); return; }
+  const type = file.type.startsWith("image/") ? "IMAGE" : file.type.startsWith("video/") ? "VIDEO" : file.type.startsWith("audio/") ? "AUDIO"
+    : /\.(txt|md|markdown|json|csv|srt|vtt)$/i.test(file.name) ? "TEXT" : null;
+  if (!type) { toast.error("支持图片、MP4／MOV、MP3／WAV／M4A，以及 TXT／Markdown／JSON／CSV／字幕文本文件"); return; }
   const sourcePath = route.fullPath;
   const ownerId = session.profile?.id;
   selectionBusy.value = true;
   try {
-    const detail = await assetApi.upload(type, file);
+    let detail;
+    if (type === "TEXT") {
+      if (file.size > 1024 * 1024) throw Error("文本附件请控制在1 MiB以内");
+      let content: string;
+      try { content = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()); }
+      catch { throw Error("文本附件编码无法读取，请另存为UTF-8后上传"); }
+      if (!content.trim() || content.includes("\u0000") || content.length > 200_000) throw Error("文本附件需为有效的UTF-8文本，最多200000字符");
+      if (!isCurrentPage(sourcePath, ownerId)) return;
+      detail = await assetApi.createText(file.name, content);
+    } else detail = await assetApi.upload(type, file);
     if (!isCurrentPage(sourcePath, ownerId)) return;
     if (await saveSelection("ASSET", detail.asset.id, true)) toast.success(`已上传并加入：${detail.asset.name}`);
   } catch (error) {
@@ -604,26 +673,29 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
   <div class="wb" :class="{ 'canvas-open': canvasVisible, 'canvas-center': canvasVisible && ui.canvasPlacement === 'center' }">
       <ChatHeader class="workbench-header" :crumbs="crumbs" :plan="wb.detail.value?.latestPlan ?? null" :mode="mode" :panel-open="ui.sidePanelOpen && !canvasVisible" :has-project="Boolean(project)"
                   :deleting="deletingProject" :delete-disabled="sending || selectionBusy || modelSaving || canvasBusy"
-                  :busy="selectionBusy || sending || deletingProject || canvasBusy" :canvas-busy="canvasBusy" :canvas-open="canvasVisible" :canvas-placement="ui.canvasPlacement"
+                  :busy="selectionBusy || sending || deletingProject || canvasBusy || preparingPlan" :canvas-busy="canvasBusy" :canvas-open="canvasVisible" :canvas-placement="ui.canvasPlacement"
                   @open-canvas="toggleCanvas" @canvas-placement="chooseCanvasPlacement"
                   @mode="(m) => changeSetup({ mode: m })" @toggle-panel="toggleMaterialsPanel" @repeat="repeatOpen = true" @remove="removeProjectConfirm = true" @audio="openAudio()" @image-design="startImageDesign"
-                  @save-script="saveScript" @open-plan="projectId && router.push(`/workbench/${projectId}/plan`)" />
+                  @save-script="saveScript" @prepare-plan="preparePlan" @open-plan="projectId && router.push(`/workbench/${projectId}/plan`)" />
     <section class="center conversation-pane" aria-label="聊天区域">
-      <MessageList :messages="wb.messages.value" :designs="wb.designs.value" :user-name="session.profile?.nickname ?? '我'" :user-avatar="session.profile?.avatarUrl ?? null"
+        <ImportedProjectHistory :project-id="projectId" :owner-id="ownerId" />
+        <MessageList :messages="outlineWorkflow.messages.value" :designs="wb.designs.value" :user-name="session.profile?.nickname ?? '我'" :user-avatar="session.profile?.avatarUrl ?? null"
+                   :outline-preparing-id="outlineWorkflow.preparingOutlineId.value" :outline-error-id="outlineWorkflow.activeOutlineId.value" :outline-error="outlineWorkflow.error.value" @prepare-video="outlineWorkflow.prepare"
                    :recovery-busy-ids="resultRecovery.busyIds.value" :recovery-feedback="resultRecovery.feedback.value" @recover-results="resultRecovery.recover"
+                   :plan-preparation-busy="preparingPlan || sending || selectionBusy || deletingProject || canvasBusy || outlineWorkflow.busy.value" @prepare-plan="preparePlan"
+                   @refresh-tasks="wb.refreshMessages" @continue-chat="continueChat"
                    :latest-plan-id="wb.detail.value?.latestPlan?.id ?? null" :focus-message-id="focusMessageId" :focus-request-key="focusRequestKey" :candidate-busy-ids="candidateActions.busyIds.value" :bottom-clearance="contextHeight"
                    @open-plan="(id) => router.push({ path: `/workbench/${projectId}/plan`, query: { plan: String(id) } })"
                    @confirm-plan="id => openConfirmation(id)" @cancel-task="cancelTask"
                    @save="c => candidateActions.run('save', [c])" @discard="c => candidateActions.run('discard', [c])" @select="(c, v) => candidateActions.run('select', [c], v)"
                    @restore="c => candidateActions.run('restore', [c])" @restore-all="cs => candidateActions.run('restore', cs)"
                    @modify="c => openCandidate(c, 'modify')" @optimize="c => openCandidate(c, 'optimize')" @choose-image="c => candidateActions.run('chooseImage', [c])"
-                   @continue-video="continueVideo" @resume-generation="resumeGeneration" @view-task="viewTask"
+                   @continue-video="continueVideo" @resume-generation="resumeGeneration" @repair-plan="repairAudioPlan" @repair-changed="refreshRepair" @view-task="viewTask"
                    @reference="referenceCandidate" @add-audio="openAudio" @reference-text="referenceText"
                    @edit-design="editDesign = $event" @reference-design="referenceDesign"
                    @discard-rest="discardRest" @compose="compose" @adjust="text = text || '这一版需要调整：'" @open-work="(id) => router.push(`/works/${id}`)">
         <template v-if="mode === 'REFERENCE' && project" #top>
-          <ReferenceBrief :key="`${ownerId}:${referenceAnalysisRevision}`" :reference-video-id="referenceVideoId" :replace-mode="project.replaceMode" :busy="selectionBusy || sending || deletingProject || canvasBusy" @replace="(r) => changeSetup({ replaceMode: r })"
-                          @change-reference="openReferencePicker" />
+          <ReplaceModeBar :value="project.replaceMode" compact :disabled="selectionBusy || sending || deletingProject || canvasBusy" @change="(r) => changeSetup({ replaceMode: r })" />
         </template>
         <template #empty>
           <ContentTransition :view-key="creatorId ?? 'none'" preserve fill>
@@ -642,7 +714,7 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
                       :sources="pendingSources" :references="references" :audio-intent="audioIntent" :selection-busy="selectionBusy || deletingProject || canvasBusy"
                       :max-text-points="maxTextPoints"
                       :models="wb.textPref.value?.options ?? []" :model-id="modelId" :effort="effort"
-                      :estimate="wb.estimate.value" @send="send" @drop-source="dropSource" @remove-asset="(a) => toggleSelection('ASSET', a.id, false)"
+                      :estimate="wb.estimate.value" @send="send" @drop-source="dropSource" @remove-asset="dismissComposerAsset"
                       @remove-source="source => source.itemType === 'RULE' && !project ? chooseRule(null) : toggleSelection(source.itemType, source.itemId, false)"
                       @pick-assets="showMaterialsPanel" @upload="uploadAsset"
                       @reference-asset="referenceAsset" @remove-reference="references.splice($event, 1)" @image-design="startImageDesign"
@@ -651,7 +723,7 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
       </div>
     </section>
     <section v-if="canvasMounted && projectId !== null" v-show="canvasVisible" class="canvas-pane" aria-label="元素画布区域">
-      <ProjectElementCanvas :project-id="projectId" embedded :refresh-key="canvasRefreshKey" @view-task="viewTask" @generated="canvasGenerated" @reference="referenceObject" @candidate="referenceCandidate" @copy="referenceText" @modify="c => openCandidate(c, 'modify')" @audio="openAudio()" @add-audio="openAudio" @generate-design="id => openConfirmation(id, 'IMAGES')" @reanalyze="reanalyzeDesign" @reference-design="referenceDesign" />
+      <ProjectElementCanvas ref="elementCanvas" :project-id="projectId" embedded :refresh-key="canvasRefreshKey" @view-task="viewTask" @repair-plan="repairAudioPlan" @generated="canvasGenerated" @reference="referenceObject" @candidate="referenceCandidate" @copy="referenceText" @modify="c => openCandidate(c, 'modify')" @audio="openAudio()" @add-audio="openAudio" @generate-design="id => openConfirmation(id, 'IMAGES')" @reanalyze="reanalyzeDesign" @reference-design="referenceDesign" />
     </section>
     <SidePanel v-if="ui.sidePanelOpen" v-show="!canvasVisible" class="materials-pane" :key="ownerId ?? 'anonymous'" :creator="creator" :mode="mode" :selections="selections" :reference-video-id="referenceVideoId"
                :rule-version-id="ruleVersionId" :selection-busy="selectionBusy || sending || deletingProject || canvasBusy" :picking-reference="referencePickerOpen" :creator-profile-open="creatorProfileOpen"
@@ -664,6 +736,7 @@ const assetNames = computed(() => wb.selectedAssets.value.map((a) => a.name));
     <RepeatConfigDialog :open="repeatOpen" :project="project" :creator="creator" :rule-name="null" :asset-names="assetNames"
                         @close="repeatOpen = false" />
     <ImageDesignDialog :design="editDesign" @close="editDesign = null" @saved="canvasGenerated" @reanalyze="reanalyzeDesign" />
+    <TaskActivityDialog :task-id="taskActivityId" @close="taskActivityId = null" />
     <ModalDialog :open="audioOpen" title="声音与口播" :width="760" @close="closeAudio"><ProjectAudioPanel v-if="projectId" :project-id="projectId" :candidates="projectCandidates" :initial-candidate="audioCandidate" :initial-text="text" @submitted="candidateSubmitted" @dirty="audioDirty = $event" @saved="canvasGenerated" /></ModalDialog>
     <ModalDialog :open="closeAudioConfirm" title="关闭声音编排" @close="closeAudioConfirm = false"><p>声音编排还有未保存的调整，是否放弃这些调整？</p><template #footer><button type="button" class="btn" @click="closeAudioConfirm = false">继续编辑</button><button type="button" class="btn danger" @click="closeAudioConfirm = false; audioOpen = false; audioDirty = false">放弃并关闭</button></template></ModalDialog>
     <ModalDialog :open="removeProjectConfirm" title="删除本会话" @close="removeProjectConfirm = false"><p>确认删除本会话、聊天记录和创作方案？已保存作品、任务和账单保留。</p><template #footer><button type="button" class="btn" @click="removeProjectConfirm = false">取消</button><button type="button" class="btn danger" :disabled="deletingProject" @click="removeProject">确认删除</button></template></ModalDialog>

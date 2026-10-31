@@ -6,6 +6,7 @@ import { componentServer, mountComponent, settle } from "./helpers/component-hos
 const server = await componentServer(resolve(import.meta.dirname, "..")); after(() => server.close());
 const { useStudioGeneration } = await server.ssrLoadModule("/src/composables/use-studio-generation.ts");
 const { emptyStudio } = await server.ssrLoadModule("/src/creation/studio-document.ts");
+const { assetWorkflowSignature } = await server.ssrLoadModule("/src/creation/asset-workflow.ts");
 const { ApiError } = await server.ssrLoadModule("/src/api/http.ts");
 const deferred = () => { let resolve; const promise = new Promise(yes => { resolve = yes; }); return { promise, resolve }; };
 const flush = async () => { for (let i = 0; i < 5; i++) await settle(); };
@@ -21,7 +22,7 @@ function planFixture(id, input, projectId) {
 }
 const candidate = (id, planId, shotId, extra = {}) => ({ candidateId: id, kind: "IMAGE", title: "真实候选", status: "AVAILABLE", taskStatus: "SUCCEEDED", planVersionId: planId, shotId, shotNo: 1,
   previewUrl: "/real-" + id + ".webp", thumbnailUrl: null, generatedAt: "2026-10-27T12:00:00Z", expiresAt: "2099-01-01T00:00:00Z", isDev: false, ...extra });
-const taskMessage = (planId, status, candidates = []) => ({ id: 80, createdAt: "2026-10-27T12:00:00Z", task: { id: 90, planVersionId: planId, generationStage: "IMAGES", status, taskType: "GENERATE", candidates, isDev: false }, chatTask: null });
+const taskMessage = (planId, status, candidates = []) => ({ id: 80, createdAt: "2026-10-27T12:00:00Z", task: { id: 90, planVersionId: planId, generationStage: "IMAGES", status, taskType: "GENERATE", candidates, steps: [], isDev: false }, chatTask: null });
 
 async function setup(context, overrides = {}) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage"), storage = new Map([["vimix.token", "generation-test"], ...(overrides.initialStorage || [])]);
@@ -31,6 +32,8 @@ async function setup(context, overrides = {}) {
   const calls = { prepare: [], plan: [], messages: [], history: [], quote: [], confirm: [], saveCandidate: [], moveWork: [], asset: [], save: 0, changed: 0, errors: [] }, savedPlans = new Map();
   const projections = { messages: [], history: [], total: 0 };
   const transport = {
+    ...(overrides.assetPlans ? {assetPlans:overrides.assetPlans} : {}),
+    ...(overrides.recoverResults ? {recoverResults:overrides.recoverResults} : {}),
     async prepare(id, input, signal) { calls.prepare.push({ id, input: structuredClone(input), signal });
       const plan = overrides.prepare ? await overrides.prepare(id, input, signal, calls) : planFixture(200 + calls.prepare.length, input, id);
       savedPlans.set(plan.plan.id, plan); return plan; },
@@ -61,6 +64,180 @@ test("固定设定不能生成或替换图片，锁定检查在保存和报价�
   await state.generation.prepare(state.document.value.assets);
   assert.equal(state.calls.prepare.length, 0); assert.equal(state.calls.quote.length, 0); assert.equal(state.calls.confirm.length, 0);
   assert.match(state.generation.error.value, /先解锁/);
+});
+
+function finishedAssetJournal(assets, planId = 201) {
+  return [["vimix.studio.asset-plans.v1:1:8", JSON.stringify({ batches: [{ planId, kind: assets[0].kind,
+    signature: "a".repeat(64), phase: "FINISHED", createdAt: "2026-10-30T05:00:00Z",
+    shotToAsset: Object.fromEntries(assets.map((asset, index) => [planId * 1000 + index + 1, asset.id])),
+    shotNos: Object.fromEntries(assets.map((asset, index) => [planId * 1000 + index + 1, index + 1])),
+    assetSignatures: Object.fromEntries(assets.map(asset => [asset.id, assetWorkflowSignature(asset)])),
+  }] })]];
+}
+
+test("六项当前成品已绑定时，旧失败任务及缺失历史不再误报未交付，重新进入仅核实不提交", async context => {
+  const original = [
+    { id: "actor-a", kind: "character", name: "演员甲", description: "短发青年" },
+    { id: "actor-b", kind: "character", name: "演员乙", description: "长发青年" },
+    { id: "door", kind: "scene", name: "场馆后门", description: "夜晚的场馆后门" },
+    { id: "station", kind: "scene", name: "公交站", description: "场馆附近的公交站" },
+    { id: "phone", kind: "prop", name: "手机", description: "黑色手机" },
+    { id: "paper", kind: "prop", name: "纸条", description: "折叠白纸" },
+  ];
+  const completed = original.map((asset, index) => ({ ...asset, assetId: 100 + index, imageUrl: `/completed-${index}.webp`,
+    imageCandidateId: 700 + index, imageSource: "GENERATED", identityLocked: true }));
+  const state = await setup(context, { assets: completed, initialStorage: finishedAssetJournal(original),
+    messages: async () => [taskMessage(201, "FAILED")], history: async () => ({ candidates: [], total: 0 }) });
+  await state.generation.refreshResults(); await flush();
+  assert.deepEqual(state.generation.finishedWithoutResultIds.value, []);
+  assert.deepEqual(state.generation.generatingIds.value, []);
+  assert.deepEqual(state.generation.verifyingIds.value, []);
+  assert.equal(state.generation.resultStatus.value, "");
+  assert.equal(state.generation.recoverable.value, false);
+  assert.equal(state.calls.prepare.length, 0); assert.equal(state.calls.quote.length, 0); assert.equal(state.calls.confirm.length, 0);
+  assert.equal(state.calls.saveCandidate.length, 0); assert.equal(state.calls.moveWork.length, 0); assert.equal(state.calls.save, 0);
+  assert.deepEqual(state.document.value.assets, completed);
+  const journal = JSON.parse(state.storage.get("vimix.studio.asset-plans.v1:1:8"));
+  assert.equal(journal.batches.length, 1);
+  assert.deepEqual(journal.batches[0].assetSignatures, Object.fromEntries(original.map(asset => [asset.id, assetWorkflowSignature(asset)])));
+});
+
+test("保留的既有生成图片不能充当本次失败重新生成的交付", async context => {
+  const original = { id: "station", kind: "scene", name: "公交站", description: "夜晚公交站", assetId: 100,
+    imageUrl: "/previous-station.webp", imageCandidateId: 700, imageSource: "GENERATED", identityLocked: false };
+  const state = await setup(context, { assets: [{ ...original }], initialStorage: finishedAssetJournal([original]),
+    messages: async () => [taskMessage(201, "FAILED")], history: async () => ({ candidates: [], total: 0 }) });
+  await state.generation.refreshResults(); await flush();
+  assert.deepEqual(state.generation.finishedWithoutResultIds.value, ["station"]);
+  assert.equal(state.generation.availableResults.value.station, undefined);
+  assert.equal(state.generation.verifiedResults.value.station, undefined);
+  assert.match(state.generation.resultStatus.value, /1 项设定图未交付/);
+  assert.deepEqual(state.document.value.assets, [original]);
+  assert.equal(state.calls.prepare.length, 0); assert.equal(state.calls.quote.length, 0); assert.equal(state.calls.confirm.length, 0);
+});
+
+test("当前已绑定新生成成品且历史尚未投影时，旧UNKNOWN任务不再提示核实或找回", async context => {
+  const original = { id: "station", kind: "scene", name: "公交站", description: "夜晚公交站" };
+  const current = { ...original, assetId: 102, imageUrl: "/finished-station.webp", imageCandidateId: 702,
+    imageSource: "GENERATED", identityLocked: true };
+  const unknown = taskMessage(201, "UNKNOWN"); unknown.task.canRecoverResult = true;
+  unknown.task.steps = [{ stepNo: 1, shotNo: 1, stepType: "IMAGE", status: "UNKNOWN", errorCode: "RESULT_UNKNOWN", errorMessage: null }];
+  const state = await setup(context, { assets: [current], initialStorage: finishedAssetJournal([original]),
+    messages: async () => [unknown], history: async () => ({ candidates: [], total: 0 }) });
+  await state.generation.refreshResults(); await flush();
+  assert.equal(state.generation.availableResults.value.station, undefined);
+  assert.deepEqual(state.generation.verifyingIds.value, []);
+  assert.deepEqual(state.generation.finishedWithoutResultIds.value, []);
+  assert.equal(state.generation.resultStatus.value, "");
+  assert.equal(state.generation.recoverable.value, false);
+  assert.equal(state.calls.prepare.length, 0); assert.equal(state.calls.quote.length, 0); assert.equal(state.calls.confirm.length, 0);
+  assert.equal(state.calls.saveCandidate.length, 0); assert.equal(state.calls.moveWork.length, 0); assert.equal(state.calls.save, 0);
+  assert.deepEqual(state.document.value.assets, [current]);
+});
+
+test("已绑定成品不能掩盖用户修改的设定描述，旧任务结果仍不得用于当前输入", async context => {
+  const original = { id: "station", kind: "scene", name: "公交站", description: "夜晚公交站" };
+  const current = { ...original, description: "用户改成白天的山间车站", assetId: 100, imageUrl: "/finished-station.webp",
+    imageCandidateId: 701, imageSource: "GENERATED", identityLocked: true };
+  const state = await setup(context, { assets: [current], initialStorage: finishedAssetJournal([original]),
+    messages: async () => [taskMessage(201, "FAILED")],
+    history: async () => ({ candidates: [candidate(701, 201, 201001, { status: "SAVED" })], total: 1 }) });
+  await state.generation.refreshResults(); await flush();
+  assert.deepEqual(state.generation.finishedWithoutResultIds.value, ["station"]);
+  assert.equal(state.generation.availableResults.value.station, undefined);
+  assert.equal(state.generation.verifiedResults.value.station, undefined);
+  assert.equal(state.generation.generatedImages.value.station, undefined);
+  assert.match(state.generation.resultStatus.value, /1 项设定图未交付/);
+  assert.equal(state.calls.prepare.length, 0); assert.equal(state.calls.quote.length, 0); assert.equal(state.calls.confirm.length, 0);
+  assert.deepEqual(state.document.value.assets, [current]);
+});
+
+test("当前已有更新成品时，旧历史候选不再出现或覆盖，只有相同候选编号可显示为当前结果", async context => {
+  const original = { id: "station", kind: "scene", name: "公交站", description: "夜晚公交站" };
+  const current = { ...original, assetId: 102, imageUrl: "/newer-station.webp", imageCandidateId: 702,
+    imageSource: "GENERATED", identityLocked: true };
+  let history = [candidate(701, 201, 201001, { status: "SAVED" })];
+  const state = await setup(context, { assets: [current], initialStorage: finishedAssetJournal([original]),
+    messages: async () => [taskMessage(201, "FAILED")], history: async () => ({ candidates: history, total: history.length }) });
+  await state.generation.refreshResults(); await flush();
+  assert.deepEqual(state.generation.finishedWithoutResultIds.value, []);
+  assert.equal(state.generation.availableResults.value.station, undefined);
+  assert.equal(state.generation.verifiedResults.value.station, undefined);
+  assert.equal(await state.generation.adoptResult(state.document.value.assets[0]), null);
+  assert.deepEqual(state.calls.saveCandidate, []); assert.deepEqual(state.calls.moveWork, []); assert.deepEqual(state.calls.asset, []);
+  assert.deepEqual(state.document.value.assets, [current]);
+  history = [...history, candidate(702, 201, 201001, { status: "SAVED", previewUrl: "/newer-station.webp" })];
+  await state.generation.refreshResults();
+  assert.equal(state.generation.availableResults.value.station.candidateId, 702);
+  assert.equal(state.generation.verifiedResults.value.station.candidateId, 702);
+  assert.equal(state.generation.generatedImages.value.station, "/newer-station.webp");
+  assert.equal(state.calls.prepare.length, 0); assert.equal(state.calls.quote.length, 0); assert.equal(state.calls.confirm.length, 0);
+  assert.deepEqual(state.document.value.assets, [current]);
+});
+
+test("六项设定四项交付两项受理未知时准确显示待核实，五项交付后只保留真正缺少的一项",async context=>{
+ const assets=[
+  {id:"actor-a",kind:"character",name:"演员甲",description:"青年短发"},
+  {id:"actor-b",kind:"character",name:"演员乙",description:"青年长发"},
+  {id:"backdoor",kind:"scene",name:"场馆后门",description:"散场后的场馆后门"},
+  {id:"station",kind:"scene",name:"公交站",description:"场馆附近的公交站"},
+  {id:"phone",kind:"prop",name:"手机",description:"黑色智能手机"},
+  {id:"paper",kind:"prop",name:"纸条",description:"一张折叠白纸"},
+ ];
+ const recoveryCalls=[],state=await setup(context,{assets,recoverResults:async id=>{recoveryCalls.push(id);throw Error("无供应商任务号，不应提交找回请求");}});
+ await state.generation.prepare(state.document.value.assets);const plan=state.savedPlans.get(201);
+ const waiting=new Set(["station","paper"]);
+ function project(status){
+  const delivered=plan.shots.filter(shot=>!waiting.has(plan.studioAssetItems[String(shot.id)].assetKey));
+  state.projections.history=delivered.map(shot=>candidate(5000+shot.shotNo,201,shot.id,{shotNo:shot.shotNo}));state.projections.total=delivered.length;
+  const message=taskMessage(201,status);message.task.canRecoverResult=false;message.task.recoveryInProgress=false;
+  message.task.steps=plan.shots.map(shot=>({stepNo:shot.shotNo,shotNo:shot.shotNo,stepType:"IMAGE",
+   status:waiting.has(plan.studioAssetItems[String(shot.id)].assetKey)?status==="PARTIAL"?"FAILED":"UNKNOWN":"SUCCEEDED",
+   errorCode:waiting.has(plan.studioAssetItems[String(shot.id)].assetKey)?status==="PARTIAL"?"MEDIA_RECONCILIATION_EXPIRED":"RESULT_UNKNOWN":null,
+   errorMessage:null}));state.projections.messages=[message];
+ }
+ project("UNKNOWN");await state.generation.refreshResults();
+ assert.deepEqual(state.generation.verifyingIds.value,["station","paper"]);
+ assert.equal(Object.keys(state.generation.verifiedResults.value).length,4);
+ assert.match(state.generation.resultStatus.value,/2 项请求尚未收到上游受理确认/);
+ assert.match(state.generation.resultStatus.value,/不会重复提交/);
+ assert.deepEqual(state.generation.finishedWithoutResultIds.value,[]);
+ assert.equal(state.generation.recoverable.value,false);
+ waiting.delete("paper");project("UNKNOWN");await state.generation.refreshResults();
+ assert.deepEqual(state.generation.verifyingIds.value,["station"]);
+ assert.equal(Object.keys(state.generation.verifiedResults.value).length,5);
+ assert.ok(state.generation.verifiedResults.value.paper);
+ assert.match(state.generation.resultStatus.value,/1 项请求尚未收到上游受理确认/);
+ project("PARTIAL");await state.generation.refreshResults();
+ assert.deepEqual(state.generation.verifyingIds.value,[]);
+ assert.deepEqual(state.generation.finishedWithoutResultIds.value,["station"]);
+ assert.deepEqual(state.generation.generatingIds.value,[]);
+ assert.match(state.generation.resultStatus.value,/1 项设定图未交付/);
+ assert.match(state.generation.resultStatus.value,/已完成的设定保留/);
+ assert.equal(state.generation.recoverable.value,false);
+ assert.equal(state.calls.prepare.length,1);assert.equal(state.calls.quote.length,1);assert.equal(state.calls.confirm.length,1);
+ assert.deepEqual(recoveryCalls,[]);assert.equal(state.calls.saveCandidate.length,0);assert.equal(state.calls.moveWork.length,0);
+});
+
+test("有原任务找回资格的设定图只免费取回缺失结果，不重新准备报价或确认生成",async context=>{
+ const recoveryCalls=[];let state,plan;
+ state=await setup(context,{assets:[{id:"room",kind:"scene",name:"房间",description:"白色房间"},{id:"hall",kind:"scene",name:"走廊",description:"安静走廊"}],
+  recoverResults:async id=>{
+   recoveryCalls.push(id);state.projections.history.push(candidate(6002,201,plan.shots[1].id,{shotNo:2}));state.projections.total=2;
+   state.projections.messages[0].task.canRecoverResult=false;
+   return {taskId:id,items:[{stepNo:2,status:"RECOVERED",candidateId:6002,message:"已找回原设定图",retrievedAt:"2026-10-30T08:00:00Z",expiresAt:"2099-01-01T00:00:00Z"}]};
+  }});
+ await state.generation.prepare(state.document.value.assets);plan=state.savedPlans.get(201);
+ const message=taskMessage(201,"PARTIAL");message.task.canRecoverResult=true;message.task.recoveryInProgress=false;
+ message.task.steps=plan.shots.map((shot,index)=>({stepNo:index+1,shotNo:index+1,stepType:"IMAGE",status:index?"FAILED":"SUCCEEDED",errorCode:index?"MEDIA_RECONCILIATION_EXPIRED":null,errorMessage:null}));
+ state.projections.messages=[message];state.projections.history=[candidate(6001,201,plan.shots[0].id)];state.projections.total=1;
+ await state.generation.refreshResults();assert.equal(state.generation.recoverable.value,true);
+ assert.deepEqual(state.generation.finishedWithoutResultIds.value,["hall"]);
+ assert.equal(await state.generation.recoverMissingResults(true),true);
+ assert.deepEqual(recoveryCalls,[90]);assert.equal(state.generation.verifiedResults.value.room.candidateId,6001);assert.equal(state.generation.verifiedResults.value.hall.candidateId,6002);
+ assert.deepEqual(state.generation.finishedWithoutResultIds.value,[]);assert.deepEqual(state.generation.verifyingIds.value,[]);assert.equal(state.generation.recoverable.value,false);
+ assert.equal(state.calls.prepare.length,1);assert.equal(state.calls.quote.length,1);assert.equal(state.calls.confirm.length,1);
+ assert.equal(state.calls.saveCandidate.length,0);assert.equal(state.calls.moveWork.length,0);
 });
 
 test("人物四视图固定3:4进入真实plan每项快照，切换布局隐藏旧候选",async context=>{
@@ -383,4 +560,20 @@ for (const status of ["RUNNING", "SUCCEEDED"]) test(`手动刷新先读到原${s
   assert.equal(batch.phase, status === "RUNNING" ? "RUNNING" : "FINISHED"); assert.equal(batch.submission, undefined);
   assert.deepEqual(state.generation.generatingIds.value, status === "RUNNING" ? ["main"] : []);
   if (status === "SUCCEEDED") assert.equal(state.generation.generatedImages.value.main, "/real-81.webp");
+});
+
+test("本机没有批次记录时，从服务端恢复各设定对应的图片，旧本地ID只按唯一完整输入匹配",async context=>{
+ const {compileAssetDesignPrompt,assetDesignAspectRatio,resolveAssetReferenceIds}=await server.ssrLoadModule("/src/creation/asset-design.ts");
+ const definitions=[{id:"lin",kind:"character",name:"林夏",description:"短发青年"},{id:"chen",kind:"character",name:"陈默",description:"黑衣青年"},{id:"cafe",kind:"scene",name:"咖啡店",description:"木桌"}];
+ let records=[];const state=await setup(context,{assets:definitions,assetPlans:async()=>records});
+ const input={aspectRatio:assetDesignAspectRatio(definitions[0]),items:definitions.map(asset=>({assetKey:asset.id,prompt:compileAssetDesignPrompt(asset,definitions,state.document.value.settings.visualStyle),referenceAssetIds:resolveAssetReferenceIds(asset,definitions),aspectRatio:assetDesignAspectRatio(asset)}))};
+ const plan=planFixture(701,input,8);plan.plan.status="CONFIRMED";plan.studioAssetItems[String(plan.shots[0].id)].assetKey="old-local-id";
+ records=[plan,{...plan,plan:{...plan.plan,id:702,projectId:9}}];
+ state.projections.messages=[taskMessage(701,"SUCCEEDED")];state.projections.history=plan.shots.map((shot,index)=>candidate(800+index,701,shot.id));state.projections.total=3;
+ await state.generation.refreshResults();await flush();
+ assert.deepEqual(Object.keys(state.generation.verifiedResults.value).sort(),["cafe","chen","lin"]);
+ assert.equal(state.calls.prepare.length,0);assert.equal(state.calls.confirm.length,0);
+ state.document.value.assets[1]={...state.document.value.assets[1],assetId:91,imageUrl:"/uploaded.png",imageSource:"UPLOAD"};
+ await flush();assert.equal(state.generation.verifiedResults.value.chen,undefined);
+ state.document.value.assets[2].description="用户已经改过场景";await flush();assert.equal(state.generation.verifiedResults.value.cafe,undefined);
 });

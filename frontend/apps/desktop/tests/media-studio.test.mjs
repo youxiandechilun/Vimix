@@ -27,9 +27,9 @@ async function setup(context, options = {}) {
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) } });
   context.after(() => { if (previous) Object.defineProperty(globalThis, "localStorage", previous); else delete globalThis.localStorage; });
   context.mock.method(modelApi, "preferences", async () => preferences());
-  context.mock.method(creativeApi, "studioHistory", async () => ({ candidates: [], total: 0 }));
+  context.mock.method(creativeApi, "mediaHistory", async () => ({ candidates: [], total: 0 }));
   let completed = null;
-  context.mock.method(workbenchApi, "studioMessages", async () => completed ? [{ createdAt: new Date().toISOString(), task: { id: 60000 + completed.planId,
+  context.mock.method(workbenchApi, "mediaMessages", async () => completed ? [{ createdAt: new Date().toISOString(), task: { id: 60000 + completed.planId,
     status: "SUCCEEDED", generationStage: completed.stage, planVersionId: completed.planId, candidates: [{ id: 70000 + completed.planId,
       kind: completed.stage === "IMAGES" ? "IMAGE" : "VIDEO", title: "内存生成结果", status: "AVAILABLE", planVersionId: completed.planId,
       shotId: 1, shotNo: 1, url: "/memory-result", isDev: false }] } }] : []);
@@ -406,7 +406,7 @@ test("同项目准备期间更新输入，不自动打开与新输入不符的�
 
 test("提交前重新检查服务器任务，未知结果只引导原任务，不新建方案", async context => {
   const state = await setup(context); state.draft.value.description = "用户画面";
-  context.mock.method(workbenchApi, "studioMessages", async () => [{ task: { id: 71, status: "UNKNOWN", candidates: [], generationStage: "IMAGES" } }]);
+  context.mock.method(workbenchApi, "mediaMessages", async () => [{ task: { id: 71, status: "UNKNOWN", candidates: [], generationStage: "IMAGES" } }]);
   const calls = [];
   context.mock.method(mediaStudioApi, "prepare", async (...args) => { calls.push(args); return plan(); });
   assert.equal(await state.prepare(), false);
@@ -417,13 +417,13 @@ test("提交前重新检查服务器任务，未知结果只引导原任务，�
 
 test("任务状态读取失败阻止开始；迟到历史不跨账号显示", async context => {
   const state = await setup(context); state.draft.value.description = "画面描述";
-  context.mock.method(workbenchApi, "studioMessages", async () => { throw new Error("离线"); });
+  context.mock.method(workbenchApi, "mediaMessages", async () => { throw new Error("离线"); });
   await state.reloadResults();
   assert.equal(state.tasksReady.value, false);
   assert.equal(state.canPrepare.value, false);
   const reply = deferred();
   let first = true;
-  context.mock.method(creativeApi, "studioHistory", () => { if (first) { first = false; return reply.promise; } return Promise.resolve({ candidates: [], total: 0 }); });
+  context.mock.method(creativeApi, "mediaHistory", () => { if (first) { first = false; return reply.promise; } return Promise.resolve({ candidates: [], total: 0 }); });
   const loading = state.reloadResults(); await settle();
   state.ownerId.value = ++userSequence;
   reply.resolve({ candidates: [{ candidateId: 90, kind: "IMAGE", title: "旧账号图片", status: "AVAILABLE" }], total: 1 });
@@ -457,8 +457,8 @@ test("图片和视频任务等待后自动展示新结果，手动选择历史�
   state.draft.value.description = "图片任务";
   const candidate = (id, kind, planVersionId) => ({ candidateId: id, kind, title: `结果${id}`, status: "AVAILABLE", taskStatus: "SUCCEEDED", planVersionId, shotId: 1, shotNo: 1, previewUrl: `/result-${id}`, thumbnailUrl: `/result-${id}`, textContent: null, generatedAt: "2026-01-01T00:00:00Z", expiresAt: "2027-01-01T00:00:00Z", selectedForCompose: false, selectedForVideo: false, canRestore: false, restoreUnavailableReason: null, isDev: false });
   let rows = [candidate(1, "IMAGE", 1)], task = null;
-  context.mock.method(creativeApi, "studioHistory", async () => ({ candidates: rows, total: rows.length }));
-  context.mock.method(workbenchApi, "studioMessages", async () => task ? [{ task, createdAt: "2026-01-01T00:00:00Z" }] : []);
+  context.mock.method(creativeApi, "mediaHistory", async () => ({ candidates: rows, total: rows.length }));
+  context.mock.method(workbenchApi, "mediaMessages", async () => task ? [{ task, createdAt: "2026-01-01T00:00:00Z" }] : []);
   await state.reloadResults(); state.selectResult(1);
   assert.equal(await state.prepare(), true); await settle();
   assert.equal(state.generationWaiting.value, true);
@@ -489,8 +489,8 @@ test("生成状态读取失败后保持等待，切换项目不接受旧响应",
   workbenchApi.confirm.mock.mockImplementation(async () => ({ id: 3, status: "RUNNING" }));
   assert.equal(await state.prepare(), true); await settle();
   const pending = deferred();
-  context.mock.method(creativeApi, "studioHistory", () => pending.promise);
-  context.mock.method(workbenchApi, "studioMessages", async () => { throw Error("网络断开"); });
+  context.mock.method(creativeApi, "mediaHistory", () => pending.promise);
+  context.mock.method(workbenchApi, "mediaMessages", async () => { throw Error("网络断开"); });
   const loading = state.reloadResults();
   assert.equal(state.generationWaiting.value, true);
   state.projectId.value = 9;
@@ -503,8 +503,8 @@ test("任务成功但结果暂未到达时持续读取，恢复时按任务创�
   const state = await setup(context);
   let rows = [], status = "RUNNING";
   const createdAt = new Date(Date.now() - 12000).toISOString();
-  context.mock.method(creativeApi, "studioHistory", async () => ({ candidates: rows, total: rows.length }));
-  context.mock.method(workbenchApi, "studioMessages", async () => [{ task: { id: 9, planVersionId: 20, status, generationStage: "IMAGES", candidates: [] }, createdAt }]);
+  context.mock.method(creativeApi, "mediaHistory", async () => ({ candidates: rows, total: rows.length }));
+  context.mock.method(workbenchApi, "mediaMessages", async () => [{ task: { id: 9, planVersionId: 20, status, generationStage: "IMAGES", candidates: [] }, createdAt }]);
   await state.reloadResults();
   assert.equal(state.generationWaiting.value, true);
   assert.ok(state.elapsedSeconds.value >= 12);
@@ -523,8 +523,8 @@ test("提交后状态请求失败继续保留等待并可重试显示结果", as
   state.draft.value.description = "生成画面";
   context.mock.method(mediaStudioApi, "prepare", async () => plan(21));
   workbenchApi.confirm.mock.mockImplementation(async () => { submitted = true; return { id: 9, status: "RUNNING" }; });
-  context.mock.method(creativeApi, "studioHistory", async () => ({ candidates: failed ? [] : [{ candidateId: 21, kind: "IMAGE", title: "结果", status: "AVAILABLE", planVersionId: 21, previewUrl: "/21", generatedAt: "2026-01-01T00:00:00Z" }], total: failed ? 0 : 1 }));
-  context.mock.method(workbenchApi, "studioMessages", async () => {
+  context.mock.method(creativeApi, "mediaHistory", async () => ({ candidates: failed ? [] : [{ candidateId: 21, kind: "IMAGE", title: "结果", status: "AVAILABLE", planVersionId: 21, previewUrl: "/21", generatedAt: "2026-01-01T00:00:00Z" }], total: failed ? 0 : 1 }));
+  context.mock.method(workbenchApi, "mediaMessages", async () => {
     if (failed && submitted) throw Error("网络断开");
     if (!submitted) return [];
     return [{ task: { id: 9, planVersionId: 21, status: "SUCCEEDED", generationStage: "IMAGES", candidates: [] }, createdAt: new Date().toISOString() }];
@@ -642,7 +642,7 @@ test("轮询先找到已受理任务时，迟到的提交超时不会重新报�
   });
   const running = state.prepare(); await settle();
   assert.ok(state.draft.value.submission);
-  workbenchApi.studioMessages.mock.mockImplementation(async () => [{ createdAt: new Date().toISOString(), task: {
+  workbenchApi.mediaMessages.mock.mockImplementation(async () => [{ createdAt: new Date().toISOString(), task: {
     id: 80, planVersionId: 5, generationStage: "IMAGES", status: "SUCCEEDED", candidates: [{
       id: 81, planVersionId: 5, kind: "IMAGE", status: "AVAILABLE", title: "已完成图片", url: "/81", shotId: 1,
     }],
@@ -704,7 +704,7 @@ for (const task of [
   const state = await setup(context, { mode: "video" });
   state.draft.value.description = "新的视频";
   context.mock.method(mediaStudioApi, "prepare", async () => plan());
-  workbenchApi.studioMessages.mock.mockImplementation(async () => [{ task: { id: 9, planVersionId: 20, generationStage: "SMART", outputKind: "VIDEO", candidates: [], ...task } }]);
+  workbenchApi.mediaMessages.mock.mockImplementation(async () => [{ task: { id: 9, planVersionId: 20, generationStage: "SMART", outputKind: "VIDEO", candidates: [], ...task } }]);
   await state.reloadResults();
   assert.equal(state.canPrepare.value, task.expected);
   assert.equal(await state.prepare(), task.expected);

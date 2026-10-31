@@ -26,6 +26,9 @@ public interface ProjectMapper {
     @Select("SELECT " + COLUMNS + " FROM project WHERE id = #{id} AND user_id = #{userId}")
     Optional<ProjectRow> find(@Param("userId") long userId, @Param("id") long id);
 
+    @Select("SELECT user_id FROM project WHERE id=#{id}")
+    Optional<Long> projectOwner(@Param("id") long id);
+
     @Select("SELECT " + COLUMNS + " FROM project WHERE id = #{id} FOR UPDATE")
     Optional<ProjectRow> lock(@Param("id") long id);
 
@@ -100,6 +103,27 @@ public interface ProjectMapper {
             + " AND (t.status='UNKNOWN' OR EXISTS(SELECT 1 FROM task_step s WHERE s.task_id=t.id AND s.status='UNKNOWN')))")
     boolean hasPausedGeneration(@Param("userId") long userId,@Param("projectId") long projectId);
 
+    /** 已冻结且全终止的配音/内容验收暂停允许新文字方案修正；不放行原媒体重提或UNKNOWN。 */
+    @Select("SELECT EXISTS(SELECT 1 FROM automatic_video_run a WHERE a.project_id=#{projectId} AND a.user_id=#{userId}"
+            + " AND a.state='FAILED' AND NOT EXISTS(SELECT 1 FROM generation_continuation g WHERE g.source_task_id=a.task_id)"
+            + " AND NOT EXISTS(SELECT 1 FROM business_task source WHERE source.id=a.task_id"
+            + " AND source.project_id=a.project_id AND source.user_id=a.user_id"
+            + " AND source.error_code IN ('AUDIO_TIMING_BLOCKED','VIDEO_QUALITY_BLOCKED') AND source.status IN ('PARTIAL','FAILED')"
+            + " AND EXISTS(SELECT 1 FROM task_step s WHERE s.task_id=source.id)"
+            + " AND NOT EXISTS(SELECT 1 FROM task_step s LEFT JOIN task_media_input i ON i.step_id=s.id"
+            + " WHERE s.task_id=source.id AND (s.status NOT IN ('SUCCEEDED','FAILED','CANCELLED') OR i.step_id IS NULL))))"
+            + " OR EXISTS(SELECT 1 FROM business_task t WHERE t.project_id=#{projectId} AND t.user_id=#{userId}"
+            + " AND (t.status='UNKNOWN' OR EXISTS(SELECT 1 FROM task_step s WHERE s.task_id=t.id AND s.status='UNKNOWN')))")
+    boolean hasPausedGenerationBlockingPlan(@Param("userId") long userId,@Param("projectId") long projectId);
+
+    @Select("SELECT "+TaskMapper.COLUMNS+" FROM business_task source WHERE source.project_id=#{projectId} AND source.user_id=#{userId}"
+            + " AND source.error_code='VIDEO_QUALITY_BLOCKED' AND source.status IN ('PARTIAL','FAILED')"
+            + " AND EXISTS(SELECT 1 FROM task_step s WHERE s.task_id=source.id)"
+            + " AND NOT EXISTS(SELECT 1 FROM task_step s LEFT JOIN task_media_input i ON i.step_id=s.id"
+            + " WHERE s.task_id=source.id AND (s.status NOT IN ('SUCCEEDED','FAILED','CANCELLED') OR i.step_id IS NULL))"
+            + " ORDER BY source.id DESC LIMIT 6")
+    List<com.vimix.workbench.model.WorkbenchRows.TaskRow> correctableQualityRuns(@Param("userId") long userId,@Param("projectId") long projectId);
+
     @Select("SELECT EXISTS(SELECT 1 FROM business_task t WHERE t.project_id=#{projectId} AND t.user_id=#{userId}"
             + " AND t.task_type IN ('GENERATE','REDO_SHOT','COMPOSE') AND t.status IN ('QUEUED','RUNNING','UNKNOWN','CANCEL_REQUESTED'))"
             + " OR EXISTS(SELECT 1 FROM automatic_video_run a WHERE a.project_id=#{projectId} AND a.user_id=#{userId}"
@@ -129,7 +153,7 @@ public interface ProjectMapper {
     @Update("UPDATE project SET reference_video_id = #{referenceId}, updated_at = #{now} WHERE id = #{projectId}")
     int updateReferenceSelection(@Param("projectId") long projectId, @Param("referenceId") Long referenceId, @Param("now") Instant now);
 
-    record RuleSelectionTarget(long creatorId, String status) { }
+    record RuleSelectionTarget(Long creatorId, String status) { }
 
     @Select("SELECT r.creator_id, v.status FROM creator_rule_version v JOIN creator_rule r ON r.id = v.rule_id"
             + " WHERE v.id = #{versionId} AND r.user_id = #{userId}")
@@ -152,6 +176,11 @@ public interface ProjectMapper {
 
     @Select("SELECT " + MESSAGE_COLUMNS + " FROM project_message WHERE project_id = #{projectId} ORDER BY id DESC LIMIT #{limit}")
     List<MessageRow> recentStudioMessages(@Param("projectId") long projectId, @Param("limit") int limit);
+
+    @Select("SELECT " + MESSAGE_COLUMNS + " FROM project_message WHERE project_id=#{projectId}"
+            + " AND EXISTS(SELECT 1 FROM business_task t JOIN project_studio_plan sp ON sp.plan_id=t.plan_version_id"
+            + " WHERE t.project_id=#{projectId} AND t.message_id=project_message.id AND sp.workshop='MEDIA') ORDER BY id DESC LIMIT #{limit}")
+    List<MessageRow> recentMediaMessages(@Param("projectId") long projectId,@Param("limit") int limit);
 
     @Select("SELECT " + MESSAGE_COLUMNS + " FROM project_message WHERE id = #{id}")
     Optional<MessageRow> message(@Param("id") long id);
@@ -176,6 +205,34 @@ public interface ProjectMapper {
             + " WHERE id = #{id}")
     int updateMessage(@Param("id") long id, @Param("content") String content, @Param("status") String status,
             @Param("payload") String payloadJson);
+
+    /** Received public text is durable while the task runs; this cannot change a terminal result or charge anything. */
+    @Update("UPDATE project_message m JOIN business_task t ON t.id=#{taskId} AND t.message_id=m.id"
+            + " JOIN agent_unit u ON u.unit_id=#{unitId} AND u.task_id=t.id AND u.user_id=t.user_id"
+            + " SET m.content=#{content} WHERE m.id=#{messageId} AND m.project_id=#{projectId}"
+            + " AND t.project_id=#{projectId} AND t.user_id=#{userId} AND t.task_type='CHAT' AND t.status='RUNNING'"
+            + " AND m.role='AGENT' AND m.kind='TEXT' AND m.status='RUNNING' AND u.agent_message_id=m.id"
+            + " AND u.project_id=t.project_id AND u.purpose='CHAT' AND u.status IN ('STARTING','RUNNING')"
+            + " AND m.content<>#{content}")
+    int updateRunningChatContent(@Param("unitId") String unitId, @Param("taskId") long taskId,
+            @Param("messageId") long messageId, @Param("projectId") long projectId, @Param("userId") long userId,
+            @Param("content") String content);
+
+    /** Public process snapshots may survive cancellation requests, but can never rewrite a terminal message. */
+    @Update("UPDATE project_message m JOIN business_task t ON t.id=#{taskId} AND t.message_id=m.id"
+            + " JOIN agent_unit u ON u.unit_id=#{unitId} AND u.task_id=t.id AND u.user_id=t.user_id"
+            + " SET m.content=IF(#{content}='',m.content,#{content}),"
+            + " m.payload_json=IF(#{process} IS NULL,m.payload_json,"
+            + " JSON_SET(COALESCE(m.payload_json,JSON_OBJECT()),'$.chatProcess',CAST(#{process} AS JSON)))"
+            + " WHERE m.id=#{messageId} AND m.project_id=#{projectId} AND t.project_id=#{projectId} AND t.user_id=#{userId}"
+            + " AND t.task_type='CHAT' AND t.status IN ('RUNNING','CANCEL_REQUESTED')"
+            + " AND m.role='AGENT' AND m.kind='TEXT' AND m.status='RUNNING' AND u.agent_message_id=m.id"
+            + " AND u.project_id=t.project_id AND u.purpose='CHAT' AND u.status IN ('STARTING','RUNNING')"
+            + " AND ((#{content}<>'' AND m.content<>#{content}) OR (#{process} IS NOT NULL"
+            + " AND NOT (JSON_EXTRACT(m.payload_json,'$.chatProcess') <=> CAST(#{process} AS JSON))))")
+    int updateRunningChatPreview(@Param("unitId") String unitId, @Param("taskId") long taskId,
+            @Param("messageId") long messageId, @Param("projectId") long projectId, @Param("userId") long userId,
+            @Param("content") String content, @Param("process") String process);
 
     @Select("SELECT project_id, enabled, plan_version_id, image_model_id, video_model_id, max_micro, pause_on_missing_asset,"
             + " pause_on_capability_change, updated_at FROM repeat_config WHERE project_id = #{projectId}")

@@ -1,5 +1,7 @@
 # Vimix 业务 Skill 与开源复用方案
 
+维护说明（2026-10-31）：本文保留 2026-10-18 的开源调查、分层设计与拟定契约。当前随单元安装的业务正文以 [video-analysis](../../agent-host/skills/vimix-video-analysis.md)、[blogger-distillation](../../agent-host/skills/vimix-blogger-distillation.md)、[reference-recreation](../../agent-host/skills/vimix-reference-recreation.md) 和 [quick-plan](../../agent-host/skills/vimix-quick-plan.md) 为准；实际工具以宿主注册及后端受控服务为准。下文“未安装”“拟定”指调查时点，不表示当前业务尚未实现，也不表示外部候选 Skill 被整体安装。
+
 本文维护业务Skill内容、工具契约和复用选择。实施顺序见 [开发规划](开发规划.md)，完整路径：`E:\Vimix\docs\02_开发\开发规划.md`；真实文本／视觉和Skill效果在客户端功能及正式截图后联调，图片／视频最后接入。开发样例只验证契约，不能证明分析或生成效果。
 
 | 项目 | 内容 |
@@ -7,7 +9,7 @@
 | 版本／日期 | v0.7／2026-10-18 |
 | 业务基线 | PRD v0.9；业务规则引用PRD，积分算法与恢复状态引用会员详细方案 |
 | 范围 | 单视频分析、跨作品博主规则、参考视频改编与逐镜重做、可复用工具及业务Skill结构 |
-| 硬约束 | Agent 内核使用 `youxiandechilun/agent-foundation` SDK；不二开内核，不另写 Agent 主循环、工具执行器、MCP 客户端或通用记忆系统 |
+| 硬约束 | Agent 内核使用 `youxiandechilun/agent-foundation` SDK；Vimix 不保留内核私有分叉，获授权的问题在独立上游修复并提交；不另写 Agent 主循环、工具执行器、MCP 客户端或通用记忆系统 |
 | 证据状态 | 已有固定提交的主文档、许可证及必要源码调查；未安装、运行或验证模型效果 |
 | 交付性质 | 业务技能设计与接口契约；下文示例未安装到全局技能目录，也不代表业务工具已实现 |
 

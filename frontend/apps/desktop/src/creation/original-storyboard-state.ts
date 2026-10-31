@@ -58,7 +58,7 @@ export function validateOriginalStoryboardState(value: unknown): asserts value i
 }
 
 export function originalEditorFingerprint(shots: CreationShot[]): string {
-  return canonical(shots.map(({ imageUrl: _image, videoUrl: _video, imageCandidateId: _ic, videoCandidateId: _vc,
+  return canonical(shots.map(({ imageUrl: _image, videoUrl: _video, imageAssetId: _ia, videoAssetId: _va, imageCandidateId: _ic, videoCandidateId: _vc,
     firstFrameAssetId: _frame, firstFrameUrl: _fu, firstFrameSignature: _fs, firstFrameSignatureVersion: _fv, firstFrameSource: _source,
     firstFrameSourceCandidateId: _sc, ...editor }) => editor));
 }

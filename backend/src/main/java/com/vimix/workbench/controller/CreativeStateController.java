@@ -15,7 +15,7 @@ public class CreativeStateController {
     @GetMapping("/creative-history")
     public ApiResponse<History> history(CurrentUser user, @PathVariable long id, @RequestParam String kind,
             @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "30") int pageSize,
-            @RequestParam(defaultValue = "false") boolean studio) {
-        return ApiResponse.ok(state.history(user.userId(), id, kind, page, pageSize, studio));
+            @RequestParam(defaultValue = "false") boolean studio, @RequestParam(defaultValue = "") String workshop) {
+        return ApiResponse.ok(state.history(user.userId(), id, kind, page, pageSize, studio, "media".equals(workshop)));
     }
 }

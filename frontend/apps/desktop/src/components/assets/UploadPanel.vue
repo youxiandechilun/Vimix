@@ -40,16 +40,17 @@ function onDrop(e: DragEvent): void {
       <div v-for="u in uploads.items" :key="u.id" class="item">
         <span class="icon"><VIcon :name="u.type === 'VIDEO' ? 'video' : u.type === 'AUDIO' ? 'audio' : 'image'" :size="22" /></span>
         <div class="grow">
-          <div class="ellipsis name">{{ u.file.name }}</div>
-          <div class="muted small">{{ fileSize(u.file.size) }} · {{ dateTime(u.startedAt) }}</div>
-          <div v-if="u.status === 'uploading'" class="prog"><span :style="{ width: u.progress + '%' }" /><em>{{ u.progress }}%</em></div>
+          <div class="ellipsis name">{{ u.name }}</div>
+          <div class="muted small">{{ fileSize(u.size) }} · {{ dateTime(u.startedAt) }}</div>
+          <div v-if="u.status === 'queued'" class="muted small">等待上传</div>
+          <div v-else-if="u.status === 'uploading'" class="prog"><span :style="{ width: u.progress + '%' }" /><em>{{ u.progress }}%</em></div>
           <div v-else-if="u.status === 'done'" class="ok"><VIcon name="check-circle" :size="15" />上传完成</div>
           <div v-else-if="u.status === 'failed'" class="fail"><VIcon name="alert" :size="15" />{{ u.error }}</div>
           <div v-else class="muted small">已取消</div>
         </div>
         <div class="ops">
-          <button v-if="u.status === 'uploading'" type="button" class="link-btn muted" @click="uploads.cancel(u.id)">取消</button>
-          <button v-if="u.status === 'failed' || u.status === 'cancelled'" type="button" class="link-btn" @click="uploads.retry(u.id).then((r) => r && emit('uploaded', [r]))">重试</button>
+          <button v-if="u.status === 'uploading' || u.status === 'queued'" type="button" class="link-btn muted" @click="uploads.cancel(u.id)">取消</button>
+          <button v-if="u.file && (u.status === 'failed' || u.status === 'cancelled')" type="button" class="link-btn" @click="uploads.retry(u.id).then((r) => r && emit('uploaded', [r]))">重试</button>
         </div>
       </div>
     </div>

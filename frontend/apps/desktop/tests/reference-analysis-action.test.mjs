@@ -85,20 +85,21 @@ test("后台分析结束通知父组件重读真实报告，失败不显示分�
   assert.equal(completed, 1);
 });
 
-test("进度连续读取失败三次停止自动刷新，手动刷新可恢复", async context => {
+test("分析进度连续断线超过三次持续后台恢复，中性提示且手动刷新仍可用", async context => {
   context.mock.timers.enable({ apis: ["setTimeout"] });
   let calls = 0, fail = true;
-  context.mock.method(referenceApi, "task", async id => { calls++; if (fail) throw new Error("进度网络故障"); return task(id, "RUNNING"); });
+  context.mock.method(referenceApi, "task", async id => { calls++; if (fail) throw new ApiError("NETWORK", "进度网络故障", 0, null, ""); return task(id, "RUNNING"); });
   const { view } = await mount(context, { latestTask: task(505) });
   context.mock.timers.tick(15000); await settle();
   context.mock.timers.tick(15000); await settle();
   assert.equal(calls, 3);
   context.mock.timers.tick(60000); await settle();
-  assert.equal(calls, 3);
-  assert.match(textOf(view.host), /进度读取失败/);
-  fail = false; await click(button(view, "刷新进度"));
   assert.equal(calls, 4);
-  assert.doesNotMatch(textOf(view.host), /进度读取失败/);
+  assert.match(textOf(view.host), /正在后台核实分析进度/);
+  assert.equal(view.nodes().some(node=>node.props.role==="alert"),false);
+  fail = false; await click(button(view, "刷新进度"));
+  assert.equal(calls, 5);
+  assert.doesNotMatch(textOf(view.host), /正在后台核实分析进度/);
 });
 
 test("切换账号中止旧进度查询，迟到终态不触发新账号报告更新", async context => {

@@ -60,6 +60,9 @@ export interface MediaPlanInput {
   firstFrameAssetId: number | null;
   count: number;
   durationSeconds: number;
+  /** Present only for a current editable Studio shot, never an independent media draft. */
+  studioShotId?: string;
+  expectedRevision?: number;
 }
 
 /** Plan preparation itself is free; a generation click then submits the fixed plan. */
@@ -319,7 +322,7 @@ export function useMediaStudio(context: {
     const current = () => mounted && version === revision && expected === scope.value && token === getToken();
     historyLoading.value = true; historyError.value = "";
     const signal = controller?.signal;
-    const responses = await Promise.allSettled([creativeApi.studioHistory(id, "CANDIDATE", nextPage, signal), workbenchApi.studioMessages(id, signal)]);
+    const responses = await Promise.allSettled([creativeApi.mediaHistory(id, "CANDIDATE", nextPage, signal), workbenchApi.mediaMessages(id, signal)]);
     if (!current()) return;
     const [candidateResponse, messageResponse] = responses;
     if (candidateResponse.status === "fulfilled") {
@@ -398,7 +401,7 @@ export function useMediaStudio(context: {
       // An uncertain POST can only replay its persisted key and original body.
       if (draft.value.submission) return await submit(draft.value.submission);
       // Recheck the authoritative task projection immediately before creating another editable plan.
-      const messages = await workbenchApi.studioMessages(id);
+      const messages = await workbenchApi.mediaMessages(id);
       if (!current()) return false;
       if (initialSignature !== inputSignature.value) { error.value = "输入已更新，请重新生成。"; return false; }
       pendingTask.value = mediaTaskBlocker(messages); tasksReady.value = true;

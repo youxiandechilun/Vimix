@@ -1,6 +1,6 @@
 """Register the verified loopback speech service through Vimix's normal APIs.
 
-Uses the local development administrator unless VIMIX_ADMIN_* is provided.
+Uses the administrator credentials supplied through VIMIX_ADMIN_*.
 Credentials remain in process memory; the service token is read from private data/.
 """
 from __future__ import annotations
@@ -113,10 +113,13 @@ class Api:
 
 
 def main():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run", action="store_true", help="显式登记本机模型/价格配置；不启动生成任务")
     parser.add_argument("--select-demo", action="store_true", help="Select local ASR and TTS for the local development account")
     parser.add_argument("--local-bootstrap", action="store_true", help="Provision only the fixed loopback model through the existing local database configuration")
     args = parser.parse_args()
+    if not args.run:
+        parser.error("登记模型配置必须显式指定 --run，先阅读 integrations/speech/README.md")
     # The deployment must have completed an actual CUDA smoke test first.
     proof = ROOT / "data/temporary/local-speech-gpu-proof.json"
     if not proof.is_file() or json.loads(proof.read_text(encoding="utf-8")).get("device") != "cuda:0":
@@ -131,9 +134,12 @@ def main():
                           "unitPriceMicro": 0, "userPreferencesChanged": False}, ensure_ascii=False))
         return
     admin = Api()
+    password = os.environ.get("VIMIX_ADMIN_PASSWORD")
+    if not password:
+        raise RuntimeError("请通过 VIMIX_ADMIN_PASSWORD 提供管理员密码，或在本机开发环境显式使用 --local-bootstrap")
     admin.token = admin.ok("POST", "/api/admin/auth/login", {
         "username": os.environ.get("VIMIX_ADMIN_USERNAME", "admin"),
-        "password": os.environ.get("VIMIX_ADMIN_PASSWORD", "Vimix-Admin-2026")})["token"]
+        "password": password})["token"]
     connection = next((item for item in admin.ok("GET", "/api/admin/model-connections")
                         if item["baseUrl"].rstrip("/") == "http://127.0.0.1:18091/v1"), None)
     if connection is None:
@@ -158,8 +164,11 @@ def main():
     if not view["model"].get("enabled"):
         admin.ok("POST", f"/api/admin/models/{model_id}/enabled", {"enabled": True, "reason": "启用本机GPU配音"})
     if args.select_demo:
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from acceptance_support import development_credentials
+        username, password = development_credentials()
         user = Api()
-        user.token = user.ok("POST", "/api/v1/auth/login/password", {"identifier": "demo", "password": "Vimix-Demo-2026"})["token"]
+        user.token = user.ok("POST", "/api/v1/auth/login/password", {"identifier": username, "password": password})["token"]
         user.ok("PUT", "/api/v1/models/preferences/SPEECH", {"modelId": model_id, "reasoningEffort": None})
         user.ok("PUT", "/api/v1/models/preferences/TRANSCRIPTION", {"modelId": None, "reasoningEffort": None})
     print(json.dumps({"configured": True, "modelId": model_id, "connectionId": connection["id"],

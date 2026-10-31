@@ -89,6 +89,22 @@ class CreationStudioServiceTest {
         assertEquals(ErrorCode.NOT_FOUND,assertThrows(BusinessException.class,()->service.save(8,4,new SaveDocument(0,doc("别人")))).code());
         verify(rows,never()).insert(anyLong(),anyString(),any()); verify(rows,never()).find(4);
     }
+    @Test void screenplayDraftRecommendationAndBackupPersistWithoutRequiringCompletedIdeaOrGeneratingMedia(){
+        var document=new java.util.LinkedHashMap<String,Object>(doc(""));var brief=CreationStudioScriptPolicyTest.brief();brief.put("idea","");
+        document.put("scriptBrief",brief);document.put("scriptDraft","用户待编辑的剧本");document.put("scriptRecommendationIdea","");
+        document.put("scriptBackup",Map.of("script","旧剧本","createdAt",now.toString()));
+        var saved=service.save(7,4,new SaveDocument(0,document));assertEquals("",saved.document().get("script"));assertEquals(brief,saved.document().get("scriptBrief"));
+        assertEquals("用户待编辑的剧本",saved.document().get("scriptDraft"));assertEquals(document.get("scriptBackup"),saved.document().get("scriptBackup"));
+        verifyNoInteractions(plans,assets);
+    }
+    @Test void malformedScreenplayDraftAndRecommendationSourceDoNotPersist(){
+        for(var value:List.of(Map.of("scriptDraft",(Object)"长".repeat(50001)),Map.of("scriptRecommendationIdea",(Object)"想".repeat(4001)),
+                Map.of("scriptBackup",(Object)Map.of("script","旧剧本","createdAt",123)))) {
+            var document=new java.util.LinkedHashMap<String,Object>(doc(""));document.putAll(value);
+            assertThrows(BusinessException.class,()->service.save(7,4,new SaveDocument(0,document)));
+        }
+        verify(rows,never()).insert(anyLong(),anyString(),any());
+    }
 
     @Test void staleDifferentEditNeverOverwritesAndLostAcknowledgementCanRecover() {
         var saved=new Row(4,2,json.writeValueAsString(doc("新版")),now);
@@ -229,5 +245,21 @@ class CreationStudioServiceTest {
 
     private static Map<String,Object> doc(String script) {
         return Map.of("schemaVersion",1,"script",script,"assets",List.of(),"shots",List.of(),"settings",Map.of());
+    }
+
+    @Test void mediaOriginIsPersistedWhileSettingPlansRemainCreative() {
+        var plan=service.mediaPlan(7,4,new MediaPlan("IMAGE","自然光人像","人像","1:1",List.of(),1,null));
+        verify(rows).markMedia(plan.plan().id());
+    }
+
+    @Test void settingHistoryUsesServerMappingsAndEnforcesProjectOwnership() {
+        when(rows.assetPlanIds(4)).thenReturn(List.of(200L));
+        var plan=mock(PlanService.PlanDetail.class);
+        when(plans.detail(7,200)).thenReturn(plan);
+        assertEquals(List.of(plan),service.assetPlanHistory(7,4));
+        verify(owned).get(7,4);
+        doThrow(BusinessException.notFound()).when(owned).get(8,4);
+        assertThrows(BusinessException.class,()->service.assetPlanHistory(8,4));
+        verify(plans,never()).detail(8,200);
     }
 }

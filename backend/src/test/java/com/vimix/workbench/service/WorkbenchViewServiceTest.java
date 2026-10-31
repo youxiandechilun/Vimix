@@ -110,6 +110,38 @@ class WorkbenchViewServiceTest {
         assertNull(views.messages(3).getFirst().task());
     }
 
+    @Test void audioTimingPauseOffersRepairEvidenceAndDoesNotAdvertiseAnImpossibleContinuation() {
+        var source=new TaskRow(10,1,3L,5L,"GENERATE","PARTIAL","generate:9:smart:fixture",9L,
+                null,null,null,null,2,2,null,null,"AUDIO_TIMING_BLOCKED","旧错误",false,NOW,NOW);
+        when(plans.planRow(9)).thenReturn(new PlanRow(9,3,1,"CONFIRMED","原方案",null,null,null,null,null,null,"USER",false,NOW,NOW));
+        when(tasks.steps(10)).thenReturn(List.of(new StepRow(20,10,1,"SPEECH",null,"SUCCEEDED",null,null,null,null,NOW,NOW),
+                new StepRow(21,10,2,"VIDEO",null,"FAILED",null,null,"AUDIO_TIMING_BLOCKED","未提交",NOW,NOW)));
+        when(automatic.find(10)).thenReturn(Optional.of(new AutomaticVideoMapper.Run(10,1,3,9,"SMART",null,"FAILED","暂停",NOW,NOW)));
+        var timing=mock(SpeechTimingService.class);
+        var repair=new SpeechTimingService.Repair(1,3100,3760L,3170,0,3100,1,1.22);
+        when(timing.repair(source)).thenReturn(repair); views.configureSpeechTiming(timing);
+        var result=views.task(source);
+        assertFalse(result.canResume()); assertTrue(result.resumeUnavailableReason().contains("保存新方案"));
+        assertEquals(repair,result.audioTimingRepair()); assertTrue(result.errorMessage().contains("超出 0.66 秒"));
+    }
+
+    @Test void boundedAutomaticAudioRepairOffersContinuationWithoutManualPlanFields() {
+        var source=new TaskRow(10,1,3L,5L,"GENERATE","PARTIAL","generate:9:smart:fixture",9L,
+                null,null,null,null,2,2,null,null,"AUDIO_TIMING_BLOCKED","旧错误",false,NOW,NOW);
+        when(plans.planRow(9)).thenReturn(new PlanRow(9,3,1,"CONFIRMED","原方案",null,null,null,null,null,null,"USER",false,NOW,NOW));
+        when(tasks.steps(10)).thenReturn(List.of(new StepRow(20,10,1,"SPEECH",null,"SUCCEEDED",null,null,null,null,NOW,NOW),
+                new StepRow(21,10,2,"VIDEO",null,"FAILED",null,null,"AUDIO_TIMING_BLOCKED","未提交",NOW,NOW)));
+        when(automatic.find(10)).thenReturn(Optional.of(new AutomaticVideoMapper.Run(10,1,3,9,"SMART",null,"FAILED","暂停",NOW,NOW)));
+        var timing=mock(SpeechTimingService.class);
+        var repair=new SpeechTimingService.Repair(1,3100,3760L,3170,0,3100,1,1.22,true);
+        when(timing.repair(source)).thenReturn(repair);when(timing.canAutoResume(source)).thenReturn(true);
+        views.configureSpeechTiming(timing);
+        var result=views.task(source);
+        assertTrue(result.canResume());assertNull(result.resumeUnavailableReason());
+        assertTrue(result.audioTimingRepair().autoAdaptable());assertTrue(result.errorMessage().contains("自动适配"));
+        assertFalse(result.errorMessage().contains("请调整"));
+    }
+
     private static TaskRow task(String type, Long plan, String key) {
         return new TaskRow(10, 1, 3L, 5L, type, "SUCCEEDED", key, plan, null, null, null, null,
                 1, 1, null, null, null, null, false, NOW, NOW);
@@ -117,5 +149,14 @@ class WorkbenchViewServiceTest {
     private static MessageRow message(String kind) {
         return new MessageRow(5, 3, "AGENT", kind, "任务结果", "TASK".equals(kind) ? "{\"taskId\":10}" : null,
                 null, "DONE", NOW);
+    }
+
+    @Test void mediaWorkshopReadsOnlyItsOwnMessages() {
+        when(projects.recentMediaMessages(3,200)).thenReturn(List.of());
+        when(tasks.byProject(3)).thenReturn(List.of());
+        assertTrue(views.messages(3,true,true).isEmpty());
+        verify(projects).recentMediaMessages(3,200);
+        verify(projects,never()).recentStudioMessages(anyLong(),anyInt());
+        verify(projects,never()).recentMessages(anyLong(),anyInt());
     }
 }

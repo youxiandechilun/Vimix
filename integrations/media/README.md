@@ -7,7 +7,6 @@
 ```json
 {
   "bindAddress": "本机物理网卡IPv4",
-  "interfaceIndex": 11,
   "hostsFile": "真实域名到IPv4映射JSON的绝对路径",
   "dnsServer": "物理网络DNS的IPv4",
   "tlsMaxVersion": "TLSv1.2"
@@ -16,9 +15,9 @@
 
 `hostsFile` 形式为 `{"api.example.com":"真实IPv4","cdn.example.com":"真实IPv4"}`，必须包含 API 和结果 CDN。地址变化时更新本机映射。agent-host 缺少映射会明确失败；后端可使用指定 DNS 查询，拒绝 TUN 的 `198.18/15` 虚拟地址。不设置直连文件时保留既有网络行为。网卡地址改变后需要更新本机配置并重启两个服务。
 
-对应环境变量为 `VIMIX_MEDIA_DIRECT_BIND`、`VIMIX_MEDIA_DIRECT_HOSTS_FILE`、`VIMIX_MEDIA_DIRECT_DNS`、`VIMIX_MEDIA_DIRECT_TLS_MAX`。TLS 1.2 兼容选项不关闭证书校验，也不修改系统设置。设置正确的 `interfaceIndex` 后，启动脚本注入 `VIMIX_MEDIA_NATIVE_SCRIPT` 和 `VIMIX_MEDIA_DIRECT_INTERFACE_INDEX`：Windows 使用 `IP_UNICAST_IF` 同时指定网卡编号和源地址，Java、Node 与分段下载统一使用只依赖 Python 标准库的传输。网卡编号应从本机实际网络配置读取，示例值不是固定要求。未启用原生传输时保留 curl 路径。
+对应环境变量为 `VIMIX_MEDIA_DIRECT_BIND`、`VIMIX_MEDIA_DIRECT_HOSTS_FILE`、`VIMIX_MEDIA_DIRECT_DNS`、`VIMIX_MEDIA_DIRECT_TLS_MAX`。TLS 1.2 兼容选项不关闭证书校验，也不修改系统设置。Windows 启动 backend、host 时，脚本通过 `Get-NetIPAddress` 按 `bindAddress` 查询当前网卡编号，注入 `VIMIX_MEDIA_NATIVE_SCRIPT` 和 `VIMIX_MEDIA_DIRECT_INTERFACE_INDEX`；系统重启或网络配置变化造成旧 `interfaceIndex` 失效时无需手改示例编号，也不会改写本机配置文件。绑定 IP 不存在、对应多个网卡或查询失败时明确中止该服务启动，不回退到代理出口；仅启动前端等无关服务时不执行网卡查询。非 Windows 保留读取配置编号的行为。Windows 使用 `IP_UNICAST_IF` 同时指定网卡编号和源地址，Java、Node 与分段下载统一使用只依赖 Python 标准库的传输。未启用原生传输时保留 curl 路径。
 
-URL 和鉴权头经标准输入传入，生成正文仅存短期临时文件，不出现在进程命令行。原生上传先处理 HTTP 100 Continue，再分块写入完整正文；原始流式响应保持顺序透传，截断响应会失败。agent-host 透传真实响应流、错误和 usage，不拼造流式回复。没有 POST 自动重试。
+URL 和鉴权头经标准输入传入，生成正文仅存短期临时文件，不出现在进程命令行。原生上传先处理 HTTP 100 Continue，再分块写入完整正文；由 TCP sendall 提供背压，不再每8 KiB固定暂停20毫秒，避免大图每 MiB额外等待约2.56秒。原始流式响应保持顺序透传，截断响应会失败。agent-host 透传真实响应流、错误和 usage，不拼造流式回复。没有 POST 自动重试。
 
 连接和 TLS 握手失败时，在尚未发送任何 HTTP 字节的阶段允许一次备用协商（默认 TLS 失败后使用 TLS 1.2）。两次握手均失败会明确标记 `REQUEST_NOT_SENT`，不当作已经提交的未知生成；请求头一旦开始发送，就不走这个重试或免除判定。模型生成等待使用调用方的整体时限，不能把连接时限套到生成等待上。
 
@@ -30,11 +29,12 @@ GET 范围请求未取得响应字节时，在原出口和证书校验下可用 
 
 后端配置 `VIMIX_MEDIA_RANGE_SCRIPT`、`VIMIX_PYTHON` 和 `VIMIX_MEDIA_DOWNLOAD_CACHE` 启用断点下载；本机启动脚本会设置这些路径。文件已找回并不等于内容合格：续跑会为未完成或不确定的内容验收建立新授权，不重复收取已交付视频的生成费；已通过的片段不重复验收。明确判定需返工的片段仍暂停，不能用文件复用跳过验收。
 
-本地无外部费用的验证：
+本地无外部费用的完整 Python 回归（从仓库根目录执行）：
 
 ```powershell
-.venv/Scripts/python.exe -I integrations/media/test_direct_download.py
-.venv/Scripts/python.exe -I integrations/media/test_direct_request.py
+.venv/Scripts/python.exe scripts/manage.py check integrations
+# 仅媒体目录：
+.venv/Scripts/python.exe -m unittest discover -s integrations/media -p "test_*.py"
 # backend: MediaDirectNetworkTest、MediaUploadImageTest、GenerationResumeMysqlTest、GenerationLateRecoveryMysqlTest
 # agent-host: npm run check、npm run build、npm test
 ```

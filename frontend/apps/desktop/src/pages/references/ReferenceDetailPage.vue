@@ -8,6 +8,7 @@ import VideoPlayer from "@/components/common/VideoPlayer.vue";
 import TextModelSelect from "@/components/common/TextModelSelect.vue";
 import { useDirectAnalysis } from "@/components/creators/use-direct-analysis";
 import CommentThread from "@/components/creators/CommentThread.vue";
+import ReferenceRuleAction from "@/components/workbench/ReferenceRuleAction.vue";
 import { referenceApi } from "@/api/modules";
 import { errorMessage } from "@/api/http";
 import { useLibrary } from "@/stores/library";
@@ -218,6 +219,7 @@ const coverageSummary = computed(() => comments.value?.coverage.fetchedAt
           </div>
           <div class="video-info">
             <h1 class="title" :class="{ clamp: !expanded }" :title="video.title">{{ video.title }}</h1>
+            <ReferenceRuleAction :video-id="video.id" :analysis-id="analyses[0]?.id" />
             <div class="author">
               <UserAvatar :src="library.creator(video.creatorId)?.avatarUrl" :name="video.sourceAuthorName ?? '?'" :size="32" />
               <div class="author-text grow"><strong class="ellipsis">{{ video.sourceAuthorName ?? "作者未知" }}</strong><span class="muted">{{ dateOnly(video.publishedAt) }} 发布</span></div>

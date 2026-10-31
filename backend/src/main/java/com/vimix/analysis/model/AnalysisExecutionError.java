@@ -11,6 +11,7 @@ public enum AnalysisExecutionError {
     UPSTREAM_UNAVAILABLE("模型服务暂时不可用，分析未完成，请稍后重试"),
     UPSTREAM_RATE_LIMITED("模型服务请求受限，分析未完成，请稍后重试"),
     UPSTREAM_AUTH_FAILED("模型服务凭据无效或没有访问权限，请联系管理员检查模型配置"),
+    UPSTREAM_USAGE_UNCONFIRMED("模型响应未完整确认，本次用量待核实，分析未完成；原请求和费用记录已保留"),
     STREAM_RESULT_MISMATCH("模型服务返回的流式内容与最终结果不一致，分析未完成");
 
     public record Completion(String status, AnalysisExecutionError error) {
@@ -26,13 +27,14 @@ public enum AnalysisExecutionError {
     public String message() { return message; }
 
     public static Completion completion(String status, boolean saved, String internalDetail) {
-        if ("completed".equals(status) && saved) return new Completion("SUCCEEDED", null);
         if ("cancelled".equals(status)) return new Completion("CANCELLED", UNIT_CANCELLED);
+        // A committed analysis/rule is the deliverable. A later explanation
+        // stream failure cannot invalidate it or encourage the user to rerun it.
+        if (saved) return new Completion("SUCCEEDED", null);
         AnalysisExecutionError known = knownFailure(internalDetail, null);
         if (known != null && ("failed".equals(status) || "interrupted".equals(status))) {
             return new Completion("FAILED", known);
         }
-        if (saved) return new Completion("FAILED", UNIT_FAILED);
         AnalysisExecutionError failure = switch (status) {
             case "completed" -> NOT_SAVED;
             case "interrupted" -> ANALYSIS_INTERRUPTED;
@@ -53,10 +55,11 @@ public enum AnalysisExecutionError {
         if (detail == null) return otherwise;
         return switch (detail.trim()) {
             case TERMINAL_TEXT_MISMATCH -> STREAM_RESULT_MISMATCH;
-            case "UPSTREAM_RESPONSE_INTERRUPTED" -> UPSTREAM_RESPONSE_INTERRUPTED;
+            case "UPSTREAM_RESPONSE_INTERRUPTED", "Provider JSON ended before completion", "stream ended without a terminal status" -> UPSTREAM_RESPONSE_INTERRUPTED;
             case "UPSTREAM_UNAVAILABLE" -> UPSTREAM_UNAVAILABLE;
             case "UPSTREAM_RATE_LIMITED" -> UPSTREAM_RATE_LIMITED;
             case "UPSTREAM_AUTH_FAILED" -> UPSTREAM_AUTH_FAILED;
+            case "UPSTREAM_USAGE_UNCONFIRMED" -> UPSTREAM_USAGE_UNCONFIRMED;
             default -> otherwise;
         };
     }

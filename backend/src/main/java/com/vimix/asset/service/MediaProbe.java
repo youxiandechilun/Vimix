@@ -3,13 +3,14 @@ package com.vimix.asset.service;
 import com.vimix.asset.model.StorageRows.MediaKind;
 import com.vimix.asset.model.StorageRows.ProbeResult;
 import com.vimix.common.config.VimixProperties;
+import com.vimix.common.process.BoundedProcess;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -79,12 +80,9 @@ public class MediaProbe {
                 base.kind() == MediaKind.AUDIO ? "a:0" : "v:0", "-show_entries",
                 "stream=width,height:format=duration", "-of", "default=noprint_wrappers=1", file.toString());
         try {
-            Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
-            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            if (!process.waitFor(20, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
-                return base;
-            }
+            var result = BoundedProcess.run(command, 20, 64 * 1024, false);
+            if (result.exitCode() != 0) return base;
+            String output = result.output();
             Integer width = null;
             Integer height = null;
             Long duration = null;
@@ -104,7 +102,7 @@ public class MediaProbe {
                 duration = null;
             }
             return new ProbeResult(base.mimeType(), base.extension(), base.kind(), width, height, duration);
-        } catch (IOException | NumberFormatException ex) {
+        } catch (IOException | NumberFormatException | TimeoutException ex) {
             log.warn("ffprobe 读取失败：{}", ex.getMessage());
             return base;
         } catch (InterruptedException ex) {

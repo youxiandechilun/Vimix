@@ -25,18 +25,23 @@ import { elementAssets, elementState, materialSource, currentShotNos } from "@/c
 import { useProjectElementCanvas } from "@/composables/use-project-element-canvas";
 import { useElementCanvasGraph } from "@/composables/use-element-canvas-graph";
 import { useSession } from "@/stores/session";
-import type { CandidateView, CanvasElementAsset, CanvasElementDraft, CanvasElementView, CanvasSelectedMaterial } from "@/types/content";
+import type { CandidateView, CanvasElementAsset, CanvasElementDraft, CanvasElementView, CanvasSelectedMaterial, TaskView } from "@/types/content";
 import type { ComposerReference, ImageDesign, ImageDesignReanalysis } from "@/types/creative";
 import { planTime, planTimeline, videoAspectLabel } from "@/utils/plan-timeline";
 
 const props = withDefaults(defineProps<{ projectId: number; embedded?: boolean; refreshKey?: string | number }>(), { embedded: false });
-const emit = defineEmits<{ generated: []; back: []; viewTask: [taskId: number]; reference: [reference: ComposerReference]; candidate: [candidate: CandidateView]; modify: [candidate: CandidateView]; copy: [value: { content: string }]; audio: []; addAudio: [candidate: CandidateView]; generateDesign: [planId: number]; reanalyze: [request: ImageDesignReanalysis]; referenceDesign: [design: ImageDesign] }>();
+const emit = defineEmits<{ generated: []; back: []; viewTask: [taskId: number]; repairPlan: [task: TaskView]; reference: [reference: ComposerReference]; candidate: [candidate: CandidateView]; modify: [candidate: CandidateView]; copy: [value: { content: string }]; audio: []; addAudio: [candidate: CandidateView]; generateDesign: [planId: number]; reanalyze: [request: ImageDesignReanalysis]; referenceDesign: [design: ImageDesign] }>();
 const session = useSession();
 const state = useProjectElementCanvas({ projectId: computed(() => props.projectId), ownerId: computed(() => session.profile?.id ?? null),
   token: computed(() => session.token), refreshKey: computed(() => props.refreshKey), onGenerated: () => emit("generated") });
 const { canvas, loading, refreshing, loadError, refreshError, images, audios, profiles, busy, generating,
-  isCreation, views, graphKey, writable, load, bind, generate, prepareGenerate,
-  blockingTask, generationBlocked, generationDialogOpen, generationPreview, generationError } = state;
+  isCreation, graphKey, writable, load, bind, generate, prepareGenerate, retryPrepareGenerate,
+  blockingTask, repairTask, editBlockedReason, writeError, generationBlocked, generationDialogOpen, generationPreview, generationError } = state;
+const views = computed(() => state.views.value.filter(view => view.action !== "REMOVE"));
+const removedViews = computed(() => state.views.value.filter(view => view.action === "REMOVE"));
+const removedOpen = ref(false);
+const removeTarget = ref<{ view: CanvasElementView; revision: string; source: string } | null>(null);
+const removeError = ref("");
 const selectedId = ref<string | null>(null);
 const selected = computed(() => views.value.find(view => view.element.id === selectedId.value) ?? null);
 const draftText = ref("");
@@ -87,7 +92,8 @@ const voiceLines = computed(() => {
   return (canvas.value?.report?.transcript ?? []).filter(line => element.startSec == null || line.startSec == null
     || (line.startSec >= element.startSec - 0.5 && line.startSec <= (element.endSec ?? Infinity)));
 });
-watch(graphKey, () => { selectedId.value = null; draftText.value = ""; tab.value = "library"; planOpen.value = false; editing.value = null; }, { flush: "sync" });
+watch(graphKey, () => { selectedId.value = null; draftText.value = ""; tab.value = "library"; planOpen.value = false; editing.value = null;
+  removeTarget.value = null; removeError.value = ""; removedOpen.value = false; }, { flush: "sync" });
 watch(selected, value => { if (!value && tab.value === "detail") tab.value = "library"; });
 
 function onNodeClick(event: { node: Node }): void {
@@ -116,8 +122,26 @@ async function dropOn(view: CanvasElementView, source: DragSource): Promise<void
   await state.dropOn(view, source);
 }
 function openEditor(view?: CanvasElementView, material?: CanvasSelectedMaterial): void {
-  if (!writable.value || busy.value || !isCreation.value) return;
+  if (!writable.value || busy.value) { writeError.value = editBlockedReason.value; toast.error(writeError.value); return; }
+  if (!isCreation.value) return;
   editing.value = { view, material };
+}
+function requestRemove(view: CanvasElementView): void {
+  if (!writable.value || busy.value) { writeError.value = editBlockedReason.value; toast.error(writeError.value); return; }
+  const revision = canvas.value?.revision;
+  if (!revision) { writeError.value = "画布版本尚未读取，请重新加载后再移除。"; toast.error(writeError.value); return; }
+  removeTarget.value = { view, revision, source: graphKey.value }; removeError.value = "";
+}
+async function confirmRemove(): Promise<void> {
+  const target = removeTarget.value;
+  if (!target || busy.value) return;
+  if (target.source !== graphKey.value || target.revision !== canvas.value?.revision) {
+    removeError.value = "画布已更新，请取消后核对最新元素，再确认移除。"; return;
+  }
+  if (await bind(target.view, { action: "REMOVE", expectedRevision: target.revision })) {
+    if (removeTarget.value === target) removeTarget.value = null;
+    if (selectedId.value === target.view.element.id) selectedId.value = null;
+  } else if (removeTarget.value === target) removeError.value = writeError.value || "移除未完成，请核对画布状态后重试。";
 }
 async function saveElement(draft: CanvasElementDraft, revision: string): Promise<void> {
   const context = editing.value;
@@ -138,7 +162,7 @@ async function uploadFor(kind: "IMAGE" | "AUDIO", event: Event): Promise<void> {
   if (file && selected.value) await state.uploadFor(selected.value, kind, file);
 }
 const referenceId = computed(() => canvas.value?.referenceId ?? null);
-defineExpose({ referenceId });
+defineExpose({ referenceId, preparePlan: state.preparePlan });
 const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
 </script>
 
@@ -162,9 +186,20 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
         <button type="button" class="btn ghost sm" @click="emit('audio')"><VIcon name="audio" :size="15" />声音</button>
         <button type="button" class="btn ghost sm" :aria-expanded="sideOpen" :aria-controls="`${graphId}-side`" @click="sideOpen = !sideOpen"><VIcon name="panel" :size="15" />素材与详情</button>
         <button v-if="blockingTask" type="button" class="btn soft sm" :title="generationBlocked" @click="emit('viewTask', blockingTask.continuationTaskId ?? blockingTask.id)">查看原任务与结果</button>
-        <button type="button" class="btn primary sm" :title="generationBlocked || undefined" :disabled="!writable || !views.length || generating || busy || !!generationBlocked" @click="prepareGenerate"><VIcon name="wand" :size="16" />{{ generating ? "读取中…" : isCreation ? "生成创作方案" : "生成复刻方案" }}</button>
+        <button v-if="repairTask?.planVersionId" type="button" class="btn soft sm" @click="emit('repairPlan', repairTask)">调整配音方案</button>
+        <button v-if="removedViews.length" type="button" class="btn ghost sm" :aria-expanded="removedOpen" @click="removedOpen = !removedOpen">已移除 {{ removedViews.length }} 项</button>
+        <button type="button" class="btn primary sm" :title="generationBlocked || undefined" :disabled="!writable || !views.length || generating || busy || !!generationBlocked" @click="prepareGenerate()"><VIcon name="wand" :size="16" />{{ generating ? "正在生成方案…" : "生成方案" }}</button>
       </div>
     </header>
+
+    <div v-if="writeError || (canvas && !writable && !refreshError)" class="canvas-feedback" role="status"><span>{{ writeError || editBlockedReason }}</span><button v-if="!busy" type="button" class="btn ghost sm" :disabled="refreshing" @click="load">重新加载画布</button></div>
+    <p v-if="generationBlocked" class="canvas-feedback">{{ generationBlocked }}</p>
+    <p v-if="generationError && !generationDialogOpen" class="canvas-feedback" role="alert">{{ generationError }}<button type="button" class="btn ghost sm" :disabled="generating || busy || !!generationBlocked" @click="retryPrepareGenerate">重试生成方案</button></p>
+    <p v-else-if="repairTask" class="canvas-feedback">原任务的配音时长不符合镜内窗口，可编辑为新方案版本后重新核对；当前画布仍可编辑。</p>
+    <section v-if="removedOpen && removedViews.length" class="removed-elements" aria-label="已移除元素">
+      <p>恢复会使用原元素，之前的替换内容需重新选择。</p>
+      <div v-for="view in removedViews" :key="view.element.id"><span>{{ TYPE_META[view.element.type].label }} · {{ view.element.name }}</span><button type="button" class="btn ghost sm" :disabled="!writable || busy" :title="editBlockedReason || undefined" @click="bind(view, { action: 'KEEP' })">恢复原元素</button></div>
+    </section>
 
     <div v-if="refreshError && canvas" class="refresh-error" role="alert">{{ refreshError }}<button type="button" class="btn ghost sm" :disabled="refreshing" @click="load()">重新加载</button></div>
     <div v-if="loading" class="empty">正在载入画布…</div>
@@ -173,7 +208,7 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
       这条视频还没有分析，先分析后才能拆解元素。
       <RouterLink class="btn primary" :to="`/references/${canvas.referenceId}`">去发起分析</RouterLink>
     </div>
-    <div v-else-if="canvas?.source === 'REFERENCE' && !views.length" class="empty card">
+    <div v-else-if="canvas?.source === 'REFERENCE' && !views.length && !removedViews.length" class="empty card">
       当前分析版本没有元素拆解（较早的分析不含这一项）。重新分析后即可在画布上逐个替换人物、商品、场景、剧情和声音。
       <RouterLink class="btn primary" :to="`/references/${canvas.referenceId}`">重新分析</RouterLink>
     </div>
@@ -184,16 +219,16 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
           <button v-if="unclassifiedCount" type="button" @click="focusGroup('material')">待分类 <span>{{ unclassifiedCount }}</span></button>
         </nav>
         <VueFlow :id="graphId" :nodes="nodes" :edges="edges" :min-zoom="0.2" :max-zoom="1.6" :nodes-connectable="false"
-                 :elements-selectable="false" @node-click="onNodeClick" @node-drag-stop="onDragStop">
+                 :elements-selectable="false" :delete-key-code="null" @node-click="onNodeClick" @node-drag-stop="onDragStop">
           <Background :gap="22" pattern-color="var(--border-strong)" />
           <Controls :show-interactive="false" />
-          <template #node-element="p"><ElementNode :data="p.data" /></template>
+          <template #node-element="p"><ElementNode :data="p.data" :disabled-reason="editBlockedReason" @remove="requestRemove" /></template>
           <template #node-shot="p"><ShotNode :data="p.data" /></template>
           <template #node-resource="p"><CreativeResourceNode :data="p.data" /></template>
           <template #node-material="p"><CanvasMaterialNode :data="p.data" /></template>
           <template #node-lane="p"><div class="lane"><strong>{{ p.data.label }}</strong><span>{{ p.data.count }}</span></div></template>
         </VueFlow>
-        <p v-if="!views.length && !selectedMaterials.length && isCreation" class="canvas-empty">尚无人物或场景元素。选用素材后可在这里分类，也可以新增文字元素。</p>
+        <p v-if="!views.length && !selectedMaterials.length && isCreation" class="canvas-empty">{{ removedViews.length ? '当前元素已全部移除，可从“已移除”恢复原元素。' : '尚无人物或场景元素。选用素材后可在这里分类，也可以新增文字元素。' }}</p>
         <p class="hint"><VIcon name="info" :size="14" />{{ isCreation ? "点选人物或场景查看关联镜头；参考素材不代表已生成画面。" : "把素材拖到元素卡片上即可替换；点卡片查看详情、改写文字或去掉。" }}</p>
       </div>
 
@@ -236,7 +271,7 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
 
           <div class="actions">
             <button type="button" class="btn sm" :disabled="!writable || busy || selected.action === 'KEEP'" @click="bind(selected, { action: 'KEEP' })">{{ isCreation ? "恢复原内容" : "恢复原样" }}</button>
-            <button v-if="meta.removable" type="button" class="btn sm danger" :disabled="!writable || busy || selected.action === 'REMOVE'" @click="bind(selected, { action: 'REMOVE' })">{{ isCreation ? "不使用" : "去掉" }}</button>
+            <button v-if="meta.removable" type="button" class="btn sm danger" :disabled="!writable || busy" :title="editBlockedReason || undefined" @click="requestRemove(selected)">从画布移除</button>
           </div>
 
           <template v-if="meta.profile && matchingProfiles.length">
@@ -307,6 +342,12 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
         </section>
       </aside>
     </div>
+    <ModalDialog :open="!!removeTarget" title="从当前画布移除元素" @close="!busy && (removeTarget = null)">
+      <template v-if="removeTarget"><p>将「{{ removeTarget.view.element.name }}」从当前画布移除，之后的新方案不再使用此{{ TYPE_META[removeTarget.view.element.type].label }}元素。</p>
+        <p>原参考报告、素材文件、已确认任务输入和已有结果保留。之后可从“已移除”恢复原元素；之前的替换内容需重新选择。</p>
+        <p v-if="removeError" class="generation-error" role="alert">{{ removeError }}</p></template>
+      <template #footer><button type="button" class="btn" :disabled="busy" @click="removeTarget = null">取消</button><button type="button" class="btn danger" :disabled="busy" @click="confirmRemove">{{ busy ? '移除中…' : '确认移除' }}</button></template>
+    </ModalDialog>
     <CanvasElementEditor v-if="editing && canvas" :canvas="canvas" :view="editing.view" :material="editing.material" :library="editorLibrary" :busy="busy" :disabled="!writable" @close="editing = null" @save="saveElement" />
     <ModalDialog v-if="currentPlan && planOpen" :open="true" title="当前创作方案时间轴" :width="880" @close="planOpen = false">
       <h3>{{ currentPlan.plan.title }} · v{{ currentPlan.plan.versionNo }}</h3>
@@ -318,14 +359,15 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
       </template>
     </ModalDialog>
     <CandidateImagePreview v-if="preview" :open="true" :candidate="preview" @close="preview = null" />
-    <ModalDialog :open="generationDialogOpen" :title="canvas?.planId ? '确认生成新方案' : isCreation ? '生成创作方案' : '生成复刻方案'" :width="540" @close="!generating && (generationDialogOpen = false)">
+    <ModalDialog :open="generationDialogOpen" :title="generationPreview?.recovery?.buttonLabel || (canvas?.planId ? '确认生成新方案' : isCreation ? '生成创作方案' : '生成复刻方案')" :width="540" @close="!generating && (generationDialogOpen = false)">
       <template v-if="generationPreview">
-        <p>使用 {{ generationPreview.modelName }}，根据当前画布生成一版可审阅的方案。本次文字授权上限为 <strong>20 积分</strong>，按实际用量结算。</p>
-        <p v-if="canvas?.planId">已有方案会保留记录；本次将新建方案版本。若只想查看已有方案或结果，请返回画布查看。</p>
+        <p>使用 {{ generationPreview.modelName }}，{{ generationPreview.recovery?.savedShots ? '从已保存的断点继续补全方案' : '根据当前画布生成一版可审阅的方案' }}。本次文字授权上限为 <strong>20 积分</strong>，按实际用量结算。</p>
+        <p v-if="generationPreview.recovery?.savedShots">{{ generationPreview.recovery.description }}</p>
+        <p v-else-if="canvas?.planId">已有方案会保留记录；本次将新建方案版本。若只想查看已有方案或结果，请返回画布查看。</p>
         <p>生成图片和视频需要另行确认方案与报价。</p>
         <p v-if="generationError" class="generation-error" role="alert">{{ generationError }}</p>
       </template>
-      <template #footer><button type="button" class="btn" :disabled="generating" @click="generationDialogOpen = false">返回画布</button><button type="button" class="btn primary" :disabled="generating || !!blockingTask" @click="generate">{{ generating ? '正在提交…' : '确认并生成方案' }}</button></template>
+      <template #footer><button type="button" class="btn" :disabled="generating" @click="generationDialogOpen = false">返回画布</button><button type="button" class="btn primary" :disabled="generating || !!blockingTask" @click="generate">{{ generating ? '正在提交…' : generationPreview?.recovery?.buttonLabel || '确认并生成方案' }}</button></template>
     </ModalDialog>
     <ImageDesignDialog :design="editDesign" @close="editDesign = null" @saved="load(); emit('generated')" @reanalyze="emit('reanalyze', $event)" />
     <CreativeHistoryDialog ref="historyDialog" :open="historyOpen" :project-id="projectId" :busy-ids="candidateActions.busyIds.value" @close="historyOpen = false" @candidate="emit('candidate', $event); historyOpen = false" @copy="emit('copy', $event); historyOpen = false" @modify="emit('modify', $event); historyOpen = false" @design="editDesign = $event; historyOpen = false" @generate="emit('generateDesign', $event); historyOpen = false" @save="candidateActions.run('save', [$event])" @discard="candidateActions.run('discard', [$event])" @add-audio="emit('addAudio', $event); historyOpen = false" @reference-design="emit('referenceDesign', $event); historyOpen = false" />
@@ -334,6 +376,11 @@ const ASSET_ICON: Record<string, string> = { IMAGE: "image", AUDIO: "audio" };
 
 <style scoped>
 .generation-error { color: var(--danger); line-height: 1.7; overflow-wrap: anywhere; }
+.canvas-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; padding: 8px 12px; color: var(--muted); background: var(--surface-muted); border-radius: 8px; font-size: 12px; line-height: 1.6; }
+.canvas-feedback > span { flex: 1; }
+.removed-elements { padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; max-height: 180px; overflow: auto; }
+.removed-elements p { margin: 0 0 6px; color: var(--muted); font-size: 12px; }
+.removed-elements > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; }
 .canvas-page { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; width: 100%; gap: 12px; padding: 44px 20px 12px; overflow: hidden; container: project-element-canvas / inline-size; }
 .canvas-page.embedded { padding: 12px; gap: 8px; }
 .bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 12px; flex: none; }

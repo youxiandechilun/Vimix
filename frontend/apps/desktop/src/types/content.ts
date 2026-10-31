@@ -1,5 +1,6 @@
 import type { IsoTime, MicroString } from "./api";
 import type { CreativeState, CreationOutputKind } from "./creative";
+import type { ChatProcess } from "./chat-process";
 
 /** 博主库、参考视频、评论、分析、素材、作品与工作台的接口类型。 */
 
@@ -183,6 +184,14 @@ export interface CreatorTranscript {
 
 export interface AnalysisReport {
   coverage: string;
+  /** 服务端实际取帧记录；旧报告未保存时不推测 frame-N 对应的时刻。 */
+  visualCoverage?: {
+    totalShots: number;
+    sampledShots: number;
+    describedShots: number;
+    complete: boolean;
+    frames: { label: string; shotIndex: number; atSec: number }[];
+  } | null;
   /** 实际转写结果状态；旧版本报告未记录时缺省。 */
   transcription?: { available: boolean; note: string } | null;
   transcript: { startSec: number | null; endSec: number | null; text: string; source: string | null }[] | null;
@@ -301,7 +310,7 @@ export interface RuleSkill {
 }
 
 export interface RuleView {
-  rule: { id: number; creatorId: number; seriesName: string; currentVersionId: number | null };
+  rule: { id: number; creatorId: number | null; referenceVideoId?: number | null; seriesName: string; currentVersionId: number | null };
   current: RuleVersion | null;
   versions: RuleVersion[];
 }
@@ -497,7 +506,24 @@ export interface CandidateView {
   isDev: boolean;
 }
 
+export interface AutomaticRepairStatus {
+  sourceTaskId: number;
+  state: "READY" | "WATCHING" | "PLANNING" | "SUBMITTING" | "GENERATING" | "SUCCEEDED" | "FAILED" | "NEEDS_CONFIRMATION" | "NOT_NEEDED";
+  canStart: boolean;
+  planTaskId: number | null;
+  correctedPlanId: number | null;
+  generationTaskId: number | null;
+  composeTaskId: number | null;
+  maxMicro: string | number;
+  spentMicro: string | number;
+  errorMessage: string | null;
+}
+
 export interface TaskView {
+  canAutoRepair?: boolean;
+  errorCode?: string | null;
+  audioTimingRepair?: { shotNo: number; windowDurationMs: number; actualDurationMs: number | null;
+    shotDurationMs: number | null; startMs: number; endMs: number; speed: number; suggestedSpeed: number | null; autoAdaptable?: boolean } | null;
   qualityReviews?: VideoQualityReview[];
   outputKind?: CreationOutputKind;
   id: number;
@@ -527,16 +553,45 @@ export interface TaskResultRecovery {
     candidateId: number | null; message: string; retrievedAt: IsoTime | null; expiresAt: IsoTime | null }[];
 }
 
+export interface MessageAttachment {
+  id: number;
+  name: string;
+  assetType: AssetType;
+  mimeType: string | null;
+  url: string | null;
+  thumbnailUrl: string | null;
+}
+
 export interface MessageView {
   id: number;
   role: "USER" | "AGENT";
-  kind: "TEXT" | "PLAN" | "TASK" | "NOTICE";
+  kind: "TEXT" | "PLAN" | "OUTLINE" | "TASK" | "NOTICE";
   content: string;
   status: string;
   createdAt: IsoTime;
   plan: PlanSummary | null;
   task: TaskView | null;
   chatTask: TaskView | null;
+  attachments?: MessageAttachment[];
+  process?: ChatProcess | null;
+  outline?: QuickOutline | null;
+}
+
+export interface QuickOutline {
+  id: number;
+  projectId: number;
+  title: string;
+  summary: string;
+  script: string;
+  scriptSource: "INHERITED" | "PROVIDED" | "GENERATED_FROM_SEGMENTS";
+  targetDurationSec: number;
+  aspectRatio: "9:16" | "16:9";
+  segments: { title: string; content: string; startSec: number; endSec: number }[];
+  keepNotes: string;
+  changeNotes: string;
+  detailTaskId: number | null;
+  detailedPlanId: number | null;
+  detailStatus: "IDLE" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED";
 }
 
 export interface Shot {

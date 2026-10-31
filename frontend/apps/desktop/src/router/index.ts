@@ -1,6 +1,8 @@
 import { createRouter, createWebHashHistory, type RouteRecordRaw } from "vue-router";
 import { getToken } from "@/api/http";
 import { useUi } from "@/stores/ui";
+import { workbenchApi } from "@/api/modules";
+import { studioWorkspaceRedirect } from "./project-workspace";
 
 /** 路由与页面设计规范第 3 章一致；UI-07／UI-08 为工作台会话状态，不建立独立页面。 */
 const routes: RouteRecordRaw[] = [
@@ -56,11 +58,11 @@ const routes: RouteRecordRaw[] = [
 
 export const router = createRouter({ history: createWebHashHistory(), routes });
 
-router.beforeEach((to, from) => {
+router.beforeEach(async (to, from) => {
   if (!to.meta.public && !getToken()) return { path: "/login", query: { redirect: to.fullPath } };
   if (from.matched.length && to.path !== from.path) {
     const ui = useUi();
     if (ui.hasUnsaved() && !window.confirm("当前有未保存的编辑。离开将放弃本次修改，确定离开吗？")) return false;
   }
-  return true;
+  return await studioWorkspaceRedirect(to, { token: getToken, project: workbenchApi.get }) ?? true;
 });

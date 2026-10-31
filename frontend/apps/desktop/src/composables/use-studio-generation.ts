@@ -4,7 +4,7 @@ import { assetApi, workApi, workbenchApi } from "@/api/modules";
 import { errorMessage, getToken, request } from "@/api/http";
 import { assetGenerationOrder } from "@/creation/algorithms";
 import { compileAssetDesignPrompt, resolveAssetReferenceIds, assetDesignAspectRatio, type AssetImageRatio } from "@/creation/asset-design";
-import { assetIsLocked, assetWorkflowSignature, hasAssetImage } from "@/creation/asset-workflow";
+import { assetIsLocked, assetWorkflowSignature, assetWorkflowSignatureMatches,assetWorkflowGeneratedResultMatches,hasAssetImage } from "@/creation/asset-workflow";
 import { deduplicateClientOperation } from "@/creation/laoma-queue";
 import type { StudioDocument } from "@/creation/studio-document";
 import type { CreationAsset, CreationAssetKind } from "@/creation/types";
@@ -12,9 +12,12 @@ import type { CanvasCandidate, CreativeHistory } from "@/types/creative";
 import type { Asset, AssetDetail, MessageView, PlanDetail, TaskView, Work } from "@/types/content";
 import { generationGuardText, unfinishedTask } from "@/utils/generation-guard";
 import { definiteStudioSubmissionFailure, readStudioSubmission, studioSubmissionFromQuote, submitStudioPlan, type StudioPlanSubmission } from "@/utils/studio-plan-submission";
+import { useStudioResultRecovery } from "./use-studio-result-recovery";
 
 interface AssetPlanInput { expectedRevision: number; title: string; aspectRatio: AssetImageRatio; items: { assetKey: string; prompt: string; referenceAssetIds: number[]; identitySourceKey?: string; aspectRatio: AssetImageRatio }[] }
 export interface StudioGenerationTransport {
+  recoverResults?: typeof workbenchApi.recoverTaskResults;
+  assetPlans?(projectId: number, signal: AbortSignal): Promise<PlanDetail[]>;
   prepare(projectId: number, input: AssetPlanInput, signal: AbortSignal): Promise<PlanDetail>;
   plan(planId: number, signal: AbortSignal): Promise<PlanDetail>;
   messages(projectId: number, signal: AbortSignal): Promise<MessageView[]>;
@@ -26,6 +29,8 @@ export interface StudioGenerationTransport {
   asset?(assetId: number): Promise<AssetDetail>;
 }
 export const studioGenerationTransport: StudioGenerationTransport = {
+  recoverResults: id=>workbenchApi.recoverTaskResults(id),
+  assetPlans: (id, signal) => request(`/api/v1/projects/${id}/studio/asset-plans`, { signal }),
   prepare: (id, body, signal) => request(`/api/v1/projects/${id}/studio/asset-plans`, { method: "POST", body, signal }),
   plan: (id, signal) => workbenchApi.plan(id, signal), messages: (id, signal) => workbenchApi.studioMessages(id, signal),
   history: (id, page, signal) => creativeApi.studioHistory(id, "CANDIDATE", page, signal),
@@ -44,6 +49,7 @@ interface Batch {
   phase: "DRAFT" | "AWAITING" | "RUNNING" | "FINISHED"; createdAt: string;
   submission?: StudioPlanSubmission;
   assetSignatures?: Record<string, string>;
+  shotNos?: Record<string, number>;
 }
 const activeStatus = (status: string) => ["QUEUED", "RUNNING", "CANCEL_REQUESTED", "UNKNOWN"].includes(status);
 const pendingBatch = (batch: Batch) => batch.phase === "AWAITING" || batch.phase === "RUNNING";
@@ -55,10 +61,12 @@ export function useStudioGeneration(options: StudioGenerationOptions) {
   const api = options.transport || studioGenerationTransport;
   const planId = ref<number | null>(null), confirmOpen = ref(false), busy = ref(false), refreshing = ref(false), error = ref("");
   const batches = ref<Batch[]>([]), candidates = ref<CanvasCandidate[]>([]), storageBlocked = ref(false);
+  const taskViews=ref<TaskView[]>([]);
   const adoptingIds = ref<string[]>([]);
   const prepareOperations=new Map<string,Promise<void>>();
   let version = 0, mounted = true, prepareController: AbortController | null = null, resultsController: AbortController | null = null;
-  let timer: ReturnType<typeof setTimeout> | undefined, refreshPromise: Promise<boolean> | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined, refreshPromise: Promise<boolean> | null = null,readFailures=0;
+  const pollingPaused=ref(false);
   const storageKey = computed(() => options.ownerId.value && options.projectId.value ? `vimix.studio.asset-plans.v1:${options.ownerId.value}:${options.projectId.value}` : null);
   const generatingIds = computed(() => [...new Set(batches.value.filter(pendingBatch).flatMap(batch => Object.values(batch.shotToAsset)))]);
   const hasPendingSubmission = computed(() => batches.value.some(batch => !!batch.submission));
@@ -66,7 +74,8 @@ export function useStudioGeneration(options: StudioGenerationOptions) {
     const output: Record<string, CanvasCandidate> = Object.create(null), mappings = new Map<string, { asset: string; signature: string | undefined }>(batches.value.flatMap(batch => Object.entries(batch.shotToAsset).map(([shot, asset]) => [`${batch.planId}:${shot}`, { asset, signature: batch.assetSignatures?.[asset] }] as const)));
     for (const item of [...candidates.value].sort((a, b) => b.candidateId - a.candidateId)) {
       const mapping = mappings.get(`${item.planVersionId}:${item.shotId}`), asset = mapping?.asset;
-      if (asset && options.document.value.assets.some(current => current.id === asset && (!mapping.signature || assetWorkflowSignature(current) === mapping.signature)) && !output[asset] && item.kind === "IMAGE" && !item.isDev
+      if (asset && options.document.value.assets.some(current => current.id === asset && (!mapping.signature || assetWorkflowSignatureMatches(current,mapping.signature)
+        ||current.imageCandidateId===item.candidateId&&assetWorkflowGeneratedResultMatches(current,mapping.signature))) && !output[asset] && item.kind === "IMAGE" && !item.isDev
         && ["AVAILABLE", "SAVED"].includes(item.status) && typeof item.previewUrl === "string" && item.previewUrl.trim()
         && (item.status === "SAVED" || !Number.isFinite(Date.parse(item.expiresAt)) || Date.parse(item.expiresAt) > Date.now())) output[asset] = item;
     }
@@ -78,8 +87,39 @@ export function useStudioGeneration(options: StudioGenerationOptions) {
   const finishedWithoutResultIds = computed(() => {
     const latest = new Map<string, Batch>();
     batches.value.forEach(batch => Object.values(batch.shotToAsset).forEach(id => latest.set(id, batch)));
-    return [...latest].filter(([id, batch]) => batch.phase === "FINISHED" && !availableResults.value[id]).map(([id]) => id);
+    return [...latest].filter(([id, batch]) => batch.phase === "FINISHED" && !availableResults.value[id]
+      &&!options.document.value.assets.some(asset=>asset.id===id&&!!batch.assetSignatures?.[id]&&assetWorkflowGeneratedResultMatches(asset,batch.assetSignatures[id]!))).map(([id]) => id);
   });
+  const verifyingIds=computed(()=>{
+    const ids=new Set<string>();
+    for(const batch of batches.value){
+      const tasks=taskViews.value.filter(task=>task.planVersionId===batch.planId);
+      for(const [shot,id]of Object.entries(batch.shotToAsset)){
+        if(availableResults.value[id]||options.document.value.assets.some(asset=>asset.id===id&&!!batch.assetSignatures?.[id]
+          &&assetWorkflowGeneratedResultMatches(asset,batch.assetSignatures[id]!)))continue;
+        const no=batch.shotNos?.[shot];
+        if(tasks.some(task=>no!==undefined?task.steps.some(step=>step.shotNo===no&&step.status==="UNKNOWN"):task.status==="UNKNOWN"))ids.add(id);
+      }
+    }
+    return [...ids];
+  });
+  const eligibleRecoveryIds=computed(()=>{
+    const plans=new Set(batches.value.filter(batch=>Object.entries(batch.shotToAsset).some(([,id])=>!availableResults.value[id]
+      &&options.document.value.assets.some(asset=>asset.id===id&&(!batch.assetSignatures?.[id]||assetWorkflowSignatureMatches(asset,batch.assetSignatures[id]!))))).map(batch=>batch.planId));
+    return new Set(taskViews.value.filter(task=>task.planVersionId!==null&&plans.has(task.planVersionId)).map(task=>task.id));
+  });
+  const resultRecovery=useStudioResultRecovery({ownerId:options.ownerId,projectId:options.projectId,ready:computed(()=>!!options.ownerId.value&&!!options.projectId.value),
+    tasks:taskViews,eligibleTaskIds:eligibleRecoveryIds,mediaLabel:"设定图",onError:report,
+    refresh:async()=>{if(!await refreshResults())throw Error("设定图找回进度暂不可读取");},
+    ...(api.recoverResults?{transport:{recover:api.recoverResults}}:{})});
+  async function recoverMissingResults(automatic=false):Promise<boolean>{
+    const check=current();if(busy.value||storageBlocked.value)return false;
+    if(!await refreshResults()||!check())return false;
+    return automatic?resultRecovery.attemptAutomatic():resultRecovery.recover();
+  }
+  const resultStatus=computed(()=>resultRecovery.running.value?resultRecovery.status.value:verifyingIds.value.length
+    ?`${verifyingIds.value.length} 项请求尚未收到上游受理确认，正在核实原任务；不会重复提交。`
+    :finishedWithoutResultIds.value.length?`${finishedWithoutResultIds.value.length} 项设定图未交付，已完成的设定保留，可重试未完成项。`:"");
   const current = () => {
     const captured = version, owner = options.ownerId.value, project = options.projectId.value, token = getToken();
     return () => mounted && version === captured && owner === options.ownerId.value && project === options.projectId.value && token === getToken();
@@ -103,6 +143,7 @@ export function useStudioGeneration(options: StudioGenerationOptions) {
         || Object.entries(batch.shotToAsset).some(([shot, asset]) => !/^[1-9]\d*$/.test(shot) || typeof asset !== "string" || !asset || asset.length > 100)
         || batch.assetSignatures !== undefined && (!batch.assetSignatures || typeof batch.assetSignatures !== "object" || Array.isArray(batch.assetSignatures)
           || Object.keys(batch.assetSignatures).length !== Object.values(batch.shotToAsset).length || Object.values(batch.shotToAsset).some(id => typeof batch.assetSignatures![id] !== "string"))
+        || batch.shotNos!==undefined&&(!batch.shotNos||typeof batch.shotNos!=="object"||Array.isArray(batch.shotNos)||Object.keys(batch.shotNos).length!==Object.keys(batch.shotToAsset).length||Object.keys(batch.shotToAsset).some(shot=>!Number.isSafeInteger(batch.shotNos![shot])||batch.shotNos![shot]!<1))
         || batch.submission !== undefined && (!readStudioSubmission(batch.submission) || batch.submission.planId !== batch.planId || batch.submission.stage !== "IMAGES"))) throw Error("invalid mapping");
       batches.value = data.batches; planId.value = data.batches.at(-1)?.planId || null;
     } catch { storageBlocked.value = true; report("本机设定图生成记录无法读取。请先核实原项目任务，原记录已保留，暂不准备重复批次。"); }
@@ -114,6 +155,7 @@ export function useStudioGeneration(options: StudioGenerationOptions) {
   }
   function reconcile(messages: MessageView[]) {
     const tasks = tasksFrom(messages);
+    taskViews.value=tasks.map(row=>row.task);
     batches.value = batches.value.map(batch => {
       const matching = tasks.filter(row => row.task.planVersionId === batch.planId && !row.task.continuationTaskId);
       if (!matching.length) return batch;
@@ -126,18 +168,66 @@ export function useStudioGeneration(options: StudioGenerationOptions) {
       selectedForCompose: item.selectedForCompose, selectedForVideo: item.selectedForVideo, canRestore: item.canRestore,
       restoreUnavailableReason: item.restoreUnavailableReason, isDev: item.isDev || task.isDev } satisfies CanvasCandidate)));
   }
+  function hydrateAssetPlans(plans: PlanDetail[], projectId: number): void {
+    if (storageBlocked.value) return;
+    let changed=false;
+    for (const plan of plans) {
+      const previous=batches.value.find(batch=>batch.planId===plan.plan.id);
+      if(previous&&!previous.shotNos){
+        previous.shotNos=Object.fromEntries(plan.shots.filter(shot=>previous.shotToAsset[String(shot.id)]).map(shot=>[String(shot.id),shot.shotNo]));changed=true;
+      }
+      if (plan.plan.projectId!==projectId || plan.plan.outputKind!=="IMAGE"
+        || previous&&Object.keys(previous.assetSignatures??{}).length>0&&Object.values(previous.assetSignatures??{}).every(value=>value.includes('"mainReferenceAssetId"'))) continue;
+      const shotToAsset:Record<string,string>={},assetSignatures:Record<string,string>={};
+      for (const shot of plan.shots) {
+        const item=plan.studioAssetItems?.[String(shot.id)];
+        let asset=options.document.value.assets.find(asset=>asset.id===item?.assetKey);
+        if(item&&!asset){
+          const same=options.document.value.assets.filter(current=>{
+            if(assetIsLocked(current)||["UPLOAD","LIBRARY"].includes(current.imageSource??""))return false;
+            try{return compileAssetDesignPrompt(current,options.document.value.assets,options.document.value.settings.visualStyle)===shot.prompt
+              &&JSON.stringify(resolveAssetReferenceIds(current,options.document.value.assets).sort((a,b)=>a-b))===JSON.stringify([...(plan.shotAssets[String(shot.id)]??[])].sort((a,b)=>a-b));}catch{return false;}
+          });
+          // Legacy re-identification can change local IDs. Recover only one exact, owned input match.
+          if(same.length===1)asset=same[0];
+        }
+        if (!item || !asset || assetIsLocked(asset) || ["UPLOAD","LIBRARY"].includes(asset.imageSource??"")) continue;
+        try {
+          const reference=resolveAssetReferenceIds(item.identitySourceShotId ? {...asset,identityId:undefined} : asset,options.document.value.assets);
+          const bound=plan.shotAssets[String(shot.id)]??[];
+          if (compileAssetDesignPrompt(asset,options.document.value.assets,options.document.value.settings.visualStyle)!==shot.prompt
+            || JSON.stringify([...reference].sort((a,b)=>a-b))!==JSON.stringify([...bound].sort((a,b)=>a-b))) continue;
+          shotToAsset[String(shot.id)]=asset.id;assetSignatures[asset.id]=assetWorkflowSignature(asset);
+        } catch { /* Changed or incomplete definitions keep their original result without applying it. */ }
+      }
+      const first=options.document.value.assets.find(asset=>asset.id===Object.values(shotToAsset)[0]);
+      if (!first) continue;
+      batches.value=batches.value.filter(batch=>batch.planId!==plan.plan.id);
+      batches.value.push({planId:plan.plan.id,kind:first.kind,signature:"0".repeat(64),shotToAsset,assetSignatures,
+        shotNos:Object.fromEntries(plan.shots.filter(shot=>shotToAsset[String(shot.id)]).map(shot=>[String(shot.id),shot.shotNo])),
+        phase:plan.plan.status==="DRAFT"?"DRAFT":"AWAITING",createdAt:plan.plan.createdAt??new Date().toISOString()});
+      changed=true;
+    }
+    if (changed) { batches.value=batches.value.sort((a,b)=>a.planId-b.planId).slice(-MAX_BATCHES);persist(); }
+  }
   function schedule() {
     stopTimer(); const interval = options.pollIntervalMs ?? 3000;
-    if (interval > 0 && batches.value.some(pendingBatch)) timer = setTimeout(() => { void refreshResults(); }, interval);
+    if (interval > 0 && !pollingPaused.value && batches.value.some(pendingBatch)) timer = setTimeout(() => { void refreshResults(true); }, interval);
   }
-  async function refreshResults(): Promise<boolean> {
+  async function refreshResults(automatic=false): Promise<boolean> {
     if (!options.projectId.value || !options.ownerId.value) return false;
     if (refreshPromise) return refreshPromise;
+    if(!automatic&&pollingPaused.value){pollingPaused.value=false;readFailures=0;}
     const check = current(), id = options.projectId.value;
     resultsController?.abort(); resultsController = new AbortController(); const signal = resultsController.signal; refreshing.value = true;
     const work = (async () => {
-      let ready = false;
+      let ready = false,readSucceeded=false;
       try {
+        if (api.assetPlans) {
+          const plans=await api.assetPlans(id,signal);
+          if (!check() || signal.aborted) return false;
+          hydrateAssetPlans(plans,id);
+        }
         const [taskResult, firstPage] = await Promise.allSettled([api.messages(id, signal), api.history(id, 1, signal)]);
         if (!check() || signal.aborted) return false;
         let rows: CanvasCandidate[] = [];
@@ -159,9 +249,14 @@ export function useStudioGeneration(options: StudioGenerationOptions) {
         const unique = new Map<number, CanvasCandidate>();
         // The current history projection is authoritative when both sources include a candidate.
         rows.forEach(item => unique.set(item.candidateId, { ...item, isDev: item.isDev || unique.get(item.candidateId)?.isDev === true })); candidates.value = [...unique.values()];
-        return ready;
+        readSucceeded=ready;return ready;
       } catch (cause) { if (check() && !signal.aborted) report(errorMessage(cause)); return false; }
-      finally { if (check()) { refreshing.value = false; schedule(); } }
+      finally { if (check()) {
+        refreshing.value = false;
+        if(readSucceeded)readFailures=0;
+        else if(++readFailures>=3){pollingPaused.value=true;report("设定图任务状态连续读取失败，自动刷新已暂停，请手动核实原请求。");}
+        schedule();
+      } }
     })();
     refreshPromise = work;
     try { return await work; } finally { if (refreshPromise === work) refreshPromise = null; }
@@ -254,6 +349,7 @@ export function useStudioGeneration(options: StudioGenerationOptions) {
       const messages = await api.messages(id, signal);
       if (!check() || signal.aborted) return;
       reconcile(messages);
+      if(resultRecovery.available.value)throw Error("原设定图有可核实的上游结果，请先核实并找回原设定图。");
       if (storageBlocked.value) throw Error("本机生成记录暂不可保存，请恢复存储后重试");
       const unfinished = unfinishedTask(messages);
       if (unfinished) throw Error(generationGuardText(unfinished));
@@ -299,12 +395,17 @@ export function useStudioGeneration(options: StudioGenerationOptions) {
       if (!await options.save()) throw Error("当前草稿尚未保存，请解决同步问题后再生成");
       if (!check() || signal.aborted) return;
       if (JSON.stringify(compile(ids)) !== snapshot) throw Error("保存期间设定已变化，请按当前内容重新生成");
-      const title = `${input.kind === "character" ? "角色" : input.kind === "scene" ? "场景" : "物品"}设定图 · ${input.items.length}个`;
+      const selectedAssets = input.items.map(item => options.document.value.assets.find(asset => asset.id === item.assetKey)!);
+      const counts = (["character","scene","prop"] as const).map(kind => {
+        const count = selectedAssets.filter(asset => asset.kind === kind).length;
+        return count ? ({character:"角色",scene:"场景",prop:"物品"}[kind] + count) : "";
+      }).filter(Boolean).join(" / ");
+      const title = ("设定图 · " + counts + " · " + selectedAssets.map(asset => asset.name).join("、")).slice(0,100);
       const plan = await api.prepare(id, { items: input.items, aspectRatio: input.aspectRatio, title, expectedRevision: options.revision.value }, signal);
       if (!check() || signal.aborted) return; verifyPlan(plan, id, input);
       const batch: Batch = { planId: plan.plan.id, kind: input.kind, signature, phase: "DRAFT", createdAt: new Date().toISOString(),
         assetSignatures: Object.fromEntries(input.items.map(item => [item.assetKey, assetWorkflowSignature(options.document.value.assets.find(asset => asset.id === item.assetKey)!)])),
-        shotToAsset: Object.fromEntries(plan.shots.map((shot, index) => [String(shot.id), input.items[index]!.assetKey])) };
+        shotToAsset: Object.fromEntries(plan.shots.map((shot, index) => [String(shot.id), input.items[index]!.assetKey])),shotNos:Object.fromEntries(plan.shots.map(shot=>[String(shot.id),shot.shotNo])) };
       batches.value = [...batches.value.filter(old => old.planId !== batch.planId), batch].slice(-MAX_BATCHES); planId.value = plan.plan.id;
       if (!persist()) return;
       if (JSON.stringify(compile(ids)) !== snapshot) throw Error("准备期间设定已改变，方案已保留，请按当前设定重新生成");
@@ -343,7 +444,7 @@ export function useStudioGeneration(options: StudioGenerationOptions) {
         || candidate.previewUrl !== intended.previewUrl) throw Error("生成结果已变化，请重新查看成品图后确认");
       const expires = Date.parse(candidate.expiresAt);
       if (!Number.isSafeInteger(candidate.candidateId) || candidate.candidateId <= 0 || candidate.isDev !== false || candidate.kind !== "IMAGE"
-        || !["AVAILABLE", "SAVED"].includes(candidate.status) || !Number.isFinite(expires) || expires <= Date.now())
+        || !["AVAILABLE", "SAVED"].includes(candidate.status) || candidate.status !== "SAVED" && (!Number.isFinite(expires) || expires <= Date.now()))
         throw Error("该候选已过期或不可用，不能固定为后续参考，请从作品库或素材库核实");
       const work = await (api.saveCandidate || workbenchApi.saveCandidate)(candidate.candidateId);
       if (!check()) return null;
@@ -368,10 +469,12 @@ export function useStudioGeneration(options: StudioGenerationOptions) {
   }
   watch([options.ownerId, options.projectId], () => {
     version++; stopTimer(); prepareController?.abort(); resultsController?.abort(); refreshPromise = null;
-    planId.value = null; confirmOpen.value = false; busy.value = false; refreshing.value = false; error.value = "";
-    batches.value = []; candidates.value = []; adoptingIds.value = []; storageBlocked.value = false; restore();
-    if (batches.value.length) void refreshResults();
+    planId.value = null; confirmOpen.value = false; busy.value = false; refreshing.value = false; error.value = "";readFailures=0;pollingPaused.value=false;
+    batches.value = []; candidates.value = [];taskViews.value=[]; adoptingIds.value = []; storageBlocked.value = false; restore();
+    if (batches.value.length || api.assetPlans) void refreshResults();
   }, { immediate: true });
+  watch(()=>options.document.value.assets.map(asset=>asset.id).join("|"),async()=>{const check=current();if(refreshPromise)await refreshPromise;if(check()&&api.assetPlans)void refreshResults();});
   onBeforeUnmount(() => { mounted = false; version++; stopTimer(); prepareController?.abort(); resultsController?.abort(); });
-  return { planId, confirmOpen, generatingIds, generatedImages, availableResults, verifiedResults, finishedWithoutResultIds, adoptingIds, busy, refreshing, error, prepare, confirmed, hasPendingSubmission, retryPendingSubmission, refreshResults, adoptResult };
+  return { planId, confirmOpen, generatingIds, verifyingIds, resultStatus,generatedImages, availableResults, verifiedResults, finishedWithoutResultIds, adoptingIds, busy, refreshing, error, prepare, confirmed, hasPendingSubmission, retryPendingSubmission, refreshResults, adoptResult,
+    recoverable:resultRecovery.available,recovering:resultRecovery.running,recoveryBlocked:resultRecovery.blocked,recoverMissingResults,pollingPaused };
 }

@@ -6,8 +6,9 @@ import type { OriginalStoryboardState } from "./original-storyboard-state";
 import type { CalibrationResult } from "./original-storyboard-calibration";
 import { attachCompatibleStoryboardState } from "./compatible-storyboard";
 import { flatShotEditConflict } from "./shot-edit-conflict";
+import { validatedScriptCreationBrief, type ScriptCreationBrief } from "./script-creation";
 
-export const STUDIO_AI_OPERATIONS = ["ASSETS", "ORIGINAL_ASSETS", "ORIGINAL_ASSET_COVERAGE", "ORIGINAL_ASSET_DESCRIPTION", "STORYBOARD", "ORIGINAL_STORYBOARD", "ORIGINAL_STORYBOARD_REORDER", "ORIGINAL_STORYBOARD_CALIBRATION", "ASSET_DESCRIPTION", "ASSET_AUDIT", "STORYBOARD_SPLIT", "STORYBOARD_DETAIL", "STORYBOARD_REFINE", "STORYBOARD_REGENERATE"] as const;
+export const STUDIO_AI_OPERATIONS = ["SCRIPT_RECOMMEND", "SCRIPT_CREATE", "ASSETS", "ORIGINAL_ASSETS", "ORIGINAL_ASSET_COVERAGE", "ORIGINAL_ASSET_DESCRIPTION", "STORYBOARD", "ORIGINAL_STORYBOARD", "ORIGINAL_STORYBOARD_REORDER", "ORIGINAL_STORYBOARD_CALIBRATION", "ASSET_DESCRIPTION", "ASSET_AUDIT", "STORYBOARD_SPLIT", "STORYBOARD_DETAIL", "STORYBOARD_REFINE", "STORYBOARD_REGENERATE"] as const;
 export type StudioAiOperation = typeof STUDIO_AI_OPERATIONS[number];
 export interface StudioAiQuoteRequest { operation: StudioAiOperation; textModelId: number | null; reasoningEffort: string | null; maxPoints: number | null; parentTaskId?: number }
 export interface StudioAiRunRequest extends StudioAiQuoteRequest { textModelId: number; maxPoints: number; expectedRevision: number; clientRequestId: string; priceVersionId: number; targetAssetId?: string; targetShotIds?: string[]; originalRequest?: FrozenOriginalStudioRequest }
@@ -34,7 +35,7 @@ export interface StudioAiJob {
   taskId: number; projectId: number; operation: StudioAiOperation; sourceRevision: number; sourceScript: string;
   status: "RUNNING" | "UNKNOWN" | "CANCEL_REQUESTED" | "SUCCEEDED" | "FAILED" | "CANCELLED";
   textModelId: number | null; priceVersionId: number | null; isDev: boolean;
-  result: { originalResponse?: string; assets?: StudioAiAsset[]; shots?: StudioAiShot[]; assetDescription?: StudioAiDescriptionTarget; warnings?: string[];
+  result: { scriptRecommendation?: ScriptCreationBrief; screenplay?: string; originalResponse?: string; assets?: StudioAiAsset[]; shots?: StudioAiShot[]; assetDescription?: StudioAiDescriptionTarget; warnings?: string[];
     compatibility?: { version:1;origin:"VIMIX_COMPAT";operation:string;stage:string;planningDurationSeconds:number;maxShotDurationSeconds:number;videoCapabilityKnown:boolean;
       sourceScope:{assets:CreationAsset[];settings:StudioDocument["settings"];shots:CreationShot[]}};
     diagnostics?: {severity:"info"|"error"|"warning";code?:string;message:string;shot?:number}[];
@@ -44,12 +45,16 @@ export interface StudioAiJob {
     coverage?: { sourceId: number; assets: { kind: CreationAssetKind; name: string }[] }[];
     propChecks?: { id: string; name: string; fitsAllUses: boolean; uses: { sourceId: number; state: string }[]; changeNames: string[] }[] } | null;
   errorCode: string | null; errorMessage: string | null; createdAt: string; updatedAt: string;
+  /** Sanitized public host stage; never raw model text or private reasoning. */
+  progressText?: string | null;
   clientRequestId?: string;
   targetAsset?: StudioAiDescriptionTarget;
   sourceAssets?: CreationAsset[];
   targetShots?: CreationShot[];
   originalRequest?: FrozenOriginalStudioRequest;
   parentTaskId?: number;
+  scriptBrief?: ScriptCreationBrief;
+  sourceScriptDraft?: string;
 }
 export interface StudioAiApplication {
   operation: StudioAiOperation; sourceScript: string; assets: CreationAsset[]; beats: ScriptBeat[];
@@ -58,6 +63,8 @@ export interface StudioAiApplication {
   storyboardGroups?: StudioDocument["storyboardGroups"];
   assetDescription?: StudioAiDescriptionTarget;
   calibration?: CalibrationResult;
+  screenplay?: string;
+  scriptRecommendation?: ScriptCreationBrief;
 }
 const normal = (value: string) => value.normalize("NFKC").trim().toLocaleLowerCase();
 const keyOf = (asset: { kind: string; name: string }) => `${asset.kind}:${normal(asset.name)}`;
@@ -160,9 +167,14 @@ export function mapStudioAiShots(incoming: StudioAiShot[], beats: ScriptBeat[], 
 
 const authoringSnapshotKey=(value:unknown)=>JSON.stringify(value,(_key,item)=>item&&typeof item==="object"&&!Array.isArray(item)
   ?Object.fromEntries(Object.keys(item).sort().map(key=>[key,item[key]])):item);
-const authoringShots=(shots:CreationShot[])=>shots.map(({imageUrl,videoUrl,imageCandidateId,videoCandidateId,firstFrameAssetId,firstFrameUrl,firstFrameSignature,firstFrameSignatureVersion,firstFrameSource,firstFrameSourceCandidateId,...shot})=>shot);
+const authoringShots=(shots:CreationShot[])=>shots.map(({imageUrl,videoUrl,imageAssetId,videoAssetId,imageCandidateId,videoCandidateId,firstFrameAssetId,firstFrameUrl,firstFrameSignature,firstFrameSignatureVersion,firstFrameSource,firstFrameSourceCandidateId,...shot})=>shot);
 const authoringAssets=(assets:CreationAsset[])=>assets.map(({id,kind,name,description,identityId,lookStage,lookEvidence,voiceDescription})=>({id,kind,name,description,identityId,lookStage,lookEvidence,voiceDescription}));
 const authoringSettings=(settings:StudioDocument["settings"])=>{const {video,...value}=settings;return value;};
+/** A retained response no longer matches the author's current draft. This is
+ * separate from a failed model task and must never overwrite the new draft. */
+export class StudioAiSourceConflictError extends Error {
+  constructor(message: string) { super(message); this.name = "StudioAiSourceConflictError"; }
+}
 function compatibleApplication(job:StudioAiJob,document:StudioDocument,application:StudioAiApplication):StudioAiApplication {
   if(!application.shots||!job.result?.compatibility)return application;
   const context=job.result?.compatibility;
@@ -173,14 +185,32 @@ function compatibleApplication(job:StudioAiJob,document:StudioDocument,applicati
 export function prepareStudioAiApplication(job: StudioAiJob, document: StudioDocument): StudioAiApplication {
   if (job.status !== "SUCCEEDED" || !job.result) throw Error("任务尚未成功，不能应用结果");
   if (job.isDev || !STUDIO_AI_OPERATIONS.includes(job.operation)) throw Error("该任务不是可应用的正式AI创作结果");
-  if (job.sourceScript !== document.script) throw Error("当前剧本已与任务原文不同，结果已保留；请切回对应版本后应用，或按新剧本重新识别");
+  if (job.sourceScript !== document.script) throw new StudioAiSourceConflictError("当前剧本已与任务原文不同，结果已保留；请切回对应版本后应用，或按新剧本重新识别");
+  if (job.operation === "SCRIPT_CREATE" || job.operation === "SCRIPT_RECOMMEND") {
+    const frozen = validatedScriptCreationBrief(job.scriptBrief), current = validatedScriptCreationBrief(document.scriptBrief);
+    if (JSON.stringify(frozen) !== JSON.stringify(current) || typeof job.sourceScriptDraft !== "string" || job.sourceScriptDraft !== (document.scriptDraft ?? ""))
+      throw new StudioAiSourceConflictError("创作要求或剧本草稿已变化，AI结果已保留，请核对后重新创作");
+    if (job.operation === "SCRIPT_RECOMMEND") {
+      const recommendation = validatedScriptCreationBrief(job.result.scriptRecommendation);
+      if (recommendation.idea !== frozen.idea) throw Error("AI推荐改变了原故事想法，原创作要求已保留");
+      return { operation: job.operation, sourceScript: job.sourceScript, scriptRecommendation: recommendation,
+        assets: document.assets, beats: document.beats, warnings: Array.isArray(job.result.warnings) ? job.result.warnings.filter((value): value is string => typeof value === "string") : [], addedAssets: 0, updatedAssets: 0 };
+    }
+    const screenplay = plainText(job.result.screenplay, "剧本", 50000).trim();
+    if (!screenplay) throw Error("AI剧本为空，原草稿已保留");
+    return { operation: job.operation, sourceScript: job.sourceScript, screenplay,
+      assets: document.assets, beats: document.beats, warnings: Array.isArray(job.result.warnings) ? job.result.warnings.filter((value): value is string => typeof value === "string") : [], addedAssets: 0, updatedAssets: 0 };
+  }
   const context=job.result.compatibility;
   if(context){
     if(context.version!==1||context.origin!=="VIMIX_COMPAT"||context.operation!==job.operation||!context.sourceScope
-      ||authoringSnapshotKey(authoringAssets(context.sourceScope.assets))!==authoringSnapshotKey(authoringAssets(document.assets))
+      ||!Array.isArray(context.sourceScope.assets)||!Array.isArray(context.sourceScope.shots)
+      ||!context.sourceScope.settings||typeof context.sourceScope.settings!=="object"||Array.isArray(context.sourceScope.settings))
+      throw Error("AI分镜结果的来源快照无效，原草稿已保留");
+    if(authoringSnapshotKey(authoringAssets(context.sourceScope.assets))!==authoringSnapshotKey(authoringAssets(document.assets))
       ||authoringSnapshotKey(authoringSettings(context.sourceScope.settings))!==authoringSnapshotKey(authoringSettings(document.settings))
       ||!["STORYBOARD_DETAIL","STORYBOARD_REFINE"].includes(job.operation)&&authoringSnapshotKey(authoringShots(context.sourceScope.shots))!==authoringSnapshotKey(authoringShots(document.shots)))
-      throw Error("分镜生成期间剧本、设定、模板或镜头已变化，原结果已保留");
+      throw new StudioAiSourceConflictError("分镜生成期间剧本、设定、模板或镜头已变化，原结果已保留");
   }
   if (job.operation === "ASSET_DESCRIPTION") {
     const target = job.targetAsset, result = job.result.assetDescription;
@@ -233,7 +263,7 @@ export function prepareStudioAiApplication(job: StudioAiJob, document: StudioDoc
     if (!Array.isArray(job.targetShots) || !job.targetShots.length || !Array.isArray(job.result.shots) || job.result.shots.length !== job.targetShots.length)
       throw Error("AI分镜优化缺少目标快照");
     const sourceById = new Map(job.targetShots.map(shot => [shot.id, shot])), updates = new Map<string, StudioAiShot>();
-    const authored = (shot: CreationShot) => { const { imageUrl: _i, videoUrl: _v, imageCandidateId: _ic, videoCandidateId: _vc,
+    const authored = (shot: CreationShot) => { const { imageUrl: _i, videoUrl: _v, imageAssetId: _ia, videoAssetId: _va, imageCandidateId: _ic, videoCandidateId: _vc,
       firstFrameAssetId: _fa, firstFrameUrl: _fu, firstFrameSignature: _fs,firstFrameSignatureVersion:_fv,firstFrameSource:_fsource,firstFrameSourceCandidateId:_fromCandidate, ...rest } = shot; return rest; };
     for (const proposed of job.result.shots) {
       const frozen = proposed.id ? sourceById.get(proposed.id) : undefined, current = document.shots.find(shot => shot.id === proposed.id);
@@ -258,7 +288,7 @@ export function prepareStudioAiApplication(job: StudioAiJob, document: StudioDoc
     let dependent = false;
     const shots = document.shots.map(shot => {
       const result = updates.get(shot.id);
-      if (!result) { dependent = dependent && shot.transition === "continue"; return dependent ? { ...shot, videoUrl: undefined, videoCandidateId: undefined } : shot; }
+      if (!result) { dependent = dependent && shot.transition === "continue"; return dependent ? { ...shot, videoUrl: undefined, videoAssetId: undefined, videoCandidateId: undefined } : shot; }
       const next: CreationShot = { ...shot, title: plainText(result.title, "镜头标题", 100), sceneName: plainText(result.scene, "场景", 100),
         durationSeconds: result.durationSeconds, timeline: shot.timeline.map((beat, index) => ({ ...beat, startSeconds: result.sources[index]!.startSeconds, endSeconds: result.sources[index]!.endSeconds })),
         visual: plainText(result.visual, "画面描述", 1000), characters: [...new Set(result.characters)], transition: result.transition,
@@ -272,7 +302,7 @@ export function prepareStudioAiApplication(job: StudioAiJob, document: StudioDoc
       const conflict=flatShotEditConflict(shot,structure);if(conflict)throw Error(conflict.message);
       const { title: _before, ...before } = authored(shot), { title: _after, ...after } = authored(next);
       dependent = JSON.stringify(before) !== JSON.stringify(after);
-      return dependent ? { ...next, imageUrl: undefined, videoUrl: undefined, imageCandidateId: undefined, videoCandidateId: undefined,
+      return dependent ? { ...next, imageUrl: undefined, videoUrl: undefined, imageAssetId: undefined, videoAssetId: undefined, imageCandidateId: undefined, videoCandidateId: undefined,
         firstFrameAssetId: undefined, firstFrameUrl: undefined, firstFrameSignature: undefined,firstFrameSignatureVersion:undefined,firstFrameSource:undefined,firstFrameSourceCandidateId:undefined } : next;
     });
     // Older native projections keep dialogue text without the speaker prefix.

@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 import com.vimix.agent.service.AgentHostClient;
 import com.vimix.agent.service.AgentUnitService;
 import com.vimix.agent.mapper.AgentTranscriptMapper;
+import com.vimix.agent.mapper.AgentPlanDraftMapper;
 import com.vimix.analysis.mapper.AnalysisSubmissionMapper;
 import com.vimix.asset.mapper.StorageMapper;
 import com.vimix.work.mapper.WorkMapper;
@@ -26,11 +27,13 @@ import com.vimix.credit.model.SdkBillingModels.Tokens;
 import com.vimix.modelcfg.service.ModelCatalogService;
 import com.vimix.workbench.mapper.TaskMapper;
 import com.vimix.workbench.mapper.ProjectMapper;
+import com.vimix.workbench.mapper.PlanMapper;
 import com.vimix.workbench.mapper.UserTaskMapper;
 import com.vimix.workbench.model.WorkbenchRows.AgentUnitRow;
 import com.vimix.workbench.service.TaskCreationService;
 import com.vimix.workbench.service.ChatStreamHub;
 import com.vimix.workbench.service.ChatStreamService;
+import com.vimix.workbench.service.ChatProcessService;
 import java.io.Reader;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -77,6 +80,9 @@ abstract class SdkBillingMysqlFixture {
     protected ModelCatalogService catalog;
     protected ChatStreamHub chatStreamHub;
     protected ChatStreamService chatStreams;
+    protected AgentPlanDraftMapper planDrafts;
+    protected ChatProcessService chatProcesses;
+    protected PlanMapper chatPlans;
     protected StorageMapper storageObjects;
     protected WorkMapper workRows;
     protected GenerationReviewMapper generationReviews;
@@ -98,6 +104,10 @@ abstract class SdkBillingMysqlFixture {
         int schema = url.indexOf('/', "jdbc:mysql://".length());
         int query = url.indexOf('?', schema);
         String privateUrl = url.substring(0, schema + 1) + database + (query < 0 ? "" : url.substring(query));
+        // Stored DATETIME values and production connections are UTC. Match that
+        // contract so age-window tests do not inherit the developer machine zone.
+        privateUrl += (privateUrl.contains("?") ? "&" : "?")
+                + "connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&preserveInstants=true";
         source = new UnpooledDataSource("com.mysql.cj.jdbc.Driver", privateUrl, user, password);
         try (Connection c = source.getConnection()) {
             ScriptRunner runner = new ScriptRunner(c); runner.setLogWriter(null); runner.setStopOnError(true);
@@ -112,7 +122,8 @@ abstract class SdkBillingMysqlFixture {
                     "upgrade/031_generation_late_recovery.sql", "upgrade/032_video_execution_quality.sql", "upgrade/033_creation_studio.sql",
                     "upgrade/034_plan_reference_order.sql", "upgrade/035_creation_studio_ai.sql", "upgrade/036_studio_plan_origin.sql",
                     "upgrade/038_project_workspace.sql", "upgrade/039_studio_asset_description.sql",
-                    "upgrade/040_studio_tail_frame.sql", "upgrade/041_studio_asset_identity_queue.sql", "upgrade/042_studio_original_prompt.sql")) {
+                    "upgrade/040_studio_tail_frame.sql", "upgrade/041_studio_asset_identity_queue.sql", "upgrade/042_studio_original_prompt.sql",
+                    "upgrade/045_chat_received_content.sql")) {
                 try (Reader reader = Files.newBufferedReader(root.resolve(script))) { runner.runScript(reader); }
             }
         }
@@ -122,7 +133,8 @@ abstract class SdkBillingMysqlFixture {
         for (Class<?> mapper : List.of(BillingMapper.class, CreditMapper.class, SdkBillingMapper.class, TaskMapper.class,
                 ProjectMapper.class, AgentTranscriptMapper.class, AnalysisSubmissionMapper.class,
                 ReferenceMapper.class, UserTaskMapper.class, StorageMapper.class, WorkMapper.class,
-                GenerationReviewMapper.class, GenerationInputMapper.class, AutomaticVideoMapper.class, MediaRecoveryMapper.class, GenerationQualityMapper.class)) {
+                GenerationReviewMapper.class, GenerationInputMapper.class, AutomaticVideoMapper.class, MediaRecoveryMapper.class, GenerationQualityMapper.class,
+                AgentPlanDraftMapper.class, PlanMapper.class)) {
             config.addMapper(mapper);
         }
         var session = new SqlSessionTemplate(new SqlSessionFactoryBuilder().build(config));
@@ -142,6 +154,11 @@ abstract class SdkBillingMysqlFixture {
         generationQuality = session.getMapper(GenerationQualityMapper.class);
         chatStreamHub = new ChatStreamHub(Clock.systemUTC());
         chatStreams = new ChatStreamService(projects, tasks, chatStreamHub);
+        planDrafts = session.getMapper(AgentPlanDraftMapper.class);
+        chatProcesses = new ChatProcessService(planDrafts, tasks, tools.jackson.databind.json.JsonMapper.builder().build());
+        chatPlans = session.getMapper(PlanMapper.class);
+        chatProcesses.configurePlans(chatPlans, projects);
+        chatStreams.configureProcesses(chatProcesses);
         manager = new DataSourceTransactionManager(source);
         catalog = mock(ModelCatalogService.class);
         when(catalog.model(99)).thenReturn(SdkBillingPolicyTest.model());

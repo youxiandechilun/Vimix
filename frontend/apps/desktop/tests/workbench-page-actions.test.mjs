@@ -10,6 +10,7 @@ after(() => server.close());
 const { default: WorkbenchPage } = await server.ssrLoadModule('/src/pages/workbench/WorkbenchPage.vue');
 const { creatorApi, referenceApi, assetApi, modelApi, workbenchApi } = await server.ssrLoadModule('/src/api/modules.ts');
 const { creativeApi } = await server.ssrLoadModule('/src/api/creative.ts');
+const { taskApi } = await server.ssrLoadModule('/src/pages/tasks/task-api.ts');
 const { useSession } = await server.ssrLoadModule('/src/stores/session.ts');
 const { useLibrary } = await server.ssrLoadModule('/src/stores/library.ts');
 const { useUi } = await server.ssrLoadModule('/src/stores/ui.ts');
@@ -122,7 +123,11 @@ test('暂停NOTICE显示原任务真实交付数量、大图入口与继续按�
   assert.match(textOf(state.view.host), /已处理 10 \/ 10/); assert.doesNotMatch(textOf(state.view.host), /已完成 10 \/ 10/);
   assert.match(textOf(state.view.host), /已交付 1 张图片/);
   assert.match(textOf(state.view.host), /1 个步骤未交付，8 个步骤未提交/);
-  assert.equal(state.view.nodes().find(node => node.tag === 'details' && String(node.props.class).includes('process-results')).props.open, true);
+  const results = state.view.nodes().find(node => node.tag === 'details' && String(node.props.class).includes('process-results'));
+  assert.equal(Boolean(results.props.open), false);
+  // Native details expansion belongs to the browser; the lightweight host still
+  // exposes its children, so explicitly activate the summary before checking them.
+  assert.equal(await click(results.children.find(node => node.tag === 'summary')), true);
   assert.ok(labeled(state.view, '查看大图：已交付首帧')); assert.ok(button(state.view, '查看原方案'));
   await click(button(state.view, '继续生成'));
   assert.deepEqual(quotes, [7]); assert.deepEqual(submissions, []);
@@ -155,6 +160,9 @@ test('原任务免费核实入口贯通页面并刷新找回视频，核实期�
 });
 
 test('待核实任务不提供继续生成，已续跑的旧任务只引导后续任务，普通通知不猜测任务ID', async context => {
+  const activityReads = [];
+  context.mock.method(taskApi, 'activity', async id => { activityReads.push(id); return { task: { id, title: '原后续视频任务', status: 'SUCCEEDED',
+    progressText: '原任务已完成', createdAt: '2026-10-26T00:00:00Z', updatedAt: '2026-10-26T00:00:01Z' }, steps: [], errorCode: null }; });
   const task = { id: 7, taskType: 'GENERATE', planVersionId: 1, generationStage: 'CONTINUOUS', status: 'UNKNOWN', canResume: false,
     resumeUnavailableReason: '原视频结果仍待核实', continuationTaskId: null, progressDone: 1, progressTotal: 2, steps: [], candidates: [], isDev: false };
   const messages = [{ id: 100, role: 'AGENT', kind: 'NOTICE', status: 'COMPLETE', content: '任务 999 暂停', createdAt: '2026-10-26T00:00:00Z', plan: null, task, chatTask: null },
@@ -174,9 +182,31 @@ test('待核实任务不提供继续生成，已续跑的旧任务只引导后�
   const originalPath = state.router.currentRoute.value.fullPath;
   await click(button(state.view, '查看后续任务'));
   assert.equal(state.router.currentRoute.value.fullPath, originalPath);
-  assert.ok(String(state.view.nodes().find(node => node.props['data-mid'] === 102).props.class).includes('focused'));
+  assert.deepEqual(activityReads, [9]);
+  assert.match(textOf(state.view.body), /原后续视频任务/);
+  assert.equal(String(state.view.nodes().find(node => node.props['data-mid'] === 102).props.class).includes('focused'), false);
   assert.ok(labeled(state.view, '取消引用 未发送引用')); assert.equal(labeled(state.view, '对话输入').props.value, '尚未发送的修改要求');
   await click(button(state.view, '查看后续任务')); assert.ok(labeled(state.view, '取消引用 未发送引用'));
+});
+
+test('运行中对话的查看任务打开实际日志和保存步骤，不仅给原消息加黑框且不发起模型', async context => {
+  const activityReads = [];
+  context.mock.method(taskApi, 'activity', async id => { activityReads.push(id); return { task: { id, title: '参考视频逐镜方案', status: 'RUNNING',
+    progressText: '已保存 12 个分镜 · 72 / 378.58 秒，正在继续…', createdAt: '2026-10-29T03:31:00Z', updatedAt: '2026-10-29T03:32:00Z' },
+    steps: [{ id: 501, stepNo: 1, stepType: 'PLAN_SAVE', status: 'RUNNING', progressText: '正在继续分批保存', errorMessage: null, startedAt: null, finishedAt: null }], errorCode: null }; });
+  const state = await mount(context, { messages: [{ id: 159, role: 'AGENT', kind: 'TEXT', content: '正在编排方案', status: 'RUNNING',
+    createdAt: '2026-10-29T03:31:00Z', plan: null, task: null, chatTask: { id: 86, status: 'RUNNING', progressText: '正在继续分批保存' } }] });
+  globalThis.document.querySelector = () => null;
+  await type(state.view, '保留我正在输入的文字');
+  await click(button(state.view, '查看任务')); await settle();
+  assert.deepEqual(activityReads, [86]);
+  assert.match(textOf(state.view.body), /参考视频逐镜方案/);
+  assert.match(textOf(state.view.body), /保存可编辑方案/);
+  assert.match(textOf(state.view.body), /已保存 12 个分镜/);
+  assert.equal(labeled(state.view, '对话输入').props.value, '保留我正在输入的文字');
+  assert.deepEqual(state.calls.send, []);
+  await state.router.push('/workbench/9'); await settle(); await new Promise(resolve => setTimeout(resolve, 250));
+  assert.doesNotMatch(textOf(state.view.body), /参考视频逐镜方案/);
 });
 
 test('真实页面setup延迟期间，取消资料、发送及再次切换来源均不发写请求，输入继续保留', async context => {
@@ -277,32 +307,32 @@ test('真实侧栏切换规则只提交一次RULE原子选择，中央标签和�
   await click(picker); await click(button(state.view, '不选用规则'));
   assert.deepEqual(state.calls.select.at(-1), [8, 'RULE', 72, false]);
 });
-test('移除主参考后页面同步清除主参考显示，保留其他资料与输入', async context => {
+test('已有会话不在输入和聊天区重复展示主参考，移除本轮文件不解除项目参考', async context => {
   const initial = detail(8, { mode: 'REFERENCE', referenceVideoId: 11, selections: [choice('REFERENCE', 11), choice('RULE', 71)] });
   const state = await mount(context, { initial, select: async () => [choice('RULE', 71)] });
-  await type(state.view, '移除主参考保留输入');
-  await click(labeled(state.view, '移除参考视频 视频甲'));
-  assert.deepEqual(state.calls.select, [[8, 'REFERENCE', 11, false]]);
+  await type(state.view, '继续当前视频');
   assert.equal(labeled(state.view, '移除参考视频 视频甲'), undefined);
   assert.ok(labeled(state.view, '移除创作规则 规则甲 · v2'));
-  assert.match(textOf(state.view.host), /尚未选择参考视频/);
-  assert.equal(labeled(state.view, '对话输入').props.value, '移除主参考保留输入');
+  assert.equal(state.snapshots.get(8).project.referenceVideoId, 11);
+  assert.equal(state.view.nodes().filter(node => node.tag === 'button' && textOf(node).trim() === '更换参考').length, 1);
+  assert.equal(labeled(state.view, '对话输入').props.value, '继续当前视频');
+  assert.deepEqual(state.calls.select, []);
 });
 
-test('顶部与右栏更换参考共用选择状态，右栏已打开也可更换，取消保留原参考和输入', async context => {
+test('主参考只在右栏更换，取消保留原参考和输入，不回填输入视频标签', async context => {
   const initial = detail(8, { mode: 'REFERENCE', referenceVideoId: 11, selections: [choice('REFERENCE', 11)] });
   const state = await mount(context, { initial });
   await type(state.view, '更换前保留这段文字');
   let buttons = state.view.nodes().filter(node => node.tag === 'button' && textOf(node).trim() === '更换参考');
-  assert.equal(buttons.length, 2);
+  assert.equal(buttons.length, 1);
   await click(buttons[0]);
   assert.ok(button(state.view, '取消更换'));
   assert.ok(labeled(state.view, '参考视频链接'));
   assert.deepEqual(state.calls.setup, []);
-  assert.ok(labeled(state.view, '移除参考视频 视频甲'));
+  assert.equal(labeled(state.view, '移除参考视频 视频甲'), undefined);
   await click(button(state.view, '取消更换'));
   buttons = state.view.nodes().filter(node => node.tag === 'button' && textOf(node).trim() === '更换参考');
-  await click(buttons[1]);
+  await click(buttons[0]);
   assert.ok(button(state.view, '取消更换'));
   await click(button(state.view, '取消更换'));
   assert.deepEqual(state.calls.setup, []);
@@ -331,18 +361,19 @@ test('新参考保存失败保留旧参考及选择区，重试成功才替换�
   assert.equal(candidate.props.disabled, true);
   candidate.props.onClick();
   assert.equal(state.calls.setup.length, 1);
-  assert.ok(labeled(state.view, '移除参考视频 视频甲'));
+  assert.equal(labeled(state.view, '移除参考视频 视频甲'), undefined);
   pending.reject(new Error('参考保存失败，请重试'));
   await settle(); await settle();
   assert.deepEqual(state.errors, ['参考保存失败，请重试']);
-  assert.ok(labeled(state.view, '移除参考视频 视频甲'));
+  assert.equal(labeled(state.view, '移除参考视频 视频甲'), undefined);
   assert.ok(button(state.view, '取消更换'));
   await click(candidate);
   await settle(); await settle();
   assert.equal(state.calls.setup.length, 2);
   assert.equal(labeled(state.view, '参考视频链接'), undefined);
   assert.equal(labeled(state.view, '移除参考视频 视频甲'), undefined);
-  assert.ok(labeled(state.view, '移除参考视频 视频乙'));
+  assert.equal(labeled(state.view, '移除参考视频 视频乙'), undefined);
+  assert.equal(state.snapshots.get(8).project.referenceVideoId, 12);
   assert.equal(labeled(state.view, '对话输入').props.value, '保存失败也不能丢');
 });
 
@@ -431,7 +462,9 @@ test('发送成功收起本轮素材和资料标签，保留项目选择与请�
   assert.deepEqual(state.calls.select, []);
   assert.deepEqual(state.snapshots.get(8).selections, initial.selections);
   assert.deepEqual(state.calls.send[0][1].audioAssetIds, []);
+  assert.deepEqual(state.calls.send[0][1].attachmentAssetIds, [91, 95]);
   await click(labeled(state.view, '发送'));
+  assert.deepEqual(state.calls.send[1][1].attachmentAssetIds, []);
   assert.deepEqual(state.calls.send[1][1].audioAssetIds, []);
   assert.equal(state.calls.send[1][1].audioIntent, 'ARRANGE');
 });
@@ -495,6 +528,71 @@ test('五个用于音轨编排的音频不会被误当成超过四个转写附�
   assert.deepEqual(state.calls.send[0][1].audioAssetIds, []);
 });
 
+test('输入附件的移除只收起当前一轮，保留项目素材和主参考，不再发送被移除文件', async context => {
+  const image = { id: 91, assetType: 'IMAGE', name: '人物图.png', url: '/person.png' };
+  const initial = detail(8, { mode: 'REFERENCE', referenceVideoId: 11,
+    selections: [choice('REFERENCE', 11), choice('ASSET', 91)] });
+  const state = await mount(context, { initial, assetGet: async () => ({ asset: image }) });
+  document.querySelector = () => labeled(state.view, '对话输入');
+  await click(labeled(state.view, '引用图片 人物图.png'));
+  assert.ok(labeled(state.view, '取消引用 人物图.png'));
+  await click(labeled(state.view, '移除 人物图.png'));
+  assert.equal(labeled(state.view, '移除 人物图.png'), undefined);
+  assert.equal(labeled(state.view, '取消引用 人物图.png'), undefined);
+  assert.equal(state.snapshots.get(8).project.referenceVideoId, 11);
+  assert.deepEqual(state.snapshots.get(8).selections, initial.selections);
+  assert.deepEqual(state.calls.select, []);
+  await type(state.view, '继续讨论当前视频'); await click(labeled(state.view, '发送'));
+  assert.deepEqual(state.calls.send[0][1].attachmentAssetIds, []);
+  assert.deepEqual(state.calls.send[0][1].references, []);
+});
+
+test('粘贴图片后使用本轮附件ID发送，成功即收起输入缩略图', async context => {
+  const state = await mount(context, { select: async (_id, type, id) => [choice(type, id)] });
+  const file = { name: 'clipboard.png', type: 'image/png', size: 100 };
+  let prevented = false;
+  labeled(state.view, '对话输入').props.onPaste({ clipboardData: { files: [file] }, preventDefault() { prevented = true; } });
+  await settle(); await settle(); await settle();
+  assert.equal(prevented, true); assert.deepEqual(state.calls.upload[0], ['IMAGE', file]);
+  assert.ok(labeled(state.view, '移除 上传图片'));
+  await type(state.view, '请看看这张图'); await click(labeled(state.view, '发送')); await settle();
+  assert.deepEqual(state.calls.send[0][1].attachmentAssetIds, [91]);
+  assert.equal(labeled(state.view, '移除 上传图片'), undefined);
+});
+
+test('文本文件按实际UTF8内容创建附件，无正文也可发送且不冒充媒体上传', async context => {
+  const content = '【场景：咖啡店】\n女主：等雨停了再走。';
+  const textAsset = { asset: { id: 119, assetType: 'TEXT', name: '剧本.txt', url: null }, textContent: content };
+  const state = await mount(context, { select: async (_id, type, id) => [choice(type, id)], assetGet: async () => textAsset });
+  const created = [];
+  context.mock.method(assetApi, 'createText', async (...args) => { created.push(args); return textAsset; });
+  const bytes = new TextEncoder().encode(content);
+  const file = { name: '剧本.txt', type: 'text/plain', size: bytes.length, arrayBuffer: async () => bytes.buffer };
+  const input = state.view.nodes().find(node => node.tag === 'input' && node.props.type === 'file' && String(node.props.accept).includes('.txt'));
+  input.props.onChange({ target: { files: [file], value: '剧本.txt' } });
+  await settle(); await settle(); await settle();
+  assert.deepEqual(created, [['剧本.txt', content]]); assert.deepEqual(state.calls.upload, []);
+  assert.equal(labeled(state.view, '发送').props.disabled, false);
+  await click(labeled(state.view, '发送')); await settle();
+  assert.deepEqual(state.calls.send[0][1].attachmentAssetIds, [119]);
+  assert.equal(state.calls.send[0][1].text, '', '没有用户输入时不凭空新增一段分析请求');
+  assert.equal(labeled(state.view, '移除 剧本.txt'), undefined);
+});
+
+test('纯图片消息发送空正文与实际附件ID，发送成功输入区不再留缩略图', async context => {
+  const state = await mount(context, { initial: detail(8, { selections: [choice('ASSET', 91)] }),
+    assetGet: async () => ({ asset: { id: 91, assetType: 'IMAGE', name: '仅图片.png', url: '/image.png' } }) });
+  assert.equal(labeled(state.view, '对话输入').props.value, '');
+  assert.equal(labeled(state.view, '发送').props.disabled, false);
+  await click(labeled(state.view, '发送')); await settle();
+  assert.equal(state.calls.send.length, 1);
+  assert.equal(state.calls.send[0][1].text, '');
+  assert.deepEqual(state.calls.send[0][1].attachmentAssetIds, [91]);
+  assert.equal(labeled(state.view, '移除 仅图片.png'), undefined);
+  assert.equal(labeled(state.view, '对话输入').props.value, '');
+  assert.deepEqual(state.calls.select, []);
+});
+
 test('新建聊天等待期间切换项目不发送旧流程，也不改写新项目草稿', async context => {
   const pending = deferred();
   const state = await mount(context, { path: '/workbench/new', create: () => pending.promise });
@@ -518,4 +616,30 @@ test('发送接口在换项目后迟到失败不弹出旧错误、不影响新�
   pending.reject(new Error('旧请求失败')); await settle(); await settle();
   assert.deepEqual(state.errors, []);
   assert.equal(labeled(state.view, '对话输入').props.value, '保留项目九输入');
+});
+
+test('总体方案生成视频在后台准备，真实保存后只自动打开一次费用确认，不越过确认生成', async context => {
+  const outline = { id: 20, projectId: 8, title: '总体方案', summary: '完整故事方向', script: '保留原文', scriptSource: 'INHERITED', targetDurationSec: 6,
+    aspectRatio: '9:16', segments: [{ title: '开场', content: '人物在新咖啡店重逢', startSec: 0, endSec: 6 }], keepNotes: '保留节奏', changeNotes: '替换人物与场景',
+    detailTaskId: null, detailedPlanId: null, detailStatus: 'IDLE' };
+  let remote = outline; const preparations = [], quotes = [];
+  const messages = [{ id: 160, role: 'AGENT', kind: 'OUTLINE', content: '总体方案已保存', status: 'DONE', createdAt: '2026-10-29T00:00:00Z', plan: null, task: null, chatTask: null, outline }];
+  context.mock.method(workbenchApi, 'outline', async () => remote);
+  context.mock.method(workbenchApi, 'prepareOutlineVideo', async (id, body) => { preparations.push([id, body]); remote = { ...outline, detailTaskId: 70, detailStatus: 'RUNNING' }; return remote; });
+  context.mock.method(workbenchApi, 'plan', async id => ({ plan: { id, projectId: 8, versionNo: 1, title: '系统准备的完整方案', status: 'DRAFT', outputKind: 'VIDEO', aspectRatio: '9:16', scriptText: '保留原文' }, shots: [], shotAssets: {} }));
+  context.mock.method(workbenchApi, 'quote', async (id, stage) => { quotes.push([id, stage]); return { stage, lines: [], units: [], blockers: [], totalMicro: '1000000', shortfallMicro: '0', availableMicro: '20000000' }; });
+  context.mock.method(workbenchApi, 'confirm', async () => assert.fail('准备完成不能自动确认费用'));
+  const app = await mount(context, { messages });
+  await click(button(app.view, '生成视频')); await settle(); await settle();
+  assert.equal(preparations.length, 1); assert.equal(preparations[0][0], 20); assert.deepEqual(quotes, []);
+  assert.equal(button(app.view, '正在准备视频…').props.disabled, true);
+  remote = { ...outline, detailTaskId: 70, detailStatus: 'SUCCEEDED', detailedPlanId: 77 };
+  const plan = { id: 77, versionNo: 1, title: '系统准备的完整方案', status: 'DRAFT', outputKind: 'VIDEO', aspectRatio: '9:16', shotCount: 1, totalDurationMs: 6000 };
+  app.snapshots.get(8).latestPlan = plan;
+  for (let index = 0; index < 100 && !quotes.length; index++) { await new Promise(resolve => setTimeout(resolve, 30)); await settle(); }
+  assert.deepEqual(quotes, [[77, 'SMART']]); assert.ok(app.view.nodes().find(node => node.props.role === 'dialog' && node.props['aria-label'] === '确认并生成完整视频'));
+  assert.equal(workbenchApi.confirm.mock.calls.length, 0); assert.equal(preparations.length, 1);
+  await click(button(app.view, '返回修改')); await settle();
+  assert.equal(app.view.nodes().some(node => node.props.role === 'dialog' && node.props['aria-label'] === '确认并生成完整视频'), false);
+  assert.equal(workbenchApi.confirm.mock.calls.length, 0);
 });

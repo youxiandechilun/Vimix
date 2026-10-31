@@ -101,6 +101,7 @@ public class AnalysisService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "分析需包含摘要与覆盖说明");
         }
         boolean partial = report.uncertainties() != null && !report.uncertainties().isEmpty()
+                || report.visualCoverage() != null && !report.visualCoverage().complete()
                 || (report.transcription() == null
                     ? report.transcript() == null || report.transcript().isEmpty()
                     : !report.transcription().available());

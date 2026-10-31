@@ -99,6 +99,22 @@ class AgentUnitServiceTest {
         var f = new Fixture(24000, false); f.service.start(f.exact(null));
         assertEquals(24000, f.hostRequest().route().maxOutputTokens()); assertEquals(24000, f.storedRoute().maxOutputTokens());
         assertEquals(SYSTEM, f.hostRequest().instructions());
+        assertNull(f.hostRequest().outputSchema());
+    }
+
+    @Test void nativeOutputSchemaReachesHostUnchangedWithoutGrantingAnyBusinessTool() {
+        var f=new Fixture(16000,false);var original=f.exact(8192);
+        Map<String,Object> schema=Map.of("type","object","properties",Map.of("description",Map.of("type","string","maxLength",2000)),
+                "required",List.of("description"),"additionalProperties",false);
+        var request=new AgentUnitService.StartRequest(original.userId(),original.task(),original.projectId(),original.purpose(),
+                original.referenceVideoId(),original.creatorId(),original.agentMessageId(),original.model(),original.reasoningEffort(),
+                "只使用submit_result提交文字结果",original.text(),List.of(),List.of(),List.of(),List.of(),4,8192,false,null,schema);
+        f.service.start(request);var host=f.hostRequest();
+        assertSame(schema,host.outputSchema());assertEquals(schema,host.outputSchema());
+        assertTrue(host.tools().isEmpty());assertTrue(host.skillNames().isEmpty());assertTrue(host.inlineSkills().isEmpty());
+        assertEquals(4,host.maxSteps());assertEquals(8192,host.route().maxOutputTokens());
+        var mapper=JsonMapper.builder().build();
+        assertEquals(mapper.readTree(mapper.writeValueAsString(schema)),mapper.readTree(mapper.writeValueAsString(host)).path("outputSchema"));
     }
 
     @Test void oldSixteenArgumentConstructorKeepsPurposePrefixConfiguredDefaultAndInlineSkills() {
@@ -168,6 +184,17 @@ class AgentUnitServiceTest {
         verify(f.secrets,times(1)).forTextModel(f.model);assertEquals(proof.baseUrl(),f.hostRequest().route().baseUrl());
         assertEquals(Tokens.sha256(f.hostRequest().route().apiKey()),proof.inlineKeySha256());
     }
+    @Test void heartbeatOnlyTouchesTheOriginalTaskWithoutReplacingProgressOrChangingBilling() {
+        var f=new Fixture(16000,false);
+        var unit=mock(com.vimix.workbench.model.WorkbenchRows.AgentUnitRow.class);
+        when(unit.unitId()).thenReturn("original-unit");
+        f.service.heartbeat(unit);
+        verify(f.tasks).touchUnitTask("original-unit",NOW);
+        verify(f.tasks,never()).unitProgress(anyString(),any());
+        verify(f.tasks,never()).updateStatus(anyLong(),anyString(),any(),any(),any());
+        verifyNoInteractions(f.billing,f.host);
+    }
+
     @Test void missingOrMalformedRetainedProofCannotBeInferredFromTodaysRoute() {
         for(Object value:List.of(Map.of(),Map.of("version",1,"baseUrl","https://fixture.invalid","inlineKeySha256","plaintext"),
                 Map.of("version",1,"baseUrl","https://fixture.invalid","connectionId",1.5)))

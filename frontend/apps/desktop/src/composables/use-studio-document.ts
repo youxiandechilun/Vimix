@@ -1,5 +1,6 @@
 import { computed, onBeforeUnmount, ref, watch, type Ref } from "vue";
 import { ApiError, errorMessage, getToken, http } from "@/api/http";
+import { assetApi } from "@/api/modules";
 import { emptyStudio, readStudio, type StudioDocument } from "@/creation/studio-document";
 
 interface StudioRecord { projectId: number; revision: number; document: unknown; updatedAt: string | null }
@@ -89,6 +90,51 @@ export function useStudioDocument(projectId: Ref<number | null>, ownerId: Ref<nu
     journal(); error.value = "登录状态已变化，请重新读取项目后再保存";
   }
 
+  /** URLs are expiring display data. Restore them from owned asset IDs without editing authorship or saving a new revision. */
+  async function refreshPreviewUrls(context: Context): Promise<void> {
+    const stale=(value:string|undefined)=>{
+      if(!value||value.startsWith("blob:")||value.startsWith("data:"))return true;
+      try { const url=new URL(value,"http://preview.invalid");
+        if(!url.pathname.startsWith("/api/v1/public/files/"))return false;
+        const expiry=Number(url.searchParams.get("exp"));return !Number.isFinite(expiry)||expiry*1000<=Date.now()+60_000;
+      } catch { return true; }
+    };
+    type Link={assetId:number;kind:"IMAGE"|"VIDEO";before:string|undefined;read:()=>{assetId:number|undefined;url:string|undefined};write:(url:string)=>void};
+    const links:Link[]=[];
+    const add=(assetId:number|undefined,url:string|undefined,read:Link["read"],write:Link["write"],kind:Link["kind"]="IMAGE")=>{
+      if(Number.isSafeInteger(assetId)&&assetId!>0&&stale(url))links.push({assetId:assetId!,kind,before:url,read,write});
+    };
+    for(const asset of document.value.assets) {
+      const currentAsset=()=>document.value.assets.find(item=>item.id===asset.id);
+      add(asset.assetId,asset.imageUrl,()=>({assetId:currentAsset()?.assetId,url:currentAsset()?.imageUrl}),url=>{const item=currentAsset();if(item)item.imageUrl=url;});
+      add(asset.mainReferenceAssetId,asset.mainReferenceImageUrl,()=>({assetId:currentAsset()?.mainReferenceAssetId,url:currentAsset()?.mainReferenceImageUrl}),url=>{const item=currentAsset();if(item)item.mainReferenceImageUrl=url;});
+      for(const [index,id] of (asset.referenceAssetIds??[]).entries())add(id,asset.referenceImages?.[index],
+        ()=>({assetId:currentAsset()?.referenceAssetIds?.[index],url:currentAsset()?.referenceImages?.[index]}),
+        url=>{const item=currentAsset();if(item?.referenceImages)item.referenceImages[index]=url;});
+    }
+    for(const shot of document.value.shots) {
+      const currentShot=()=>document.value.shots.find(item=>item.id===shot.id);
+      add(shot.imageAssetId,shot.imageUrl,()=>({assetId:currentShot()?.imageAssetId,url:currentShot()?.imageUrl}),url=>{const item=currentShot();if(item)item.imageUrl=url;});
+      add(shot.videoAssetId,shot.videoUrl,()=>({assetId:currentShot()?.videoAssetId,url:currentShot()?.videoUrl}),url=>{const item=currentShot();if(item)item.videoUrl=url;},"VIDEO");
+      add(shot.firstFrameAssetId,shot.firstFrameUrl,()=>({assetId:currentShot()?.firstFrameAssetId,url:currentShot()?.firstFrameUrl}),url=>{const item=currentShot();if(item)item.firstFrameUrl=url;});
+    }
+    const pending=[...new Set(links.map(link=>link.assetId))];let cursor=0;const urls=new Map<number,{kind:string;url:string}>();
+    await Promise.all(Array.from({length:Math.min(6,pending.length)},async()=>{
+      while(cursor<pending.length&&authenticated(context)){
+        const id=pending[cursor++]!;
+        try { const detail=await assetApi.get(id);
+          if(authenticated(context)&&detail.asset.id===id&&["IMAGE","VIDEO"].includes(detail.asset.assetType)&&detail.asset.url)urls.set(id,{kind:detail.asset.assetType,url:detail.asset.url});
+        } catch { /* An unavailable asset keeps its binding and original evidence; never regenerate it on read. */ }
+      }
+    }));
+    if(!authenticated(context))return;
+    let changed=false;suppress=true;
+    try { for(const link of links) {const url=urls.get(link.assetId),now=link.read();
+      if(url?.kind===link.kind&&now.assetId===link.assetId&&now.url===link.before&&url.url!==now.url){link.write(url.url);changed=true;}
+    }} finally {suppress=false;}
+    if(changed)journal();
+  }
+
   async function load(): Promise<void> {
     clearTimeout(saveTimer);
     const id = projectId.value, owner = ownerId.value;
@@ -120,6 +166,7 @@ export function useStudioDocument(projectId: Ref<number | null>, ownerId: Ref<nu
       ready.value = true;
       if (!conflict.value) journal();
       if (dirty.value && !conflict.value) schedule(1200);
+      void refreshPreviewUrls(context);
     } catch (cause) { if (current(context)) error.value = errorMessage(cause); }
     finally { if (current(context)) loading.value = false; }
   }

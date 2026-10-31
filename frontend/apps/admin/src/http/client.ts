@@ -76,6 +76,7 @@ export function createHttpClient(options: ClientOptions): HttpClient {
       const response = await (options.fetch ?? fetch)(`${options.base.replace(/\/$/, "")}/api/admin${path}`, {
         method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: controller.signal,
       });
+      if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
       if (response.status === 401) expireSession(token, isLogin);
       let parsed: unknown;
       try {
@@ -85,6 +86,7 @@ export function createHttpClient(options: ClientOptions): HttpClient {
         if (!response.ok) throw httpError(response.status);
         throw new ApiError("BAD_RESPONSE", "服务返回的数据格式不正确，请稍后重试");
       }
+      if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
       if (!isEnvelope(parsed)) {
         if (!response.ok) throw httpError(response.status);
         throw new ApiError("BAD_RESPONSE", "服务返回的数据结构不完整，请稍后重试");

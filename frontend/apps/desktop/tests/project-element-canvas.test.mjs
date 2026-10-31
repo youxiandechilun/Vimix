@@ -16,6 +16,9 @@ const { ApiError } = await server.ssrLoadModule('/src/api/http.ts');
 const flush = async () => { await settle(); await settle(); await settle(); };
 const deferred = () => { let resolve; let reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 const generate = async state => { await state.prepareGenerate(); await state.generate(); };
+const generateLegacy = async state => { await state.prepareGenerate(true); await state.generate(); };
+const legacyFailure = { id: 80, role: 'AGENT', kind: 'TEXT', status: 'FAILED', chatTask: { id: 79, taskType: 'CHAT', status: 'FAILED', steps: [{ stepType: 'PLAN_SAVE', status: 'FAILED', errorCode: 'PLAN_NOT_SAVED' }] } };
+let canvasOwnerSequence = 61000;
 const element = text => ({ element: { id: 'person', type: 'CHARACTER', name: '人物', description: '创作人物', shots: [] },
   action: text ? 'REPLACE' : 'KEEP', replacement: text ? { kind: 'TEXT', text } : null, stale: false });
 const snapshot = (id = 8, overrides = {}) => ({ projectId: id, projectTitle: `项目 ${id}`, source: 'CREATION', projectMode: 'SAME_STYLE',
@@ -23,7 +26,7 @@ const snapshot = (id = 8, overrides = {}) => ({ projectId: id, projectTitle: `�
 function setup(context, options = {}) {
   setActivePinia(createPinia());
   const errors = []; const successes = []; const calls = { get: [], bind: [], saveElements: [], upload: [], send: [], generated: 0 };
-  const projectId = ref(8); const ownerId = ref(1); const token = ref('isolated-token'); const refreshKey = ref(0);
+  const projectId = ref(8); const ownerId = ref(++canvasOwnerSequence); const token = ref('isolated-token'); const refreshKey = ref(0);
   context.mock.method(useToast(), 'error', value => errors.push(value));
   context.mock.method(useToast(), 'success', value => successes.push(value));
   context.mock.method(assetApi, 'list', async () => ({ list: [], total: 0 }));
@@ -114,15 +117,67 @@ test('生成使用已选文本模型且防重复提交，成功只通知父组�
   pending.resolve([]); await generating; assert.equal(app.calls.generated, 1); assert.equal(app.state.generating.value, false);
 });
 
-test('画布先读取任务和模型并等待明确确认，取消不收费，确认提交专用意图', async context => {
-  const app = setup(context); await flush();
-  await app.state.prepareGenerate();
+test('旧详细稿恢复先读取任务和模型并等待明确确认，取消不收费，确认提交专用意图', async context => {
+  const app = setup(context, { messages: () => [legacyFailure] }); await flush();
+  await app.state.prepareGenerate(true);
   assert.equal(app.state.generationDialogOpen.value, true); assert.equal(app.calls.send.length, 0);
   assert.equal(app.state.generationPreview.value.body.maxPoints, 20);
   app.state.generationDialogOpen.value = false; await app.state.generate(); assert.equal(app.calls.send.length, 0);
-  await app.state.prepareGenerate(); await app.state.generate();
+  await app.state.prepareGenerate(true); await app.state.generate();
   assert.equal(app.calls.send.length, 1); assert.equal(app.calls.send[0][1].intent, 'CANVAS_PLAN');
-  await app.state.prepareGenerate(); await app.state.generate(); assert.equal(app.calls.send.length, 1);
+  await app.state.prepareGenerate(true); await app.state.generate(); assert.equal(app.calls.send.length, 1);
+});
+
+test('聊天补全入口刷新当前来源后复用画布方案请求，空音轨可按原生对白或无声规划', async context => {
+  let fail = true;
+  const app = setup(context, { messages: () => [legacyFailure], get: id => snapshot(id, { source: 'REFERENCE', referenceId: 11, revision: 'a' }),
+    send: () => { if (fail) throw new Error('连接断开'); return []; } });
+  await flush();
+  await app.state.preparePlan(true);
+  assert.equal(app.calls.send.length, 0);
+  const request = app.state.generationPreview.value.body;
+  assert.equal(request.intent, 'CANVAS_PLAN');
+  assert.match(request.text, /当前项目来源.*已确认的修改、过渡与声音处理/);
+  assert.match(request.text, /保存为可编辑方案/);
+  assert.match(request.text, /独立音轨为空不阻塞方案保存.*视频原生对白、待生成的独立配音或无声镜头/);
+  await app.state.generate();
+  app.state.generationDialogOpen.value = false;
+  await app.state.preparePlan(true); fail = false; await app.state.generate();
+  assert.equal(app.calls.send.length, 2);
+  assert.deepEqual(app.calls.send[1], app.calls.send[0], '未知结果重开补全入口仍使用原请求键和参数');
+});
+
+test('续写预览保留原项目和画布，显示真实断点且不重写已保存镜头，未知响应重试复用原授权请求', async context => {
+  const recovery = { id: 88, role: 'AGENT', kind: 'TEXT', status: 'FAILED', content: '未完成', chatTask: { id: 96, taskType: 'CHAT', status: 'FAILED',
+    steps: [{ stepType: 'PLAN_SAVE', errorCode: 'PLAN_NOT_SAVED' }] }, process: { activities: [], draft: {
+      title: '旧信', savedShots: 33, durationSec: 196.312, targetDurationSec: 378.58, complete: false, shots: [] } } };
+  let fail = true;
+  const app = setup(context, { messages: () => [recovery], get: id => snapshot(id, { source: 'REFERENCE', referenceId: 11, revision: 'same-canvas', elements: [element('已确认的人物设定')] }),
+    send: () => { if (fail) throw new Error('连接断开'); return []; } });
+  await flush(); await app.state.preparePlan(true);
+  const preview = app.state.generationPreview.value;
+  assert.equal(preview.recovery.buttonLabel, '继续未完成方案');
+  assert.match(preview.recovery.description, /已保存 33 个分镜，累计 196.312 秒（目标 378.58 秒）/);
+  assert.match(preview.body.text, /服务端已保存的方案进度.*从第 34 镜继续编写.*不重写已保存镜头/);
+  assert.equal(preview.body.intent, 'CANVAS_PLAN'); assert.equal(preview.body.maxPoints, 20);
+  assert.deepEqual(app.calls.send, []); assert.deepEqual(app.calls.bind, []); assert.deepEqual(app.calls.saveElements, []); assert.deepEqual(app.calls.upload, []);
+  assert.equal(app.state.canvas.value.projectId, 8); assert.equal(app.state.canvas.value.referenceId, 11);
+  assert.equal(app.state.canvas.value.elements[0].replacement.text, '已确认的人物设定');
+  await app.state.generate(); app.state.generationDialogOpen.value = false;
+  await app.state.preparePlan(true); fail = false; await app.state.generate();
+  assert.equal(app.calls.send.length, 2); assert.equal(app.calls.send[0][0], 8);
+  assert.deepEqual(app.calls.send[1], app.calls.send[0], '网络结果未知时仍是同一次冻结请求');
+  assert.equal(app.projectId.value, 8); assert.deepEqual(app.calls.bind, []); assert.deepEqual(app.calls.saveElements, []);
+});
+
+test('仅WRITING或没有持久稿的失败仍走补全，任意正文不能伪造断点', async context => {
+  const failed = { id: 1, role: 'AGENT', kind: 'TEXT', status: 'FAILED', content: 'Run time limit reached，已保存88镜',
+    chatTask: { id: 96, taskType: 'CHAT', status: 'FAILED', steps: [{ stepType: 'PLAN_SAVE', errorCode: 'PLAN_NOT_SAVED' }] },
+    process: { activities: [], draft: { savedShots: 0, durationSec: 0, targetDurationSec: 378.58, complete: false, shots: [{ shotNo: 1, state: 'WRITING' }] } } };
+  const app = setup(context, { messages: () => [failed] }); await flush(); await app.state.preparePlan(true);
+  assert.equal(app.state.generationPreview.value.recovery.buttonLabel, '补全可编辑方案');
+  assert.doesNotMatch(app.state.generationPreview.value.body.text, /从第|已保存88镜|服务端已保存的方案进度/);
+  assert.equal(app.calls.send.length, 0);
 });
 
 test('运行、待核实或暂停任务均阻止画布新建方案，已有结果仍能读取', async context => {
@@ -136,13 +191,13 @@ test('运行、待核实或暂停任务均阻止画布新建方案，已有结�
   }
   assert.equal(app.calls.send.length, 0);
   messages = [{ task: { ...task, continuationTaskId: 9 }, chatTask: null }, { task: { ...task, id: 9, status: 'SUCCEEDED', canResume: false }, chatTask: null }];
-  await app.state.load(); await app.state.prepareGenerate(); assert.equal(app.state.generationDialogOpen.value, true);
+  await app.state.load(); await app.state.prepareGenerate(); assert.equal(app.state.generationDialogOpen.value, false); assert.equal(app.calls.send[0][1].intent, 'QUICK_PLAN');
 });
 
 test('确认前其他入口启动任务则复检拦截，任务读取失败也不提交', async context => {
-  let messages = []; let fail = false;
+  let messages = [legacyFailure]; let fail = false;
   const app = setup(context, { messages: () => { if (fail) throw new Error('状态读取失败'); return messages; } }); await flush();
-  await app.state.prepareGenerate();
+  await app.state.prepareGenerate(true);
   messages = [{ task: null, chatTask: { id: 11, taskType: 'CHAT', status: 'RUNNING' } }];
   await app.state.generate(); assert.equal(app.calls.send.length, 0); assert.match(app.state.generationError.value, /仍在执行/);
   messages = []; fail = true; await app.state.generate();
@@ -151,23 +206,24 @@ test('确认前其他入口启动任务则复检拦截，任务读取失败也�
 
 test('画布未知提交结果重开后保留原请求键，画布变更不得提交旧预览', async context => {
   let fail = true;
-  const app = setup(context, { get: id => snapshot(id, { revision: 'a' }), send: () => { if (fail) throw new Error('连接断开'); return []; } }); await flush();
-  await generate(app.state); assert.match(app.state.generationError.value, /连接断开/);
-  app.state.generationDialogOpen.value = false; await app.state.prepareGenerate(); fail = false; await app.state.generate();
+  const app = setup(context, { messages: () => [legacyFailure], get: id => snapshot(id, { revision: 'a' }), send: () => { if (fail) throw new Error('连接断开'); return []; } }); await flush();
+  await generateLegacy(app.state); assert.match(app.state.generationError.value, /连接断开/);
+  app.state.generationDialogOpen.value = false; await app.state.prepareGenerate(true); fail = false; await app.state.generate();
   assert.equal(app.calls.send.length, 2); assert.deepEqual(app.calls.send[0], app.calls.send[1]);
-  await app.state.load(); await app.state.prepareGenerate(); app.state.canvas.value.revision = 'b';
+  await app.state.load(); await app.state.prepareGenerate(true); app.state.canvas.value.revision = 'b';
   await app.state.generate(); assert.equal(app.calls.send.length, 2); assert.match(app.state.generationError.value, /画布已更新/);
 });
 
 test('明确4xx拒绝丢弃旧授权请求键，重新确认使用新key；5xx仍保留同次请求', async context => {
   let status = 409;
-  const app = setup(context, { send: () => { if (status) throw new ApiError('VERSION_CONFLICT', '原任务执行中', status, null, ''); return []; } }); await flush();
-  await generate(app.state);
+  const app = setup(context, { messages: () => [legacyFailure], send: () => { if (status) throw new ApiError('VERSION_CONFLICT', '原任务执行中', status, null, ''); return []; } }); await flush();
+  await generateLegacy(app.state);
   assert.equal(app.state.generationPreview.value, null); assert.equal(app.state.generationDialogOpen.value, false);
   assert.match(app.errors.at(-1), /原任务执行中/);
   const firstKey = app.calls.send[0][1].clientMessageId;
-  status = 503; await generate(app.state);
+  status = 503; await app.state.retryPrepareGenerate(); await app.state.generate();
   assert.notEqual(app.calls.send[1][1].clientMessageId, firstKey);
+  assert.equal(app.calls.send[1][1].intent, 'CANVAS_PLAN', '页内重试仍延续旧详细稿，不切换成总体方案');
   assert.ok(app.state.generationPreview.value); assert.equal(app.state.generationDialogOpen.value, true);
   status = 0; await app.state.generate();
   assert.equal(app.calls.send[2][1].clientMessageId, app.calls.send[1][1].clientMessageId);

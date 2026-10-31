@@ -5,6 +5,7 @@
   "description": "Vimix 管理后台（Vue 3 + Element Plus）",
   "type": "module",
   "scripts": {
+    "test": "node --test --test-concurrency=2",
     "dev": "vite --port 18174 --strictPort",
     "build": "vue-tsc --noEmit -p tsconfig.json && vite build",
     "typecheck": "vue-tsc --noEmit -p tsconfig.json"

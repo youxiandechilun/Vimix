@@ -44,8 +44,11 @@ public class UserTaskService {
 
     public UserTaskActivity activity(long userId, long taskId) {
         UserTaskRow row = mapper.findOwned(userId, taskId).orElseThrow(BusinessException::notFound);
+        var content = mapper.stepContentsOwned(userId,taskId).stream()
+                .filter(item -> item.summary()!=null && !item.summary().isBlank())
+                .collect(java.util.stream.Collectors.toMap(item->item.stepId(),item->item.summary()));
         var steps = mapper.stepsOwned(userId, taskId).stream().map(step -> new UserTaskStepView(step.id(), step.stepNo(),
-                step.stepType(), step.status(), switch (step.status()) {
+                step.stepType(), step.status(), (content.containsKey(step.id()) ? content.get(step.id()) + " · " : "") + switch (step.status()) {
                     case "QUEUED" -> "等待执行";
                     case "SUCCEEDED" -> "已完成";
                     case "FAILED" -> "执行失败";
@@ -101,7 +104,7 @@ public class UserTaskService {
         return new UserTaskView(row.id(), row.taskType(), row.status(), title, progress(row), row.progressDone(),
                 row.progressTotal(), delivery==null ? error(row.taskType(), row.status(), row.errorCode(), row.internalErrorMessage()) : delivery,
                 row.referenceVideoId(), row.projectId(), row.createdAt(), row.updatedAt(), row.creatorId(),
-                row.creatorName(), row.inputTokens(), row.outputTokens(), row.canCancel(), row.analysisId(), row.hasConversation());
+                row.creatorName(), row.inputTokens(), row.outputTokens(), row.canCancel(), row.analysisId(), row.hasConversation(), safeErrorCode(row.errorCode()));
     }
 
     private static String progress(UserTaskRow row) {
@@ -178,13 +181,20 @@ public class UserTaskService {
             case "MEDIA_NOT_SUBMITTED" -> "执行已中断，本单位尚未提交，未扣积分";
             case "PREPARATION_INTERRUPTED" -> "服务重启中断了准备过程，文字模型未启动，已释放文字预算，请重新提交";
             case "UNIT_STALE" -> "模型结果暂未确认，正在等待原任务结果，请勿重复提交";
+            case "UNIT_START_UNKNOWN", "STUDIO_START_UNKNOWN" -> "正在核实原文字请求，已收到内容和授权记录保留";
+            case "STUDIO_RESULT_INVALID" -> "模型结果未通过结构或原文校验，原草稿保留，可返回创作工坊查看";
+            case "STUDIO_MODEL_FAILED" -> "本轮文字任务未完成，原草稿和已收到内容保留";
+            case "STUDIO_MODEL_TIMEOUT" -> "模型响应超时，原草稿保留，可稍后继续";
+            case "WAITING_STOPPED" -> "已结束原结果等待，已有内容保留；原用量记录继续保留，可重新授权继续";
             default -> "UNKNOWN".equals(status) ? "结果待确认，请勿重复提交" : knownError(code);
         };
     }
 
     private static String safeErrorCode(String code) {
         if (code == null) return null;
-        if (Set.of("PREPARATION_INTERRUPTED", "PREPARATION_CANCELLED", "UNIT_STALE", "RUNNER_ERROR", "GENERATION_FAILED",
+        if (Set.of("PREPARATION_INTERRUPTED", "PREPARATION_CANCELLED", "UNIT_STALE", "UNIT_START_UNKNOWN", "UNIT_FAILED", "UNIT_INTERRUPTED",
+                "UNIT_CANCELLED", "WAITING_STOPPED", "PLAN_NOT_SAVED", "OUTLINE_NOT_SAVED", "CHAT_PREPARATION_FAILED",
+                "STUDIO_MODEL_FAILED", "STUDIO_MODEL_TIMEOUT", "STUDIO_NOT_STARTED", "STUDIO_START_UNKNOWN", "STUDIO_RESULT_INVALID", "RUNNER_ERROR", "GENERATION_FAILED",
                 "COMPOSE_FAILED", "PLAN_CHANGED", "ADAPTER_MISSING", "RESULT_UNKNOWN", "RESULT_DOWNLOAD_PENDING", "RESULT_DOWNLOAD_FAILED", "CONTENT_REJECTED",
                 "PROVIDER_REJECTED", "PROVIDER_UNAVAILABLE", "MEDIA_RECONCILIATION_EXPIRED", "MEDIA_NOT_SUBMITTED", "VIDEO_QUALITY_BLOCKED", "AUDIO_TIMING_BLOCKED").contains(code)) return code;
         if (AnalysisPreparationError.messageForCode(code) != null) return code;

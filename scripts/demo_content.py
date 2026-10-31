@@ -2,12 +2,13 @@
 
 只在 local 环境运行；分析与规则走真实业务链路（开发模拟文本模型），素材为本机生成的测试媒体，均带开发标记。
 可重复执行：已存在的内容不会重复创建。
-用法：python scripts\\demo_content.py
+用法：python scripts\\demo_content.py --run
 """
 
 from __future__ import annotations
 
 import json
+import argparse
 import shutil
 import subprocess
 import sys
@@ -18,6 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from local_e2e import BASE, OPENER, Api, wait  # noqa: E402
+from acceptance_support import add_run_flag, require_run, development_credentials, require_dev_preferences
 
 ROOT = Path(__file__).resolve().parents[1]
 HERO = ROOT / "frontend" / "apps" / "desktop" / "src" / "assets"
@@ -45,7 +47,7 @@ def ffmpeg(*args: str) -> None:
     subprocess.run([shutil.which("ffmpeg") or "ffmpeg", "-y", "-loglevel", "error", *args], check=True)
 
 
-def ensure_analyses(api: Api, creator_id: int, count: int) -> list[int]:
+def ensure_analyses(api: Api, creator_id: int, count: int, text_model_id: int) -> list[int]:
     refs = api.ok("GET", f"/references?creatorId={creator_id}&page=1&pageSize=20")["list"]
     done: list[int] = []
     for ref in refs:
@@ -60,7 +62,7 @@ def ensure_analyses(api: Api, creator_id: int, count: int) -> list[int]:
         except SystemExit as error:
             print(f"  参考视频 {ref['id']} 媒体获取失败，跳过：{error}")
             continue
-        task = api.ok("POST", f"/references/{ref['id']}/analysis", {"idempotencyKey": uuid.uuid4().hex})
+        task = api.ok("POST", f"/references/{ref['id']}/analysis", {"idempotencyKey": uuid.uuid4().hex, "modelId": text_model_id})
         print(f"  参考视频 {ref['id']} 分析任务 {task['id']}")
         final = wait(lambda: (t := api.ok("GET", f"/tasks/{task['id']}"))["status"] in ("SUCCEEDED", "PARTIAL", "FAILED", "CANCELLED") and t,
                      timeout=600, interval=3)
@@ -75,8 +77,14 @@ def ensure_analyses(api: Api, creator_id: int, count: int) -> list[int]:
 
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_run_flag(parser)
+    args = parser.parse_args()
+    require_run(parser, args)
     api = Api()
-    api.token = api.ok("POST", "/auth/login/password", {"identifier": "demo", "password": "Vimix-Demo-2026"})["token"]
+    username, password = development_credentials()
+    api.token = api.ok("POST", "/auth/login/password", {"identifier": username, "password": password})["token"]
+    models = require_dev_preferences(api, ("TEXT",))
     creators = api.ok("GET", "/creators")
     if not creators:
         raise SystemExit("开发账号还没有博主，请先运行 scripts\\local_e2e.py")
@@ -88,7 +96,7 @@ def main() -> int:
          not in ("QUEUED", "RUNNING"), timeout=300, interval=3)
 
     print("1) 参考视频分析")
-    analyses = ensure_analyses(api, creator["id"], 3)
+    analyses = ensure_analyses(api, creator["id"], 3, models["TEXT"])
     print(f"  已有分析 {len(analyses)} 份")
 
     print("1b) 评论")
@@ -101,7 +109,7 @@ def main() -> int:
     print("2) 创作规则")
     if not api.ok("GET", f"/creators/{creator['id']}/rules") and len(analyses) >= 2:
         task = api.ok("POST", f"/creators/{creator['id']}/rules/distill",
-                      {"seriesName": "日常情感短片", "analysisIds": analyses, "idempotencyKey": uuid.uuid4().hex})
+                      {"seriesName": "日常情感短片", "analysisIds": analyses, "modelId": models["TEXT"], "idempotencyKey": uuid.uuid4().hex})
         wait(lambda: api.ok("GET", f"/tasks/{task['id']}")["status"] in ("SUCCEEDED", "PARTIAL", "FAILED"), timeout=600, interval=3)
     rules = api.ok("GET", f"/creators/{creator['id']}/rules")
     print(f"  规则 {len(rules)} 条")

@@ -5,7 +5,7 @@ import VIcon from "@/components/common/VIcon.vue";
 import { errorMessage } from "@/api/http";
 import { dateTime } from "@/utils/format";
 import { taskApi, type TaskActivity } from "../task-api";
-import { TASK_STATUSES, taskStepLabel } from "../task-display";
+import { TASK_STATUSES, taskStepLabel, needsTaskRefresh } from "../task-display";
 
 const props = defineProps<{ taskId: number | null }>();
 const emit = defineEmits<{ close: [] }>();
@@ -13,8 +13,10 @@ const activity = ref<TaskActivity | null>(null);
 const loading = ref(false);
 const error = ref<string | null>(null);
 let controller: AbortController | null = null;
+let pollTimer: ReturnType<typeof setTimeout> | undefined;
 
 function stop(): void {
+  if(pollTimer)clearTimeout(pollTimer);pollTimer=undefined;
   controller?.abort();
   controller = null;
   loading.value = false;
@@ -36,7 +38,10 @@ async function load(): Promise<void> {
   error.value = null;
   try {
     const result = await taskApi.activity(props.taskId, current.signal);
-    if (!current.signal.aborted) activity.value = result;
+    if (!current.signal.aborted) {
+      activity.value = result;
+      if(needsTaskRefresh(result.task))pollTimer=setTimeout(()=>{void load();},3000);
+    }
   } catch (cause) {
     if (!current.signal.aborted) error.value = errorMessage(cause);
   } finally {
@@ -58,7 +63,8 @@ onBeforeUnmount(stop);
     <template v-if="activity">
       <h3>{{ activity.task.title }}</h3>
       <div class="summary"><span class="tag" :class="{ danger: activity.task.status === 'FAILED' }">{{ TASK_STATUSES[activity.task.status] || activity.task.status }}</span>
-        <span>{{ activity.task.progressText }}</span></div>
+        <span>{{ activity.task.progressText }}</span><span v-if="needsTaskRefresh(activity.task)" class="live-note">自动更新中</span></div>
+      <p class="task-time">提交 {{ dateTime(activity.task.createdAt) }} · 更新 {{ dateTime(activity.task.updatedAt) }}</p>
       <p v-if="activity.task.errorMessage" class="activity-error">{{ activity.task.errorMessage }}</p>
       <p v-if="activity.errorCode" class="error-code">错误代码：{{ activity.errorCode }}</p>
       <ol v-if="activity.steps.length" class="steps">
@@ -92,4 +98,5 @@ h3 { margin: 0 0 14px; font-size: 15px; font-weight: 500; line-height: 1.65; ove
 .steps .activity-error { color: var(--danger); }
 .step-time { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 8px; font-size: 11px; color: var(--muted); }
 .no-steps { margin: 32px 0; color: var(--muted); font-size: 13px; }
+.live-note,.task-time{font-size:11px;color:var(--muted);line-height:1.8}.steps p{white-space:pre-wrap}
 </style>

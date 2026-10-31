@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import VIcon from "@/components/common/VIcon.vue";
 import CandidateTile from "./CandidateTile.vue";
 import DiscardedCandidates from "./DiscardedCandidates.vue";
 import VideoQualityReviews from "./VideoQualityReviews.vue";
+import AudioTimingRepairNote from "./AudioTimingRepairNote.vue";
+import AutomaticRepairAction from "./AutomaticRepairAction.vue";
+import { canRepairAudioPlan, terminalQualityPause } from "@/utils/generation-guard";
 import type { CandidateView, TaskView } from "@/types/content";
 import type { TaskRecoveryFeedback } from "@/composables/use-task-result-recovery";
 
@@ -12,13 +15,20 @@ const props = withDefaults(defineProps<{ task: TaskView; candidateBusyIds?: numb
 const emit = defineEmits<{ cancel: []; save: [c: CandidateView]; discard: [c: CandidateView]; select: [c: CandidateView, selected: boolean];
   restore: [c: CandidateView]; restoreAll: [candidates: CandidateView[]]; modify: [c: CandidateView]; optimize: [c: CandidateView]; chooseImage: [c: CandidateView];
   reference: [c: CandidateView]; addAudio: [c: CandidateView];
-  discardRest: []; compose: []; adjust: []; continueVideo: []; resume: []; recover: []; openPlan: [planId: number]; viewTask: [taskId: number] }>();
-const expanded = ref(false);
+  discardRest: []; compose: []; adjust: []; adjustPlan: []; continueVideo: []; resume: []; recover: []; repairChanged: []; openPlan: [planId: number]; viewTask: [taskId: number] }>();
+const expanded = ref(false), stepPage = ref(0), resultPage = ref(0);
+const resultKind = ref('ALL');
+const stepPages = computed(() => Math.max(1, Math.ceil(props.task.steps.length / 8)));
+const pageSteps = computed(() => props.task.steps.slice(stepPage.value * 8, (stepPage.value + 1) * 8));
+watch(() => props.task.id, () => { expanded.value = false; stepPage.value = 0; resultPage.value = 0; resultKind.value = 'ALL'; });
+watch(stepPages, n => { stepPage.value = Math.min(stepPage.value, n - 1); });
 const notSubmitted = (step: TaskView["steps"][number]) => ["DEPENDENCY_FAILED", "MEDIA_NOT_SUBMITTED", "VIDEO_QUALITY_BLOCKED", "AUDIO_TIMING_BLOCKED"].includes(step.errorCode ?? "");
 
 const running = computed(() => ["QUEUED", "RUNNING", "CANCEL_REQUESTED"].includes(props.task.status));
 const recovering = computed(() => props.recoveryBusy || props.task.recoveryInProgress === true);
 const automatic = computed(() => ["AUTO", "CONTINUOUS", "SMART"].includes(props.task.generationStage ?? ''));
+const audioRepair = computed(() => canRepairAudioPlan(props.task));
+const qualityRepair = computed(() => terminalQualityPause(props.task));
 const isImageDesign = computed(() => ["IMAGE", "POSTER", "PRODUCT_IMAGE"].includes(props.task.outputKind ?? ""));
 const title = computed(() => props.task.taskType === "SPEECH" ? "生成口播配音" : props.task.taskType === "VIDEO_REVIEW" ? "视频内容验收" : props.task.outputKind === "IMAGE" ? "生成图片" : ["POSTER", "PRODUCT_IMAGE"].includes(props.task.outputKind ?? "") ? "生成宣传图片" : props.task.taskType === "COMPOSE" ? "合成成片" : props.task.generationStage === "SMART" ? "按分镜生成视频" : props.task.generationStage === "CONTINUOUS" ? "连续生成视频" : props.task.generationStage === "AUTO" ? "自动生成分镜" : props.task.generationStage === "IMAGES" ? "生成图片" : props.task.generationStage === "VIDEOS" ? "生成视频" : props.task.taskType === "REDO_SHOT" ? "重做镜头" : "生成镜头");
 const stepKind = (type: string) => type === 'IMAGE' ? '图片' : type === 'SPEECH' ? '独立配音' : '视频';
@@ -43,6 +53,11 @@ const summary = computed(() => {
 const taskDetail = computed(() => [summary.value, !props.task.recoveredResultCount ? props.task.errorMessage : ""]
   .filter(Boolean).join(" · ") || (running.value ? props.task.progressText : ""));
 const visible = computed(() => props.task.candidates.filter((c) => c.status !== "DISCARDED"));
+const filteredResults = computed(() => visible.value.filter(c => resultKind.value === 'ALL' || c.kind === resultKind.value));
+const resultPages = computed(() => Math.max(1, Math.ceil(filteredResults.value.length / 6)));
+const pageResults = computed(() => filteredResults.value.slice(resultPage.value * 6, (resultPage.value + 1) * 6));
+watch(resultPages, n => { resultPage.value = Math.min(resultPage.value, n - 1); });
+watch(resultKind, () => { resultPage.value = 0; });
 const deliverySummary = computed(() => {
   const parts = [["IMAGE", "张图片"], ["VIDEO", "段视频"], ["AUDIO", "段音频"]]
     .flatMap(([kind, label]) => { const count = props.task.candidates.filter(candidate => candidate.kind === kind).length; return count ? [`${count} ${label}`] : []; });
@@ -81,33 +96,39 @@ const stepStatus: Record<string, string> = { QUEUED: "等待", RUNNING: "处理�
       <button v-if="running && task.taskType === 'CHAT'" type="button" class="link-btn muted-btn" @click="emit('cancel')">取消任务</button>
     </div>
     <ol v-if="expanded" class="steps">
-      <li v-for="s in task.steps" :key="s.stepNo">
+      <li v-for="s in pageSteps" :key="s.stepNo">
         <span class="no">{{ s.stepNo }}</span>
         <span class="grow">{{ isImageDesign && s.stepType === 'IMAGE' ? '图片' : `镜头 ${s.shotNo ?? '-'} · ${stepKind(s.stepType)}` }}</span>
         <span class="tag" :class="s.resultRecovered ? '' : notSubmitted(s) ? 'gray' : s.status === 'FAILED' ? 'danger' : s.status === 'SUCCEEDED' ? '' : 'gray'">{{ s.resultRecovered ? '已找回' : notSubmitted(s) ? '未提交' : stepStatus[s.status] ?? s.status }}</span>
         <span v-if="s.errorMessage && !s.resultRecovered" class="muted small err">{{ s.errorMessage }}</span>
       </li>
+      <li v-if="stepPages > 1" class="pager"><button class="btn sm" :disabled="stepPage === 0" @click="stepPage--">上一页</button><span>第 {{ stepPage + 1 }} / {{ stepPages }} 页 · 共 {{ task.steps.length }} 步</span><button class="btn sm" :disabled="stepPage + 1 >= stepPages" @click="stepPage++">下一页</button></li>
     </ol>
     <VideoQualityReviews :task="task" @accepted="emit('viewTask', task.id)" />
     <div v-if="automatic" class="actions">
       <span class="muted small">{{ deliverySummary }}</span>
       <button v-if="task.planVersionId" type="button" class="btn" @click="emit('openPlan', task.planVersionId)">查看原方案</button>
       <button v-if="task.continuationTaskId" type="button" class="btn soft" @click="emit('viewTask', task.continuationTaskId)">查看后续任务</button>
-      <button v-else-if="task.canResume" type="button" class="btn primary" :disabled="recovering" @click="emit('resume')"><VIcon name="play-fill" :size="14" />继续生成</button>
+      <AutomaticRepairAction v-else-if="qualityRepair" :task="task" @changed="emit('repairChanged')" @view-task="emit('viewTask',$event)" />
+      <button v-else-if="audioRepair" type="button" class="btn primary" :disabled="recovering || !task.planVersionId" @click="emit('adjustPlan')">调整方案</button>
+      <button v-else-if="task.canResume" type="button" class="btn primary" :disabled="recovering" @click="emit('resume')"><VIcon name="play-fill" :size="14" />{{ task.audioTimingRepair?.autoAdaptable ? '自动适配并继续' : '继续生成' }}</button>
     </div>
+    <AudioTimingRepairNote v-if="audioRepair" :repair="task.audioTimingRepair" />
     <div v-if="task.canRecoverResult || recovering" class="recovery-actions">
       <button type="button" class="btn soft sm" :disabled="recovering" @click="emit('recover')"><VIcon name="refresh" :size="14" />{{ recovering ? '正在核实并取回…' : '核实并找回结果' }}</button>
     </div>
     <p v-if="recoveryFeedback?.failed" class="recovery-feedback failed" role="alert">{{ recoveryFeedback.text }}</p>
     <p v-if="automatic && !task.canResume && !task.continuationTaskId && task.resumeUnavailableReason && ['PARTIAL', 'FAILED', 'UNKNOWN'].includes(task.status)" class="automatic-note muted">{{ task.resumeUnavailableReason }}</p>
-    <details v-if="automatic && visible.length" class="process-results" :open="!running">
+    <div v-if="visible.length > 6" class="result-controls"><label>结果类型 <select v-model="resultKind" aria-label="筛选生成结果"><option value="ALL">全部</option><option value="VIDEO">视频</option><option value="IMAGE">图片</option><option value="AUDIO">音频</option></select></label><span>{{ filteredResults.length }} 项结果，每页最多 6 项</span></div>
+    <details v-if="automatic && visible.length" class="process-results" >
       <summary>查看已生成结果 · {{ resultSummary }}</summary>
-      <div class="tiles"><CandidateTile v-for="c in visible" :key="c.id" :candidate="c" :busy="candidateBusyIds.includes(c.id)" managed :allow-video-select="false" @save="emit('save', c)" @reference="emit('reference', c)" /></div>
+      <div class="tiles"><CandidateTile v-for="c in pageResults" :key="c.id" :candidate="c" :busy="candidateBusyIds.includes(c.id)" managed :allow-video-select="false" @save="emit('save', c)" @reference="emit('reference', c)" /></div>
     </details>
     <div v-else-if="visible.length" class="tiles">
-      <CandidateTile v-for="c in visible" :key="c.id" :candidate="c" :busy="candidateBusyIds.includes(c.id)" :allow-video-select="!['IMAGE', 'POSTER', 'PRODUCT_IMAGE'].includes(task.outputKind ?? '')" @save="emit('save', c)" @discard="emit('discard', c)"
+      <CandidateTile v-for="c in pageResults" :key="c.id" :candidate="c" :busy="candidateBusyIds.includes(c.id)" :allow-video-select="!['IMAGE', 'POSTER', 'PRODUCT_IMAGE'].includes(task.outputKind ?? '')" @save="emit('save', c)" @discard="emit('discard', c)"
                      @select="(v) => emit('select', c, v)" @modify="emit('modify', c)" @optimize="emit('optimize', c)" @choose-image="emit('chooseImage', c)" @reference="emit('reference', c)" @add-audio="emit('addAudio', c)" />
     </div>
+    <div v-if="resultPages > 1" class="pager"><button class="btn sm" :disabled="resultPage === 0" @click="resultPage--">上一页结果</button><span>{{ resultPage + 1 }} / {{ resultPages }}</span><button class="btn sm" :disabled="resultPage + 1 >= resultPages" @click="resultPage++">下一页结果</button></div>
     <DiscardedCandidates :candidates="discarded" :busy-ids="candidateBusyIds" @restore="(c) => emit('restore', c)" @restore-all="(candidates) => emit('restoreAll', candidates)" />
     <div v-if="reviewImages" class="image-review">
       <div class="review-copy"><strong>确认图片后再生成视频</strong><span class="muted">{{ selectedImages ? `已选 ${selectedImages} 张视频首帧` : '逐张选择视频首帧；需要调整时可先修改或优化。' }}</span></div>
@@ -124,6 +145,9 @@ const stepStatus: Record<string, string> = { QUEUED: "等待", RUNNING: "处理�
 </template>
 
 <style scoped>
+.pager, .result-controls { display:flex; align-items:center; gap:12px; flex-wrap:wrap; font-size:12px; color:var(--text-2); }
+.steps { max-height:360px; overflow:auto; }
+.tiles { max-height:460px; overflow:auto; }
 .task { display: flex; flex-direction: column; gap: 10px; width: 100%; min-width: 0; }
 .bar { display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-radius: 12px; box-shadow: none; }
 .ring { width: 40px; height: 40px; transform: rotate(-90deg); flex: none; }

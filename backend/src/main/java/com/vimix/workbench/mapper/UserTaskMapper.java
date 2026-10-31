@@ -3,6 +3,7 @@ package com.vimix.workbench.mapper;
 import com.vimix.workbench.model.UserTaskModels.UserTaskRow;
 import com.vimix.workbench.model.UserTaskModels.TaskListQuery;
 import com.vimix.workbench.model.UserTaskModels.UserTaskStepRow;
+import com.vimix.workbench.model.UserTaskModels.UserTaskStepContent;
 import java.util.List;
 import java.util.Optional;
 import org.apache.ibatis.annotations.Delete;
@@ -14,12 +15,25 @@ import org.apache.ibatis.annotations.Select;
 /** 用户任务查询与计数共享相同的租户和筛选条件。 */
 @Mapper
 public interface UserTaskMapper {
-    String TITLE = "COALESCE(NULLIF(p.title,''), NULLIF(r.title,''), NULLIF(c.nickname,''))";
+    String STUDIO_OPERATION = "CASE sa.operation WHEN 'SCRIPT_CREATE' THEN '创作剧本' WHEN 'SCRIPT_RECOMMEND' THEN '推荐剧本设定' WHEN 'ORIGINAL_ASSET_DESCRIPTION' THEN '优化描述' WHEN 'ASSET_DESCRIPTION' THEN '优化描述'"
+            + " WHEN 'ORIGINAL_ASSETS' THEN '识别角色、场景与物品' WHEN 'ASSETS' THEN '识别角色、场景与物品'"
+            + " WHEN 'ORIGINAL_ASSET_COVERAGE' THEN '核对素材完整性' WHEN 'ASSET_AUDIT' THEN '补全设定'"
+            + " WHEN 'ORIGINAL_STORYBOARD_CALIBRATION' THEN '校准全片素材与场景'"
+            + " WHEN 'ORIGINAL_STORYBOARD_REORDER' THEN '重排问题镜头' ELSE '编排分镜' END";
+    String STUDIO_TARGET = "NULLIF(JSON_UNQUOTE(JSON_EXTRACT(sa.source_document,'$.targetAsset.name')),'')";
+    String TITLE = "CASE WHEN sa.task_id IS NOT NULL THEN CONCAT(" + STUDIO_OPERATION
+            + ",CASE WHEN " + STUDIO_TARGET + " IS NOT NULL THEN CONCAT(' · '," + STUDIO_TARGET + ") ELSE '' END"
+            + ",' · ',COALESCE(NULLIF(p.title,''),'当前项目')) WHEN sp.plan_id IS NOT NULL"
+            + " THEN COALESCE(NULLIF(pv.title,''),NULLIF(p.title,''))"
+            + " ELSE COALESCE(NULLIF(p.title,''),NULLIF(r.title,''),NULLIF(c.nickname,'')) END";
     String STATUS = "CASE WHEN t.status='SUCCEEDED' AND av.state IN ('WAITING','COMPOSING') THEN 'RUNNING'"
             + " WHEN t.status='SUCCEEDED' AND av.state='FAILED' THEN 'PARTIAL' ELSE t.status END";
     String FROM = " FROM user_task_entry entry JOIN business_task t ON t.id = entry.task_id AND t.user_id = entry.user_id"
             + " LEFT JOIN reference_video r ON r.id = t.reference_video_id AND r.user_id = t.user_id"
             + " LEFT JOIN project p ON p.id = t.project_id AND p.user_id = t.user_id"
+            + " LEFT JOIN project_studio_ai sa ON sa.task_id=t.id AND sa.project_id=p.id"
+            + " LEFT JOIN plan_version pv ON pv.id=t.plan_version_id AND pv.project_id=p.id"
+            + " LEFT JOIN project_studio_plan sp ON sp.plan_id=pv.id"
             + " LEFT JOIN agent_unit u ON u.unit_id = (SELECT x.unit_id FROM agent_unit x"
             + " WHERE x.task_id = t.id AND x.user_id = t.user_id ORDER BY x.created_at DESC, x.unit_id DESC LIMIT 1)"
             + " LEFT JOIN creator c ON c.id = COALESCE(p.creator_id, r.creator_id, u.creator_id) AND c.user_id = t.user_id"
@@ -91,6 +105,18 @@ public interface UserTaskMapper {
             + " JOIN user_task_entry entry ON entry.task_id = t.id AND entry.user_id = t.user_id"
             + " WHERE t.user_id = #{userId} AND t.id = #{id} ORDER BY s.step_no, s.id")
     List<UserTaskStepRow> stepsOwned(@Param("userId") long userId, @Param("id") long id);
+
+    /** Human-readable input content comes from the frozen plan, never provider exception text. */
+    @Select("SELECT s.id AS step_id, CASE WHEN ps.id IS NOT NULL THEN"
+            + " CONCAT(COALESCE(NULLIF(ps.subtitle,''),CONCAT('镜头 ',ps.shot_no)),' · ',LEFT(ps.visual,240))"
+            + " WHEN sa.task_id IS NOT NULL THEN CONCAT(" + STUDIO_OPERATION
+            + ",COALESCE(CONCAT(' · '," + STUDIO_TARGET + "),'')) ELSE NULL END AS summary"
+            + " FROM task_step s JOIN business_task t ON t.id=s.task_id"
+            + " JOIN user_task_entry entry ON entry.task_id=t.id AND entry.user_id=t.user_id"
+            + " LEFT JOIN plan_shot ps ON ps.id=s.shot_id AND ps.plan_version_id=t.plan_version_id"
+            + " LEFT JOIN project_studio_ai sa ON sa.task_id=t.id AND sa.project_id=t.project_id"
+            + " WHERE t.user_id=#{userId} AND t.id=#{id} ORDER BY s.step_no,s.id")
+    List<UserTaskStepContent> stepContentsOwned(@Param("userId") long userId, @Param("id") long id);
 
     @Insert("INSERT INTO user_task_entry (task_id, user_id) VALUES (#{taskId}, #{userId})")
     int insertEntry(@Param("userId") long userId, @Param("taskId") long taskId);

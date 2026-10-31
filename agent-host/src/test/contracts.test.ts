@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SkillManager } from "@local/agent-foundation";
-import { ContractError, INLINE_SKILL_MAX_BYTES, parseUnitRequest } from "../contracts.js";
+import { ContractError, INLINE_SKILL_MAX_BYTES, UNIT_IMAGE_LIMIT, parseUnitRequest } from "../contracts.js";
 
 const base = {
   unitId: "u0123456789abcdef",
@@ -19,6 +19,21 @@ const skill = (name: string, body = "## 创作策略\n先抛问题") =>
 
 test("未提供 inlineSkills 时为空数组", () => {
   assert.deepEqual(parseUnitRequest(base).inlineSkills, []);
+});
+
+test("单元标识在接受任务前使用与持久目录一致的约束校验", () => {
+  for (const unitId of ["", "short", "../invalid-unit", "u_invalid unit", "u_invalid\n", "u".repeat(65)]) {
+    assert.throws(() => parseUnitRequest({ ...base, unitId }), ContractError);
+  }
+  assert.equal(parseUnitRequest({ ...base, unitId: "u_valid-123" }).unitId, "u_valid-123");
+});
+
+test("图片输入拒绝错误类型和超限数组，不静默丢弃参考图", () => {
+  const image = { name: "reference", mimeType: "image/png", base64: "aGVsbG8=" };
+  assert.equal(parseUnitRequest({ ...base, images: Array(UNIT_IMAGE_LIMIT).fill(image) }).images.length, UNIT_IMAGE_LIMIT);
+  for (const images of [{}, "reference", Array(UNIT_IMAGE_LIMIT + 1).fill(image)]) {
+    assert.throws(() => parseUnitRequest({ ...base, images }), ContractError);
+  }
 });
 
 test("计费账户必须由后端明确提供，且使用用户账户格式", () => {
@@ -42,7 +57,16 @@ test("接受后端生成的规则 Skill", () => {
   assert.equal(req.inlineSkills[0]?.name, "creator-12-345678");
 });
 
-test("拒绝非 creator- 前缀或含路径的名称", () => {
+test("接受独立视频规则前缀并可由原生 SkillManager 安装", () => {
+  const source = skill("reference-1280-123");
+  const request = parseUnitRequest({ ...base, inlineSkills: [{ name: "reference-1280-123", source }] });
+  const manager = new SkillManager({ put: (_kind: string, value: unknown) => value } as never);
+  const installed = manager.install(request.inlineSkills[0]!.source);
+  assert.equal(installed.id, "reference-1280-123");
+  assert.deepEqual(installed.capabilities, []);
+});
+
+test("拒绝非规则前缀或含路径的名称", () => {
   for (const name of ["vimix-reference-recreation", "../creator-1-2", "creator-1/../../x", "Creator-1-2"]) {
     assert.throws(() => parseUnitRequest({ ...base, inlineSkills: [{ name, source: skill(name) }] }), ContractError);
   }
@@ -78,4 +102,22 @@ test("创作工坊 STUDIO 使用独立用途并仍受原模型与预算宿主契
   assert.equal(req.purpose, "STUDIO");
   assert.deepEqual(req.tools, []);
   assert.throws(() => parseUnitRequest({ ...base, purpose: "STUDIO", route: { ...base.route, maxOutputTokens: 0 } }), ContractError);
+});
+
+test("工坊输出契约只接受有界本地对象Schema并隔离调用方后续修改", () => {
+  const outputSchema = { type: "object", properties: { shots: { type: "array", items: { type: "object" } } }, required: ["shots"] };
+  const request = parseUnitRequest({ ...base, purpose: "STUDIO", outputSchema });
+  assert.deepEqual(request.outputSchema, outputSchema);
+  assert.equal(parseUnitRequest(base).outputSchema, undefined);
+  outputSchema.required.push("later");
+  assert.deepEqual(request.outputSchema?.required, ["shots"]);
+  for (const invalid of [true, [], { type: "array" }, { type: "object", $async: true },
+    { type: "object", properties: { value: { $ref: "https://example.invalid/schema" } } },
+    { type: "object", description: "x".repeat(65_536) }]) {
+    assert.throws(() => parseUnitRequest({ ...base, purpose: "STUDIO", outputSchema: invalid }), ContractError);
+  }
+  assert.throws(() => parseUnitRequest({ ...base, outputSchema: { type: "object" } }), ContractError);
+  let nested: Record<string, unknown> = { type: "object" };
+  for (let depth = 0; depth < 34; depth++) nested = { type: "object", properties: { child: nested } };
+  assert.throws(() => parseUnitRequest({ ...base, purpose: "STUDIO", outputSchema: nested }), ContractError);
 });

@@ -6,7 +6,7 @@ import {createHash} from "node:crypto";
 import vm from "node:vm";
 import ts from "typescript";
 import {componentServer} from "./helpers/component-host.mjs";
-import {hasOriginalArtifacts,originalPureHost} from "./helpers/laoma-original-host.mjs";
+import {hasOriginalArtifacts,originalPureHost,originalRoot} from "./helpers/laoma-original-host.mjs";
 import {rawShot} from "./fixtures/laoma-original-cases.mjs";
 import * as kernel from "../src/creation/laoma-kernel.js";
 
@@ -150,7 +150,7 @@ test("与原shipped Xu及LC可见$y逐项差分，执行纯函数不运行客户
     const expected=outcome(()=>original.kernel.patchOriginalShot(native,patch,{sceneAssets:scenes}));
     const actual=outcome(()=>edits.patchOriginalStudioShot(document,"shot-1",patch).nativeShots[0]);assert.deepEqual(actual,expected);
   }
-  const path=process.env.LAOMA_ORIGINAL_ROOT??"C:/Users/chilun/Desktop/老马/analysis/extracted/renderer-dist",buffer=await readFile(`${path}/main.js`);
+  const buffer=await readFile(`${originalRoot}/main.js`);
   assert.equal(createHash("sha256").update(buffer).digest("hex"),"188a9d2d3ac0ee2367e20b63e51b84c6c6d4a07d0c558c315b41e29bd8a510a0");
   const source=ts.createSourceFile("main.js",buffer.toString("utf8"),ts.ScriptTarget.ESNext,true),fn=source.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==="$y");assert.ok(fn);
   const duration=vm.runInNewContext(`(${fn.getText(source)})`),document=fixture();

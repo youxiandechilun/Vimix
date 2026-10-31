@@ -128,7 +128,7 @@ async function submit(): Promise<void> {
       const section = destination.value;
       dialog.value = null;
       void refreshLibrary();
-      await router.push({ path: `/studio/${result.project.id}`, query: { section, tab: section === "media" ? "image" : "script" } });
+      await router.push({ path: `/studio/${result.project.id}`, query: { section, tab: section === "media" ? "image" : "write" } });
       return;
     }
     await workbenchApi.renameProject(item!.id, name);
@@ -182,7 +182,7 @@ async function changeArchive(row: Project): Promise<void> {
           <td>{{ library.creator(row.creatorId)?.nickname || (row.creatorId ? `博主 #${row.creatorId}` : '未关联') }}</td>
           <td>{{ dateTime(row.createdAt) }}</td><td>{{ dateTime(row.updatedAt) }}</td>
           <td><div class="row-actions">
-            <template v-if="!archived"><RouterLink class="btn sm" :to="{ path: `/studio/${row.id}`, query: { section: 'creative', tab: 'script' } }">创作工坊</RouterLink><RouterLink class="btn sm" :to="{ path: `/studio/${row.id}`, query: { section: 'media', tab: 'image' } }">影像工坊</RouterLink><button type="button" class="btn sm" :disabled="busy" :aria-label="`重命名项目：${row.title}`" @click="openRename(row)">重命名</button></template>
+            <template v-if="!archived"><RouterLink v-if="row.workspace === 'WORKBENCH'" class="btn sm" :to="`/workbench/${row.id}`">打开工作台</RouterLink><template v-else><RouterLink class="btn sm" :to="{ path: `/studio/${row.id}`, query: { section: 'creative', tab: 'script' } }">创作工坊</RouterLink><RouterLink class="btn sm" :to="{ path: `/studio/${row.id}`, query: { section: 'media', tab: 'image' } }">影像工坊</RouterLink></template><button type="button" class="btn sm" :disabled="busy" :aria-label="`重命名项目：${row.title}`" @click="openRename(row)">重命名</button></template>
             <button type="button" class="btn sm" :disabled="busy" :aria-label="`${archived ? '恢复' : '归档'}项目：${row.title}`" @click="changeArchive(row)">{{ archived ? '恢复' : '归档' }}</button>
             <button type="button" class="btn danger sm" :disabled="busy || loading" :aria-label="`删除项目：${row.title}`" @click="openDelete([row])">删除</button>
           </div></td>

@@ -14,10 +14,13 @@ import type { Asset, AssetDetail, MessageView, PlanDetail, Work } from "@/types/
 import type { CanvasCandidate, CreativeHistory } from "@/types/creative";
 import { unfinishedTask, generationGuardText } from "@/utils/generation-guard";
 import { definiteStudioSubmissionFailure, readStudioSubmission, studioSubmissionFromQuote, submitStudioPlan, type StudioPlanSubmission } from "@/utils/studio-plan-submission";
+import { useStudioResultRecovery } from "./use-studio-result-recovery";
+import type { TaskView, TaskResultRecovery } from "@/types/content";
 
 export interface ShotGenerationTransport {
+  recoverResults?(taskId:number):Promise<TaskResultRecovery>;
   resolveLinks?(projectId: number, items: StudioCandidateLink[]): Promise<StudioCandidateLinkResult[]>;
-  prepareBatch?(projectId: number, input: { title: string; items: MediaPlanInput[] }): Promise<PlanDetail>;
+  prepareBatch?(projectId: number, input: { title: string; items: MediaPlanInput[]; expectedRevision?: number }): Promise<PlanDetail>;
   stopSubmissions?(projectId: number, taskId: number): Promise<unknown>;
   prepare: typeof mediaStudioApi.prepare; quote: typeof workbenchApi.quote; confirm: typeof workbenchApi.confirm;
   messages(id: number): Promise<MessageView[]>; history(id: number, page: number): Promise<CreativeHistory>;
@@ -27,7 +30,8 @@ export interface ShotGenerationTransport {
 export interface ShotGenerationOptions {
   ownerId: Readonly<Ref<number | null>>; projectId: Readonly<Ref<number | null>>; document: Ref<StudioDocument>;
   ready: Readonly<Ref<boolean>>; maxDurationSeconds: Readonly<Ref<number | undefined>>;
-  save(): Promise<boolean>; onError?(message: string): void; onChanged?(): unknown;
+  revision?: Readonly<Ref<number>>;
+  save(): Promise<boolean>; onError?(message: string): void; onErrorCleared?(previous: string): void; onChanged?(): unknown;
   transport?: ShotGenerationTransport; pollIntervalMs?: number; maxPolls?: number;
   externalVideos?():Record<string,CanvasCandidate>;
 }
@@ -58,7 +62,7 @@ function semantic(document: StudioDocument, shotId: string, version: SemanticVer
 async function frameCurrent(document: StudioDocument, shot: CreationShot): Promise<boolean> {
   return !!shot.firstFrameAssetId && shot.firstFrameSignature === await hash(semantic(document,shot.id,shot.firstFrameSignatureVersion ?? 1));
 }
-function usesTail(document: StudioDocument, shotId: string): boolean {
+export function studioUsesPreviousTail(document: StudioDocument, shotId: string): boolean {
   const index = document.shots.findIndex(shot => shot.id === shotId), shot = document.shots[index], previous = document.shots[index - 1];
   if (!shot || !previous) return false;
   const settings = videoSettings(document.settings.video);
@@ -69,7 +73,9 @@ function usesTail(document: StudioDocument, shotId: string): boolean {
   }
   return canCarryPreviousTail(previous, { ...shot, transition: "continue" });
 }
+const usesTail=studioUsesPreviousTail;
 const api: ShotGenerationTransport = { resolveLinks:studioCandidateLinks, prepareBatch: (id,input)=>http.post(`/api/v1/projects/${id}/studio/media-plans`,input), stopSubmissions:(id,taskId)=>http.post(`/api/v1/projects/${id}/studio/generations/${taskId}/stop-submissions`,{}), prepare: (...args) => mediaStudioApi.prepare(...args), quote: (...args) => workbenchApi.quote(...args), confirm: (...args) => workbenchApi.confirm(...args),
+  recoverResults: taskId=>workbenchApi.recoverTaskResults(taskId),
   messages: id => workbenchApi.studioMessages(id), history: (id, page) => creativeApi.studioHistory(id, "CANDIDATE", page),
   tailFrame:(id,input)=>http.post(`/api/v1/projects/${id}/studio/tail-frame`,input),
   saveCandidate: id => workbenchApi.saveCandidate(id), move: id => workApi.move(id), asset: id => assetApi.get(id) };
@@ -81,11 +87,22 @@ export function useStudioShotGeneration(options: ShotGenerationOptions) {
   const running = ref(false), stopped = ref(false), currentShotId = ref(""), status = ref(""), error = ref(""), storageBlocked = ref(false);
   const signatures = ref<Record<string, string>>({});
   const now=ref(Date.now());let expiryTimer:ReturnType<typeof setTimeout>|undefined;
-  let disposed = false, revision = 0, signatureVersion = 0;let signatureInputs=new Map<string,string>();
+  let disposed = false, revision = 0, signatureVersion = 0;let starting: (() => boolean) | undefined;let signatureInputs=new Map<string,string>();
+  let queuePreparation: Promise<void> | undefined, releaseQueuePreparation: (() => void) | undefined;
   const scope = computed(() => `${options.ownerId.value}:${options.projectId.value}`);
   const key = computed(() => options.ownerId.value && options.projectId.value ? `vimix.studio.shot-runs.v1:${scope.value}` : null);
   const pending = computed(() => !!queue.value);
-  const failedShotIds = computed(() => [...new Set(runs.value.filter(run => run.phase === "FAILED" || run.error).map(run => run.shotId))]);
+  const failedShotIds = computed(() => {
+    const seen=new Set<string>(),failed=new Set<string>();
+    for(const run of [...runs.value].reverse()){
+      const id=`${run.shotId}:${run.stage}`;
+      if(seen.has(id)||run.signature!==runSignature(run))continue;
+      seen.add(id);
+      if(hasDeliveredVideo(run.shotId)||run.stage==="image"&&images.value[run.shotId])continue;
+      if(run.phase==="FAILED"||run.error)failed.add(run.shotId);
+    }
+    return options.document.value.shots.filter(shot=>failed.has(shot.id)).map(shot=>shot.id);
+  });
   const current = () => { const version = revision, captured = scope.value, token = getToken();
     return () => !disposed && options.ready.value && version === revision && captured === scope.value && token === getToken(); };
   function report(message: string) { error.value = message; options.onError?.(message); }
@@ -128,6 +145,18 @@ export function useStudioShotGeneration(options: ShotGenerationOptions) {
     return run.stage === "image" ? base : `${base}:${videoSettings(options.document.value.settings.video).referenceMode === "text" ? 0 : options.document.value.shots.find(shot => shot.id === run.shotId)?.firstFrameAssetId ?? 0}`;
   }
   const images = computed(() => projection("image")), videos = computed(() => projection("video"));
+  function hasDeliveredVideo(shotId:string):boolean {
+    return !!options.document.value.shots.find(shot=>shot.id===shotId)?.videoAssetId
+      ||[videos.value[shotId],options.externalVideos?.()[shotId]].some(item=>!!item&&item.kind==="VIDEO"&&usableStudioCandidate(item));
+  }
+  const recoveryTasks=ref<TaskView[]>([]);
+  const recoveryTaskIds=computed(()=>{
+    const plans=new Set(runs.value.filter(run=>run.stage==="video"&&run.signature===runSignature(run)&&!hasDeliveredVideo(run.shotId)).map(run=>run.planId));
+    return new Set(recoveryTasks.value.filter(task=>task.planVersionId!==null&&plans.has(task.planVersionId)).map(task=>task.id));
+  });
+  const resultRecovery=useStudioResultRecovery({ownerId:options.ownerId,projectId:options.projectId,ready:options.ready,
+    tasks:recoveryTasks,eligibleTaskIds:recoveryTaskIds,refresh:refreshResults,onError:report,
+    ...(transport.recoverResults?{transport:{recover:transport.recoverResults}}:{})});
   function appendRuns(additions: Run[]) {
     const all=[...runs.value,...additions],live=new Set(options.document.value.shots.map(shot=>shot.id)),required=new Set<Run>(),latest=new Set<string>();
     const shown=new Set([...Object.values(images.value),...Object.values(videos.value)].map(candidate=>`${candidate.planVersionId}:${candidate.shotId}:${candidate.kind}`));
@@ -175,7 +204,9 @@ export function useStudioShotGeneration(options: ShotGenerationOptions) {
     observeCandidateIds(rows);
     if(transport.resolveLinks){
       const requested=new Map<string,StudioCandidateLink>();
-      for(const run of [...runs.value].reverse())if(run.signature===runSignature(run)&&run.phase!=="FAILED"){
+      // Failed business steps can later receive a recovered original result.
+      // Resolve their exact bindings too; page one alone only contains 12 rows.
+      for(const run of [...runs.value].reverse())if(run.signature===runSignature(run)){
         const link:StudioCandidateLink={planVersionId:run.planId,shotId:run.backendShotId,kind:run.stage==="image"?"IMAGE":"VIDEO",...(run.candidateId?{candidateId:run.candidateId}:{})};
         const key=candidateLinkKey(link);if(!requested.has(key))requested.set(key,link);
       }
@@ -187,9 +218,22 @@ export function useStudioShotGeneration(options: ShotGenerationOptions) {
     candidates.value = [...new Map(rows.map(item => [item.candidateId, item])).values()];now.value=Date.now();scheduleExpiry();
     observeCandidateIds(candidates.value);
     for(const run of runs.value){const matching=messages.flatMap(message=>[message.task,message.chatTask]).filter(task=>task?.planVersionId===run.planId);
+      const available=candidates.value.some(item=>item.planVersionId===run.planId&&item.shotId===run.backendShotId&&item.kind===run.stage.toUpperCase()&&usableStudioCandidate(item));
+      // A candidate proves delivery, but an ambiguous confirmation must still
+      // be acknowledged through execute() with its original receipt intact.
+      if(available&&!run.submission){run.phase="DONE";run.error=undefined;continue;}
       if(!matching.length||run.phase==="DONE"||run.phase==="FAILED")continue;
       if(matching.some(task=>task&&active(task.status))){run.phase="SUBMITTED";run.submission=undefined;}
       else {run.submission=undefined;const available=candidates.value.some(item=>item.planVersionId===run.planId&&item.shotId===run.backendShotId&&item.kind===run.stage.toUpperCase()&&!item.isDev&&["AVAILABLE","SAVED"].includes(item.status)&&item.previewUrl&&(item.status==="SAVED"||Date.parse(item.expiresAt)>Date.now()));run.phase=available?"DONE":"FAILED";}
+    }
+    recoveryTasks.value=messages.flatMap(message=>[message.task,message.chatTask]).filter((task):task is TaskView=>!!task);
+    if(options.document.value.shots.length&&options.document.value.shots.every(shot=>hasDeliveredVideo(shot.id))){
+      const previous=error.value;error.value="";
+      if(previous)options.onErrorCleared?.(previous);
+      if(!running.value){
+        if(queue.value?.stage==="video")queue.value=null;
+        status.value="全部镜头视频已交付";
+      }
     }
     if(runs.value.length)persist();return messages;
   }
@@ -288,8 +332,8 @@ export function useStudioShotGeneration(options: ShotGenerationOptions) {
     const messages=await refreshResults();if(!check()||stopped.value||queue.value!==item)return;
     const activeTask=unfinishedTask(messages);if(activeTask)throw Error(generationGuardText(activeTask));
     if(serialise(document,version)!==serialise(options.document.value,version))throw Error("分镜已变化，尚未提交旧内容");
-    const inputs=selected.map(shot=>studioVideoInput(document,shot));
-    const plan=await transport.prepareBatch(options.projectId.value!,{title:"分镜批量视频",items:inputs});
+    const inputs=selected.map(shot=>({...studioVideoInput(document,shot),...(options.revision?{studioShotId:shot.id}:{})}));
+    const plan=await transport.prepareBatch(options.projectId.value!,{title:"分镜批量视频",items:inputs,...(options.revision?{expectedRevision:options.revision.value}:{})});
     if(!check()||queue.value!==item)return;
     if(plan.plan.projectId!==options.projectId.value||plan.shots.length!==inputs.length)throw Error("批量方案与当前镜头不一致，尚未提交");
     for(let index=0;index<selected.length;index++) {
@@ -306,6 +350,7 @@ export function useStudioShotGeneration(options: ShotGenerationOptions) {
   async function execute(shotId: string, stage: Stage, skipExisting: boolean, check: () => boolean): Promise<boolean> {
     const version=queue.value?.semanticVersion??1;
     let shot = options.document.value.shots.find(item => item.id === shotId); if (!shot) throw Error("镜头已移除");
+    if(stage==="video"&&skipExisting&&hasDeliveredVideo(shotId))return true;
     if (options.document.value.script !== options.document.value.storyboardSourceScript || options.document.value.script !== options.document.value.analysedScript) throw Error("请先按当前剧本重新编排分镜");
     if (stage === "video" && shot.durationSeconds > (options.maxDurationSeconds.value ?? 30)) throw Error("镜头时长超过当前视频模型上限");
     let base = await hash(semantic(options.document.value, shotId,version)); if (!check()) return false;
@@ -335,6 +380,12 @@ export function useStudioShotGeneration(options: ShotGenerationOptions) {
       && (stage !== "video" || item.videoInput === undefined || item.videoInput === videoInput));
     if (run?.phase === "DONE" && (skipExisting || run.planId===queue.value?.batchPlanId) && stage === "video" && videos.value[shotId]) return true;
     const messages = await refreshResults(); if (!check()) return false;
+    if(stage==="video"&&!hasDeliveredVideo(shotId)&&resultRecovery.available.value){
+      status.value="正在核实并找回原镜头视频，不重新生成";
+      await resultRecovery.attemptAutomatic();if(!check()||stopped.value)return false;
+      if(hasDeliveredVideo(shotId)){if(run){run.phase="DONE";run.error=undefined;persist();}return true;}
+      if(resultRecovery.blocked.value)throw Error(resultRecovery.status.value||"原镜头结果仍待核实，请稍后找回原结果");
+    }
     if(run?.submission&&candidates.value.some(item=>item.planVersionId===run!.planId&&item.shotId===run!.backendShotId&&item.kind===stage.toUpperCase()&&usableStudioCandidate(item))){acknowledge(run);if(!persist())return false;}
     if(run?.phase==="DONE" && run.planId===queue.value?.batchPlanId && stage==="video" && videos.value[shotId])return true;
     if(run?.planId===queue.value?.batchPlanId && run?.phase==="FAILED")throw Error(run.error||"本镜批量任务已失败，请核实原任务后重试失败镜头");
@@ -345,7 +396,7 @@ export function useStudioShotGeneration(options: ShotGenerationOptions) {
     const pendingTask = unfinishedTask(messages); if (pendingTask && pendingTask.planVersionId !== run?.planId) throw Error(generationGuardText(pendingTask));
     if (!run || run.phase === "DONE") {
       if (!await options.save()) throw Error("请先保存当前分镜"); if (!check() || base !== await hash(semantic(options.document.value, shotId,version))) throw Error("分镜已变化，请重新生成");
-      const input: MediaPlanInput = stage === "video" ? studioVideoInput(options.document.value,shot) : {
+      const input: MediaPlanInput = stage === "video" ? {...studioVideoInput(options.document.value,shot),...(options.revision?{studioShotId:shot.id,expectedRevision:options.revision.value}:{})} : {
         kind: "IMAGE", title: shot.title.slice(0,100), count:1,
         prompt: compileFirstFramePrompt(shot,options.document.value.assets,options.document.value.settings.visualStyle),
         referenceAssetIds:resolveShotAssets(shot,options.document.value.assets).map(item=>item.assetId),firstFrameAssetId:null,
@@ -394,7 +445,15 @@ export function useStudioShotGeneration(options: ShotGenerationOptions) {
         if(stage==="video"&&queue.value?.previousVideos){const position=options.document.value.shots.findIndex(item=>item.id===shotId),next=options.document.value.shots[position+1];if(next&&usesTail(options.document.value,next.id))queue.value.previousVideos[next.id]=candidate.candidateId;}
         persist(); void Promise.resolve(options.onChanged?.()).catch(() => {}); return true;
       }
-      if (tasks.length && tasks.every(task => task && !active(task.status))) { run.phase = "FAILED"; run.error = tasks.find(task => task?.errorMessage)?.errorMessage ?? "本镜任务未返回可用结果"; persist(); throw Error(run.error); }
+      if (tasks.length && tasks.every(task => task && !active(task.status))) {
+        if(stage==="video"&&resultRecovery.available.value){
+          status.value="正在核实并找回原镜头视频，不重新生成";
+          await resultRecovery.attemptAutomatic();if(!check()||stopped.value)return false;
+          if(hasDeliveredVideo(shotId)){run.phase="DONE";run.error=undefined;persist();return true;}
+          if(resultRecovery.blocked.value)throw Error(resultRecovery.status.value||"原镜头结果仍待核实，请稍后找回原结果");
+        }
+        run.phase = "FAILED"; run.error = tasks.find(task => task?.errorMessage)?.errorMessage ?? "本镜任务未返回可用结果"; persist(); throw Error(run.error);
+      }
       await new Promise(resolve => setTimeout(resolve, options.pollIntervalMs ?? 3000)); if (!check()) return false;
     }
     throw Error("本镜结果仍待核实，继续原队列可查询原任务");
@@ -403,8 +462,8 @@ export function useStudioShotGeneration(options: ShotGenerationOptions) {
     const position=options.document.value.shots.findIndex(shot=>shot.id===shotId),previous=options.document.value.shots[position-1];if(!previous)return;
     return [videos.value[previous.id],options.externalVideos?.()[previous.id]].filter((candidate):candidate is CanvasCandidate=>!!candidate&&!candidate.isDev&&candidate.kind==="VIDEO"&&["AVAILABLE","SAVED"].includes(candidate.status)&&!!candidate.previewUrl&&(candidate.status==="SAVED"||Date.parse(candidate.expiresAt)>Date.now())).sort((a,b)=>b.candidateId-a.candidateId)[0];
   }
-  async function resume(): Promise<boolean> {
-    if (running.value || storageBlocked.value || !queue.value || !options.ready.value) return false;
+  async function resumeQueue(): Promise<boolean> {
+    if (running.value || resultRecovery.running.value || storageBlocked.value || !queue.value || !options.ready.value) return false;
     const check = current(); running.value = true; stopped.value = false; error.value = "";
     try {
       await prepareVideoBatch(check);if(!check()||stopped.value)return false;
@@ -429,23 +488,144 @@ export function useStudioShotGeneration(options: ShotGenerationOptions) {
     } catch (cause) { if (check()) { report(errorMessage(cause)); status.value = "队列已暂停"; } return false; }
     finally { if (check()) { running.value = false; currentShotId.value = ""; } }
   }
+  async function resume(): Promise<boolean> {
+    if (starting?.()) return false;
+    return resumeQueue();
+  }
   async function start(input: { stage: Stage; shotIds: string[]; skipExisting: boolean; retryFailed?: boolean }): Promise<boolean> {
-    if (running.value || storageBlocked.value || !options.projectId.value || !options.ownerId.value || !options.ready.value) return false;
-    if (queue.value) { report("请先继续或清除原队列"); return false; }
+    if (starting?.() || running.value || resultRecovery.running.value || storageBlocked.value || !options.projectId.value || !options.ownerId.value || !options.ready.value) return false;
+    const check = current(); starting = check; stopped.value = false;
+    const preparing = new Promise<void>(resolve => { releaseQueuePreparation = resolve; }); queuePreparation = preparing;
+    const prepared = () => { if (queuePreparation === preparing) { releaseQueuePreparation?.(); releaseQueuePreparation = undefined; queuePreparation = undefined; } };
+    try {
     const selected=new Set(input.shotIds);let ids=options.document.value.shots.filter(shot=>selected.has(shot.id)).map(shot=>shot.id); if (!ids.length || ids.length > 300 || ids.length!==selected.size) { report("请选择有效镜头"); return false; }
-    const check=current(),source=JSON.parse(JSON.stringify(options.document.value)) as StudioDocument;
+    const source=JSON.parse(JSON.stringify(options.document.value)) as StudioDocument;
+    let recovering = false;
+    if (queue.value) {
+      const original = queue.value;
+      status.value = "正在核实原生成任务"; error.value = "";
+      const messages = await refreshResults();
+      if (!check() || stopped.value || queue.value !== original || storageBlocked.value) return false;
+      if(input.stage==="video"&&resultRecovery.available.value){
+        await resultRecovery.recover();if(!check()||stopped.value||queue.value!==original)return false;
+        if(resultRecovery.blocked.value){report(resultRecovery.status.value);status.value="原镜头结果仍待核实";return false;}
+      }
+      const remaining = original.shotIds.slice(original.index), sameSelection = remaining.every(id => selected.has(id)) && ids.every(id => original.shotIds.includes(id));
+      const version = original.semanticVersion ?? 1;
+      let sameInputs = remaining.length > 0 && original.stage === input.stage && sameSelection && !!original.signatures && !!original.firstFrames
+        && (original.stage !== "video" || original.videoInput === undefined || original.videoInput === videoInputFor(source.settings.video, version));
+      for (const id of remaining) {
+        if (!sameInputs) break;
+        const shot = source.shots.find(shot => shot.id === id);
+        sameInputs = !!shot && original.signatures?.[id] === await hash(semantic(source, id, version))
+          && original.firstFrames?.[id] === (shot.firstFrameAssetId ?? null)
+          && (original.stage !== "video" || !usesTail(source, id) || (original.previousVideos?.[id] ?? null) === (previousVideo(id)?.candidateId ?? null));
+      }
+      if (!check() || stopped.value || running.value || queue.value !== original) return false;
+      const queueRuns = runs.value.filter(run => original.batchPlanId ? run.planId === original.batchPlanId
+        : run.stage === original.stage && remaining.includes(run.shotId) && run.signature === `${original.signatures?.[run.shotId]}${run.stage === "video" ? `:${original.firstFrames?.[run.shotId] ?? 0}` : ""}`);
+      // A second click is a continuation of the frozen request, including ambiguous confirmations.
+      // It cannot replay that request with current inputs or start an unrelated media kind.
+      if (sameInputs && !queueRuns.some(run => run.phase === "FAILED")) return await resumeQueue();
+      const pendingTask = unfinishedTask(messages);
+      if (pendingTask) { report(generationGuardText(pendingTask)); status.value = "原任务仍在核实"; return false; }
+      if (runs.value.some(run => run.submission || run.phase === "SUBMITTED")) {
+        report("原生成请求仍待核实，已保留原请求，暂不重复生成"); status.value = "原任务仍在核实"; return false;
+      }
+      // Nothing paid is uncertain or running. Replace only the local, unsubmitted remainder;
+      // original receipts and delivered media remain in runs/history for recovery and backup.
+      queue.value = null;
+      if (!persist()) return false;
+      recovering = true;
+    }
+    if(input.stage==="video"&&!recovering&&runs.value.length&&!queue.value){
+      await refreshResults();if(!check()||stopped.value)return false;
+      if(resultRecovery.available.value){await resultRecovery.recover();if(!check()||stopped.value)return false;
+        if(resultRecovery.blocked.value){report(resultRecovery.status.value);status.value="原镜头结果仍待核实";return false;}}
+    }
     const signatures=Object.fromEntries(await Promise.all(ids.map(async id=>[id,await hash(semantic(source,id,2))] as const)));
-    if(!check()||running.value||queue.value)return false;
+    if(!check()||stopped.value||running.value||queue.value)return false;
     if(ids.some(id=>semantic(source,id,2)!==semantic(options.document.value,id,2))){report("镜头已变化，请重新选择生成范围");return false;}
     if(runs.value.some(run=>run.submission||run.phase==="SUBMITTED")){await refreshResults();if(!check())return false;if(runs.value.some(run=>run.submission||run.phase==="SUBMITTED")){report("请先核实原本镜生成任务");return false;}}
-    if(input.stage==="video"&&input.skipExisting)ids=ids.filter(id=>!videos.value[id]);
+    if(input.stage==="video"&&(input.skipExisting||recovering))ids=ids.filter(id=>!hasDeliveredVideo(id));
     if(!ids.length){status.value="所选镜头已有结果";return true;}
     if (input.stage === "video" && videoSettings(source.settings.video).sendOrder === "reverse" && !videoSettings(source.settings.video).carryTail) ids.reverse();
-    queue.value = { stage: input.stage, shotIds: ids, skipExisting: input.skipExisting, index: 0,signatures,semanticVersion:2,
+    queue.value = { stage: input.stage, shotIds: ids, skipExisting: input.skipExisting || recovering, index: 0,signatures,semanticVersion:2,
       ...(input.stage === "video" ? { videoInput: videoInputFor(source.settings.video,2) } : {}),
       ...(input.stage === "video" && transport.prepareBatch && !videoSettings(source.settings.video).carryTail ? {batched:true} : {}),
       firstFrames:Object.fromEntries(ids.map(id=>[id,source.shots.find(shot=>shot.id===id)?.firstFrameAssetId??null])),
-      previousVideos:Object.fromEntries(ids.map(id=>[id,previousVideo(id)?.candidateId??null])) }; if (!persist()) return false; return resume();
+      previousVideos:Object.fromEntries(ids.map(id=>[id,previousVideo(id)?.candidateId??null])) }; if (!persist()) return false; prepared(); return await resumeQueue();
+    } catch (cause) { if (check()) { report(errorMessage(cause)); status.value = "队列已暂停"; } return false; }
+    finally { prepared(); if (starting === check) starting = undefined; }
+  }
+  // A per-shot click extends only local future work. It must never replace the
+  // accepted batch or its frozen quote, nor replay an uncertain confirmation.
+  let enqueueChain: Promise<boolean> = Promise.resolve(true);
+  function enqueue(input: { stage: Stage; shotIds: string[]; skipExisting?: boolean }): Promise<boolean> {
+    const check = current();
+    const operation = enqueueChain.then(async () => {
+      if (!check() || storageBlocked.value || stopped.value && running.value) return false;
+      const source = JSON.parse(JSON.stringify(options.document.value)) as StudioDocument;
+      const selected = new Set(input.shotIds);
+      if (!selected.size || selected.size > 300 || [...selected].some(id => !source.shots.some(shot => shot.id === id))) {
+        report("请选择有效镜头"); return false;
+      }
+      // Continuous generation needs the real previous tail. Queue missing
+      // predecessors automatically, instead of asking the user to discover it.
+      if (input.stage === "video") {
+        for (const id of [...selected]) {
+          let position = source.shots.findIndex(shot => shot.id === id);
+          while (position > 0 && usesTail(source, source.shots[position]!.id)
+            && !previousVideo(source.shots[position]!.id)) selected.add(source.shots[--position]!.id);
+        }
+      }
+      const ids = source.shots.filter(shot => selected.has(shot.id)).map(shot => shot.id);
+      // Rapid clicks wait for the first durable queue admission, not for media
+      // delivery. An explicit signal avoids polling or dropping the next click.
+      if (!queue.value && starting?.() && queuePreparation) await queuePreparation;
+      if (!check()) return false;
+      const original = queue.value;
+      if (!original) {
+        if (starting?.() || running.value) { report("正在准备当前队列，请稍后加入镜头"); return false; }
+        // Do not await generation here: later clicks must be able to append.
+        void start({ stage: input.stage, shotIds: ids, skipExisting: input.skipExisting ?? false });
+        return true;
+      }
+      if (original.stage !== input.stage) { report("当前队列正在生成另一类媒体，请完成后再加入"); return false; }
+      const version = original.semanticVersion ?? 1;
+      if (!original.signatures || !original.firstFrames || input.stage === "video"
+        && original.videoInput !== undefined && original.videoInput !== videoInputFor(source.settings.video, version)) {
+        report("当前生成参数与原队列不同，请先核实原任务"); return false;
+      }
+      const added = ids.filter(id => !original.shotIds.includes(id));
+      if (!added.length) {
+        if(!running.value&&!starting?.()){
+          void start({stage:original.stage,shotIds:original.shotIds.slice(original.index),skipExisting:true,retryFailed:true});
+        }else status.value = "所选镜头已在队列中";
+        return true;
+      }
+      if (original.shotIds.length + added.length > 300) { report("队列最多包含300个镜头"); return false; }
+      const frozen = Object.fromEntries(await Promise.all(added.map(async id => [id, await hash(semantic(source, id, version))] as const)));
+      if (!check()) return false;
+      if (queue.value !== original) {
+        // The previous batch finished while these inputs were being hashed.
+        if (!queue.value && !running.value) { void start({ stage: input.stage, shotIds: added, skipExisting: input.skipExisting ?? false }); return true; }
+        report("队列已变化，请重新加入镜头"); return false;
+      }
+      if (added.some(id => semantic(source, id, version) !== semantic(options.document.value, id, version))) {
+        report("镜头已变化，请重新加入队列"); return false;
+      }
+      Object.assign(original.signatures, frozen);
+      Object.assign(original.firstFrames, Object.fromEntries(added.map(id => [id, source.shots.find(shot => shot.id === id)?.firstFrameAssetId ?? null])));
+      original.previousVideos ??= {};
+      Object.assign(original.previousVideos, Object.fromEntries(added.map(id => [id, previousVideo(id)?.candidateId ?? null])));
+      original.shotIds.push(...added);
+      if (!persist()) return false;
+      status.value = `已加入 ${added.length} 个镜头，等待当前批次后生成`;
+      return true;
+    });
+    enqueueChain = operation.catch(() => false);
+    return operation;
   }
   async function stop() {
     stopped.value=true;
@@ -458,14 +638,29 @@ export function useStudioShotGeneration(options: ShotGenerationOptions) {
         }else if(runs.value.some(run=>run.planId===item.batchPlanId&&run.submission))throw Error("提交结果尚未确认，请先核实原请求，再停止后续镜头");
       }catch(cause){if(check())report(errorMessage(cause));return;}
     }
+    if(!check()||queue.value!==item)return;
     if(!running.value){queue.value=null;persist();status.value="后续队列已清除，原任务保留";}
     else if(!item?.batchTaskId)status.value="停止后续队列，当前任务继续";
   }
-  async function retryFailed() { if (queue.value) return resume(); const ids = failedShotIds.value; const stage = [...runs.value].reverse().find(run => ids.includes(run.shotId))?.stage ?? "image"; return start({ stage, shotIds: ids, skipExisting: true, retryFailed: true }); }
+  async function retryFailed() {
+    if (queue.value) return start({ stage: queue.value.stage, shotIds: queue.value.shotIds.slice(queue.value.index), skipExisting: true, retryFailed: true });
+    const ids = failedShotIds.value; const stage = [...runs.value].reverse().find(run => ids.includes(run.shotId))?.stage ?? "image";
+    return start({ stage, shotIds: ids, skipExisting: true, retryFailed: true });
+  }
+  async function recoverResults():Promise<boolean>{
+    if(running.value||starting?.()||storageBlocked.value)return false;
+    const check=current();await refreshResults();if(!check())return false;
+    const complete=await resultRecovery.recover();if(!check())return false;
+    status.value=resultRecovery.status.value;
+    if(queue.value?.stage==="video"&&queue.value.shotIds.every(hasDeliveredVideo)){queue.value=null;persist();}
+    return complete;
+  }
   watch(() => options.document.value, () => { void updateSignatures(); }, { deep: true, flush: "sync" });
-  watch([options.ownerId, options.projectId], () => { revision++;if(expiryTimer)clearTimeout(expiryTimer); runs.value = []; candidates.value = []; queue.value = null; signatures.value = {};signatureInputs=new Map(); running.value = false; stopped.value = true; storageBlocked.value = false; error.value = ""; restore(); void updateSignatures(); }, { immediate: true, flush: "sync" });
+  watch([options.ownerId, options.projectId], () => { revision++;releaseQueuePreparation?.();releaseQueuePreparation=undefined;queuePreparation=undefined;if(expiryTimer)clearTimeout(expiryTimer); runs.value = []; candidates.value = [];recoveryTasks.value=[]; queue.value = null; signatures.value = {};signatureInputs=new Map(); running.value = false; stopped.value = true; storageBlocked.value = false; error.value = ""; restore(); void updateSignatures(); }, { immediate: true, flush: "sync" });
   watch(options.ready, ready => { if (ready) { void updateSignatures(); if (runs.value.length) void refreshResults().catch(cause => report(errorMessage(cause))); }
     else { revision++; signatureVersion++; signatures.value={}; running.value=false; stopped.value=true; } },{flush:"sync"});
-  onScopeDispose(() => { disposed = true; revision++;if(expiryTimer)clearTimeout(expiryTimer); });
-  return { running, currentShotId, status, error, pending, storageBlocked, failedShotIds, queueStage:computed(()=>queue.value?.stage), generatedImages: images, generatedVideos: videos, start, resume, stop, retryFailed, refreshResults, resolveBackupMedia, bindFirstFrame,verifyFirstFrames };
+  onScopeDispose(() => { disposed = true; revision++;releaseQueuePreparation?.();releaseQueuePreparation=undefined;queuePreparation=undefined;if(expiryTimer)clearTimeout(expiryTimer); });
+  return { running, currentShotId, status:computed(()=>resultRecovery.running.value?resultRecovery.status.value:status.value), error, pending, storageBlocked, failedShotIds,
+    recoverable:resultRecovery.available,recovering:resultRecovery.running,recoverResults,
+    queueStage:computed(()=>queue.value?.stage), queuedShotIds:computed(()=>queue.value?.shotIds.slice(queue.value.index) ?? []), generatedImages: images, generatedVideos: videos, start, enqueue, resume, stop, retryFailed, refreshResults, resolveBackupMedia, bindFirstFrame,verifyFirstFrames };
 }

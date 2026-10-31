@@ -52,10 +52,16 @@ public class WorkbenchController {
     public record SelectionRequest(@NotBlank String itemType, @NotNull Long itemId, boolean selected) {
     }
 
-    public record SendMessageRequest(@NotBlank @Size(max = 8000) String text, @NotBlank @Size(max = 64) String clientMessageId,
+    public record SendMessageRequest(@Size(max = 8000) String text, @NotBlank @Size(max = 64) String clientMessageId,
             Long textModelId, @Size(max = 16) String reasoningEffort, Long maxPoints, Long candidateId,
             @Size(max = 8) List<com.vimix.workbench.service.CreativeReferenceService.Reference> references,
-            @Size(max = 16) String audioIntent, @Size(max = 4) List<Long> audioAssetIds, @Size(max = 16) String intent) {
+            @Size(max = 16) String audioIntent, @Size(max = 4) List<Long> audioAssetIds, @Size(max = 16) String intent,
+            @Size(max = 16) List<Long> attachmentAssetIds) {
+        public SendMessageRequest(String text,String clientMessageId,Long textModelId,String reasoningEffort,
+                Long maxPoints,Long candidateId,List<com.vimix.workbench.service.CreativeReferenceService.Reference> references,
+                String audioIntent,List<Long> audioAssetIds,String intent) {
+            this(text,clientMessageId,textModelId,reasoningEffort,maxPoints,candidateId,references,audioIntent,audioAssetIds,intent,null);
+        }
         public SendMessageRequest(String text,String clientMessageId,Long textModelId,String reasoningEffort,
                 Long maxPoints,Long candidateId,List<com.vimix.workbench.service.CreativeReferenceService.Reference> references,
                 String audioIntent,List<Long> audioAssetIds) {
@@ -158,16 +164,16 @@ public class WorkbenchController {
 
     @GetMapping("/projects/{id}/messages")
     public ApiResponse<List<MessageView>> messages(CurrentUser user, @PathVariable long id,
-            @RequestParam(defaultValue = "false") boolean studio) {
+            @RequestParam(defaultValue = "false") boolean studio, @RequestParam(defaultValue = "") String workshop) {
         projects.get(user.userId(), id);
-        return ApiResponse.ok(views.messages(id, studio));
+        return ApiResponse.ok(views.messages(id, studio, "media".equals(workshop)));
     }
 
     @PostMapping("/projects/{id}/messages")
     public ApiResponse<List<MessageView>> send(CurrentUser user, @PathVariable long id,
             @Valid @RequestBody SendMessageRequest r) {
         chat.send(user.userId(), id, new SendRequest(r.text(), r.clientMessageId(), r.textModelId(), r.reasoningEffort(),
-                r.maxPoints(), r.candidateId(), r.references(), r.audioIntent(), r.audioAssetIds(),r.intent()));
+                r.maxPoints(), r.candidateId(), r.references(), r.audioIntent(), r.audioAssetIds(),r.intent(),r.attachmentAssetIds()));
         return ApiResponse.ok(views.messages(id));
     }
 

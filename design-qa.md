@@ -1,6 +1,8 @@
-# 创作空间设计 QA
+# 创作空间设计 QA（2026-10-27 历史截图验收）
 
 final result: passed
+
+本记录只描述 2026-10-27 当次 1560×980、DPR1、白色主题的截图与交互证据。以下“本轮”“当前”“最终”均指该时点；2026-10-28 之后的页内 AI 任务、生成交互和后续布局以[页面设计规范](docs/02_开发/UI设计/页面设计规范.md)及[开发进度表](docs/02_开发/开发进度表.md)为准，本次整理没有重新截图或扩张通过范围。
 
 本轮已复核创作总览、角色工作区、分镜工作区、图片与视频创作区。首轮角色表单位置 P1、分镜列宽 P2 均已修复，且有修后截图与同输入对照。最终视频页四张参考灵感已复核，没有发现新的 P0/P1/P2。
 
@@ -11,12 +13,12 @@ final result: passed
 ## Findings
 
 - **[P1，已修复并复核关闭] 角色预览占满详情宽度，主要表单在首屏下方。** 位置为 CastStudio.vue 的 character-layout/detail-fields。参考采用左预览、右声线／名称／描述。第一版图片占满详情区，无法同时看图与编辑。修复为1560基准下左右各约50%、右字段上下排列，<=1200才堆叠，保留三视图contain、示例标识、真实图优先及1120放大弹窗。
-  - 修前：[13-before-fix.png](E:/Vimix/docs/03_验收/创作空间/qa/13-before-fix.png)、[role-before-comparison.png](E:/Vimix/docs/03_验收/创作空间/qa/role-before-comparison.png)。所有拼图左参考、右实现。
-  - 修后：[13-创作工坊角色.png](E:/Vimix/docs/03_验收/创作空间/13-创作工坊角色.png)、[role-after-comparison.png](E:/Vimix/docs/03_验收/创作空间/qa/role-after-comparison.png)、[role-fields-focus.png](E:/Vimix/docs/03_验收/创作空间/qa/role-fields-focus.png)。最终13及更新的对照均已打开：完整三视图在左，声线／名称／描述与主身份在右，无重叠。新增辅助参考区保持独立，未让原P1回归；局部对照：[role-auxiliary-focus.png](E:/Vimix/docs/03_验收/创作空间/qa/role-auxiliary-focus.png)。
+  - 修前：[13-before-fix.png](docs/03_验收/创作空间/qa/13-before-fix.png)、[role-before-comparison.png](docs/03_验收/创作空间/qa/role-before-comparison.png)。所有拼图左参考、右实现。
+  - 修后：[13-创作工坊角色.png](docs/03_验收/创作空间/13-创作工坊角色.png)、[role-after-comparison.png](docs/03_验收/创作空间/qa/role-after-comparison.png)、[role-fields-focus.png](docs/03_验收/创作空间/qa/role-fields-focus.png)。最终13及更新的对照均已打开：完整三视图在左，声线／名称／描述与主身份在右，无重叠。新增辅助参考区保持独立，未让原P1回归；局部对照：[role-auxiliary-focus.png](docs/03_验收/创作空间/qa/role-auxiliary-focus.png)。
 - **[P2，已修复并复核关闭] 分镜左剧本／镜头与中预览的列宽反转。** 参考约左47%／中33%／右20%，第一版约33%／46%／21%。中间9:16预览受450高度限制，左右留白多，镜头卡却较窄。
-  - 修前：[14-before-fix.png](E:/Vimix/docs/03_验收/创作空间/qa/14-before-fix.png)、[story-before-comparison.png](E:/Vimix/docs/03_验收/创作空间/qa/story-before-comparison.png)。
+  - 修前：[14-before-fix.png](docs/03_验收/创作空间/qa/14-before-fix.png)、[story-before-comparison.png](docs/03_验收/创作空间/qa/story-before-comparison.png)。
   - 修复：仅将基准列改为 minmax(0,1.4fr) minmax(300px,1fr) 270px，约46%／33%／21%；保留450预览与底缩略。
-  - 修后：[14-分镜工作区.png](E:/Vimix/docs/03_验收/创作空间/14-分镜工作区.png)、[story-after-comparison.png](E:/Vimix/docs/03_验收/创作空间/qa/story-after-comparison.png)。已打开，镜头卡得到主要宽度，中预览和右设置可读，底缩略条可见，原P2关闭。局部：[story-settings-focus.png](E:/Vimix/docs/03_验收/创作空间/qa/story-settings-focus.png)。
+  - 修后：[14-分镜工作区.png](docs/03_验收/创作空间/14-分镜工作区.png)、[story-after-comparison.png](docs/03_验收/创作空间/qa/story-after-comparison.png)。已打开，镜头卡得到主要宽度，中预览和右设置可读，底缩略条可见，原P2关闭。局部：[story-settings-focus.png](docs/03_验收/创作空间/qa/story-settings-focus.png)。
 
 最终13、14、15、16均已比较，没有未解决P0/P1/P2。P3建议与未观察范围单独保留，不扩大本次通过结论。
 
@@ -37,17 +39,17 @@ final result: passed
 
 | 状态 | 实际截图 | 观察 |
 |---|---|---|
-| 总览 | [12-创作总览.png](E:/Vimix/docs/03_验收/创作空间/12-创作总览.png) | 欢迎、两工坊入口、六个真实项目、搜索与类型筛选，无碰撞 |
-| 角色 | [13-创作工坊角色.png](E:/Vimix/docs/03_验收/创作空间/13-创作工坊角色.png) | 最终两列预览／表单，三视图完整，示例未关联说明可读；辅助参考0/5、选择与上传入口独立且无拥挤 |
-| 分镜 | [14-分镜工作区.png](E:/Vimix/docs/03_验收/创作空间/14-分镜工作区.png) | 五镜头，左镜头列表、中当前分镜、右模板／生视频与底缩略；列比修复 |
-| 图片 | [15-影像工坊图片.png](E:/Vimix/docs/03_验收/创作空间/15-影像工坊图片.png) | 完整八卡4×2，概念艺术选中；右为真实未生成状态 |
-| 视频 | [16-影像工坊视频.png](E:/Vimix/docs/03_验收/创作空间/16-影像工坊视频.png) | 文字模式，49字描述、比例／时长／两个模型、报价与四张灵感完整；右预览与最近生成0明确 |
-| AI报价 | [17-AI识别真实报价.png](E:/Vimix/docs/03_验收/创作空间/17-AI识别真实报价.png) | 居中弹窗明确模型、价格版本4、四项费率、50积分上限与确认 |
-| 设定图报价 | [18-批量设定图报价.png](E:/Vimix/docs/03_验收/创作空间/18-批量设定图报价.png) | 两张共0.4积分，余额不足且确认禁用；没有执行收费生成 |
+| 总览 | [12-创作总览.png](docs/03_验收/创作空间/12-创作总览.png) | 欢迎、两工坊入口、六个真实项目、搜索与类型筛选，无碰撞 |
+| 角色 | [13-创作工坊角色.png](docs/03_验收/创作空间/13-创作工坊角色.png) | 最终两列预览／表单，三视图完整，示例未关联说明可读；辅助参考0/5、选择与上传入口独立且无拥挤 |
+| 分镜 | [14-分镜工作区.png](docs/03_验收/创作空间/14-分镜工作区.png) | 五镜头，左镜头列表、中当前分镜、右模板／生视频与底缩略；列比修复 |
+| 图片 | [15-影像工坊图片.png](docs/03_验收/创作空间/15-影像工坊图片.png) | 完整八卡4×2，概念艺术选中；右为真实未生成状态 |
+| 视频 | [16-影像工坊视频.png](docs/03_验收/创作空间/16-影像工坊视频.png) | 文字模式，49字描述、比例／时长／两个模型、报价与四张灵感完整；右预览与最近生成0明确 |
+| AI报价 | [17-AI识别真实报价.png](docs/03_验收/创作空间/17-AI识别真实报价.png) | 居中弹窗明确模型、价格版本4、四项费率、50积分上限与确认 |
+| 设定图报价 | [18-批量设定图报价.png](docs/03_验收/创作空间/18-批量设定图报价.png) | 两张共0.4积分，余额不足且确认禁用；没有执行收费生成 |
 
 总览没有对应的完整用户dashboard截图，按本轮授权的欢迎／创建、两工坊入口、真实最近项目与搜索筛选检查。视频来源仅局部，整页按影像工坊要求验收，四卡只作局部素材／顺序对照，不声称整页像素克隆。
 
-完整内容对照：[role-after-comparison.png](E:/Vimix/docs/03_验收/创作空间/qa/role-after-comparison.png)、[story-after-comparison.png](E:/Vimix/docs/03_验收/创作空间/qa/story-after-comparison.png)。必要细节：[role-fields-focus.png](E:/Vimix/docs/03_验收/创作空间/qa/role-fields-focus.png)、[role-auxiliary-focus.png](E:/Vimix/docs/03_验收/创作空间/qa/role-auxiliary-focus.png)、[story-settings-focus.png](E:/Vimix/docs/03_验收/创作空间/qa/story-settings-focus.png)、[image-style-focus.png](E:/Vimix/docs/03_验收/创作空间/qa/image-style-focus.png)、[video-inspiration-comparison.png](E:/Vimix/docs/03_验收/创作空间/qa/video-inspiration-comparison.png)、[video-card-focus.png](E:/Vimix/docs/03_验收/创作空间/qa/video-card-focus.png)。每张均把来源与实现放在同一输入中，并已打开判断；视频来源截断边缘不用来推断完整卡高。
+完整内容对照：[role-after-comparison.png](docs/03_验收/创作空间/qa/role-after-comparison.png)、[story-after-comparison.png](docs/03_验收/创作空间/qa/story-after-comparison.png)。必要细节：[role-fields-focus.png](docs/03_验收/创作空间/qa/role-fields-focus.png)、[role-auxiliary-focus.png](docs/03_验收/创作空间/qa/role-auxiliary-focus.png)、[story-settings-focus.png](docs/03_验收/创作空间/qa/story-settings-focus.png)、[image-style-focus.png](docs/03_验收/创作空间/qa/image-style-focus.png)、[video-inspiration-comparison.png](docs/03_验收/创作空间/qa/video-inspiration-comparison.png)、[video-card-focus.png](docs/03_验收/创作空间/qa/video-card-focus.png)。每张均把来源与实现放在同一输入中，并已打开判断；视频来源截断边缘不用来推断完整卡高。
 
 ## Approved constraints and deviations
 
@@ -92,6 +94,9 @@ final result: passed
 6. 打开12:52:44重拍16，对来源局部制作并打开video-inspiration-comparison和video-card-focus。四卡完整，输入／模型／比例／时长／报价与空结果关系明确，无新P0/P1/P2。
 7. 主任务补充空console采样、真实项目切换、灵感卡写入与真实报价证据。角色正在加真实辅助参考图区域，等待最终13；不以旧截图关闭新修改验收。
 8. 打开13:01:41最终13（242148字节），重新生成并打开角色整体、字段与辅助引用局部同输入对照。0/5、素材库／上传入口及保留主图说明清楚，主预览和右表单仍并排，无新P0/P1/P2，关闭最后证据阻塞。本轮最终结果改为passed。
+9. 2:1最终补齐后，主任务在同一1560×980、DPR1视口重新捕获并打开13。主参考容器为2:1，四个视图完整，左预览、辅助0/5、右表单仍同时可读，无新增重叠或裁切问题；另实际点击“创作设定图”得到19，确认2:1按钮选中、实际描述含同人四视图与2:1。协议测试捕获真实生成JSON和编辑multipart的2:1 size参数；免费HTTP复核方案与报价保存2:1。角色布局P1与分镜列比P2继续关闭，final result: passed。
+
+10. 2:1接通后再次捕获并打开15，四种画幅与原8张四列两排风格同时可见，没有水平溢出；18已更新为含2:1提示词的两项真实免费报价，图片序号1/2正确。19、13与15为当前代码的最终状态。
 
 ## Open questions / remaining evidence
 
@@ -109,8 +114,3 @@ final result: passed
 1. 已打开最终13并更新角色整体、字段和辅助引用局部同输入对照。
 2. 角色P1与分镜P2均已记录修复并通过同视口复拍关闭；最终页面未发现新的P0/P1/P2。
 3. 本文件已更新为passed，保留未观察范围、批准差异和迭代历史。后续若修改核心布局，应按同一目标状态重新截图比较。
-
-
-9. 2:1最终补齐后，主任务在同一1560×980、DPR1视口重新捕获并打开13。主参考容器为2:1，四个视图完整，左预览、辅助0/5、右表单仍同时可读，无新增重叠或裁切问题；另实际点击“创作设定图”得到19，确认2:1按钮选中、实际描述含同人四视图与2:1。协议测试捕获真实生成JSON和编辑multipart的2:1 size参数；免费HTTP复核方案与报价保存2:1。角色布局P1与分镜列比P2继续关闭，final result: passed。
-
-10. 2:1接通后再次捕获并打开15，四种画幅与原8张四列两排风格同时可见，没有水平溢出；18已更新为含2:1提示词的两项真实免费报价，图片序号1/2正确。19、13与15为当前代码的最终状态。

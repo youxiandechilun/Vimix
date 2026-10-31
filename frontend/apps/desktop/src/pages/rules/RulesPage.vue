@@ -5,7 +5,7 @@ import PageHeader from "@/components/common/PageHeader.vue";
 import { useReturnRefresh } from "@/composables/useReturnRefresh";
 import { useRoute, useRouter } from "vue-router";
 import VIcon from "@/components/common/VIcon.vue";
-import { creatorApi, referenceApi, ruleApi } from "@/api/modules";
+import { creatorApi, referenceApi, ruleApi, workbenchApi } from "@/api/modules";
 import ModalDialog from "@/components/common/ModalDialog.vue";
 import { errorMessage } from "@/api/http";
 import { useLibrary } from "@/stores/library";
@@ -23,7 +23,7 @@ const toast = useToast();
 const all = ref<RuleView[]>([]);
 // 每条规则按路径独立缓存，离场页不跟随其他页面的 params 改变内容。
 const ruleId = ref(route.params.ruleId ? Number(route.params.ruleId) : null);
-const selectedCreatorId = ref<number | null>(Number(route.query.creator) || null);
+const selectedCreatorId = ref<number | null>(route.query.creator !== undefined ? Number(route.query.creator) : null);
 const loading = ref(true);
 const loadError = ref("");
 const versionLoading = ref(false);
@@ -32,19 +32,24 @@ const saving = ref(false);
 let versionRequest = 0;
 let rulesRequest = 0;
 const renameTarget = ref<RuleView | null>(null);
-const current = computed(() => ruleId.value ? all.value.find((r) => r.rule.id === ruleId.value) ?? null : all.value.find((r) => r.rule.creatorId === selectedCreatorId.value) ?? null);
-watch(() => library.creators, (creators) => { if (!selectedCreatorId.value && !ruleId.value) selectedCreatorId.value = creators[0]?.id ?? null; }, { immediate: true });
-watch([() => route.path, () => route.query.creator], ([path, id]) => { if (path === "/rules" && Number(id)) selectedCreatorId.value = Number(id); });
+const current = computed(() => ruleId.value ? all.value.find((r) => r.rule.id === ruleId.value) ?? null : all.value.find((r) => (r.rule.creatorId ?? 0) === selectedCreatorId.value) ?? null);
+watch(() => library.creators, (creators) => { if (selectedCreatorId.value === null && !ruleId.value) selectedCreatorId.value = creators[0]?.id ?? null; }, { immediate: true });
+watch([() => route.path, () => route.query.creator], ([path, id]) => { if (path === "/rules" && id !== undefined && Number.isFinite(Number(id))) selectedCreatorId.value = Number(id); });
 function selectCreator(id: number): void {
   if (selectedCreatorId.value === id) return;
   void router.replace({ path: "/rules", query: { creator: String(id) } });
 }
 function selectRule(id: number): void { void router.push(`/rules/${id}`); }
-function openExtraction(): void { void router.push(creator.value ? `/creators/${creator.value.id}?tab=rules` : "/creators?add=1"); }
+function openExtraction(): void { void router.push(creator.value ? `/creators/${creator.value.id}?tab=rules` : "/references"); }
 async function loadRules(): Promise<void> {
   const request = ++rulesRequest;
   loading.value = true; loadError.value = "";
-  try { const loaded = await ruleApi.all(); if (request === rulesRequest) all.value = loaded; }
+  try { const loaded = await ruleApi.all(); if (request === rulesRequest) {
+    all.value = loaded;
+    if (!ruleId.value && route.query.creator === undefined && !loaded.some(r => (r.rule.creatorId ?? 0) === selectedCreatorId.value)) {
+      selectedCreatorId.value = loaded[0] ? loaded[0].rule.creatorId ?? 0 : selectedCreatorId.value;
+    }
+  } }
   catch (e) { if (request === rulesRequest) loadError.value = errorMessage(e); }
   finally { if (request === rulesRequest) loading.value = false; }
 }
@@ -83,7 +88,7 @@ function addSample(aid: number): void {
 }
 const editingKey = ref<keyof RuleBody | null>(null);
 const dirty = ref(false);
-const creator = computed(() => library.creator(current.value?.rule.creatorId ?? selectedCreatorId.value));
+const creator = computed(() => current.value?.rule.referenceVideoId ? null : library.creator(current.value?.rule.creatorId ?? selectedCreatorId.value));
 const SECTIONS: [keyof RuleBody, string][] = [["strategy", "选题与策略"], ["structure", "文案与表达结构"], ["audiovisual", "镜头与视听节奏"],
   ["variables", "模板变量"], ["examples", "使用示例"], ["checklist", "自检与注意事项"], ["evidence", "证据"], ["counterExamples", "反例与不确定"]];
 
@@ -93,7 +98,7 @@ onDeactivated(() => { pickerOpen.value = false; renameTarget.value = null; });
 onBeforeUnmount(() => { versionRequest++; rulesRequest++; });
 watch([() => current.value?.rule.id, () => current.value?.current?.id, () => current.value?.versions[0]?.id], (next, previous) => {
   const r = current.value;
-  if (r) selectedCreatorId.value = r.rule.creatorId;
+  if (r) selectedCreatorId.value = r.rule.creatorId ?? 0;
   if (!dirty.value || next[0] !== previous[0]) versionId.value = r?.current?.id ?? r?.versions[0]?.id ?? null;
 }, { immediate: true });
 watch(versionId, (id) => { void loadVersion(id); });
@@ -104,11 +109,14 @@ async function loadVersion(id: number | null): Promise<void> {
   versionLoading.value = Boolean(id);
   if (!id) return;
   const creatorId = current.value?.rule.creatorId ?? null;
+  const referenceId = current.value?.rule.referenceVideoId ?? null;
   try {
     const d = await ruleApi.version(id);
     if (request !== versionRequest) return;
     version.value = d.version; body.value = d.body; samples.value = d.sampleAnalysisIds;
-    const [refs, list] = await Promise.all([referenceApi.list({ creatorId, analysisStatus: "DONE", pageSize: 100 }), creatorId ? creatorApi.analyses(creatorId) : Promise.resolve([] as AnalysisRow[])]);
+    const [refs, list] = referenceId
+      ? await Promise.all([referenceApi.get(referenceId).then(video => ({ list: [video] })), referenceApi.analyses(referenceId).then(result => result.versions)])
+      : await Promise.all([referenceApi.list({ creatorId, analysisStatus: "DONE", pageSize: 100 }), creatorId ? creatorApi.analyses(creatorId) : Promise.resolve([] as AnalysisRow[])]);
     const missing = d.sampleAnalysisIds.filter((aid) => !list.some((a) => a.id === aid));
     const extra = await Promise.all(missing.map((aid) => referenceApi.analysis(aid).then((r) => r.row).catch(() => null)));
     if (request !== versionRequest) return;
@@ -141,6 +149,18 @@ async function adopt(): Promise<void> {
   } catch (e) {
     toast.error(errorMessage(e));
   }
+}
+
+async function useForCreation(): Promise<void> {
+  if (!current.value || !version.value || version.value.status !== "ADOPTED" || saving.value) return;
+  const rule = current.value.rule;
+  saving.value = true;
+  try {
+    const created = await workbenchApi.create({ creatorId: rule.creatorId, mode: rule.referenceVideoId ? "REFERENCE" : "SAME_STYLE",
+      referenceVideoId: rule.referenceVideoId ?? null, ruleVersionId: version.value.id, title: rule.seriesName });
+    await router.push(`/workbench/${created.project.id}`);
+  } catch (cause) { toast.error(errorMessage(cause)); }
+  finally { saving.value = false; }
 }
 
 /** 查看／导出该版本的 SKILL.md：与创作对话加载的规则 Skill 同一份文本（未保存的修改不包含在内）。 */
@@ -192,8 +212,8 @@ function lines(text: string | null): string[] {
       <div class="guide-steps"><article><span class="step-icon"><VIcon name="play" :size="21" /></span><div><small>01</small><h3>选择参考视频</h3><p>收录博主作品，挑选有代表性的内容。</p></div></article><article><span class="step-icon"><VIcon name="wand" :size="21" /></span><div><small>02</small><h3>分析内容样本</h3><p>了解选题、表达方式和镜头组织。</p></div></article><article><span class="step-icon"><VIcon name="check-circle" :size="21" /></span><div><small>03</small><h3>确认并用于创作</h3><p>检查规则，按自己的需要调整后采用。</p></div></article></div>
     </div>
       <section v-else class="rule-document card" :aria-busy="versionLoading">
-        <header class="document-head"><div class="document-title"><h2>{{ current.rule.seriesName }}</h2><button type="button" class="btn icon sm" aria-label="重命名当前规则" title="重命名规则" :disabled="saving" @click="renameTarget = current"><VIcon name="edit" :size="15" /></button><select v-model="versionId" class="version-select" aria-label="规则版本"><option v-for="v in current.versions" :key="v.id" :value="v.id">v{{ v.versionNo }}{{ v.status === 'ADOPTED' ? ' · 已采用' : v.status === 'DRAFT' ? ' · 草案' : '' }}</option></select></div><div class="row"><button v-if="version?.status === 'DRAFT'" type="button" class="btn soft sm" @click="adopt"><VIcon name="check" :size="14" />确认采用</button><button type="button" class="btn ghost sm" :disabled="!version || versionLoading" @click="openSkill"><VIcon name="file" :size="14" />SKILL.md</button><button type="button" class="btn sm" :disabled="!dirty || saving || versionLoading" @click="save">{{ saving ? '保存中…' : '保存修改' }}</button><button type="button" class="btn primary sm" :disabled="versionLoading || version?.status !== 'ADOPTED'" @click="router.push({ path: '/workbench/new', query: { creator: String(current.rule.creatorId) } })">用于创作<VIcon name="arrow-right" :size="14" /></button></div></header>
-          <div class="document-meta"><template v-if="version"><span>{{ version.sampleCount }} 条样本</span><span>{{ body?.confidence === 'STABLE' ? '稳定规律' : '初步规律' }}</span><span>{{ dateOnly(version.createdAt) }}</span><span v-if="version.isDev" class="tag dev">开发模拟</span><span v-if="dirty" class="tag warn">有未保存的修改</span></template><span v-else>正在读取规则…</span></div>
+        <header class="document-head"><div class="document-title"><h2>{{ current.rule.seriesName }}</h2><button type="button" class="btn icon sm" aria-label="重命名当前规则" title="重命名规则" :disabled="saving" @click="renameTarget = current"><VIcon name="edit" :size="15" /></button><select v-model="versionId" class="version-select" aria-label="规则版本"><option v-for="v in current.versions" :key="v.id" :value="v.id">v{{ v.versionNo }}{{ v.status === 'ADOPTED' ? ' · 已采用' : v.status === 'DRAFT' ? ' · 草案' : '' }}</option></select></div><div class="row"><button v-if="version?.status === 'DRAFT'" type="button" class="btn soft sm" @click="adopt"><VIcon name="check" :size="14" />确认采用</button><button type="button" class="btn ghost sm" :disabled="!version || versionLoading" @click="openSkill"><VIcon name="file" :size="14" />SKILL.md</button><button type="button" class="btn sm" :disabled="!dirty || saving || versionLoading" @click="save">{{ saving ? '保存中…' : '保存修改' }}</button><button type="button" class="btn primary sm" :disabled="saving || versionLoading || version?.status !== 'ADOPTED'" @click="useForCreation">用于创作<VIcon name="arrow-right" :size="14" /></button></div></header>
+          <div class="document-meta"><template v-if="version"><span>{{ version.sampleCount }} 条样本</span><span>{{ body?.confidence === 'STABLE' ? '稳定规律' : '初步规律' }}</span><span>{{ dateOnly(version.createdAt) }}</span><span v-if="current.rule.referenceVideoId" class="tag">单视频样本 · 初步规则</span><span v-if="version.isDev" class="tag dev">开发模拟</span><span v-if="dirty" class="tag warn">有未保存的修改</span></template><span v-else>正在读取规则…</span></div>
           <ContentTransition :view-key="version?.id ?? 'loading'" :pending="versionLoading && !version" fill class="document-motion">
             <div v-if="versionError" class="empty"><p>{{ versionError }}</p><button type="button" class="btn" @click="loadVersion(versionId)">重新加载</button></div>
           <div v-else-if="!version || !body" class="document-loading skeleton" />

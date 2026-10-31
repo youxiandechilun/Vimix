@@ -48,7 +48,36 @@ export function applyOriginalAssetsResponse(document:StudioDocument,request:Froz
   const signature=clone(document);validateFrozenOriginalAssetsRequest(request);
   if(document.script!==request.sourceScript||document.settings.visualStyle!==request.sourceSettings.visualStyle)
     throw Error("剧本或画面风格已变化，原识别回复已保留");
-  const result=decodeOriginalAssetResponse(clone(request.input.project),raw,{mergeProject:project(document,Number(request.input.project.id))}),assets=creationAssetsFromOriginal(result.project);
+  const result=decodeOriginalAssetResponse(clone(request.input.project),raw,{mergeProject:project(document,Number(request.input.project.id))});
+  const frozenById=new Map(request.sourceAssets.map(asset=>[asset.id,asset]));
+  const currentById=new Map(document.assets.map(asset=>[asset.id,asset]));
+  const suggestions=new Map([
+    ...result.assets.characters.map(asset=>[`character:${asset.name.trim()}`,asset] as const),
+    ...result.assets.scenes.map(asset=>[`scene:${asset.name.trim()}`,asset] as const),
+    ...result.assets.props.map(asset=>[`prop:${asset.name.trim()}`,asset] as const),
+  ]);
+  // The local parser creates named, empty placeholders before the AI request.
+  // Original merge preserves existing objects, so fill only untouched empty
+  // fields from this response; authored descriptions and manual media win.
+  const assets=creationAssetsFromOriginal(result.project).map(asset=>{
+    const frozen=frozenById.get(asset.id),current=currentById.get(asset.id),suggestion=suggestions.get(`${asset.kind}:${asset.name.trim()}`);
+    if(!frozen||!current||!suggestion||frozen.kind!==current.kind||frozen.name!==current.name
+      ||frozen.identityId!==current.identityId||frozen.lookStage!==current.lookStage
+      ||current.identityLocked&&current.imageSource!=="GENERATED")return asset;
+    const fillDescription=!frozen.description.trim()&&!current.description.trim()&&!!suggestion.description.trim();
+    const fillVoice=asset.kind==="character"&&!frozen.voiceDescription?.trim()&&!current.voiceDescription?.trim()&&!!suggestion.voiceDescription?.trim();
+    if(!fillDescription&&!fillVoice)return asset;
+    let next:CreationAsset={...asset,...(fillDescription?{description:suggestion.description}:{}),...(fillVoice?{voiceDescription:suggestion.voiceDescription}:{})};
+    if(fillDescription&&current.imageSource==="GENERATED"){
+      // Images made from a placeholder no longer describe the completed AI
+      // setting. Keep their real candidates/history, and let the normal image
+      // pipeline regenerate from the newly saved description.
+      const {assetId,imageUrl,imageCandidateId,imageSource,identityLocked,...authored}=next;
+      next=authored;
+      if(next.mainReferenceAssetId===assetId){next.mainReferenceAssetId=undefined;next.mainReferenceImageUrl=undefined;}
+    }
+    return next;
+  });
   const beats=parseScreenplay(document.script).beats;
   readStudio({...signature,assets,beats,analysedScript:request.sourceScript});
   const pending=result.pendingLooks.map(({item,reason})=>`“${item.name}”：${reason}`);

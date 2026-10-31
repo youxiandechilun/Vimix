@@ -21,8 +21,8 @@ test("视频灵感独立选择画面风格，不替换镜头描述，准备方�
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) } });
   context.after(() => { if (previous) Object.defineProperty(globalThis, "localStorage", previous); else delete globalThis.localStorage; });
   context.mock.method(modelApi, "preferences", async () => ["IMAGE", "VIDEO"].map((kind, index) => ({ kind, selectedModelId: index + 1, effective: { id: index + 1, priceReady: true, maxDurationSeconds: 10 }, options: [] })));
-  context.mock.method(creativeApi, "studioHistory", async () => ({ candidates: [], total: 0 }));
-  context.mock.method(workbenchApi, "studioMessages", async () => []);
+  context.mock.method(creativeApi, "mediaHistory", async () => ({ candidates: [], total: 0 }));
+  context.mock.method(workbenchApi, "mediaMessages", async () => []);
   context.mock.method(workbenchApi, "quote", async () => ({ planVersionId: 71, stage: "SMART", lines: [], units: [], shortfallMicro: "0", totalMicro: "0", availableMicro: "0", blockers: ["测试只准备方案"] }));
   const requests = [];
   const plan = { plan: { id: 71, projectId: 8, status: "DRAFT", outputKind: "VIDEO" }, shots: [], shotAssets: {} };

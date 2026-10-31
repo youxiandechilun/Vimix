@@ -1,11 +1,13 @@
 import { ApiError } from "@/api/http";
 import type { ChatDraftSnapshot, WorkbenchStreamEvent } from "@/types/workbench-stream";
+import { isChatProcess } from "./chat-process-state";
 
 const id = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const snapshot = (value: unknown): value is ChatDraftSnapshot => record(value) && id(value.projectId) && id(value.taskId)
   && id(value.messageId) && typeof value.revision === "number" && Number.isSafeInteger(value.revision) && value.revision >= 0
-  && typeof value.content === "string" && typeof value.progressText === "string";
+  && typeof value.content === "string" && typeof value.progressText === "string"
+  && (value.process === undefined || value.process === null || isChatProcess(value.process));
 const invalid = (): never => { throw new ApiError("BAD_RESPONSE", "对话流返回格式不完整，将重新读取任务状态", 0, null, ""); };
 
 export function parseWorkbenchEvent(type: string, json: string): WorkbenchStreamEvent | null {

@@ -32,8 +32,8 @@ async function setup(context, initial = {}, options = {}) {
   context.mock.method(modelApi, "preferences", async () => ["IMAGE", "VIDEO"].map((kind, index) => ({ kind, selectedModelId: index + 1, effective: { id: index + 1, priceReady: true, maxDurationSeconds: 10, videoInputCapabilities: { firstFrame: true, maxReferenceImages: 7, referenceImagesWithFirstFrame: true, referenceImagesWithoutFirstFrame: true, referenceImagesReady: true, unavailableReason: null }, inputTypes: ["text", "image"] }, options: [] })));
   context.mock.method(assetApi, "list", async () => ({ list: [asset], total: 1 }));
   context.mock.method(assetApi, "get", options.get ?? (async () => ({ asset })));
-  context.mock.method(creativeApi, "studioHistory", async () => ({ candidates: [], total: 0 }));
-  context.mock.method(workbenchApi, "studioMessages", async () => []);
+  context.mock.method(creativeApi, "mediaHistory", async () => ({ candidates: [], total: 0 }));
+  context.mock.method(workbenchApi, "mediaMessages", async () => []);
   context.mock.method(workbenchApi, "quote", async () => ({ planVersionId: 71, stage: "SMART", lines: [], units: [], shortfallMicro: "0", totalMicro: "0", availableMicro: "0", blockers: ["测试只准备方案"] }));
   const plan = { plan: { id: 71, projectId: 8, status: "DRAFT", outputKind: "VIDEO" }, shots: [], shotAssets: {} };
   context.mock.method(workbenchApi, "plan", async () => plan);

@@ -11,7 +11,7 @@ class AnalysisExecutionErrorTest {
     @Test
     void upstreamDiagnosticsUseOnlyExactSafeCodesAndPreserveCompletedResults() {
         for (String code : java.util.List.of("UPSTREAM_RESPONSE_INTERRUPTED", "UPSTREAM_UNAVAILABLE",
-                "UPSTREAM_RATE_LIMITED", "UPSTREAM_AUTH_FAILED")) {
+                "UPSTREAM_RATE_LIMITED", "UPSTREAM_AUTH_FAILED", "UPSTREAM_USAGE_UNCONFIRMED")) {
             var completion = AnalysisExecutionError.completion("failed", false, code);
             assertEquals(code, completion.errorCode());
             assertEquals(AnalysisExecutionError.valueOf(code).message(), completion.errorMessage());
@@ -26,7 +26,8 @@ class AnalysisExecutionErrorTest {
         assertEquals("NOT_SAVED", AnalysisExecutionError.completion("completed", false, null).errorCode());
         assertEquals("ANALYSIS_EXECUTION_FAILED", AnalysisExecutionError.completion("failed", false, "provider error").errorCode());
         assertEquals("ANALYSIS_INTERRUPTED", AnalysisExecutionError.completion("interrupted", false, null).errorCode());
-        assertEquals("UNIT_FAILED", AnalysisExecutionError.completion("failed", true, "provider error").errorCode());
+        assertEquals("SUCCEEDED", AnalysisExecutionError.completion("failed", true, "provider error").status());
+        assertNull(AnalysisExecutionError.completion("failed", true, "provider error").errorCode());
         assertEquals("SUCCEEDED", AnalysisExecutionError.completion("completed", true, null).status());
         assertNull(AnalysisExecutionError.completion("completed", true, null).errorCode());
         assertEquals("CANCELLED", AnalysisExecutionError.completion("cancelled", false, null).status());
@@ -36,7 +37,7 @@ class AnalysisExecutionErrorTest {
     void knownProtocolFailureIsVisibleForNewAndHistoricalTasksWithoutForwardingProviderText() {
         String expected = "模型服务返回的流式内容与最终结果不一致，分析未完成";
         assertEquals(expected, AnalysisExecutionError.completion("failed", false, MISMATCH).errorMessage());
-        assertEquals(expected, AnalysisExecutionError.completion("failed", true, MISMATCH).errorMessage());
+        assertNull(AnalysisExecutionError.completion("failed", true, MISMATCH).errorMessage());
         assertEquals(expected, AnalysisExecutionError.taskMessage("ANALYSIS", "NOT_SAVED", MISMATCH));
         assertEquals(expected, AnalysisExecutionError.taskMessage("DISTILL", "NOT_SAVED", MISMATCH));
         assertEquals(expected, AnalysisExecutionError.taskMessage("ANALYSIS", "STREAM_RESULT_MISMATCH", null));

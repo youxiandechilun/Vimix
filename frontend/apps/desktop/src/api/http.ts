@@ -16,6 +16,8 @@ export class ApiError extends Error {
 const TOKEN_KEY = "vimix.token";
 let apiBase = "http://127.0.0.1:18080";
 let unauthorizedHandler: (() => void) | null = null;
+let memoryToken: string | null = null;
+let storageUnavailable = false;
 
 export async function initApiBase(): Promise<void> {
   const config = await window.vimixDesktop?.config().catch(() => null);
@@ -27,11 +29,9 @@ export function apiBaseUrl(): string {
 }
 
 export function getToken(): string | null {
-  try {
-    return localStorage.getItem(TOKEN_KEY);
-  } catch {
-    return null;
-  }
+  if (storageUnavailable) return memoryToken;
+  try { memoryToken = localStorage.getItem(TOKEN_KEY); } catch { /* Retain this session if storage becomes unavailable. */ }
+  return memoryToken;
 }
 
 /** Authenticated binary exports keep tokens out of URLs and download file names. */
@@ -50,12 +50,12 @@ export async function downloadBinary(path:string,signal?:AbortSignal):Promise<Bl
 }
 
 export function setToken(token: string | null): void {
+  memoryToken = token;
   try {
     if (token) localStorage.setItem(TOKEN_KEY, token);
     else localStorage.removeItem(TOKEN_KEY);
-  } catch {
-    // 存储不可用时仅保留本次会话内存中的状态
-  }
+    storageUnavailable = false;
+  } catch { storageUnavailable = true; }
 }
 
 export function onUnauthorized(handler: () => void): void {
@@ -100,42 +100,51 @@ interface RequestOptions {
 }
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 60_000);
-  options.signal?.addEventListener("abort", () => controller.abort());
-  const headers: Record<string, string> = {};
+  if (options.signal?.aborted) throw new ApiError("ABORTED", "请求已取消", 0, null, "");
+  const timeoutMs = options.timeoutMs ?? 60_000;
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647)
+    throw new ApiError("BAD_REQUEST", "请求超时配置无效", 0, null, "");
+  const controller = new AbortController(), abort = () => controller.abort();
+  let timedOut = false;
+  const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+  options.signal?.addEventListener("abort", abort, { once: true });
   const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  let body: BodyInit | undefined;
-  if (options.form) body = options.form;
-  else if (options.body !== undefined) {
-    headers["Content-Type"] = "application/json; charset=utf-8";
-    body = JSON.stringify(options.body);
-  }
-  let response: Response;
   try {
-    response = await fetch(apiBase + path, { method: options.method ?? "GET", headers, body, signal: controller.signal });
-  } catch (error) {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (token) headers.Authorization = "Bearer " + token;
+    let body: BodyInit | undefined;
+    if (options.form) body = options.form;
+    else if (options.body !== undefined) {
+      headers["Content-Type"] = "application/json; charset=utf-8";
+      try { body = JSON.stringify(options.body); }
+      catch { throw new ApiError("BAD_REQUEST", "请求内容无法序列化，请检查输入", 0, null, ""); }
+    }
+    const response = await fetch(apiBase + path, { method: options.method ?? "GET", headers, body, signal: controller.signal });
+    if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
+    let parsed: ApiEnvelope<T> | null = null;
+    try { parsed = await response.json() as ApiEnvelope<T>; }
+    catch (cause) { if (controller.signal.aborted) throw cause; }
+    // Some transports may finish a buffered body after cancellation; never apply it.
+    if (options.signal?.aborted || timedOut) throw new DOMException("Aborted", "AbortError");
+    if (token && !path.startsWith("/api/v1/auth/login/") && (response.status === 401 || parsed?.code === "UNAUTHENTICATED") && token === getToken()) unauthorizedHandler?.();
+    if (!parsed || typeof parsed.code !== "string")
+      throw new ApiError(response.ok ? "BAD_RESPONSE" : response.status === 401 ? "UNAUTHENTICATED" : "HTTP_ERROR",
+        response.ok ? "服务返回了无法识别的响应" : "服务暂时不可用（HTTP " + response.status + "）", response.status, null, "");
+    if (parsed.code !== "OK")
+      throw new ApiError(parsed.code, parsed.message, response.status, parsed.data, parsed.traceId);
+    if (!response.ok)
+      throw new ApiError("HTTP_ERROR", "服务暂时不可用（HTTP " + response.status + "）", response.status, null, parsed.traceId);
+    if (!Object.prototype.hasOwnProperty.call(parsed, "data")) throw new ApiError("BAD_RESPONSE", "服务返回的数据不完整", response.status, null, parsed.traceId);
+    return parsed.data;
+  } catch (cause) {
     if (options.signal?.aborted) throw new ApiError("ABORTED", "请求已取消", 0, null, "");
+    if (timedOut) throw new ApiError("TIMEOUT", "请求超时，请稍后核实原操作状态", 0, null, "");
+    if (cause instanceof ApiError) throw cause;
     throw new ApiError("NETWORK", "无法连接 Vimix 服务，请确认本机服务已启动", 0, null, "");
   } finally {
     clearTimeout(timeout);
+    options.signal?.removeEventListener("abort", abort);
   }
-  let parsed: ApiEnvelope<T> | null = null;
-  try {
-    parsed = (await response.json()) as ApiEnvelope<T>;
-  } catch {
-    parsed = null;
-  }
-  if (options.signal?.aborted) throw new ApiError("ABORTED", "请求已取消", 0, null, "");
-  if (!parsed || typeof parsed.code !== "string") {
-    throw new ApiError("BAD_RESPONSE", "服务返回了无法识别的响应", response.status, null, "");
-  }
-  if (parsed.code !== "OK") {
-    if (parsed.code === "UNAUTHENTICATED" && token === getToken()) unauthorizedHandler?.();
-    throw new ApiError(parsed.code, parsed.message, response.status, parsed.data, parsed.traceId);
-  }
-  return parsed.data;
 }
 
 export const http = {

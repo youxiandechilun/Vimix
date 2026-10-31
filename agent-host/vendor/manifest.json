@@ -1,12 +1,12 @@
 {
-  "id": "@local/agent-foundation@0.14.0",
+  "id": "@local/agent-foundation@0.14.1",
   "name": "@local/agent-foundation",
-  "version": "0.14.0",
-  "size": 631111,
-  "unpackedSize": 2462760,
-  "shasum": "2057a5904327d343de236afce782ab05b9da2194",
-  "integrity": "sha512-hGZyi56G2Yz4YidUbbB1KHDfwQDf0YAkuczPCD8+Ug9dplS/72aG5TVK7vGFDvvG2mcD2Ydrctxj4NLIBnJlLA==",
-  "filename": "local-agent-foundation-0.14.0-afb338f.tgz",
+  "version": "0.14.1",
+  "size": 632579,
+  "unpackedSize": 2468621,
+  "shasum": "6765e9d35f30d400bb9f52439925676fcf02bbd1",
+  "integrity": "sha512-mLDiFmFCzueEsQ++47mtcfqNVgOHJ0eodul1GumeUO/V+e22HpR87q36cLQmj3oyobHIgKoKdv7QnJqxx00lfQ==",
+  "filename": "local-agent-foundation-0.14.1-edf9ad3.tgz",
   "files": [
     {
       "path": "README.md",
@@ -1159,6 +1159,16 @@
       "mode": 420
     },
     {
+      "path": "dist/providers/json-prefix.d.ts",
+      "size": 141,
+      "mode": 420
+    },
+    {
+      "path": "dist/providers/json-prefix.js",
+      "size": 3883,
+      "mode": 420
+    },
+    {
       "path": "dist/providers/protocol.d.ts",
       "size": 4672,
       "mode": 420
@@ -1270,12 +1280,12 @@
     },
     {
       "path": "dist/providers/sse.d.ts",
-      "size": 2586,
+      "size": 2746,
       "mode": 420
     },
     {
       "path": "dist/providers/sse.js",
-      "size": 6162,
+      "size": 6715,
       "mode": 420
     },
     {
@@ -1285,7 +1295,7 @@
     },
     {
       "path": "dist/providers/text.js",
-      "size": 14900,
+      "size": 15315,
       "mode": 420
     },
     {
@@ -1800,12 +1810,12 @@
     },
     {
       "path": "dist/transport/sse.d.ts",
-      "size": 524,
+      "size": 667,
       "mode": 420
     },
     {
       "path": "dist/transport/sse.js",
-      "size": 4489,
+      "size": 4598,
       "mode": 420
     },
     {
@@ -1995,7 +2005,7 @@
     },
     {
       "path": "docs/SDK.md",
-      "size": 23950,
+      "size": 24407,
       "mode": 420
     },
     {
@@ -2064,13 +2074,13 @@
       "mode": 420
     }
   ],
-  "entryCount": 411,
+  "entryCount": 413,
   "bundled": [],
-  "sha256": "6e0028d052d82aaa75ae6697ebeda10fe623fc5e30354f758a51d4ca5b6cc12e",
+  "sha256": "08b0fa02d19888e11c8129eaed0313b2a99112c3239b015e35ffe26f3ff4507a",
   "source": {
     "modified": false,
     "repository": "https://github.com/youxiandechilun/agent-foundation",
-    "commit": "afb338fc746ce78c8026badf8e80a83fbf4392cb"
+    "commit": "edf9ad3d3eef8f7fd1e738c6a36ada07061ffa8c"
   },
-  "upstreamFilename": "local-agent-foundation-0.14.0.tgz"
+  "upstreamFilename": "local-agent-foundation-0.14.1.tgz"
 }

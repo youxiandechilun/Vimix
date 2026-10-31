@@ -13,13 +13,20 @@ public final class CreationStudioModels {
     public record SaveDocument(long expectedRevision, Map<String, Object> document) { }
     public record PublishPlan(long expectedRevision, PlanDraft draft) { }
     public record MediaPlan(String kind, String prompt, String title, String aspectRatio,
-            List<Long> referenceAssetIds, Integer count, Integer durationSeconds, Long firstFrameAssetId) {
+            List<Long> referenceAssetIds, Integer count, Integer durationSeconds, Long firstFrameAssetId,
+            Long expectedRevision,String studioShotId) {
+        public MediaPlan(String kind,String prompt,String title,String aspectRatio,List<Long> referenceAssetIds,
+                Integer count,Integer durationSeconds,Long firstFrameAssetId) {
+            this(kind,prompt,title,aspectRatio,referenceAssetIds,count,durationSeconds,firstFrameAssetId,null,null);
+        }
         public MediaPlan(String kind,String prompt,String title,String aspectRatio,List<Long> referenceAssetIds,
                 Integer count,Integer durationSeconds) {
-            this(kind,prompt,title,aspectRatio,referenceAssetIds,count,durationSeconds,null);
+            this(kind,prompt,title,aspectRatio,referenceAssetIds,count,durationSeconds,null,null,null);
         }
     }
-    public record MediaBatchPlan(String title,List<MediaPlan> items) { }
+    public record MediaBatchPlan(String title,List<MediaPlan> items,Long expectedRevision) {
+        public MediaBatchPlan(String title,List<MediaPlan> items){this(title,items,null);}
+    }
     public record AssetPlanItem(String assetKey, String prompt, List<Long> referenceAssetIds,
             String identitySourceKey, String aspectRatio) {
         public AssetPlanItem(String assetKey,String prompt,List<Long> referenceAssetIds) {

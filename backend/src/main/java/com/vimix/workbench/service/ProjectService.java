@@ -229,7 +229,7 @@ public class ProjectService {
         if (!Set.of("ADOPTED", "SUPERSEDED").contains(rule.status())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "请先采用规则，再加入当前创作");
         }
-        if (creatorId != null && creatorId.longValue() != rule.creatorId()) {
+        if (creatorId != null && rule.creatorId() != null && !creatorId.equals(rule.creatorId())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "请选择当前博主的创作规则");
         }
     }

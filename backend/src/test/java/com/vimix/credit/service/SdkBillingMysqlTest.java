@@ -254,6 +254,7 @@ class SdkBillingMysqlTest extends SdkBillingMysqlFixture {
     void staleUnitRetainsPendingChargeAndAcceptsRecoveredTerminalResult() {
         var u = unit(500); var c = charge(u, "a"); assertTrue(service.authorize(u, c).allowed());
         sql("UPDATE agent_unit SET created_at = UTC_TIMESTAMP(3) - INTERVAL 1 HOUR WHERE unit_id = '" + u.unitId() + "'");
+        sql("UPDATE business_task SET updated_at = UTC_TIMESTAMP(3) - INTERVAL 1 HOUR WHERE id=" + u.taskId());
         var handler = mock(CompletionHandler.class); when(handler.supports("CHAT")).thenReturn(true);
         var units = units(handler); units.markStaleUnits();
         assertEquals("UNKNOWN", tasks.find(u.taskId()).orElseThrow().status());
@@ -263,5 +264,40 @@ class SdkBillingMysqlTest extends SdkBillingMysqlFixture {
         assertEquals("COMPLETED", tasks.unit(u.unitId()).orElseThrow().status());
         assertEquals("SETTLED", billing.authorization(u.taskId()).status());
         verify(handler).complete(any(), any(), any());
+    }
+
+    @Test void longPlanIsNotDeclaredStaleWhileWithinItsBoundedRuntimeAndDeliveryWindow() {
+        var u = unit(500);
+        tasks.insertStep(new com.vimix.common.web.GeneratedId(),u.taskId(),1,"PLAN_SAVE",null,null);
+        sql("UPDATE business_task SET created_at = UTC_TIMESTAMP(3) - INTERVAL 2 HOUR, updated_at = UTC_TIMESTAMP(3) - INTERVAL 2 HOUR WHERE id="+u.taskId());
+        sql("UPDATE agent_unit SET created_at = UTC_TIMESTAMP(3) - INTERVAL 30 MINUTE WHERE unit_id='"+u.unitId()+"'");
+        units(mock(CompletionHandler.class)).markStaleUnits();
+        assertEquals("RUNNING",tasks.find(u.taskId()).orElseThrow().status());
+        assertEquals("RUNNING",tasks.unit(u.unitId()).orElseThrow().status());
+        assertEquals("RESERVED",billing.authorization(u.taskId()).status());
+    }
+
+    @Test void heartbeatKeepsAnOldButActiveUnitAndItsOriginalBudgetAliveWithoutReplacingProgress() {
+        var u=unit(500);
+        sql("UPDATE agent_unit SET created_at=UTC_TIMESTAMP(3)-INTERVAL 1 HOUR, progress_text='正在保存本批分镜…' WHERE unit_id='"+u.unitId()+"'");
+        sql("UPDATE business_task SET sdk_unit_id='"+u.unitId()+"',updated_at=UTC_TIMESTAMP(3)-INTERVAL 1 HOUR WHERE id="+u.taskId());
+        var units=units(mock(CompletionHandler.class));
+        units.heartbeat(u);units.markStaleUnits();
+        assertEquals("RUNNING",tasks.find(u.taskId()).orElseThrow().status());
+        assertEquals("RUNNING",tasks.unit(u.unitId()).orElseThrow().status());
+        assertEquals("正在保存本批分镜…",tasks.unit(u.unitId()).orElseThrow().progressText());
+        assertEquals("RESERVED",billing.authorization(u.taskId()).status());
+    }
+
+    @Test void ordinaryChatStillBecomesStaleAfterTwentyMinutesAndPlanEventuallyExpires() {
+        var ordinary=unit(500);var plan=unit(500);
+        tasks.insertStep(new com.vimix.common.web.GeneratedId(),plan.taskId(),1,"PLAN_SAVE",null,null);
+        sql("UPDATE agent_unit SET created_at = UTC_TIMESTAMP(3) - INTERVAL 30 MINUTE WHERE unit_id='"+ordinary.unitId()+"'");
+        sql("UPDATE agent_unit SET created_at = UTC_TIMESTAMP(3) - INTERVAL 51 MINUTE WHERE unit_id='"+plan.unitId()+"'");
+        sql("UPDATE business_task SET updated_at = UTC_TIMESTAMP(3) - INTERVAL 1 HOUR WHERE id IN ("+ordinary.taskId()+","+plan.taskId()+")");
+        units(mock(CompletionHandler.class)).markStaleUnits();
+        assertEquals("UNKNOWN",tasks.find(ordinary.taskId()).orElseThrow().status());
+        assertEquals("UNKNOWN",tasks.find(plan.taskId()).orElseThrow().status());
+        assertEquals("UNIT_STALE",tasks.find(plan.taskId()).orElseThrow().errorCode());
     }
 }

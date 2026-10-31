@@ -1,6 +1,6 @@
 r"""本机创作空间API核对；默认仅免费保存/报价，--generate-dev才提交开发模拟图片。
 
-使用 .venv\Scripts\python.exe scripts\creation_studio_check.py [--generate-dev]。
+使用 .venv\Scripts\python.exe scripts\creation_studio_check.py --run [--generate-dev]。
 账号从 VIMIX_STUDIO_TEST_USERNAME/PASSWORD 或本机开发seed读取，不输出或持久化凭据。
 仅访问字面量loopback；创建带“创作空间验收”前缀的独立项目，保留结果供界面检查。
 """
@@ -9,14 +9,13 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
-import os
 from pathlib import Path
-import re
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from acceptance_support import development_credentials, add_run_flag, require_run
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -45,24 +44,17 @@ class Api:
 
 
 def credentials():
-    user, password = os.getenv("VIMIX_STUDIO_TEST_USERNAME"), os.getenv("VIMIX_STUDIO_TEST_PASSWORD")
-    if bool(user) != bool(password):
-        raise ValueError("请同时设置验收用户名和密码")
-    if user and password:
-        return user, password
-    seed = (ROOT / "database/seed/002_development_seed.sql").read_text(encoding="utf-8")
-    match = re.search(r"用户\s+([^\s/]+)\s*/\s*([^\s。]+)", seed)
-    if not match:
-        raise ValueError("无法读取本机开发seed；请使用验收账号环境变量")
-    return match.groups()
+    return development_credentials()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    add_run_flag(parser)
     parser.add_argument("--base", default="http://127.0.0.1:18080")
     parser.add_argument("--generate-dev", action="store_true", help="仅当报价全部为isDev时提交一张模拟图片，并保存转素材")
     parser.add_argument("--output", type=Path, default=ROOT / "logs/creation-studio-api-check.json")
     args = parser.parse_args()
+    require_run(parser, args)
     api = Api(args.base)
     username, password = credentials()
     api.token = api.call("POST", "/api/v1/auth/login/password", {"identifier": username, "password": password})["token"]

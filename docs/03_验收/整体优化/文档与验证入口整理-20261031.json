@@ -1,0 +1,86 @@
+{
+  "date": "2026-10-31",
+  "timezone": "Asia/Shanghai",
+  "objective": "在代码审计及断流恢复修复后，整理仓库文档、测试入口和验收脚本，并将已验证的项目状态提交主分支。",
+  "changes": [
+    "README、文档导航和开发进度按当前事实维护，历史验收保留原日期、样本及未覆盖范围",
+    "新增宿主、后端测试、前端测试、真实验收和各 Python 集成说明",
+    "仓库自动检查覆盖 Markdown 本地链接及 SDK 源码提交、制品哈希、包锁、消费者报告和健康元数据的一致性",
+    "前端增加统一 test 入口，共用测试宿主在安装、挂载及卸载失败时恢复全局环境",
+    "真实验收移除本机项目、任务和模型默认值；显式选择执行范围、既有会话和目标账号",
+    "本机写入与真实模型脚本要求执行标志，开发模拟脚本先核验 isDev，截图默认不创建生成任务",
+    "不扫描桌面存储或数据库会话寻找 token，不重复内置开发账号密码",
+    "默认离线检查隔离残留 JDBC 配置，真实 MySQL 测试要求显式启用及回环目标",
+    "检查和构建在任何步骤开始前识别运行中的后端及宿主，拒绝替换其构建文件，不自动停止服务",
+    "删除绑定历史固定项目和场景的单次状态脚本，保留对应离线行为回归与历史证据"
+  ],
+  "validation": {
+    "desktop": {
+      "command": "corepack pnpm --filter @vimix/desktop test",
+      "cwd": "frontend",
+      "passed": 1554,
+      "failed": 0,
+      "skipped": 0,
+      "log": "logs/cleanup-frontend-desktop-20261031.log",
+      "externalFixture": "显式配置本机已有原发行文件，包含可选 VM 差分；没有原件的环境会明确跳过对应差分"
+    },
+    "admin": {
+      "command": "corepack pnpm --filter @vimix/admin test",
+      "cwd": "frontend",
+      "passed": 129,
+      "failed": 0,
+      "skipped": 0,
+      "log": "logs/cleanup-frontend-admin-20261031.log"
+    },
+    "pythonIntegrations": {
+      "command": "python scripts/manage.py check integrations",
+      "passed": 110,
+      "failed": 0,
+      "skipped": 0,
+      "breakdown": {"source": 33, "media": 26, "speech": 6, "asr": 5, "scripts": 40},
+      "log": "logs/scripts-integrations-documentation-check.log"
+    },
+    "repository": {
+      "command": "python scripts/manage.py check repository",
+      "markdownFiles": 127,
+      "optionalLocalEvidenceLinks": 6,
+      "sdkProvenance": true,
+      "passed": true
+    },
+    "scriptSyntax": {
+      "pythonCompileall": true,
+      "frontendModules": 12,
+      "passed": true
+    },
+    "helpMode": {
+      "pythonEntrypoints": 14,
+      "frontendEntrypoints": 11,
+      "historicalClientEntrypoints": 2,
+      "failed": 0,
+      "behavior": "无需会话或数据库依赖，不发起业务请求"
+    },
+    "runningServiceProtection": {
+      "backendCheckRefusedBeforeBuild": true,
+      "hostBuildRefusedBeforeBuild": true,
+      "servicesStoppedOrRestarted": false
+    },
+    "whitespaceCheck": true
+  },
+  "previousCodeValidation": {
+    "reference": "上游断流恢复-20261031.json",
+    "sdkPassed": 874,
+    "hostPassed": 155,
+    "backendOfflinePassed": 1093,
+    "backendOfflineSkipped": 542,
+    "backendTargetedPassed": 109,
+    "includedRealMysqlPassed": 29,
+    "scope": "上述源码本轮文档整理未修改；沿用同日修复轮的类型、构建及回归记录，不宣称本轮重新执行"
+  },
+  "limits": [
+    "本轮未执行真实供应商收费调用、支付、项目导入或模拟内容生成验收",
+    "没有停止或重启当前服务，也没有覆盖运行中的后端或宿主构建产物",
+    "历史日志与本机运行数据位于忽略的 logs/data，不随 Git 克隆交付；结论保留命令、计数和证据边界",
+    "新增测试入口不替代真实供应商稳定性、长期负载、正式支付及干净安装验证",
+    "专项和全量回归存在重叠，不累计为独立测试总数"
+  ]
+}

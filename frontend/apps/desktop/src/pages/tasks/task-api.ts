@@ -10,6 +10,7 @@ export interface UserTaskView {
   progressDone: number | null;
   progressTotal: number | null;
   errorMessage: string | null;
+  errorCode?: string | null;
   referenceVideoId: number | null;
   analysisId: number | null;
   projectId: number | null;
@@ -62,6 +63,7 @@ function isTask(value: unknown): value is UserTaskView {
     && "progressText" in value && typeof value.progressText === "string"
     && "progressDone" in value && nullableInteger(value.progressDone) && "progressTotal" in value && nullableInteger(value.progressTotal)
     && "errorMessage" in value && (value.errorMessage === null || typeof value.errorMessage === "string")
+    && (!("errorCode" in value) || value.errorCode === null || typeof value.errorCode === "string")
     && "referenceVideoId" in value && nullableInteger(value.referenceVideoId) && "projectId" in value && nullableInteger(value.projectId)
     && "analysisId" in value && nullableInteger(value.analysisId)
     && "creatorId" in value && nullableInteger(value.creatorId)

@@ -15,6 +15,45 @@ CONTENT = bytes(range(256)) * 1050
 
 
 class DirectDownloadTest(unittest.TestCase):
+    def test_failed_download_does_not_queue_every_range_of_a_large_file(self):
+        calls = []
+        stopped = threading.Event()
+
+        def segment(index):
+            calls.append(index)
+            return False
+
+        with self.assertRaises(OSError):
+            module._download_segments(segment, module.MAX_DOWNLOAD_BYTES // module.CHUNK_BYTES, stopped)
+        self.assertLessEqual(len(calls), module.MAX_DOWNLOAD_WORKERS)
+        self.assertTrue(stopped.is_set())
+
+    def test_segment_failure_signals_active_workers_and_preserves_original_error(self):
+        stopped = threading.Event()
+        active = threading.Event()
+
+        def segment(index):
+            if index == 0:
+                if not active.wait(2):
+                    raise AssertionError('second worker did not start')
+                raise ValueError('invalid range')
+            active.set()
+            return stopped.wait(2)
+
+        with self.assertRaisesRegex(ValueError, 'invalid range'):
+            module._download_segments(segment, 2, stopped)
+
+    def test_successful_scheduler_downloads_each_range_once(self):
+        calls = []
+        stopped = threading.Event()
+
+        def segment(index):
+            calls.append(index)
+            return True
+
+        module._download_segments(segment, 101, stopped)
+        self.assertEqual(list(range(101)), sorted(calls))
+
     def test_native_get_retries_same_range_with_tls12_after_network_failure(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder); native=root/'native.py'; calls=root/'calls.jsonl'

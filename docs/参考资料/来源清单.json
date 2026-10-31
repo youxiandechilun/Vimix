@@ -7,9 +7,9 @@
     "sha": "e096487441c93ca5b9d1bc69aafee01fe825ecf9",
     "packageVersion": "0.12.1",
     "source": "https://github.com/youxiandechilun/agent-foundation/tree/e096487441c93ca5b9d1bc69aafee01fe825ecf9",
-    "adoption": "强制 SDK 集成，不 fork、不二开，不迁入第二套 Agent 或 DAG 内核",
+    "adoption": "2026-10-18 调查时要求 SDK 集成、不 fork/不二开、不迁入第二套执行内核；2026-10-24 起允许在独立上游修复并提交，Vimix 继续只消费固定制品。现行边界见集成方案。",
     "details": "../02_开发/Agent内核SDK集成方案.md",
-    "status": "固定源码公开 API 及上游打包报告已静态核对；对应固定 SHA 制品仍待取得、摘要核对与消费者验证"
+    "status": "2026-10-18 静态调查已核对固定公开 API 与当时上游报告；当时制品待取得。此状态不是当前安装结论，当前交付以 currentSdkManifest 及集成方案为准。"
   },
   "douyinSources": [
     {
@@ -213,5 +213,6 @@
     "realTextAndVision": "待 P10",
     "imageAndVideoGeneration": "待 P11，最后接入测试",
     "commercialPricing": "待真实用量及交付成本测算后配置"
-  }
+  },
+  "currentSdkManifest": "../../agent-host/vendor/manifest.json"
 }

@@ -6,11 +6,20 @@ import static org.mockito.Mockito.*;
 import com.vimix.agent.service.AgentHostClient;
 import com.vimix.agent.service.AgentUnitService.StartRequest;
 import com.vimix.common.web.BusinessException;
+import com.vimix.common.web.ErrorCode;
+import com.vimix.workbench.service.ChatService;
+import com.vimix.workbench.service.TaskRecoveryService;
+import com.vimix.workbench.service.TaskWaitingStopService;
+import com.vimix.agent.service.AgentUnitService.CompletionHandler;
+import com.vimix.agent.model.AgentModels.UnitResult;
 import com.vimix.workbench.model.WorkbenchRows.TaskRow;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.time.Clock;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -81,5 +90,94 @@ class AgentPreparationCancellationMysqlTest extends SdkBillingMysqlFixture {
         assertEquals("RUNNING", tasks.find(task.id()).orElseThrow().status());
         assertEquals("RESERVED", billing.authorization(task.authorizationId()).status());
         verifyNoInteractions(host);
+    }
+
+    @Test void lostStartAcknowledgementKeepsUnknownChargeAndTheOriginalAuthorizationOpen() {
+        var task=preparing();var host=mock(AgentHostClient.class);var units=units(host);
+        when(host.devSimulatorBaseUrl()).thenReturn("http://127.0.0.1:18090/dev-sim/v1");
+        doThrow(new BusinessException(ErrorCode.AGENT_UNAVAILABLE)).when(host).start(any());
+        assertThrows(BusinessException.class,()->units.start(request(task)));
+        var original=tasks.unitByTask(task.id()).orElseThrow();
+        var charge=charge(original,"lost-ack");assertTrue(service.authorize(original,charge).allowed());
+        record(original,charge,"unknown",1,null);
+        var chat=new ChatService(null,null,projects,tasks,null,billing,null,null,null,new TransactionTemplate(manager),
+                null,null,Clock.systemUTC(),null,null,null,chatStreams,null,null,null);
+        ReflectionTestUtils.invokeMethod(chat,"failed",task,task.messageId(),new BusinessException(ErrorCode.AGENT_UNAVAILABLE));
+        assertEquals("UNKNOWN",tasks.find(task.id()).orElseThrow().status());
+        assertEquals("UNIT_START_UNKNOWN",tasks.find(task.id()).orElseThrow().errorCode());
+        assertEquals("RUNNING",billing.authorization(task.authorizationId()).status());
+        assertEquals("UNKNOWN",calls.find(charge.id()).orElseThrow().status());
+        assertEquals("RUNNING",projects.message(task.messageId()).orElseThrow().status());
+        assertEquals("正在转写",projects.message(task.messageId()).orElseThrow().content());
+    }
+
+    @Test void receiptRecoveryFindsTheOwnedUnitEvenWhenTheTaskLinkWasNotSaved() {
+        var original=unit(500);var host=mock(AgentHostClient.class);
+        sql("UPDATE business_task SET status='UNKNOWN',error_code='UNIT_STALE' WHERE id="+original.taskId());
+        when(host.recovery(original.unitId(),false)).thenReturn(new AgentHostClient.Recovery(original.unitId(),"DELIVERY_PENDING",true,false));
+        var recovery=new TaskRecoveryService(tasks,host,billing);
+        assertTrue(recovery.get(original.userId(),original.taskId()).canRecover());
+        when(host.recovery(original.unitId(),true)).thenAnswer(ignored->{
+            tasks.updateStatus(original.taskId(),"SUCCEEDED",null,null,Clock.systemUTC().instant());
+            return new AgentHostClient.Recovery(original.unitId(),"DELIVERED",true,true);
+        });
+        assertEquals("COMPLETED",recovery.recover(original.userId(),original.taskId()).state());
+        assertEquals("RESERVED",billing.authorization(original.taskId()).status(),"核实入口不自行修改计费");
+        verify(host).recovery(original.unitId(),true);
+    }
+
+    @Test void explicitlyStoppingStaleWaitingPreservesUnknownBillingAndIgnoresLateBusinessPublication() {
+        var preparing=preparing();var host=mock(AgentHostClient.class);
+        when(host.devSimulatorBaseUrl()).thenReturn("http://127.0.0.1:18090/dev-sim/v1");
+        units(host).start(request(preparing));
+        var original=tasks.unitByTask(preparing.id()).orElseThrow();var charge=charge(original,"stopped-wait");
+        assertTrue(service.authorize(original,charge).allowed());record(original,charge,"unknown",1,null);
+        billing.finalizeAuthorization(original.taskId());
+        sql("UPDATE business_task SET status='UNKNOWN',error_code='UNIT_STALE' WHERE id="+original.taskId());
+        sql("UPDATE agent_unit SET status='FAILED' WHERE unit_id='"+original.unitId()+"'");
+        var completed=new com.vimix.common.web.GeneratedId();var pending=new com.vimix.common.web.GeneratedId();
+        tasks.insertStep(completed,original.taskId(),1,"MODEL_START",null,null);
+        tasks.insertStep(pending,original.taskId(),2,"ANALYSIS",null,null);
+        tasks.updateStep(completed.value(),"SUCCEEDED",null,null,null,Clock.systemUTC().instant());
+        tasks.updateStep(pending.value(),"UNKNOWN",null,"UNIT_STALE","等待",Clock.systemUTC().instant());
+        when(host.recovery(original.unitId(),false)).thenReturn(new AgentHostClient.Recovery(original.unitId(),"UNAVAILABLE",false,false));
+        when(host.stopWaiting(original.unitId())).thenReturn(true);
+        var recovery=new TaskRecoveryService(tasks,host,billing);
+        var waiting=new TaskWaitingStopService(recovery,tasks,projects,host,billing,chatStreams,Clock.systemUTC(),manager);
+        assertTrue(recovery.get(original.userId(),original.taskId()).canStopWaiting());
+        assertTrue(waiting.stop(original.userId(),original.taskId()).canRetry());
+        assertEquals("WAITING_STOPPED",tasks.find(original.taskId()).orElseThrow().errorCode());
+        assertEquals("CANCELLED",tasks.unit(original.unitId()).orElseThrow().status());
+        assertEquals("RECONCILING",billing.authorization(original.taskId()).status());
+        assertEquals("UNKNOWN",calls.find(charge.id()).orElseThrow().status());
+        assertEquals("SUCCEEDED",tasks.steps(original.taskId()).getFirst().status());
+        assertEquals("CANCELLED",tasks.steps(original.taskId()).getLast().status());
+        assertEquals("FAILED",projects.message(preparing.messageId()).orElseThrow().status());
+        assertEquals("正在转写",projects.message(preparing.messageId()).orElseThrow().content());
+        assertTrue(waiting.stop(original.userId(),original.taskId()).canRetry());
+        verify(host,times(1)).stopWaiting(original.unitId());
+        var handler=mock(CompletionHandler.class);when(handler.supports("CHAT")).thenReturn(true);
+        units(handler).complete(original,new UnitResult(original.unitId(),"completed","迟到文本",null,"late-run",false));
+        verify(handler,never()).complete(any(),any(),any());verify(handler,never()).afterComplete(any(),any());
+        assertEquals("WAITING_STOPPED",tasks.find(original.taskId()).orElseThrow().errorCode());
+        record(original,charge,"settled",2,new com.vimix.credit.model.SdkBillingModels.Tokens(10L,1L,0L,0L));
+        assertEquals("SETTLED",calls.find(charge.id()).orElseThrow().status());
+        assertEquals("SETTLED",billing.authorization(original.taskId()).status());
+    }
+
+    @Test void aStillRunningHostOrMissingStopAcknowledgementCannotUnlockStaleWaiting() {
+        var original=unit(500);
+        sql("UPDATE business_task SET status='UNKNOWN',error_code='UNIT_STALE' WHERE id="+original.taskId());
+        sql("UPDATE agent_unit SET status='FAILED' WHERE unit_id='"+original.unitId()+"'");
+        var host=mock(AgentHostClient.class);var recovery=new TaskRecoveryService(tasks,host,billing);
+        var waiting=new TaskWaitingStopService(recovery,tasks,projects,host,billing,chatStreams,Clock.systemUTC(),manager);
+        when(host.recovery(original.unitId(),false)).thenReturn(new AgentHostClient.Recovery(original.unitId(),"RUNNING",false,false));
+        assertThrows(BusinessException.class,()->waiting.stop(original.userId(),original.taskId()));
+        verify(host,never()).stopWaiting(anyString());
+        when(host.recovery(original.unitId(),false)).thenReturn(new AgentHostClient.Recovery(original.unitId(),"UNAVAILABLE",false,false));
+        when(host.stopWaiting(original.unitId())).thenReturn(false);
+        assertThrows(BusinessException.class,()->waiting.stop(original.userId(),original.taskId()));
+        assertEquals("UNKNOWN",tasks.find(original.taskId()).orElseThrow().status());
+        assertEquals("RESERVED",billing.authorization(original.taskId()).status());
     }
 }

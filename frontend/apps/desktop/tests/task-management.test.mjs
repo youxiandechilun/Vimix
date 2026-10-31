@@ -15,6 +15,7 @@ const { TASK_TYPES, taskProgressPercent, canRetryTask, retryReferenceIds, tokenC
 const { useTaskList } = await server.ssrLoadModule("/src/pages/tasks/use-task-list.ts");
 const { useTaskActions } = await server.ssrLoadModule("/src/pages/tasks/use-task-actions.ts");
 const { useTaskCreators } = await server.ssrLoadModule("/src/pages/tasks/use-task-creators.ts");
+const { ApiError } = await server.ssrLoadModule("/src/api/http.ts");
 const { referenceApi, workbenchApi, creatorApi, modelApi } = await server.ssrLoadModule("/src/api/modules.ts");
 const task = (overrides = {}) => ({ id: 2, taskType: "ANALYSIS", status: "RUNNING", title: "测试视频", progressText: "获取媒体",
   progressDone: null, progressTotal: null, errorMessage: null, referenceVideoId: 4, analysisId: null, projectId: null,
@@ -78,7 +79,7 @@ test("创作工坊文字任务返回原项目并携带恢复任务ID，旧任务
 
 test("任务步骤使用真实后端类型，未知类型保留已脱敏阶段说明", () => {
   for (const [stepType, label] of [["MEDIA_FETCH", "获取媒体"], ["MODEL_START", "启动模型"], ["ANALYSIS", "视频分析"],
-    ["DISTILL", "提炼规则"], ["IMAGE", "生成图片"], ["VIDEO", "生成视频"], ["COMPOSE", "合成成片"]]) {
+    ["DISTILL", "提炼规则"], ["PLAN_SAVE", "保存可编辑方案"], ["IMAGE", "生成图片"], ["VIDEO", "生成视频"], ["COMPOSE", "合成成片"]]) {
     assert.equal(taskStepLabel({ stepType, progressText: "" }), label);
   }
   assert.equal(taskStepLabel({ stepType: "FUTURE_STEP", progressText: "正在核对结果" }), "正在核对结果");
@@ -231,4 +232,24 @@ test("重试去重读取参考视频后直接提交，部分读取失败保留�
   assert.equal(actions.results.value[0].success, false);
   assert.equal(actions.results.value[0].id, 4);
   assert.equal(actions.results.value[1].success, true);
+});
+
+test("任务查询连续断线超过三次仍退避恢复，初始空列表也不永久卡住或堆红块", async context => {
+  const timers = new Map(); let seq = 0, reads = 0;
+  const originalSet = setTimeout, originalClear = clearTimeout;
+  context.mock.method(globalThis, "setTimeout", (callback, ms, ...args) => {
+    if (ms >= 3000 && ms <= 30000) { const id = ++seq; timers.set(id, { callback, ms }); return id; }
+    return originalSet(callback, ms, ...args);
+  });
+  context.mock.method(globalThis, "clearTimeout", id => { if (!timers.delete(id)) originalClear(id); });
+  context.mock.method(taskApi, "list", async () => { if (++reads <= 4) throw new ApiError("NETWORK", "断线", 0, null, ""); return page([task({ status: "SUCCEEDED" })]); });
+  const scope = effectScope(); context.after(() => scope.stop());
+  const result = scope.run(() => useTaskList(ref({ status: "", type: "", page: 1, pageSize: 20 }), ref(true), ref(true)));
+  await settle();
+  for (let index = 0; index < 4; index++) {
+    assert.equal(result.error.value, null); assert.match(result.connectionMessage.value, /后台刷新/); assert.equal(timers.size, 1);
+    const [id, value] = [...timers][0]; assert.ok(value.ms <= 30000); timers.delete(id); value.callback(); await settle();
+  }
+  assert.equal(reads, 5); assert.equal(result.tasks.value[0].status, "SUCCEEDED");
+  assert.equal(result.connectionMessage.value, null); assert.equal(timers.size, 0);
 });

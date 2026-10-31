@@ -51,8 +51,11 @@ class ArchivedChatMediaRecoveryMysqlTest extends ProjectConversationMysqlFixture
         long authorization=jdbc.queryForObject("SELECT id FROM billing_authorization WHERE user_id=? AND idempotency_key=?",
                 Long.class,owner,authKey);
         tasks.insertTaskAuthorization(task,"IMAGE",authorization);
-        jdbc.update("INSERT INTO task_step(task_id,step_no,step_type,shot_id,status,provider_task_id,finished_at)"
-                + " VALUES (?,1,'IMAGE',?,'UNKNOWN',?,UTC_TIMESTAMP(3))",task,shot,providerTask);
+        // Use the same Instant/JDBC conversion as platform requests; a naked UTC_TIMESTAMP
+        // in a non-UTC session would make this fresh result appear eight hours overdue.
+        var submitted=java.sql.Timestamp.from(clock.instant());
+        jdbc.update("INSERT INTO task_step(task_id,step_no,step_type,shot_id,status,provider_task_id,started_at,finished_at)"
+                + " VALUES (?,1,'IMAGE',?,'UNKNOWN',?,?,?)",task,shot,providerTask,submitted,submitted);
         long step=tasks.steps(task).getFirst().id();
         service.archive(owner,project.id(),true); projectService.delete(owner,project.id());
         assertTrue(projects.find(owner,project.id()).isEmpty()); assertTrue(plans.find(plan).isEmpty());

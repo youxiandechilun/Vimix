@@ -23,7 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 模型目录、价格版本与用户选择解析。提交时固定实际模型与价格快照；
- * 未选择或选择失效时明确返回 MODEL_UNAVAILABLE，不替换用户选择。
+ * 未选择的音频路线可初始化为已部署就绪的本机模型；其他未选择或失效选择不自动替换。
  */
 @Service
 public class ModelCatalogService {
@@ -52,6 +52,8 @@ public class ModelCatalogService {
     private final ModelMapper mapper;
     private final VimixProperties properties;
     private final Clock clock;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private LocalAudioDefaults localAudioDefaults;
 
     public ModelCatalogService(ModelMapper mapper, VimixProperties properties, Clock clock) {
         this.mapper = mapper;
@@ -106,7 +108,9 @@ public class ModelCatalogService {
     }
 
     public Map<String, PreferenceRow> preferences(long userId) {
-        return mapper.preferences(userId).stream().collect(Collectors.toMap(PreferenceRow::kind, Function.identity()));
+        var saved=mapper.preferences(userId);
+        if(localAudioDefaults!=null&&localAudioDefaults.initialize(userId,saved))saved=mapper.preferences(userId);
+        return saved.stream().collect(Collectors.toMap(PreferenceRow::kind, Function.identity()));
     }
 
     /** 只解析本次明确选择或用户已保存的选择。 */

@@ -39,6 +39,10 @@ export class BackendClient {
       .catch(() => undefined);
   }
 
+  async heartbeat(unitId: string, unitToken: string, signal: AbortSignal): Promise<void> {
+    await this.post(`/internal/agent/units/${encodeURIComponent(unitId)}/heartbeat`, unitToken, {}, signal);
+  }
+
   async result(result: UnitResult, unitToken: string): Promise<void> {
     await this.post(`/internal/agent/units/${encodeURIComponent(result.unitId)}/result`, unitToken, result,
       AbortSignal.timeout(10_000));
