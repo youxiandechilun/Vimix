@@ -71,6 +71,16 @@ class CompatibleStoryboardPolicyTest {
         var tooLong=shot();tooLong.put("durationSeconds",15);assertThrows(BusinessException.class,()->validate("STORYBOARD",source(),List.of(tooLong),6));
         tooLong.put("durationSeconds",6.5);assertThrows(BusinessException.class,()->validate("STORYBOARD",source(),List.of(tooLong),30));
     }
+    @Test void logicalSegmentPreferenceNeverPadsOrDuplicatesOneShortShot() {
+        for(int planning:List.of(15,30)) {
+            var source=source();source.put("settings",Map.of("durationSeconds",6,"storyboardTemplate","FIXED_"+planning));
+            var result=validate("STORYBOARD",source,List.of(shot()),6);
+            assertEquals(planning,((Map<?,?>)result.get("compatibility")).get("planningDurationSeconds"));
+            assertEquals(1,((List<?>)result.get("shots")).size());
+            assertEquals(6.0,((Number)first(result).get("durationSeconds")).doubleValue());
+            assertEquals(shot().get("sources"),first(result).get("sources"));
+        }
+    }
     @Test void knownPropsSceneAndSameIdentityLookDeriveOnlyRealAssetIdsAndRejectAnUnrelatedLook() {
         var proposal=shot();proposal.put("linkedAssetIds",List.of("model-invented-id"));var result=first(validate("STORYBOARD",source(),List.of(proposal),6));
         assertEquals(List.of("信"),result.get("props"));assertEquals(Map.of("甲","甲雨衣"),result.get("characterLooks"));assertEquals(List.of("room","letter","look"),result.get("linkedAssetIds"));
@@ -99,6 +109,16 @@ class CompatibleStoryboardPolicyTest {
         source.put("shots",List.of(target));source.put("targetShots",List.of(target));var proposal=shot();proposal.put("id","one");proposal.put("title","AI改名");proposal.put("scene","外星");proposal.put("visual","AI重写");proposal.put("characterLooks",Map.of("甲","乙"));proposal.put("prompt","模型不能替换");
         var output=first(validate("STORYBOARD_DETAIL",source,List.of(proposal),6));assertEquals("作者标题",output.get("title"));assertEquals("作者画面",output.get("visual"));assertEquals("客厅",output.get("scene"));assertEquals(Map.of("甲","甲雨衣"),output.get("characterLooks"));
         assertFalse(output.containsKey("prompt"));assertEquals(List.of("letter","look"),output.get("linkedAssetIds"));
+    }
+    @Test void detailKeepsAuthoredStaticFrameAndProviderProjectionCarriesItWithoutPrivateMedia() {
+        var source=source();var target=authored(shot(),"one");
+        String authoredFrame="甲站在桌边左侧，信平放桌上尚未拿起；窗光从左侧进入，背景客厅保留原布置。";
+        target.put("firstFramePrompt",authoredFrame);target.put("imageUrl","https://private.invalid/reference");
+        source.put("targetShots",List.of(target));var proposal=shot();proposal.put("id","one");proposal.put("firstFramePrompt","模型建议的不同构图");
+        var output=first(validate("STORYBOARD_DETAIL",source,List.of(proposal),6));
+        assertEquals(authoredFrame,output.get("firstFramePrompt"));
+        var projected=CompatibleStoryboardPolicy.providerShots(List.of(target)).getFirst();
+        assertEquals(authoredFrame,projected.get("firstFramePrompt"));assertFalse(projected.containsKey("imageUrl"));
     }
     @Test void selectedRefineReturnsOnlyThatExactShotAndResetsAnUnsafeCameraContinuation() {
         var source=source();var before=shot();before.put("sources",List.of(piece("beat-2",0,11,0,3)));before.put("durationSeconds",3);var a=authored(before,"one");

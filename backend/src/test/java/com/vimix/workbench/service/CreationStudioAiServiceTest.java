@@ -397,6 +397,39 @@ class CreationStudioAiServiceTest {
         assertEquals("SUCCEEDED",task.get().status());verify(billing,times(1)).authorize(notNull());
         verify(documents,never()).update(anyLong(),anyLong(),anyString(),any());
     }
+    @Test void optedInOriginalStaticFramesKeepNativeMessagesAndFreezeTheActualSupplementWithoutExtraCalls() {
+        var frozen=originalRequest();String system=(String)frozen.get("system"),content=(String)frozen.get("content");
+        frozen.put("outputContract",Map.of("kind","vimix-original-shot-details","version",1));
+        var request=originalRun(frozen);var job=service.run(7,4,request);
+        var start=ArgumentCaptor.forClass(AgentUnitService.StartRequest.class);verify(units).start(start.capture());
+        assertTrue(start.getValue().instructions().startsWith(system+"\n\n"));
+        assertTrue(start.getValue().instructions().contains("vimixShotDetails"));
+        assertTrue(start.getValue().instructions().contains("sourceShotIndex从1开始"));
+        assertEquals(content,start.getValue().text());assertNull(start.getValue().outputSchema());
+        assertEquals(frozen,job.originalRequest());assertEquals(system,job.originalRequest().get("system"));
+        assertEquals(start.getValue().instructions(),json.readTree(saved.get().sourceDocument()).path("resolvedOriginalSystem").asString());
+        assertEquals(job.taskId(),service.run(7,4,request).taskId());
+        var changed=originalRequest();assertThrows(BusinessException.class,()->service.run(7,4,originalRun(changed)));
+        verify(billing,times(1)).authorize(notNull());verify(units,times(1)).start(any());
+        String raw="{\"shots\":[],\"vimixShotDetails\":[{\"sourceShotIndex\":1,\"firstFramePrompt\":\"窗光从左侧进入，信仍在木桌上尚未拿起\"}]}";
+        service.complete(unit(),task.get(),new UnitResult("u","completed",raw,null,"run",true));
+        var result=ArgumentCaptor.forClass(String.class);verify(rows).result(eq(42L),result.capture(),any());
+        assertEquals(raw,json.readTree(result.getValue()).path("originalResponse").asString());
+        verify(documents,never()).update(anyLong(),anyLong(),anyString(),any());
+    }
+    @Test void malformedStaticFrameVersionsAndAssetOperationOptInAreRejectedBeforeAuthorization() {
+        for(var contract:List.of(Map.of("kind","vimix-original-shot-details","version",2),
+                Map.of("kind","vimix-original-shot-details","version","1"),
+                Map.of("kind","vimix-original-shot-details","version",1,"instructions","untrusted"),
+                Map.of("kind","vimix-original-shot-details"))) {
+            var frozen=originalRequest();frozen.put("outputContract",contract);
+            assertThrows(BusinessException.class,()->service.run(7,4,originalRun(frozen)));
+        }
+        var asset=originalRequest();asset.remove("template");asset.put("mode","asset-extraction-single");
+        asset.put("outputContract",Map.of("kind","vimix-original-shot-details","version",1));
+        assertThrows(BusinessException.class,()->service.run(7,4,new RunRequest("ORIGINAL_ASSETS",2,"request_test_1",10L,20L,"high",30L,null,null,asset)));
+        verifyNoInteractions(billing,units,creation);
+    }
     @Test void originalAssetsRejectsMismatchedOperationsAndInsufficientOutputCapacityBeforeAuthorization() {
         var frozen=originalRequest();frozen.remove("template");frozen.put("mode","asset-extraction-fast");frozen.put("maxOutputTokens",32768);
         var request=new RunRequest("ORIGINAL_ASSETS",2,"request_test_1",10L,20L,"high",30L,null,null,frozen);
@@ -469,6 +502,19 @@ class CreationStudioAiServiceTest {
         }
         service.complete(unit(),task.get(),new UnitResult("u","failed","","Provider JSON ended before completion","run1",true));
         assertEquals("UPSTREAM_RESPONSE_INTERRUPTED",task.get().errorCode());
+        verify(documents,never()).update(anyLong(),anyLong(),anyString(),any());
+    }
+    @Test void refusedRecoveryBudgetIsVisibleWithoutDiscardingDraftOrChangingBilling() {
+        service.run(7,4,REQUEST);
+        clearInvocations(billing);
+        for(String detail:List.of("TEXT_BUDGET_EXHAUSTED","Billing refused: TEXT_BUDGET_EXHAUSTED",
+                "Billing refused: 剩余授权积分不足以覆盖本次模型请求上限")) {
+            service.complete(unit(),task.get(),new UnitResult("u","failed","",detail,"run1",true));
+            assertEquals("TEXT_BUDGET_EXHAUSTED",task.get().errorCode());
+            assertTrue(service.get(7,4,42).errorMessage().contains("调整预算重新授权"));
+        }
+        verify(billing,never()).releaseUnused(anyLong());verify(billing,never()).finalizeAuthorization(anyLong());
+        verify(rows,never()).result(anyLong(),anyString(),any());
         verify(documents,never()).update(anyLong(),anyLong(),anyString(),any());
     }
     private RunRequest originalRun(Map<String,Object> request) {

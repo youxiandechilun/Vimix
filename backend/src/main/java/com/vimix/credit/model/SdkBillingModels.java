@@ -25,7 +25,9 @@ public final class SdkBillingModels {
             String reason, String responseId) { }
 
     public record RecordRequest(Charge charge, Outcome outcome) { }
-    public record Decision(boolean allowed, String reason) { }
+    public record Decision(boolean allowed, String reason, String code) {
+        public Decision(boolean allowed, String reason) { this(allowed, reason, null); }
+    }
 
     public record UnitRouteRow(String modelCode, String model, String adapter, Integer contextWindow,
             Integer maxOutputTokens) { }

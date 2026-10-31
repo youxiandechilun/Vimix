@@ -136,6 +136,19 @@ test("显式生成首帧后，单独视频提交真实首帧和辅助参考图",
   assert.equal(JSON.parse(state.storage.get(journalKey())).queue, null);
 });
 
+test("独立静态首帧完整传入图片方案，first模式视频保留动作且引用该受控首帧",async context=>{
+  const document=documentFixture(),exact="  第0秒静态：林夏在画面左侧，咖啡店木桌位于右侧，窗外侧逆光，低饱和暖色，平视中景。\n"+"背景材质与空间细节。".repeat(80);
+  document.shots[0].firstFramePrompt=exact;document.shots[0].visual="林夏缓慢转身走向窗边，镜头沿轨道平稳推进。";
+  document.settings.video={...videoSettings(document.settings.video),referenceMode:"first",carryTail:false};
+  const state=await setup(context,{document}),id=document.shots[0].id;
+  assert.equal(await state.generation.start({stage:"image",shotIds:[id],skipExisting:true}),true,state.generation.error.value);
+  assert.equal(await state.generation.start({stage:"video",shotIds:[id],skipExisting:true}),true,state.generation.error.value);
+  const [image,video]=state.calls.prepare.map(row=>row.input);
+  assert.equal(image.prompt,exact);assert.match(video.prompt,/缓慢转身走向窗边/);
+  assert.equal(video.firstFrameAssetId,state.document.value.shots[0].firstFrameAssetId);
+  assert.notEqual(video.prompt,image.prompt);assert.equal(state.calls.confirm.length,2);
+});
+
 test("确认响应未知后重启恢复原请求，方案、模型、费用和幂等标识不变", async context => {
   const state = await setup(context, { confirm: async (args, state) => {
     if (state.calls.confirm.length === 1) throw new TypeError("Failed to fetch");

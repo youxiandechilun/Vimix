@@ -7,8 +7,20 @@ const {emptyStudio,readStudio}=await server.ssrLoadModule("/src/creation/studio-
 const {parseScreenplay,validateDialogueCoverage}=await server.ssrLoadModule("/src/creation/algorithms.ts");
 const {buildCompatibleStoryboard}=await server.ssrLoadModule("/src/creation/compatible-storyboard.ts");
 const {originalProjectionCurrent}=await server.ssrLoadModule("/src/creation/original-storyboard-state.ts");
+const {projectOriginalShots}=await server.ssrLoadModule("/src/creation/studio-original-director.ts");
 const edit=await server.ssrLoadModule("/src/creation/compatible-shot-edit.ts");
 function source(){const doc=emptyStudio();doc.script="【场景：车站】\n林夏：我们现在出发。\n林夏转身走向站台。\n林夏：下一站见。";Object.assign(doc,parseScreenplay(doc.script),{analysedScript:doc.script,storyboardSourceScript:doc.script});const built=buildCompatibleStoryboard(doc,{sourceRevision:1,maxShotDurationSeconds:3});return {...doc,...built};}
+test("兼容镜头静态首帧可编辑并随native存读保留，拆镜不把旧起点复制给后半镜",()=>{
+ const doc=source(),target=doc.shots.find(shot=>shot.durationSeconds>=2),exact=" 第0秒，林夏站在站台左侧，冷色顶光，平视中景。 ";assert.ok(target);
+ const next=edit.patchCompatibleStudioShot(doc,target.id,{firstFramePrompt:exact});
+ assert.equal(readStudio(JSON.parse(JSON.stringify(next))).shots.find(shot=>shot.id===target.id).firstFramePrompt,exact);
+ assert.equal(projectOriginalShots(next,next.originalStoryboard.currentShots,next.originalStoryboard.shotIds).find(shot=>shot.id===target.id).firstFramePrompt,exact);
+ assert.equal(originalProjectionCurrent(next),true);
+ const split=edit.splitCompatibleStudioShot(next,target.id).document,position=split.shots.findIndex(shot=>shot.id===target.id);
+ assert.equal(split.shots[position].firstFramePrompt,exact);assert.equal(split.shots[position+1].firstFramePrompt,undefined);
+ assert.equal(split.originalStoryboard.currentShots[position+1].firstFramePrompt,undefined);
+ assert.equal(projectOriginalShots(split,split.originalStoryboard.currentShots,split.originalStoryboard.shotIds)[position+1].firstFramePrompt,undefined);
+});
 test("兼容镜头摄影和素材编辑保持native同步，原始生成证据不改",()=>{
  const doc=source(),raw=JSON.stringify(doc.originalStoryboard),id=doc.shots[0].id;
  const next=edit.patchCompatibleStudioShot(doc,id,{camera:"缓慢推进",shotSize:"近景"});

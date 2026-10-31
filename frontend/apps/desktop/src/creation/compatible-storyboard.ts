@@ -96,28 +96,44 @@ function nativeShot(document:StudioDocument,shot:CreationShot,beats:ScriptBeat[]
   const base=retainedShot(document,shot.id,options),inherited=options.nativeSourceShotIds?.[shot.id]!==undefined,known=resolveShotAssetDefinitions(shot,document.assets),byId=new Map(beats.map(beat=>[beat.id,beat]));
   const visible=known.filter(asset=>asset.kind==="character"),props=known.filter(asset=>asset.kind==="prop"),scenes=known.filter(asset=>asset.kind==="scene");
   const domain=[shot.sceneName,...visible.map(asset=>asset.name),...props.map(asset=>asset.name)].filter(Boolean).join("|");
+  const ownBase=base?.compatibleProvenance as {origin?:string;boundaryStatesVersion?:number}|undefined,firstState=base?.timeline[0]?.continuityState;
+  // Older compatible snapshots synthesized the whole-shot transition into every
+  // segment. Those states are not authored local boundaries and must not win over
+  // the corrected compiler when a user explicitly rebuilds the current snapshot.
+  const repeatedWholeState=ownBase?.origin==="VIMIX_COMPAT"&&!!firstState&&base!.timeline.length>1
+    &&base!.timeline.every(piece=>piece.continuityState?.start===firstState.start&&piece.continuityState?.end===firstState.end)
+    &&base!.structuredPrompt?.sceneState===firstState.start&&base!.structuredPrompt?.continuity===[firstState.start,firstState.end].filter(Boolean).join(" → ");
+  const splitWholeState=ownBase?.origin==="VIMIX_COMPAT"&&base?.timeline.length===1&&shot.timeline.length>1;
+  const singleWholeState=ownBase?.origin==="VIMIX_COMPAT"&&base?.timeline.length===1&&!!firstState
+    &&(base.timeline[0]?.compatibleBoundaryState===true||base.structuredPrompt?.sceneState===firstState.start
+      &&base.structuredPrompt?.continuity===[firstState.start,firstState.end].filter(Boolean).join(" → "));
   const timeline=shot.timeline.map((piece,pieceIndex)=>{const source=byId.get(piece.sourceBeatId),quote=source?.text.slice(piece.sourceStart,piece.sourceEnd),proof=source?.kind==="action"&&!piece.actionContinuation?proofs.get(source.id):undefined;
     const candidates=base?.timeline.filter(item=>piece.dialogue?item.dialogue?.includes(piece.dialogue)&&item.speaker===piece.speaker:item.action===piece.action)??[];
     const old=source?base?.timeline.find(item=>item.sourceBeatId===piece.sourceBeatId&&item.sourceStart===piece.sourceStart&&item.sourceEnd===piece.sourceEnd):candidates.length===1?candidates[0]:inherited?undefined:base?.timeline[pieceIndex];
+    const explicitState=!inherited&&!repeatedWholeState&&!splitWholeState&&!singleWholeState&&old?.startSeconds===piece.startSeconds&&old.endSeconds===piece.endSeconds
+      &&old.action===piece.action&&(old.dialogue??"")===piece.dialogue?old.continuityState:undefined;
     const native:LaomaTimelineBeat={...(old?clone(old):{}),startSeconds:piece.startSeconds,endSeconds:piece.endSeconds,shotSize:shot.shotSize??old?.shotSize??"",camera:shot.camera??old?.camera??"",action:piece.action,
       dialogue:piece.dialogue,speaker:piece.speaker,
-      continuityState:source?{start:shot.startState,end:shot.endState,domain,changeAt:proof?"end" as const:"none" as const,evidence:proof?.evidence??quote!}:old?.continuityState,
+      continuityState:explicitState??(source&&shot.timeline.length===1?{start:shot.startState,end:shot.endState,domain,changeAt:proof?"end" as const:"none" as const,evidence:proof?.evidence??quote!}:undefined),
+      compatibleBoundaryState:!explicitState&&source&&shot.timeline.length===1?true:undefined,
       actionContinuation:piece.actionContinuation,sourceBeatId:source?.id??piece.sourceBeatId,sourceStart:piece.sourceStart,sourceEnd:piece.sourceEnd};
     if(source){native.sourceEvidence={kind:source.kind,quote,...(source.speaker?{speaker:source.speaker}:{})};if(proof){native.verifiedSourceAction=proof.action;native.actionIds=proof.ids;}else{delete native.verifiedSourceAction;delete native.actionIds;}}
-    else if(inherited||old&&(old.action!==piece.action||(old.dialogue??"")!==piece.dialogue)){delete native.verifiedSourceAction;delete native.sourceEvidence;if(native.continuityState)native.continuityState={...native.continuityState,start:shot.startState,end:shot.endState,changeAt:"none",evidence:""};}
+    else if(inherited||old&&(old.action!==piece.action||(old.dialogue??"")!==piece.dialogue)){delete native.verifiedSourceAction;delete native.sourceEvidence;delete native.continuityState;}
     return native;
   });
   const raw:LaomaPersistedShot={...(base?clone(base):{}),id:shot.id,title:shot.title,sceneName:shot.sceneName,visual:shot.visual,dialogue:shot.dialogue,durationSeconds:shot.durationSeconds,timeline,prompt:"",
+    ...(shot.firstFramePrompt !== undefined ? { firstFramePrompt: shot.firstFramePrompt } : {}),
     ...(shot.episodeId?{episodeId:shot.episodeId}:{}),
     structuredPrompt:{...(base?.structuredPrompt?clone(base.structuredPrompt):{}),characters:[...shot.characters],scenes:scenes.map(asset=>asset.name),props:props.map(asset=>asset.name),
       voiceBindings:visible.filter(asset=>asset.voiceDescription?.trim()).map(asset=>({character:asset.name,voice:asset.voiceDescription!})),
       characterLooks:Object.entries(shot.characterLooks).map(([character,look])=>{const asset=visible.find(item=>item.id===look||item.name===look||item.lookStage===look);return asset?{character,assetName:asset.name}:null;}).filter((item):item is {character:string;assetName:string}=>!!item),
-      sceneState:shot.startState,performance:shot.visual,continuity:[shot.startState,shot.endState].filter(Boolean).join(" → "),visualStyle:document.settings.visualStyle,
+      sceneState:shot.startState,performance:shot.visual,continuity:shot.endState,visualStyle:document.settings.visualStyle,
       globalRules:"Vimix兼容分镜：原文动作、对白与说话人按已核实来源逐字保持；素材仅引用本项目现有设定；不新增剧情事实。"+(!shot.promptOverride&&shot.prompt?.trim()&&shot.prompt!==base?.prompt?`\n用户补充：${shot.prompt}`:"")},
     linkedAssetIds:[...(shot.linkedAssetIds??[])],excludedAssetIds:[...(shot.excludedAssetIds??[])],
-    compatibleProvenance:{origin:"VIMIX_COMPAT",version:1,operation:options.operation??"LOCAL",stage:stage(options.operation??"LOCAL"),planningDurationSeconds:capability.preferredDurationSeconds,maxShotDurationSeconds:capability.maximumDurationSeconds,videoCapabilityKnown:capability.videoCapabilityKnown}};
+    compatibleProvenance:{origin:"VIMIX_COMPAT",version:1,boundaryStatesVersion:2,operation:options.operation??"LOCAL",stage:stage(options.operation??"LOCAL"),planningDurationSeconds:capability.preferredDurationSeconds,maxShotDurationSeconds:capability.maximumDurationSeconds,videoCapabilityKnown:capability.videoCapabilityKnown}};
   // Real provider task identity cannot be reconstructed from a video URL/candidate ID.
   delete raw.videoTaskId;delete raw.imageUrl;
+  if(shot.firstFramePrompt===undefined)delete raw.firstFramePrompt;
   if(shot.imageUrl)raw.imageUrl=shot.imageUrl;
   let authored:unknown;try{authored=JSON.parse(document.originalStoryboard?.editorFingerprint??"[]").find((item:{id?:string})=>item.id===shot.id);}catch{/* Unverifiable task linkage is not copied. */}
   if(!inherited&&typeof base?.videoTaskId==="string"&&base.videoTaskId&&authored&&same(authored,JSON.parse(originalEditorFingerprint([shot]))[0]))raw.videoTaskId=base.videoTaskId;

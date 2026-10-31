@@ -491,6 +491,10 @@ export function resolveShotAssets(shot: CreationShot, assets: CreationAsset[]): 
 
 /** A separate still-image contract: the image adapter consumes this, not the video prompt. */
 export function compileFirstFramePrompt(shot: CreationShot, assets: CreationAsset[], visualStyle = ""): string {
+  if (shot.firstFramePrompt !== undefined) {
+    if (typeof shot.firstFramePrompt !== "string" || shot.firstFramePrompt.length > 2000) throw new Error("静态首帧提示词不能超过2000字符，不会截断后提交");
+    if (shot.firstFramePrompt.trim()) return shot.firstFramePrompt;
+  }
   visualStyle = resolveScriptStylePrompt(visualStyle);
   const matching = resolveShotAssetDefinitions(shot, assets);
   const bindings = resolveShotAssets(shot, assets).map(binding => `关联参考素材：${binding.labels.join("、")}`);

@@ -162,6 +162,7 @@ public class CreationStudioAiService implements CompletionHandler {
         sourceDocument.remove("continuation");
         sourceDocument.remove("originalReorderContext");
         sourceDocument.remove("originalCalibrationContext");
+        sourceDocument.remove("resolvedOriginalSystem");
         sourceDocument.remove(CompatibleStoryboardPolicy.contextKey());
         if(original(request.operation())) {
             validateOriginalRequest(request.originalRequest(),sourceDocument,continuation!=null);
@@ -200,7 +201,8 @@ public class CreationStudioAiService implements CompletionHandler {
                 sourceDocument.get("storyboardVideoLimitSeconds") instanceof Number limit?limit.intValue():null));
         String input=original(request.operation())?(String)request.originalRequest().get("content"):input(request.operation(),sourceDocument);
         var outputSchema=original(request.operation())?null:CreationStudioOutputSchema.forOperation(request.operation());
-        String system=original(request.operation())?(String)request.originalRequest().get("system"):CreationStudioOutputSchema.instructions(request.operation());
+        String system=original(request.operation())?OriginalStoryboardStaticFrames.instructions(request.operation(),request.originalRequest()):CreationStudioOutputSchema.instructions(request.operation());
+        if(original(request.operation())&&!system.equals(request.originalRequest().get("system")))sourceDocument.put("resolvedOriginalSystem",system);
         String sourceSnapshot=original(request.operation())||scriptCreation(request.operation())||"ASSET_DESCRIPTION".equals(request.operation())||storyboard(request.operation())
                 ?json.writeValueAsString(sourceDocument):source.documentJson();
         if(((long)input.length()+system.length()+(outputSchema==null?0:json.writeValueAsString(outputSchema).length()))*2+2000>selected.model().contextWindow())

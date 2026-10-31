@@ -12,6 +12,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Only documented backend billing codes may become public unit failure codes. */
+export class BillingAuthorizationError extends Error {
+  constructor(readonly code: "TEXT_BUDGET_EXHAUSTED") { super(code); }
+}
+
 export class BackendClient {
   constructor(private readonly config: HostConfig) {}
 
@@ -57,7 +62,10 @@ export class BackendClient {
       unitToken, charge, billingSignal(signal));
     const data = isRecord(response) ? response.data : undefined;
     if (!isRecord(data) || typeof data.allowed !== "boolean") throw new Error("计费授权响应格式错误");
-    if (!data.allowed) throw new Error(typeof data.reason === "string" ? data.reason : "额度不足");
+    if (!data.allowed) {
+      if (data.code === "TEXT_BUDGET_EXHAUSTED") throw new BillingAuthorizationError(data.code);
+      throw new Error(typeof data.reason === "string" ? data.reason : "额度不足");
+    }
   }
 
   async recordBilling(unitId: string, unitToken: string, charge: BillingCharge, outcome: BillingOutcome, signal?: AbortSignal): Promise<void> {

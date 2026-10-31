@@ -7,6 +7,7 @@ public enum AnalysisExecutionError {
     UNIT_CANCELLED("任务已取消"),
     ANALYSIS_EXECUTION_FAILED("模型执行失败，分析未完成，请稍后重试"),
     ANALYSIS_INTERRUPTED("模型执行被中断，分析未完成，请稍后重试"),
+    TEXT_BUDGET_EXHAUSTED("本次授权剩余额度不足以覆盖下一次模型请求，分析未完成；已有内容与原请求费用记录保留，请核对用量后调整预算重新授权继续"),
     UPSTREAM_RESPONSE_INTERRUPTED("模型服务连接中断，未收到完整响应，分析未完成"),
     UPSTREAM_UNAVAILABLE("模型服务暂时不可用，分析未完成，请稍后重试"),
     UPSTREAM_RATE_LIMITED("模型服务请求受限，分析未完成，请稍后重试"),
@@ -60,6 +61,8 @@ public enum AnalysisExecutionError {
             case "UPSTREAM_RATE_LIMITED" -> UPSTREAM_RATE_LIMITED;
             case "UPSTREAM_AUTH_FAILED" -> UPSTREAM_AUTH_FAILED;
             case "UPSTREAM_USAGE_UNCONFIRMED" -> UPSTREAM_USAGE_UNCONFIRMED;
+            case "TEXT_BUDGET_EXHAUSTED", "Billing refused: TEXT_BUDGET_EXHAUSTED",
+                    "Billing refused: 剩余授权积分不足以覆盖本次模型请求上限" -> TEXT_BUDGET_EXHAUSTED;
             default -> otherwise;
         };
     }

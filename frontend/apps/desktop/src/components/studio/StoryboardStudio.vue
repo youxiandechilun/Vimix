@@ -211,6 +211,7 @@ function move(id: string, offset: number) {
   emit("update:shots", rows.map((item,position)=>({...item,order:position+1}))); feedback.value = "已调整镜头顺序，请核对原文覆盖与镜头衔接。";
 }
 function editPrompt(event:Event){const value=(event.target as HTMLTextAreaElement).value;if(value.length>20000){error.value="完整分镜提示词不能超过20000字符";return;}patch({prompt:value,promptOverride:true});}
+function editFirstFramePrompt(event:Event){const value=(event.target as HTMLTextAreaElement).value;if(value.length>2000){error.value="静态首帧提示词不能超过2000字符";return;}patch({firstFramePrompt:value});}
 async function copyPrompt(){const id=shot.value?.id,text=prompt.value;if(!id||!text.trim())return;try{await navigator.clipboard.writeText(text);if(shot.value?.id===id)feedback.value="已复制本镜提示词";}catch{if(shot.value?.id===id)error.value="复制失败，请选中提示词后按 Ctrl+C 复制";}}
 function addShot() {
   if (!shot.value || locked.value) return;
@@ -382,6 +383,7 @@ function pickFirstFrame() {
             <input ref="firstFrameInput" type="file" accept="image/*" class="sr-only" aria-label="上传本镜首帧文件" @change="receiveFirstFrame" />
             <label class="field"><span>镜头标题</span><input class="input" :value="shot.title" maxlength="120" aria-label="镜头标题" :onInput="scopedEdit(shot.id,event=>patch({title:(event.target as HTMLInputElement).value}))" /></label>
             <label class="field"><span>画面描述</span><textarea class="input" :value="shot.visual" maxlength="1000" rows="4" aria-label="分镜画面描述" :onInput="structureInput(shot.id,'visual')" /></label>
+            <label v-if="shot.firstFramePrompt !== undefined" class="field"><span>静态首帧提示词</span><textarea class="input" :value="shot.firstFramePrompt" maxlength="2000" rows="6" aria-label="静态首帧提示词" :onInput="scopedEdit(shot.id,editFirstFramePrompt)" /><small>描述第 0 秒的人物、环境、光线与构图；动作过程保留在完整分镜提示词中。</small></label>
             <div v-if="shot.dialogue" class="dialogue-block"><span>本镜原文对白</span><p>{{ shot.dialogue }}</p><small>对白在剧本中编辑</small></div>
           </div>
           <div v-else-if="pane==='timeline'" class="timeline-editor"><article v-for="(beat,i) in shot.timeline" :key="i"><div><span>{{ time(beat.startSeconds) }} — {{ time(beat.endSeconds) }}</span><small>{{ sourceLabel(beat.sourceBeatId) }}</small></div><strong>{{ beat.speaker || (beat.actionContinuation ? '动作延续' : '动作') }}</strong><p>{{ beat.dialogue || beat.action }}</p><small v-if="beat.actionContinuation">承接动作状态，不重复执行原动作</small></article></div>

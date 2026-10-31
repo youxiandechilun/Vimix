@@ -18,7 +18,7 @@ public class TaskRecoveryService {
             "STUDIO_MODEL_FAILED", "STUDIO_MODEL_TIMEOUT", "STUDIO_NOT_STARTED", "NOT_SAVED", "ANALYSIS_EXECUTION_FAILED",
             "ANALYSIS_INTERRUPTED", "UPSTREAM_RESPONSE_INTERRUPTED", "UPSTREAM_UNAVAILABLE", "UPSTREAM_RATE_LIMITED",
             "UPSTREAM_USAGE_UNCONFIRMED", "STREAM_RESULT_MISMATCH", "AGENT_UNAVAILABLE", "CHAT_PREPARATION_FAILED",
-            "PREPARATION_INTERRUPTED", "WAITING_STOPPED");
+            "PREPARATION_INTERRUPTED", "WAITING_STOPPED", "TEXT_BUDGET_EXHAUSTED");
     private final TaskMapper tasks;
     private final AgentHostClient host;
     private final BillingService billing;
@@ -46,7 +46,9 @@ public class TaskRecoveryService {
         if (Set.of("FAILED", "CANCELLED", "PARTIAL").contains(task.status())) {
             boolean retry = "FAILED".equals(task.status()) && task.errorCode() != null && RETRY_ERRORS.contains(task.errorCode());
             return view(task, retry ? "RETRY_ALLOWED" : "FINISHED", retry
-                    ? "已收到内容和已保存步骤保留，可从原页面重新授权继续" + (pending ? "；原请求用量仍待核实" : "")
+                    ? ("TEXT_BUDGET_EXHAUSTED".equals(task.errorCode())
+                        ? "本次授权剩余额度不足，任务已停止；已有内容和已保存步骤保留，请核对用量后调整预算重新授权继续"
+                        : "已收到内容和已保存步骤保留，可从原页面重新授权继续") + (pending ? "；原请求用量仍待核实" : "")
                     : "原任务已结束，已保存内容和费用记录保留", false, retry, pending);
         }
         String unitId = unitId(task);

@@ -11,6 +11,16 @@ const {
   buildStoryboards, validateDialogueCoverage, canCarryPreviousTail, compileShotPrompt, compileFirstFramePrompt, resolveShotAssets,
 } = await server.ssrLoadModule('/src/creation/algorithms.ts');
 
+test('显式静态首帧全文不混入后续动作、对白或终点，旧分镜仍按起点编译',()=>{
+  const parsed=parseScreenplay('场景：空房间\n成年女子从左侧走向窗边。'),shot=buildStoryboards(parsed.beats,{targetDurationSeconds:6})[0];
+  const exact='  第0秒：成年女子站在画面左侧；米色墙面与右侧窗户，柔和侧光，平视中景。\n';
+  const authored={...shot,firstFramePrompt:exact,visual:'女子走向窗边，镜头推进',endState:'站到窗前',dialogue:'结束了'};
+  assert.equal(compileFirstFramePrompt(authored,parsed.assets,'写实'),exact);
+  assert.match(compileShotPrompt(authored,parsed.assets,'写实'),/女子走向窗边/);
+  assert.doesNotMatch(compileFirstFramePrompt({...authored,firstFramePrompt:undefined,startState:'站在左侧'},parsed.assets,'写实'),/走向窗边|站到窗前|结束了/);
+  assert.throws(()=>compileFirstFramePrompt({...authored,firstFramePrompt:'字'.repeat(2001)},parsed.assets),/2000/);
+});
+
 test('图片描述编译可重复执行，明确规则补全且按完整提交长度限制', () => {
   const input = { description: '雨中的咖啡店', style: '电影感', composition: '中景', lighting: '侧逆光', avoidText: true };
   const prompt = compileImagePrompt(input);

@@ -10,6 +10,13 @@ const source="场景：书房\n林夏：我们出发。\n场景：街道\n林夏
 const labelled=(view,label)=>view.nodes().find(node=>node.props["aria-label"]===label),button=(view,label)=>view.nodes().find(node=>node.tag==="button"&&textOf(node).trim()===label);
 async function setup(context,extra={}){const updates=[];let view;view=await mountComponent(context,Studio,{shots:shots(),assets:parsed.assets,script:source,visualStyle:"电影写实",durationSeconds:6,aspectRatio:"16:9",valid:true,validationErrors:[],busy:false,stale:false,...extra,
   "onUpdate:shots":value=>{updates.push(value);view.props.value={...view.props.value,shots:value};}});await click(button(view,"高级编辑"));return{view,updates};}
+test("静态首帧编辑区显示完整长文并保存原字节，超过2000字拒绝而不截断",async context=>{
+ const exact=" 静态构图：左侧人物，右侧窗户，侧逆光。\n"+"背景细节".repeat(200),initial=shots();initial[0].firstFramePrompt=exact;
+ const {view,updates}=await setup(context,{shots:initial}),input=labelled(view,"静态首帧提示词");
+ assert.equal(input.props.value,exact);assert.equal(input.props.maxlength,"2000");
+ const changed=exact+" 保留尾部 ";input.props.onInput({target:{value:changed}});await settle();assert.equal(updates.at(-1)[0].firstFramePrompt,changed);
+ labelled(view,"静态首帧提示词").props.onInput({target:{value:"字".repeat(2001)}});await settle();assert.equal(updates.at(-1)[0].firstFramePrompt,changed);assert.match(textOf(view.host),/静态首帧提示词不能超过2000/);
+});
 test("完整prompt覆盖精确保留空白/标点，不追加风格、图片编号、素材、对白或后缀",()=>{
   const value="  用户的完整指令\n不要改写任何字。 \n";assert.equal(compileShotPrompt({...shots()[0],prompt:value,promptOverride:true},[],"另一种风格",{numberedReferences:true}),value);
   assert.equal(compileShotPrompt({...shots()[0],prompt:"",promptOverride:true},[],"风格"),"");assert.throws(()=>compileShotPrompt({...shots()[0],prompt:"长".repeat(20001),promptOverride:true},[]),/20000/);

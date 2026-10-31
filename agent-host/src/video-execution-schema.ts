@@ -4,8 +4,8 @@ export const videoExecutionSchema = {
   properties: {
     transition: { type: "string", enum: ["REBUILD", "CONTINUE"], description: "首帧策略：同场动作或同轴实际行进可用CONTINUE；新素材或抵达后换机位用REBUILD。REBUILD不代表允许人物瞬移；叙事依据另外保存在continuity。" },
     scene: { type: "string", minLength: 1, maxLength: 160 },
-    camera: { type: "string", minLength: 1, maxLength: 160 },
-    firstFramePrompt: { type: "string", minLength: 1, maxLength: 2000, description: "只描述本镜0秒起始静态画面、各人物站位及参考分工，不把末尾动作或多机位过程写成首帧。" },
+    camera: { type: "string", minLength: 1, maxLength: 160, description: "本镜景别、机位高度/角度及固定或具体运镜；明确需要保持可见的主体与动作范围，与首帧构图一致。" },
+    firstFramePrompt: { type: "string", minLength: 1, maxLength: 2000, description: "完整描述本镜0秒静态画面：按已确认设定/所绑定参考保持主体身份和外观，明确各人物的起始姿态、朝向/视线、左右及前后层次、道具位置、环境、已知光线方向/明暗、景别机位与画幅内构图。为后续动作留可见空间，不把结尾姿态、动作过程或多机位写成首帧。不凭未查看的参考编造服饰、颜色、布景；参考已提供的外观用身份及参考分工定位，勿重复堆词。" },
     startState: { type: "string", minLength: 1, maxLength: 600, description: "开始姿态、运动方向与速度、空间关系；CONTINUE必须接上段endState。" },
     endState: { type: "string", minLength: 1, maxLength: 600, description: "本段结束时到达的姿态/动作阶段，关键事件在镜末前至少0.2秒完成，不把碰撞放在截断端点。" },
     motionRequired: { type: "boolean" },

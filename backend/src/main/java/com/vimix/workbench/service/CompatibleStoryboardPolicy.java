@@ -16,7 +16,7 @@ final class CompatibleStoryboardPolicy {
     private CompatibleStoryboardPolicy() { }
     private static final String CONTEXT="compatibleStoryboardContext";
     private static final String JS_WHITESPACE="\t\n\013\f\r \u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF";
-    private static final Set<String> AUTHOR_FIELDS=Set.of("title","scene","visual","shotSize","camera","cameraPosition","characters","characterLooks","startState","endState");
+    private static final Set<String> AUTHOR_FIELDS=Set.of("title","scene","visual","firstFramePrompt","shotSize","camera","cameraPosition","characters","characterLooks","startState","endState");
     private static final Pattern SCENE=expression("^(?:【\\s*场景\\s*[：:]?\\s*(.+?)\\s*】|\\[\\s*场景\\s*[：:]?\\s*(.+?)\\s*\\]|场景(?:[一二三四五六七八九十\\d]+)?\\s*[：:]\\s*(.+)|(?:INT\\.|EXT\\.|内景|外景)\\s*[-—·：:]?\\s*(.+))$",Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE);
     private static final Pattern DIALOGUE=expression("^([^：:\\n]{1,24})\\s*[：:]\\s*(.*)$",0);
     private static final Pattern RESERVED=Pattern.compile("^(?:动作|画面|旁注|镜头|时间|地点|道具|人物|角色|字幕|备注|转场|音效|音乐|场景\\d*|第.+集)$");
@@ -67,7 +67,7 @@ final class CompatibleStoryboardPolicy {
         return result;
     }
     static List<Map<String,Object>> providerShots(Object value) {
-        var output=selected(value,List.of("id","order","title","sceneName","episodeId","characters","characterLooks","durationSeconds","shotSize","camera","cameraPosition","visual","dialogue","timeline","sourceBeatIds","transition","startState","endState","prompt","promptOverride","linkedAssetIds","excludedAssetIds"));
+        var output=selected(value,List.of("id","order","title","sceneName","episodeId","characters","characterLooks","durationSeconds","shotSize","camera","cameraPosition","visual","firstFramePrompt","dialogue","timeline","sourceBeatIds","transition","startState","endState","prompt","promptOverride","linkedAssetIds","excludedAssetIds"));
         for(var item:output)if(item.get("timeline")!=null)item.put("timeline",selected(item.get("timeline"),List.of("startSeconds","endSeconds","dialogue","action","speaker","sourceBeatId","sourceStart","sourceEnd","actionContinuation")));
         return output;
     }

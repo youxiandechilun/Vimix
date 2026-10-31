@@ -36,6 +36,20 @@ class CreationStudioAiResultTest {
         assertEquals("同场连续动作",shot.get("visual"));
         assertEquals(2,((List<?>)shot.get("sources")).size());
         assertFalse(shot.containsKey("dialogue"));
+        assertFalse(shot.containsKey("firstFramePrompt"),"Legacy visual must never be silently copied into the static frame");
+    }
+    @Test void staticFirstFrameKeepsCompositionLightAndBackgroundWithoutReplacingDynamicAction() {
+        var proposal=shot(List.of(piece("b1",0,5,0,2),piece("b2",0,6,2,5)));
+        String first="林夏坐在画面左侧三分之一，信仍平放在木桌上尚未拿起。\n窗在右后方，侧逆光照亮发缘，背景咖啡杯和墙面虚化。";
+        proposal.put("firstFramePrompt",first);proposal.put("visual","林夏说完原句，然后伸手拿起信，保持原文动作顺序");
+        var result=validate("STORYBOARD",Map.of("shots",List.of(proposal)));
+        var normalized=(Map<?,?>)((List<?>)result.get("shots")).getFirst();
+        assertEquals(first,normalized.get("firstFramePrompt"));
+        assertEquals(proposal.get("visual"),normalized.get("visual"));
+        proposal.put("firstFramePrompt","光".repeat(2001));
+        assertThrows(BusinessException.class,()->validate("STORYBOARD",Map.of("shots",List.of(proposal))));
+        proposal.put("firstFramePrompt",123);
+        assertThrows(BusinessException.class,()->validate("STORYBOARD",Map.of("shots",List.of(proposal))));
     }
     @Test void missingDuplicatedReorderedOrOutOfRangeSourceCannotPass() {
         for(List<Map<String,Object>> sources:List.of(

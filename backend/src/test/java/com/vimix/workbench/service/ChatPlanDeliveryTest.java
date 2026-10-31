@@ -119,6 +119,12 @@ class ChatPlanDeliveryTest {
         verify(tasks).updateStatus(eq(300L),eq("FAILED"),eq("UPSTREAM_AUTH_FAILED"),contains("凭据无效"),any());
         verify(messages).updateMessage(eq(102L),contains("凭据无效"),eq("FAILED"),isNull());
     }
+    @Test void refusedRecoveryBudgetIsNotHiddenBehindTheMissingPlanCategory() {
+        service.complete(unit,task,result("failed","","TEXT_BUDGET_EXHAUSTED"));
+        verify(tasks).updateStatus(eq(300L),eq("FAILED"),eq("TEXT_BUDGET_EXHAUSTED"),contains("调整预算重新授权"),any());
+        verify(messages).updateMessage(eq(102L),contains("调整预算重新授权"),eq("FAILED"),isNull());
+        verify(messages,never()).insertMessage(any(),anyLong(),anyString(),eq("PLAN"),anyString(),any(),any(),anyString(),any());
+    }
 
     @Test
     void successfulFinalReplyKeepsEarlierPublicRepliesAndTheirProcess() {

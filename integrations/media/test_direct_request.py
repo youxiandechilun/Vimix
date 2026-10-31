@@ -17,13 +17,15 @@ transport=importlib.util.module_from_spec(loader);loader.loader.exec_module(tran
 
 class NativeRequestTest(unittest.TestCase):
     def setUp(self):
-        self.folder=tempfile.TemporaryDirectory();self.root=Path(self.folder.name);self.release=threading.Event();self.request=None
+        self.folder=tempfile.TemporaryDirectory();self.root=Path(self.folder.name);self.release=threading.Event();self.request=None;self.post_requests=[]
         current=self
         class Handler(BaseHTTPRequestHandler):
             protocol_version='HTTP/1.1'
             def log_message(self,*_):pass
             def do_POST(self):
                 current.request=self.rfile.read(int(self.headers.get('Content-Length','0')))
+                current.post_requests.append(current.request)
+                if self.path=='/close-after-upload':self.close_connection=True;return
                 if self.path=='/slow-model':time.sleep(21)
                 body='{"结果":"已收到"}'.encode();self.send_response(200);self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
             def do_GET(self):
@@ -82,6 +84,37 @@ class NativeRequestTest(unittest.TestCase):
         with patch.object(transport.socket,'socket',side_effect=lambda *_:Unreachable()) as factory:
             with self.assertRaises(transport.PreRequestConnectionError):transport.exchange(self.spec())
             self.assertEqual(2,factory.call_count)
+    def test_second_connection_attempt_then_remote_close_still_sends_only_one_post(self):
+        # attempts=2 counts pre-HTTP connection setup, not two billable POSTs.
+        # The second connection uploads successfully, then loses the response.
+        original_socket=transport.socket.socket
+        client_attempts=[]
+        class FailedConnect:
+            def setsockopt(self,*_):pass
+            def bind(self,*_):pass
+            def settimeout(self,*_):pass
+            def connect(self,*_):raise ConnectionResetError()
+            def close(self):pass
+            def sendall(self,*_):raise AssertionError('First failed connect must not send HTTP')
+        def create(*args,**kwargs):
+            # Accepted server-side sockets use fileno; count outgoing clients only.
+            if 'fileno' not in kwargs:
+                client_attempts.append(1)
+                if len(client_attempts)==1:return FailedConnect()
+            return original_socket(*args,**kwargs)
+        body=b'{"prompt":"uploaded-exactly-once"}'
+        file=self.root/'request';file.write_bytes(body)
+        spec=self.spec('/close-after-upload');spec.update(method='POST',bodyFile=str(file))
+        with patch.object(transport.socket,'socket',side_effect=create):
+            with self.assertRaises(transport.http.client.RemoteDisconnected) as caught:transport.exchange(spec)
+        diagnostic=transport.failure_diagnostic(caught.exception)
+        self.assertEqual(2,len(client_attempts))
+        self.assertEqual([body],self.post_requests)
+        self.assertEqual('response-headers',diagnostic['phase'])
+        self.assertEqual('remote-closed',diagnostic['kind'])
+        self.assertEqual(2,diagnostic['attempts'])
+        self.assertEqual(len(body),diagnostic['uploadedBytes'])
+        self.assertEqual(0,diagnostic['receivedBytes'])
     def test_no_request_exit_code_is_distinct_from_unknown_result(self):
         spec=self.spec();spec.update(url='http://127.0.0.1:1/',resolve='127.0.0.1:1:127.0.0.1',connectTimeoutSec=1)
         result=subprocess.run([sys.executable,'-I',str(SCRIPT)],input=json.dumps(spec).encode(),capture_output=True)

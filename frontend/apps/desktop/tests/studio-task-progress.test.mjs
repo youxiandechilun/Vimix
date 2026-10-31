@@ -175,7 +175,7 @@ test("终态网络中断中性显示、原因按需查看，不改变失败状�
   const host=await mountComponent(context,Progress,{ai,activity:[],pipelineRunning:false,pipelineStatus:"",flowStatus:""});
   assert.match(textOf(host.host),/本次生成暂时中断/);assert.match(textOf(host.host),/查看中断原因/);assert.match(textOf(host.host),/上游响应超时/);
   assert.equal(ai.activeJob.value.status,"FAILED");assert.equal(host.nodes().some(n=>n.props.role==="alert"),false);
-  for(const errorCode of ["UPSTREAM_AUTH_FAILED","PRICE_NOT_READY","INSUFFICIENT_CREDITS","VERSION_CONFLICT"]){
+  for(const errorCode of ["UPSTREAM_AUTH_FAILED","PRICE_NOT_READY","INSUFFICIENT_CREDITS","TEXT_BUDGET_EXHAUSTED","VERSION_CONFLICT"]){
     ai.activeJob.value={...ai.activeJob.value,errorCode,errorMessage:"需要修正配置或当前版本"};ai.error.value="需要修正配置或当前版本";await settle();
     assert.equal(host.nodes().some(n=>n.props.role==="alert"),true,errorCode);assert.doesNotMatch(textOf(host.host),/本次生成暂时中断/);
   }

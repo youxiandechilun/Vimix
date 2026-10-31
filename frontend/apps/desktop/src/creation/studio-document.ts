@@ -120,6 +120,7 @@ export function readStudio(value: unknown): StudioDocument {
     || d.shots.some(s => !s || typeof s.id !== "string" || !s.id || !Array.isArray(s.timeline) || !nativeAuthoring&&!s.timeline.length || s.timeline.length > (nativeAuthoring?10000:100)
       || !stringList(s.characters, 100) || !stringList(s.sourceBeatIds, 10000) || !stringMap(s.characterLooks)
       || typeof s.title !== "string" || typeof s.sceneName !== "string" || typeof s.visual !== "string" || typeof s.dialogue !== "string"
+      || s.firstFramePrompt !== undefined && (typeof s.firstFramePrompt !== "string" || s.firstFramePrompt.length > 2000)
       || typeof s.startState !== "string" || typeof s.endState !== "string" || !["rebuild", "continue"].includes(s.transition)
       || !Number.isSafeInteger(s.order) || s.order < 1 || !Number.isFinite(s.durationSeconds) || s.durationSeconds < 1 || s.durationSeconds > 300
       || !direction(s.shotSize) || !direction(s.camera) || !direction(s.cameraPosition)

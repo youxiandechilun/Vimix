@@ -27,6 +27,7 @@ export interface StudioAiSource { beatId: string; start: number; end: number; st
 export interface StudioAiShot {
   id?: string;
   title: string; scene: string; visual: string; durationSeconds: number; characters: string[];
+  firstFramePrompt?: string;
   shotSize?: string; camera?: string; cameraPosition?: string;
   props?: string[]; linkedAssetIds?: string[]; characterLooks?: Record<string,string>;
   startState: string; endState: string; transition: "rebuild" | "continue"; sources: StudioAiSource[];
@@ -148,6 +149,7 @@ export function mapStudioAiShots(incoming: StudioAiShot[], beats: ScriptBeat[], 
     const shot: CreationShot = { id: `ai-shot-${taskId}-${position + 1}`, order: position + 1,
       title: plainText(item.title, "镜头标题", 100), sceneName: plainText(item.scene, "场景", 100),
       visual: plainText(item.visual, "画面描述", 1000), durationSeconds: item.durationSeconds, characters: [...new Set(item.characters)],
+      ...(item.firstFramePrompt !== undefined ? { firstFramePrompt: plainText(item.firstFramePrompt, "静态首帧提示词", 2000) } : {}),
       ...(item.shotSize !== undefined ? { shotSize: plainText(item.shotSize, "景别", 160) } : {}),
       ...(item.camera !== undefined ? { camera: plainText(item.camera, "运镜", 160) } : {}),
       ...(item.cameraPosition !== undefined ? { cameraPosition: plainText(item.cameraPosition, "机位", 160) } : {}),
@@ -292,6 +294,7 @@ export function prepareStudioAiApplication(job: StudioAiJob, document: StudioDoc
       const next: CreationShot = { ...shot, title: plainText(result.title, "镜头标题", 100), sceneName: plainText(result.scene, "场景", 100),
         durationSeconds: result.durationSeconds, timeline: shot.timeline.map((beat, index) => ({ ...beat, startSeconds: result.sources[index]!.startSeconds, endSeconds: result.sources[index]!.endSeconds })),
         visual: plainText(result.visual, "画面描述", 1000), characters: [...new Set(result.characters)], transition: result.transition,
+        ...(result.firstFramePrompt !== undefined ? { firstFramePrompt: plainText(result.firstFramePrompt, "静态首帧提示词", 2000) } : {}),
         startState: plainText(result.startState, "起始状态", 500), endState: plainText(result.endState, "结束状态", 500),
         ...(result.shotSize !== undefined ? { shotSize: plainText(result.shotSize, "景别", 160) } : {}),
         ...(result.camera !== undefined ? { camera: plainText(result.camera, "运镜", 160) } : {}),

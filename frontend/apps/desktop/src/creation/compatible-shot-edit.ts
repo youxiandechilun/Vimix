@@ -2,13 +2,13 @@ import { attachCompatibleStoryboardState } from "./compatible-storyboard";
 import { originalEditorFingerprint, originalProjectionCurrent, validateOriginalStoryboardState } from "./original-storyboard-state";
 import { flatShotEditConflict } from "./shot-edit-conflict";
 import { splitCreationShot } from "./shot-editing";
-import { speechDurationTicks } from "./laoma-kernel.js";
+import { speechDurationTicks, type LaomaRawShot } from "./laoma-kernel.js";
 import { readStudio, type StudioDocument } from "./studio-document";
 import type { CreationShot } from "./types";
 
 const clone=<T>(value:T):T=>JSON.parse(JSON.stringify(value)) as T;
 const semantic=(shot:CreationShot)=>originalEditorFingerprint([{...shot,order:0}]);
-const fields=new Set(["title","sceneName","visual","dialogue","prompt","promptOverride","shotSize","camera","cameraPosition","characters","characterLooks","startState","endState","timeline","sourceBeatIds","transition","linkedAssetIds","excludedAssetIds","durationSeconds"]);
+const fields=new Set(["title","sceneName","visual","dialogue","prompt","promptOverride","firstFramePrompt","shotSize","camera","cameraPosition","characters","characterLooks","startState","endState","timeline","sourceBeatIds","transition","linkedAssetIds","excludedAssetIds","durationSeconds"]);
 
 /** Keep original model evidence immutable while adding missing authoring operations.
  * This implementation is explicitly marked as Vimix compatibility work. */
@@ -24,7 +24,9 @@ export function replaceCompatibleStudioShots(document:StudioDocument,rows:Creati
   const currentShots=native.map((shot,index)=>{
     const next=result.shots[index]!,oldIndex=previous.shotIds.indexOf(next.id),old=document.shots[oldIndex],base=oldNative[oldIndex];
     if(base&&old&&semantic(old)===semantic(next))return {...clone(base),id:next.id};
-    return {...(base?clone(base):{}),...clone(shot),id:next.id};
+    const current:LaomaRawShot={...(base?clone(base):{}),...clone(shot),id:next.id};
+    if(next.firstFramePrompt===undefined)delete current.firstFramePrompt;
+    return current;
   });
   const state={...clone(previous),provenance:"VIMIX_COMPAT" as const,currentShots,
     shotIds:result.shots.map(shot=>shot.id),editorFingerprint:originalEditorFingerprint(result.shots)};

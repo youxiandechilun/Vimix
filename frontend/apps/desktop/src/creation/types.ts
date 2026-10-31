@@ -78,6 +78,8 @@ export interface CreationShot {
   camera?: string;
   cameraPosition?: string;
   visual: string;
+  /** Complete 0-second still-image prompt; never mixed with temporal video direction. */
+  firstFramePrompt?: string;
   dialogue: string;
   timeline: CreationTimelineBeat[];
   sourceBeatIds: string[];

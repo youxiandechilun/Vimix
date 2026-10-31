@@ -170,6 +170,8 @@ public class UserTaskService {
         if (code == null) return "UNKNOWN".equals(status) ? "结果待确认，请勿重复提交" : "任务未完成，请查看相关内容后重试";
         String execution = AnalysisExecutionError.taskMessage(taskType, code, internalDetail);
         if (execution != null) return execution;
+        var textFailure=com.vimix.agent.model.TextModelFailure.from(code);
+        if(textFailure!=null)return textFailure.message();
         return switch (code) {
             case "RESULT_DOWNLOAD_PENDING", "RESULT_DOWNLOAD_FAILED" -> MediaDeliveryProgress.message("VIDEO",status,code);
             case "VIDEO_QUALITY_BLOCKED" -> "内容验收未通过或证据不足，后续生成已暂停；已交付文件保留，请在原会话查看验收意见";

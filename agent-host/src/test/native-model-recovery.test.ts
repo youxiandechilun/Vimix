@@ -121,6 +121,105 @@ test("恢复保留原工具结果，不重跑此前已成功的业务工具", { 
   await fixture.assertClean();
 });
 
+test("传输断流恢复后遇完整语义矛盾保留新错误，不继承旧中断码或再次恢复", { timeout: 15_000 }, async context => {
+  let calls = 0;
+  const fixture = await harness(context, (_body, _request, response) => {
+    calls++;
+    response.writeHead(200, { "Content-Type": "text/event-stream" });
+    if (calls === 1) {
+      response.write(partial("openai-responses"));
+      const disconnect = setTimeout(() => response.destroy(), 20);
+      response.once("close", () => clearTimeout(disconnect));
+    } else {
+      assert.equal(calls, 2, "完整语义矛盾不能当作新的可恢复断流");
+      response.end(event("response.output_text.delta", {
+        output_index: 0, content_index: 0, item_id: "contradictory", delta: "已流式收到的文字",
+      }) + event("response.completed", { response: {
+        id: "contradictory", status: "completed", output: [{ type: "message", id: "contradictory", role: "assistant",
+          content: [{ type: "output_text", text: "终态却替换成另一段文字" }] }], usage: { input_tokens: 100, output_tokens: 7 },
+      } }));
+    }
+  });
+  const unit = request("u_recovery_new_protocol_failure", fixture.baseUrl);
+  await fixture.runner.run({ ...unit, purpose: "CHAT" });
+  assert.equal(calls, 2);
+  assert.equal(fixture.results[0]?.body.status, "failed");
+  assert.match(String(fixture.results[0]?.body.error), /terminal text differs from streamed text/i);
+  assert.notEqual(fixture.results[0]?.body.error, "UPSTREAM_RESPONSE_INTERRUPTED");
+  const diagnostic = fixture.traces.find(trace => trace.startsWith("unit-failure:"));
+  assert.ok(diagnostic);
+  assert.equal(object(JSON.parse(diagnostic.slice("unit-failure:".length))).category, "STREAM_RESULT_MISMATCH");
+  assert.equal(billingCallbacks(fixture.callbacks).authorized.length, 2);
+  await fixture.assertClean();
+});
+
+test("真实网络断流后的恢复授权被拒绝时保留预算错误，不被旧网络错误覆盖", { timeout: 15_000 }, async context => {
+  let calls = 0;
+  const fixture = await harness(context, (_body, _request, response) => {
+    calls++;
+    fixture.faults.denyAuthorization = true;
+    response.writeHead(200, { "Content-Type": "text/event-stream" });
+    response.write(partial("openai-responses"));
+    const disconnect = setTimeout(() => response.destroy(), 20);
+    response.once("close", () => clearTimeout(disconnect));
+  });
+  const unit = request("u_network_recovery_budget_denied", fixture.baseUrl);
+  await fixture.runner.run({ ...unit, purpose: "CHAT" });
+  assert.equal(calls, 1, "授权拒绝后不得发出第二次模型请求");
+  assert.equal(fixture.results[0]?.body.status, "failed");
+  assert.match(String(fixture.results[0]?.body.error), /billing|授权|额度|预算/i);
+  const diagnostic = fixture.traces.find(trace => trace.startsWith("unit-failure:"));
+  assert.ok(diagnostic);
+  assert.equal(object(JSON.parse(diagnostic.slice("unit-failure:".length))).category, "BILLING_OR_BUDGET");
+  const timing = fixture.traces.find(trace => trace.startsWith("upstream-timing:"));
+  assert.ok(timing);
+  assert.equal(object(JSON.parse(timing.slice("upstream-timing:".length))).requestCount, 1);
+  assert.ok(billingCallbacks(fixture.callbacks).recorded.some(item => item.outcome.status === "unknown"));
+  await fixture.assertClean();
+});
+
+for (const purpose of ["CHAT", "STUDIO", "ANALYSIS"] as const) {
+  test(`${purpose} 真实HTTP结构化预算拒绝穿过SDK包装后回传固定码并保留原unknown`, { timeout: 15_000 }, async context => {
+    let calls = 0;
+    const fixture = await harness(context, (_body, _request, response) => {
+      calls++;
+      fixture.faults.denyAuthorization = true;
+      fixture.faults.authorizationCode = "TEXT_BUDGET_EXHAUSTED";
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
+      response.write(partial("openai-responses"));
+      const disconnect = setTimeout(() => response.destroy(), 20);
+      response.once("close", () => clearTimeout(disconnect));
+    });
+    const unit = request(`u_coded_budget_${purpose.toLowerCase()}`, fixture.baseUrl);
+    await fixture.runner.run({ ...unit, purpose });
+    assert.equal(calls, 1);
+    assert.equal(fixture.results[0]?.body.status, "failed");
+    assert.equal(fixture.results[0]?.body.error, "TEXT_BUDGET_EXHAUSTED");
+    const billing = billingCallbacks(fixture.callbacks);
+    assert.equal(billing.authorized.length, 2, "第二次只有授权，不得发送新模型请求");
+    assert.ok(billing.recorded.some(item => item.outcome.status === "unknown"));
+    assert.equal(new Set(billing.authorized.map(item => item.runId)).size, 1);
+    await fixture.assertClean();
+  });
+}
+
+test("未知授权错误码沿用原reason，不把任意后端字段提升为公开固定码", { timeout: 15_000 }, async context => {
+  let calls = 0;
+  const fixture = await harness(context, (_body, _request, response) => {
+    calls++;
+    response.end(completed("openai-responses"));
+  });
+  fixture.faults.denyAuthorization = true;
+  fixture.faults.authorizationCode = "unknown-private-code";
+  const unit = request("u_unknown_billing_code", fixture.baseUrl);
+  await fixture.runner.run({ ...unit, purpose: "CHAT" });
+  assert.equal(calls, 0);
+  assert.equal(fixture.results[0]?.body.status, "failed");
+  assert.equal(fixture.results[0]?.body.error, "Billing refused: 测试账户额度不足");
+  assert.equal(fixture.traces.join(" ").includes("unknown-private-code"), false);
+  await fixture.assertClean();
+});
+
 test("等待自动恢复时取消原单元会停止后续请求，保留cancelled", { timeout: 10_000 }, async context => {
   let calls = 0;
   const fixture = await harness(context, (_body, _req, response) => {

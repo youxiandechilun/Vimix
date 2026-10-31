@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { ref, nextTick } from 'vue';
 import { componentServer } from './helpers/component-host.mjs';
 import { mountComposableHost } from './helpers/composable-host.mjs';
+import { configureStudioFlowDocument } from '../scripts/real-acceptance.mjs';
 
 const server = await componentServer(resolve(import.meta.dirname, '..'));
 after(() => server.close());
@@ -37,6 +38,27 @@ test('只给真正空的新API文档补默认，非空缺字段或坏时间轴�
   assert.throws(() => readStudio(input), /无效/u);
   const duplicate = completeDocument(); duplicate.assets.push({ ...duplicate.assets[0] });
   assert.throws(() => readStudio(duplicate), /无效/u);
+});
+
+test('真实流程先规范化revision0最小文档再配置六秒首帧模式，可由实际草稿保存并重开',async context=>{
+  const minimal={schemaVersion:1,script:'',assets:[],shots:[],settings:{}},before=structuredClone(minimal),options={segmentSeconds:6,firstFrame:true};
+  let stored=record(10,0,minimal),writes=0;
+  context.mock.method(http,'get',async()=>structuredClone(stored));
+  context.mock.method(http,'put',async(path,input)=>{
+    assert.equal(path,'/api/v1/projects/10/studio');assert.equal(input.expectedRevision,stored.revision);
+    stored=record(10,stored.revision+1,readStudio(JSON.parse(JSON.stringify(input.document))));writes++;return structuredClone(stored);
+  });
+  const document=configureStudioFlowDocument(stored.document,options,readStudio);
+  assert.deepEqual(minimal,before);assert.equal(document.analysedScript,'');assert.deepEqual(document.beats,[]);
+  assert.equal(document.settings.visualStyle,'电影写实');assert.equal(document.settings.aspectRatio,'9:16');
+  assert.equal(document.settings.durationSeconds,6);assert.equal(document.settings.video.duration,6);assert.equal(document.settings.video.referenceMode,'first');
+  await http.put('/api/v1/projects/10/studio',{expectedRevision:stored.revision,document});
+  const opened=setup(context,ref(10));await settle();assert.equal(opened.ready.value,true);assert.equal(opened.error.value,'');
+  opened.document.value.script='成年女子在空房间内缓慢转头，全片6秒，无对白。';assert.equal(await opened.save(),true);opened.host.unmount();
+  const reopened=setup(context,ref(10));await settle();assert.equal(reopened.ready.value,true);assert.equal(reopened.error.value,'');
+  assert.equal(reopened.document.value.script,stored.document.script);assert.equal(reopened.document.value.settings.video.referenceMode,'first');assert.equal(writes,2);
+  for(const bad of [{...minimal,schemaVersion:2},{...minimal,script:'已有正文'},{...minimal,settings:{durationSeconds:6}}])assert.throws(()=>configureStudioFlowDocument(bad,options,readStudio),/格式|版本/);
+  assert.throws(()=>configureStudioFlowDocument(completeDocument(),options,readStudio),/after storyboard/);
 });
 
 test('本机新草稿按账号保存，切换账号立即清除前账号显示，返回恢复自己数据', async context => {

@@ -47,7 +47,10 @@ class SdkBillingMysqlTest extends SdkBillingMysqlFixture {
         assertEquals(340L, calls.reserved(u.taskId()).longValueExact());
         assertEquals(500L, credits.account(u.userId()).orElseThrow().reservedMicro());
         assertEquals(1, authorizations.usages(u.taskId()).size());
-        assertFalse(service.authorize(u, charge(u, "b")).allowed());
+        var refused=service.authorize(u, charge(u, "b"));
+        assertFalse(refused.allowed());assertEquals("TEXT_BUDGET_EXHAUSTED",refused.code());
+        assertEquals(1,authorizations.usages(u.taskId()).size());
+        assertEquals(340L,calls.reserved(u.taskId()).longValueExact());
     }
 
     @Test
@@ -68,6 +71,26 @@ class SdkBillingMysqlTest extends SdkBillingMysqlFixture {
         assertEquals(10L, authorizations.usages(u.taskId()).getFirst().uncachedInputTokens());
         assertEquals("COMPLETE", authorizations.usages(u.taskId()).getFirst().integrity());
         assertEquals(2L, calls.find(c.id()).orElseThrow().revision());
+    }
+
+    @Test
+    void refusedRecoveryBudgetPreservesUnknownChargeAndRecordsOnlyZeroCostVoid() {
+        var u=unit(500);var original=charge(u,"original");var recovery=charge(u,"recovery");
+        assertTrue(service.authorize(u,original).allowed());record(u,original,"unknown",1,null);
+        var refused=service.authorize(u,recovery);
+        assertFalse(refused.allowed());assertEquals("TEXT_BUDGET_EXHAUSTED",refused.code());
+        assertTrue(calls.find(recovery.id()).isEmpty());
+        record(u,recovery,"void",1,null);
+        assertEquals("UNKNOWN",calls.find(original.id()).orElseThrow().status());
+        assertEquals("VOID",calls.find(recovery.id()).orElseThrow().status());
+        assertEquals(0L,calls.find(recovery.id()).orElseThrow().reservedPointMicro());
+        assertEquals(340L,calls.reserved(u.taskId()).longValueExact());
+        assertEquals(1,authorizations.usages(u.taskId()).size());
+        assertEquals("MISSING",authorizations.usages(u.taskId()).getFirst().integrity());
+        assertEquals("RECONCILING",billing.finalizeAuthorization(u.taskId()).status());
+        assertEquals(500L,credits.account(u.userId()).orElseThrow().reservedMicro());
+        assertEquals(1000000L,credits.account(u.userId()).orElseThrow().balanceMicro());
+        assertEquals(0L,credits.ledgerCount(u.userId(),List.of("SETTLE")));
     }
 
     @Test

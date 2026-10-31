@@ -66,7 +66,7 @@ public class SdkBillingService {
                 .add(BigDecimal.valueOf(auth.settledMediaMicro())).add(calls.reserved(auth.id()))
                 .add(BigDecimal.valueOf(reserve));
         if (required.compareTo(BigDecimal.valueOf(auth.maxMicro())) > 0) {
-            return new Decision(false, "剩余授权积分不足以覆盖本次模型请求上限");
+            return new Decision(false, "剩余授权积分不足以覆盖本次模型请求上限", "TEXT_BUDGET_EXHAUSTED");
         }
         calls.insert(row(unit, auth, charge, reserve, route.contextWindow(), route.maxOutputTokens(), "RESERVED"), clock.instant());
         calls.placeholder(auth.id(), charge.id(), route.modelCode(), route.adapter(), auth.priceVersionId(), clock.instant());

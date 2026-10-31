@@ -32,6 +32,15 @@ class AnalysisExecutionErrorTest {
         assertNull(AnalysisExecutionError.completion("completed", true, null).errorCode());
         assertEquals("CANCELLED", AnalysisExecutionError.completion("cancelled", false, null).status());
     }
+    @Test void budgetFailureIsExplicitButNeverInvalidatesAnAlreadySavedDeliverable() {
+        for(String detail:java.util.List.of("TEXT_BUDGET_EXHAUSTED","Billing refused: TEXT_BUDGET_EXHAUSTED",
+                "Billing refused: 剩余授权积分不足以覆盖本次模型请求上限")) {
+            var failed=AnalysisExecutionError.completion("failed",false,detail);
+            assertEquals("TEXT_BUDGET_EXHAUSTED",failed.errorCode());
+            assertTrue(failed.errorMessage().contains("调整预算重新授权"));
+            assertEquals("SUCCEEDED",AnalysisExecutionError.completion("failed",true,detail).status());
+        }
+    }
 
     @Test
     void knownProtocolFailureIsVisibleForNewAndHistoricalTasksWithoutForwardingProviderText() {

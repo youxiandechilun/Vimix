@@ -5,8 +5,10 @@ import type { LaomaDirectorTemplate } from "./laoma-inference-settings";
 import type { CreationShot } from "./types";
 import type { StudioDocument } from "./studio-document";
 import type { LaomaRawShot } from "./laoma-kernel.js";
+import { ORIGINAL_STATIC_FRAME_CONTRACT, originalStaticFrames, validOriginalStaticFrameContract, type OriginalStaticFrameContract } from "./original-static-frames";
 
 export interface FrozenOriginalDirectorRequest extends OriginalDirectorRequest {
+  outputContract?: OriginalStaticFrameContract;
   sourceScript: string;
   sourceAssets: StudioDocument["assets"];
   sourceSettings: StudioDocument["settings"];
@@ -30,6 +32,7 @@ export function validateFrozenOriginalDirectorRequest(value: unknown, expected: 
   if (!record(value) || value.version !== 1 || typeof value.template !== "string" || !value.template
     || typeof value.system !== "string" || !value.system || typeof value.content !== "string" || !value.content
     || typeof value.singleRequestKey !== "string" || !value.singleRequestKey || typeof value.modelId !== "string" || !value.modelId
+    || value.outputContract !== undefined && !validOriginalStaticFrameContract(value.outputContract)
     || typeof value.sourceScript !== "string" || !value.sourceScript.trim() || value.sourceScript.length > 50000
     || !Array.isArray(value.sourceAssets) || !record(value.sourceSettings) || value.sourceShots!==undefined&&!Array.isArray(value.sourceShots) || !record(value.input) || !record(value.input.project)
     || value.input.chunk !== value.sourceScript || value.input.project.scriptText !== value.sourceScript
@@ -55,7 +58,7 @@ export async function freezeOriginalDirectorRequest(document: StudioDocument, pr
     template: source.settings.inference!.template, modelId: String(modelId), singleRequestKey: requestKey,
     sourceScope: { source: source.script, start: 0, end: source.script.length }, previous: [] };
   const request = await buildOriginalDirectorRequest(input);
-  return JSON.parse(JSON.stringify({ ...request, sourceScript: source.script, sourceAssets: source.assets,
+  return JSON.parse(JSON.stringify({ ...request, outputContract: ORIGINAL_STATIC_FRAME_CONTRACT, sourceScript: source.script, sourceAssets: source.assets,
     sourceSettings: source.settings, sourceShots:source.shots, input })) as FrozenOriginalDirectorRequest;
 }
 
@@ -69,6 +72,7 @@ export function projectOriginalShots(document: StudioDocument, nativeShots: Laom
     if (existing) return { ...JSON.parse(JSON.stringify(existing)) as CreationShot, order: index + 1 };
     return { id, order: index + 1,
     title: shot.title, sceneName: shot.sceneName, visual: shot.visual, dialogue: shot.dialogue,
+    ...(typeof shot.firstFramePrompt === "string" ? { firstFramePrompt: shot.firstFramePrompt } : {}),
     durationSeconds: shot.durationSeconds, characters: [...(shot.structuredPrompt?.characters ?? [])],
     characterLooks: Object.fromEntries((shot.structuredPrompt?.characterLooks ?? []).map(look => [look.character, look.assetName])),
     prompt: shot.prompt, shotSize: shot.timeline[0]?.shotSize, camera: shot.timeline[0]?.camera,
@@ -95,11 +99,14 @@ export async function applyOriginalDirectorResponse(document: StudioDocument, fr
   const result = await decodeOriginalDirectorResponse(frozen.input, raw, frozen);
   if (!matches()) throw Error("解码期间剧本、素材或模板已变化，原始分镜回复已保留");
   const beats = parseScreenplay(document.script).beats;
-  const shots = projectOriginalShots(document, result.shots, result.shots.map((_shot, index) => `original-${taskId}-${index}`));
+  const details = frozen.outputContract ? await originalStaticFrames(frozen.input, raw, frozen, result) : { prompts: new Map<number, string>(), warnings: [] };
+  if (!matches()) throw Error("首帧核对期间草稿已变化，原始分镜回复已保留");
+  const shots = projectOriginalShots(document, result.shots, result.shots.map((_shot, index) => `original-${taskId}-${index}`))
+    .map((shot, index) => details.prompts.has(index) ? { ...shot, firstFramePrompt: details.prompts.get(index)! } : shot);
   const state: OriginalStoryboardState = { version: 1, sourceScript: frozen.sourceScript, sourceRevision: revision,
     template: frozen.template as LaomaDirectorTemplate, responseText: raw, rawShots: result.rawShots,
     packed: { version: 1, durationSeconds: result.durationSeconds, rawShots: result.rawShots, shots: result.shots },
     shotIds: shots.map(shot => shot.id), editorFingerprint: originalEditorFingerprint(shots) };
   validateOriginalStoryboardState(state);
-  return { shots, beats, originalStoryboard: state, warnings: (result.notices ?? []).map(item => item.issue) };
+  return { shots, beats, originalStoryboard: state, warnings: [...(result.notices ?? []).map(item => item.issue), ...details.warnings] };
 }

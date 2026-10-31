@@ -10,6 +10,37 @@ const clone=value=>JSON.parse(JSON.stringify(value)),options=extra=>({sourceRevi
 function fixture(script="场景：客厅\n林夏：你好。\n林夏拿起手机。\n林夏：这件事已经解释清楚了，请保留全部原文。"){const d=emptyStudio();d.script=script;d.analysedScript=script;d.settings.inference={template:"短剧专用15秒分镜",preferredDuration:15,stateReviewMode:"fast"};d.assets=[{id:"c1",kind:"character",name:"林夏",description:"年轻女性，蓝色外套。",voiceDescription:"用户固定自然女声",imageUrl:"/actual-character.png",assetId:11},{id:"s1",kind:"scene",name:"客厅",description:"无人客厅。",imageUrl:"/actual-room.png",assetId:12},{id:"p1",kind:"prop",name:"手机",description:"黑色手机。",imageUrl:"/actual-phone.png",assetId:13}];d.beats=algo.parseScreenplay(script).beats;return d;}
 const applied=(d,r)=>readStudio({...d,beats:r.beats,shots:r.shots,storyboardGroups:r.storyboardGroups,storyboardSourceScript:d.script,originalStoryboard:r.originalStoryboard});
 
+function threePhaseShot(){
+  const d=fixture("场景：客厅\n林夏保持面朝镜头的静止姿态。\n林夏缓慢转头看向窗外。\n林夏保持看向窗外，制作说明要求无字幕、不添加道具。"),local=algo.buildStoryboards(d.beats,{targetDurationSeconds:30}),pieces=local.flatMap(shot=>shot.timeline);
+  assert.equal(pieces.length,3);const ranges=[[0,1],[1,5],[5,6]];
+  const shot={...local[0],id:"three-phase-shot",durationSeconds:6,characters:["林夏"],sceneName:"客厅",dialogue:"",visual:"先静止，再缓慢转头，最后保持看向窗外。",
+    startState:"林夏面向镜头，尚未转头",endState:"林夏已看向窗外并保持静止",timeline:pieces.map((piece,index)=>({...piece,startSeconds:ranges[index][0],endSeconds:ranges[index][1]})),sourceBeatIds:[...new Set(pieces.map(piece=>piece.sourceBeatId))]};
+  return{d,shot};
+}
+test("三段兼容时间轴仅在全镜首尾描述全局状态，中段不反复回填起点或提前终态",()=>{
+  const {d,shot}=threePhaseShot(),result=api.attachCompatibleStoryboardState(d,[shot],options()),native=result.originalStoryboard.currentShots[0];
+  assert.ok(native.timeline.every(piece=>piece.continuityState===undefined));assert.equal(native.compatibleProvenance.boundaryStatesVersion,2);
+  assert.equal(native.structuredPrompt.sceneState,shot.startState);assert.equal(native.structuredPrompt.continuity,shot.endState);
+  assert.equal(native.prompt.split(shot.startState).length-1,1);assert.equal(native.prompt.split(shot.endState).length-1,1);
+  assert.match(native.prompt,/制作说明要求无字幕、不添加道具/);assert.deepEqual(native.timeline.map(piece=>piece.action),shot.timeline.map(piece=>piece.action));
+  for(const label of["[1–5秒]","[5–6秒]"]){const section=native.prompt.slice(native.prompt.indexOf(label));assert.doesNotMatch(section,/尚未转头/);}
+});
+test("同源同区间的三段明确局部状态优先，第三段沿已转头状态而不重置",()=>{
+  const {d,shot}=threePhaseShot(),built=api.attachCompatibleStoryboardState(d,[shot],options()),current=applied(d,built),native=current.originalStoryboard.currentShots[0];
+  const states=[{start:"保持面向镜头",end:"保持面向镜头",changeAt:"none"},{start:"保持面向镜头",end:"已看向窗外",changeAt:"end"},{start:"已看向窗外",end:"保持看向窗外",changeAt:"none"}].map(state=>({...state,domain:"客厅|林夏",evidence:"原文动作"}));
+  native.timeline.forEach((piece,index)=>{piece.continuityState=states[index];});const result=api.attachCompatibleStoryboardState(current,current.shots,options()),next=result.originalStoryboard.currentShots[0];
+  assert.deepEqual(next.timeline.map(piece=>piece.continuityState),states);assert.match(next.prompt,/本段起始状态：已看向窗外；本段结束状态：保持看向窗外/);
+  const tail=next.prompt.slice(next.prompt.indexOf("[5–6秒]"));assert.doesNotMatch(tail,/尚未转头|起始状态：保持面向镜头/);
+});
+test("旧v1每段合成的全镜起止在主动重编译时清理，原草稿和原时间轴文本保留",()=>{
+  const {d,shot}=threePhaseShot(),built=api.attachCompatibleStoryboardState(d,[shot],options()),current=applied(d,built),native=current.originalStoryboard.currentShots[0];
+  delete native.compatibleProvenance.boundaryStatesVersion;native.structuredPrompt.continuity=`${shot.startState} → ${shot.endState}`;
+  native.timeline.forEach(piece=>{piece.continuityState={start:shot.startState,end:shot.endState,domain:"客厅|林夏",changeAt:"end",evidence:"原文"};});native.prompt=renderStructuredPrompt(native);
+  const before=clone(current),rebuilt=api.attachCompatibleStoryboardState(current,current.shots,options()).originalStoryboard.currentShots[0];
+  assert.ok(rebuilt.timeline.every(piece=>piece.continuityState===undefined));assert.equal(rebuilt.prompt.split(shot.startState).length-1,1);assert.equal(rebuilt.prompt.split(shot.endState).length-1,1);
+  assert.deepEqual(current,before);assert.deepEqual(rebuilt.timeline.map(piece=>piece.action),shot.timeline.map(piece=>piece.action));
+});
+
 test("15/30仅为规划偏好，6秒模型逐段完整分配对白且没有压缩到超速",()=>{
   const text="这是一段需要完整保留的长对白，不能丢字，不能重复，也不能为了六秒删掉后半句。".repeat(4),d=fixture(`场景：客厅\n林夏：${text}`),before=clone(d);
   for(const preferredDurationSeconds of[15,30]){const r=api.buildCompatibleStoryboard(d,options({preferredDurationSeconds}));assert.ok(r.shots.length>2);assert.ok(r.shots.every(shot=>shot.durationSeconds===6));assert.equal(r.shots.flatMap(shot=>shot.timeline).map(piece=>piece.dialogue).join(""),text);assert.equal(algo.validateDialogueCoverage(r.beats,r.shots).valid,true);for(const shot of r.shots)for(const piece of shot.timeline)if(piece.dialogue)assert.ok(speechDurationTicks(piece.dialogue)<=Math.round((piece.endSeconds-piece.startSeconds)*10));assert.ok(r.storyboardGroups.every(group=>group.targetDurationSeconds===preferredDurationSeconds));assert.equal(r.originalStoryboard.provenance,"VIMIX_COMPAT");assert.equal(state.originalProjectionCurrent(applied(d,r)),true);}

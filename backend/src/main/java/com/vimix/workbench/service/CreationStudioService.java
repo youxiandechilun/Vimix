@@ -241,6 +241,11 @@ public class CreationStudioService {
             if(value!=null && (!(value instanceof List<?> list) || list.size()>(300)))
                 throw bad(key.equals("assets") ? "素材最多300项" : "分镜最多300项");
         }
+        if(document.get("shots") instanceof List<?> shots)for(Object item:shots) {
+            if(item instanceof Map<?,?> shot && shot.get("firstFramePrompt")!=null
+                    && (!(shot.get("firstFramePrompt") instanceof String firstFrame)||firstFrame.length()>2000))
+                throw bad("静态首帧描述最多2000字");
+        }
         Object value=document.get("assets");
         if(value instanceof List<?> list) {
             var counts=new LinkedHashMap<String,Integer>();

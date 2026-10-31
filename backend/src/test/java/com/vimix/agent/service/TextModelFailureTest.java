@@ -23,4 +23,15 @@ class TextModelFailureTest {
         assertNull(TextModelFailure.from("Responses terminal text differs from streamed text"));
         assertNull(TextModelFailure.from(null));
     }
+    @Test void budgetRefusalRecognizesOnlyTheFixedCodeOrVerifiedLegacySdkMessage() {
+        for(String detail:java.util.List.of("TEXT_BUDGET_EXHAUSTED","Billing refused: TEXT_BUDGET_EXHAUSTED",
+                "Billing refused: 剩余授权积分不足以覆盖本次模型请求上限")) {
+            var failure=TextModelFailure.from(detail);
+            assertEquals("TEXT_BUDGET_EXHAUSTED",failure.code());
+            assertTrue(failure.message().contains("调整预算重新授权"));
+            assertFalse(failure.message().contains("未扣"));
+        }
+        for(String detail:java.util.List.of("Provider says budget too low","TEXT_BUDGET_EXHAUSTED private-data",
+                "Billing refused: 剩余授权积分不足以覆盖本次模型请求上限 private-data"))assertNull(TextModelFailure.from(detail));
+    }
 }

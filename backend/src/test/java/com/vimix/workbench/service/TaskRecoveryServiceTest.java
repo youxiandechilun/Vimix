@@ -80,6 +80,14 @@ class TaskRecoveryServiceTest {
         assertFalse(result.canRetry()); assertFalse(result.canRecover());
         verifyNoInteractions(host);
     }
+    @Test void exhaustedBudgetRequiresNewAuthorizationAndRetainsTheOriginalUnknownUsage() {
+        task("STUDIO","FAILED","TEXT_BUDGET_EXHAUSTED","RECONCILING");
+        var result=service.recover(7,31);
+        assertEquals("RETRY_ALLOWED",result.state());assertTrue(result.canRetry());assertTrue(result.billingPending());
+        assertFalse(result.canRecover());assertFalse(result.canStopWaiting());
+        assertTrue(result.message().contains("调整预算重新授权"));assertTrue(result.message().contains("原请求用量仍待核实"));
+        verifyNoInteractions(host);verify(billing,never()).releaseUnused(anyLong());
+    }
 
     @Test void ownershipAndMediaTasksAreRejectedBeforeHostOrBillingAccess() {
         task("CHAT", "UNKNOWN", "UNIT_STALE", "RESERVED");

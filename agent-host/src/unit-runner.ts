@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, open, readFile, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { Kernel, parseConfig, type BillingProvider, type ReasoningEffort } from "@local/agent-foundation";
-import type { BackendClient } from "./backend-client.js";
+import { BillingAuthorizationError, type BackendClient } from "./backend-client.js";
 import type { HostConfig } from "./config.js";
 import { UNIT_ID_PATTERN, type UnitRequest, type UnitStatus } from "./contracts.js";
 import type { StreamGuard } from "./stream-guard.js";
@@ -121,6 +121,8 @@ export class UnitRunner {
     let error: string | null = null;
     let sdkRunId: string | null = null;
     let kernel: Kernel | null = null;
+    let billingAuthorizationFailed = false;
+    let billingAuthorizationCode: BillingAuthorizationError["code"] | null = null;
     const uncertainCharges = new Set<string>();
     const receipt = createReceipt(req);
     await mkdir(dir, { recursive: true });
@@ -146,6 +148,9 @@ export class UnitRunner {
           { reportProgress: req.purpose !== "CHAT" })],
         billing: this.billing(receipt, () => kernel, (chargeId, outcome) => {
           if (outcome === "unknown") uncertainCharges.add(chargeId); else uncertainCharges.delete(chargeId);
+        }, failure => {
+          billingAuthorizationFailed = true;
+          if (failure instanceof BillingAuthorizationError) billingAuthorizationCode = failure.code;
         }),
         billingDelivery: { timeoutMs: 10_000, shutdownTimeoutMs: 10_000 },
       });
@@ -241,7 +246,10 @@ export class UnitRunner {
       await heartbeat.stop();
       await studioProgress?.stop();
       liveTiming?.stop();
-      if (status === "failed" && guarded?.failureCode) error = guarded.failureCode;
+      // A recovery may fail authorization before issuing another HTTP request.
+      // The preceding request's transport code must not replace that terminal error.
+      if (status === "failed" && billingAuthorizationCode) error = billingAuthorizationCode;
+      else if (status === "failed" && !billingAuthorizationFailed && guarded?.failureCode) error = guarded.failureCode;
       // 传输诊断也覆盖初始化/运行异常；只有数字和固定状态，不含请求或响应内容。
       if (guarded) {
         try { this.onTrace(req.unitId, `upstream-timing:${JSON.stringify(guarded.timing)}`); }
@@ -256,7 +264,7 @@ export class UnitRunner {
       await saveReceipt(dir, receipt);
       await this.confirmBilling(kernel, dir, receipt);
       if (status !== "completed") this.onTrace(req.unitId, `unit-failure:${JSON.stringify({ ...unitFailureDiagnostic(status, error), uncertainBillingCalls: uncertainCharges.size })}`);
-      if (req.purpose === "ANALYSIS" && status === "failed" && uncertainCharges.size > 0) {
+      if (req.purpose === "ANALYSIS" && status === "failed" && uncertainCharges.size > 0 && !billingAuthorizationCode) {
         receipt.result = { ...receipt.result, error: "UPSTREAM_USAGE_UNCONFIRMED" };
         await saveReceipt(dir, receipt);
       }
@@ -266,14 +274,20 @@ export class UnitRunner {
     await this.finishReceipt(dir, receipt);
   }
 
-  private billing(receipt: UnitReceipt, current: () => Kernel | null, onOutcome?: (chargeId: string, status: string) => void): BillingProvider {
+  private billing(receipt: UnitReceipt, current: () => Kernel | null, onOutcome?: (chargeId: string, status: string) => void,
+    onAuthorizationFailure?: (error: unknown) => void): BillingProvider {
     return {
       authorize: async (charge, signal) => {
-        if (charge.account !== receipt.billingAccount) throw new Error("SDK 计费账户不符");
-        // 前次请求的账单先送达，后端才能释放它的保守预占。当前授权本身会计入pending。
-        const delivery = await current()?.costs.drain();
-        if (delivery && (delivery.failed || delivery.active)) throw new Error("前次计费尚未确认");
-        await this.backend.authorizeBilling(receipt.unitId, receipt.unitToken, charge, signal);
+        try {
+          if (charge.account !== receipt.billingAccount) throw new Error("SDK 计费账户不符");
+          // 前次请求的账单先送达，后端才能释放它的保守预占。当前授权本身会计入pending。
+          const delivery = await current()?.costs.drain();
+          if (delivery && (delivery.failed || delivery.active)) throw new Error("前次计费尚未确认");
+          await this.backend.authorizeBilling(receipt.unitId, receipt.unitToken, charge, signal);
+        } catch (error) {
+          onAuthorizationFailure?.(error);
+          throw error;
+        }
       },
       record: async (charge, outcome, signal) => {
         if (charge.account !== receipt.billingAccount) throw new Error("SDK 计费账户不符");

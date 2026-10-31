@@ -1128,6 +1128,36 @@ test("上传替换剧本后下一步同步项目，移除旧角色场景物品�
   assert.equal(host.records.get(8).document.assets.length, 4);
 });
 
+test("自然语言剧本尚无本地设定时，一键制作恰好一次正常识别任务并自动回填设定图",async context=>{
+  const document=emptyStudio();document.script="一名成年女子独自站在一间空房间中央。她缓慢抬头看向镜头，随后保持静止。总时长6秒，无对白，无额外道具。";
+  const parsed=parseScreenplay(document.script);assert.equal(parsed.assets.length,0);document.beats=parsed.beats;document.analysedScript=document.script;
+  const raw=JSON.stringify({characters:[{name:"成年女子",description:"成年女性，深色短发，素色便装。"}],scenes:[{name:"空房间",description:"空房间，素白墙面，柔和窗光，无额外道具。"}],props:[]});
+  const ai=await mockCalibrationTransport(context,{raw}),host=await setup(context,{path:"/studio/8?tab=cast",document,preferences:calibrationPreferences,mediaResults:true});
+  context.mock.method(studioGenerationTransport,"prepare",async(id,input)=>{
+    host.calls.assetPlans.push([id,structuredClone(input)]);
+    const detail={plan:{id:201,projectId:id,outputKind:"IMAGE",aspectRatio:input.aspectRatio,status:"DRAFT"},shots:input.items.map((item,index)=>({id:300+index,shotNo:index+1,planVersionId:201,prompt:item.prompt})),shotAssets:Object.fromEntries(input.items.map((item,index)=>[300+index,item.referenceAssetIds]))};
+    host.mediaPlans.set(201,detail);return detail;
+  });
+  const action=button(host,"一键生成制作");assert.ok(action);assert.equal(action.props.disabled,false);
+  action.props.onClick();action.props.onClick();
+  await waitFor(()=>host.records.get(8).document.assets.length===2&&host.records.get(8).document.assets.every(asset=>asset.assetId&&asset.imageSource==="GENERATED"));
+  await waitFor(()=>JSON.parse(host.storage.get(`vimix.studio.setup-flow.v1:${host.session.profile.id}:8`))?.stage==="READY");
+  assert.ok(ai.quote.length>=1);assert.ok(ai.quote.every(([,input])=>input.operation==="ORIGINAL_ASSETS"));
+  assert.equal(ai.run.length,1);assert.equal(ai.run[0][1].operation,"ORIGINAL_ASSETS");
+  assert.equal(ai.run[0][1].originalRequest.sourceScript,document.script);assert.ok(ai.run[0][1].clientRequestId);
+  assert.equal(host.calls.assetPlans.length,1);assert.equal(host.calls.confirm,1);assert.equal(host.calls.assetPlans[0][1].items.length,2);
+  assert.equal(host.records.get(8).document.script,document.script);assert.equal(host.notices.includes("所有设定图已回填，可直接生成分镜"),false);
+  assert.equal(host.nodes().some(node=>node.props.role==="dialog"||node.props["aria-modal"]),false);
+});
+
+test("已有全部设定成品时一键制作直接沿用，不再次识别报价或提交图片",async context=>{
+  const document=documentFixture();document.assets=document.assets.map((asset,index)=>({...asset,description:`用户已确定的${asset.name}`,assetId:900+index,imageUrl:`/owned-${index}.png`,imageSource:index%2?"GENERATED":"UPLOAD"}));
+  const ai=await mockCalibrationTransport(context),host=await setup(context,{path:"/studio/8?tab=cast",document,preferences:calibrationPreferences});
+  await click(button(host,"一键生成制作"));await flush();
+  assert.equal(ai.run.length,0);assert.equal(ai.quote.length,0);assert.equal(host.calls.assetPlans.length,0);assert.equal(host.calls.confirm,0);
+  assert.deepEqual(host.records.get(8).document.assets,document.assets);assert.ok(host.notices.includes("所有设定图已回填，可直接生成分镜"));
+});
+
 test("已有完整设定时一键只制作三类缺图，统一请求且不重复识别文字",async context=>{
   const document=documentFixture();
   document.assets=[

@@ -7,6 +7,8 @@ const server=await componentServer(resolve(import.meta.dirname,'..'));after(()=>
 const {useStudioFilm,studioFilmSource}=await server.ssrLoadModule('/src/composables/use-studio-film.ts');
 const {emptyStudio}=await server.ssrLoadModule('/src/creation/studio-document.ts');
 const plain=value=>JSON.parse(JSON.stringify(value));
+const reversedKeys=value=>Array.isArray(value)?value.map(reversedKeys):value&&typeof value==='object'
+  ?Object.fromEntries(Object.entries(value).reverse().map(([key,item])=>[key,reversedKeys(item)])):value;
 const gate=()=>{let resolve;return{promise:new Promise(yes=>resolve=yes),resolve};};
 const video=(id=51)=>({candidateId:id,kind:'VIDEO',status:'AVAILABLE',previewUrl:'/shot.mp4',isDev:false});
 const composed={id:91,kind:'VIDEO',status:'AVAILABLE',url:'/whole.mp4',shotNo:null,shotId:null,isDev:false};
@@ -80,6 +82,28 @@ test('已完成成片刷新只读任务并获取新签名，绝不重新生成�
   const state=setup(context,{storage:original.storage,ready:false,messages:()=>[{task:{...task,candidates:[{...composed,url:'/whole-new-signed.mp4'}]}}]});
   assert.equal(state.film.result.value==null,true);state.ready.value=true;for(let i=0;i<12;i++)await settle();
   assert.equal(state.film.result.value.url,'/whole-new-signed.mp4');assert.deepEqual(state.calls.task,[70]);assert.equal(state.calls.generate,0);assert.equal(state.calls.compose.length,0);
+});
+
+test('后端重排对象字段后重开旧v1成片，仍显示原候选且不重新生成或合成',async context=>{
+  const original=setup(context);assert.equal(await original.film.start(),true);original.scope.stop();
+  const key='vimix.studio.film.v1:1:8',saved=JSON.parse(original.storage.get(key));
+  saved.source=JSON.stringify(reversedKeys(JSON.parse(saved.source)));original.storage.set(key,JSON.stringify(saved));
+  const state=setup(context,{storage:original.storage,ready:false});state.ready.value=true;
+  for(let i=0;i<12;i++)await settle();
+  assert.equal(state.film.result.value.id,91);assert.deepEqual(state.calls.task,[70]);
+  assert.equal(await state.film.start(),true);assert.equal(state.calls.generate,0);assert.equal(state.calls.compose.length,0);
+  state.document.value.shots[0].visual='不同的动作';assert.equal(state.film.result.value,null);
+});
+
+test('旧v1待核合成遇字段顺序变化仍只读原任务，冻结请求键和输入不变',async context=>{
+  const original=setup(context,{compose:()=>{throw Error('response lost');}});assert.equal(await original.film.start(),false);original.scope.stop();
+  const key='vimix.studio.film.v1:1:8',saved=JSON.parse(original.storage.get(key)),request=plain(saved.request);
+  saved.source=JSON.stringify(reversedKeys(JSON.parse(saved.source)));saved.taskId=70;original.storage.set(key,JSON.stringify(saved));
+  const state=setup(context,{storage:original.storage,ready:false});state.ready.value=true;
+  for(let i=0;i<12;i++)await settle();
+  assert.equal(state.film.result.value.id,91);assert.deepEqual(state.calls.task,[70]);
+  assert.equal(state.calls.generate,0);assert.equal(state.calls.compose.length,0);
+  assert.deepEqual(JSON.parse(state.storage.get(key)).request,request);
 });
 
 test('仅合成缺少片段时不调用付费生成，已有视频则按顺序合成',async context=>{

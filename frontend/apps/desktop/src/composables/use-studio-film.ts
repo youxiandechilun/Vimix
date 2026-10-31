@@ -21,10 +21,15 @@ const cleanShot=(value:StudioDocument["shots"][number])=>{
   const {title,imageUrl,videoUrl,imageAssetId,videoAssetId,imageCandidateId,videoCandidateId,firstFrameAssetId,firstFrameUrl,firstFrameSignature,
     firstFrameSignatureVersion,firstFrameSource,firstFrameSourceCandidateId,...shot}=value;return shot;
 };
+const canonical=(value:unknown):string=>JSON.stringify(value,(_key,item:unknown)=>item&&typeof item==="object"&&!Array.isArray(item)
+  ?Object.fromEntries(Object.entries(item).sort(([left],[right])=>left.localeCompare(right))):item);
+function normalizedSource(source:string):string {
+  try{return canonical(JSON.parse(source));}catch{return source;}
+}
 /** Automatic tail-frame binding and preview updates do not change authorship. */
 export function studioFilmSource(document:StudioDocument):string {
   const video=videoSettings(document.settings.video);
-  return JSON.stringify({script:document.script,source:document.storyboardSourceScript,shots:document.shots.map(cleanShot),
+  return canonical({script:document.script,source:document.storyboardSourceScript,shots:document.shots.map(cleanShot),
     ratio:document.settings.aspectRatio,style:document.settings.visualStyle,video,
     firstFrames:document.shots.map(shot=>video.referenceMode==="text"||studioUsesPreviousTail(document,shot.id)?null:shot.firstFrameAssetId??null),
     videoAssets:document.shots.map(shot=>shot.videoAssetId??null),
@@ -113,7 +118,10 @@ export function useStudioFilm(options:StudioFilmOptions){
           ||saved.request.items.some(item=>typeof item.shotId!=="string"||!item.shotId||
             (Number.isSafeInteger(item.candidateId)&&item.candidateId!>0 ? item.assetId!=null : !Number.isSafeInteger(item.assetId)||item.assetId!<1||item.candidateId!=null)))
         ||saved.taskId!==undefined&&(!Number.isSafeInteger(saved.taskId)||saved.taskId<1)
-        ||saved.stage==="DONE"&&(!saved.taskId||!saved.candidate||!Number.isSafeInteger(saved.candidate.id)))throw Error("invalid film journal");journal.value=saved;
+        ||saved.stage==="DONE"&&(!saved.taskId||!saved.candidate||!Number.isSafeInteger(saved.candidate.id)))throw Error("invalid film journal");
+      // Backend JSON maps may reorder keys. Keep the original request and task,
+      // while comparing old v1 sources by content instead of serialization order.
+      saved.source=normalizedSource(saved.source);journal.value=saved;
       status.value=saved.stage==="DONE"?"完整视频已合成":saved.stage==="GENERATING"?"生成进度已保留，可继续生成":"正在核实原合成任务";
     }catch{storageBlocked.value=true;report("完整成片进度无法读取，原记录保留，请先核实任务");}
   },{immediate:true,flush:"sync"});

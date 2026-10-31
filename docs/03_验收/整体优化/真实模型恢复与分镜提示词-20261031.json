@@ -1,0 +1,340 @@
+{
+  "date": "2026-10-31",
+  "timezone": "Asia/Shanghai",
+  "completedAtUtc": "2026-10-31T09:36:27.479311+00:00",
+  "baselineCommit": "095427012b6bc3e6b6e4b1cff6cf9f9673a1bff6",
+  "scope": "使用现有真实模型，通过实际客户端Vue组件及正常业务API运行创作工坊；独立验收账号和项目，无模拟模型替代。",
+  "models": {
+    "text": "GPT-6.1 Sol",
+    "image": "gpt-image-2.5",
+    "video": "grok-imagine-video-1.5-6s",
+    "sdk": "0.14.1",
+    "sdkSourceUnchanged": true,
+    "userModelPreferencesUnchanged": true
+  },
+  "recovery": {
+    "projectId": 51,
+    "transport": "真实上游响应；仅对本次单元定向截断响应/阻断结果回调，未改变供应商、模型或已确认请求。",
+    "realModelHttpRequests": 10,
+    "injectedStreamCuts": 4,
+    "blockedResultCallbacks": 6,
+    "cases": [
+      {
+        "scenario": "natural-and-injected-auto-recovery",
+        "taskId": 165,
+        "initialStatus": "RUNNING",
+        "outcome": "SUCCEEDED",
+        "sameKeyReplayTaskId": 165,
+        "recoveryStates": [
+          "COMPLETED",
+          "COMPLETED"
+        ],
+        "replayChangedBillingOrTask": false,
+        "resultSha256": "4dbb1070bbb82aa10230c6ed8159548338267f5a0a87d2e0673f87715a4ce9a1"
+      },
+      {
+        "scenario": "bounded-failure-for-client-retry",
+        "taskId": 166,
+        "initialStatus": "RUNNING",
+        "maxPoints": 1,
+        "outcome": "FAILED",
+        "sameKeyReplayTaskId": 166,
+        "errorCode": "STUDIO_MODEL_FAILED"
+      },
+      {
+        "scenario": "client-manual-retry-auto-recovery-and-receipt",
+        "taskId": 167,
+        "unitId": "uf3cb3efb126cd5ffbc36b2d1",
+        "journal": "logs\\real-studio-manual-retry-20261031.json",
+        "outcome": "SUCCEEDED",
+        "pendingState": "DELIVERY_PENDING",
+        "blockedRecoverState": "DELIVERY_PENDING",
+        "recoverState": "COMPLETED",
+        "repeatStates": [
+          "COMPLETED",
+          "COMPLETED"
+        ],
+        "noNewModelRequestsDuringRecovery": true,
+        "idempotentRequestReplayTaskId": 167,
+        "resultSha256": "a8dc5167b135f0b246f4f03498792ca4c6065d6f05f1c76fd44bace1cc230d31"
+      },
+      {
+        "scenario": "fixed-budget-code-real-check",
+        "taskId": 168,
+        "initialStatus": "RUNNING",
+        "outcome": "FAILED",
+        "errorCode": "TEXT_BUDGET_EXHAUSTED",
+        "errorMessage": "本次授权剩余额度不足以覆盖下一次模型请求，任务已停止；已有内容与原请求费用记录保留，请核对用量后调整预算重新授权继续。",
+        "recovery": {
+          "taskId": 168,
+          "state": "RETRY_ALLOWED",
+          "message": "本次授权剩余额度不足，任务已停止；已有内容和已保存步骤保留，请核对用量后调整预算重新授权继续；原请求用量仍待核实",
+          "canRecover": false,
+          "canRetry": true,
+          "billingPending": true,
+          "canStopWaiting": false
+        }
+      }
+    ],
+    "manualRetry": "实际StudioPage按当前草稿重试按钮只点击一次：166 -> 167，新任务、新授权；原请求键重放仍返回旧任务。",
+    "receiptRecovery": "167 RUNNING -> DELIVERY_PENDING；回调仍阻断时recover保持待投递；撤故障后recover到COMPLETED，未调用模型。",
+    "idempotency": "重复GET/POST recovery、相同请求键重放后，task/unit/auth/charge/usage集合及已完成账本事件不增加。",
+    "savedResultReopenedThroughClient": true,
+    "unknownChargesPreserved": 8,
+    "instrumentationRemoved": true,
+    "evidenceDirectory": "data/audit/real-recovery-20261031"
+  },
+  "completeStudioFlow": {
+    "projectId": 52,
+    "script": "6秒、单镜头、成年女性清晨站在书房窗边，缓慢转头看窗外并停留，无对白和配乐。",
+    "stages": [
+      "输入并保存剧本",
+      "真实识别角色与场景",
+      "两张真实设定图",
+      "单镜6秒分镜",
+      "真实首帧图",
+      "首帧图生视频",
+      "本机合成",
+      "保存作品",
+      "重开与重复完成阶段"
+    ],
+    "taskIds": [
+      169,
+      170,
+      171,
+      172,
+      173,
+      174
+    ],
+    "settingAssetIds": [
+      116,
+      117
+    ],
+    "firstFrameAssetId": 118,
+    "firstFrameCharacters": 335,
+    "firstFramePrompt": "电影写实风格，9:16竖幅，单张静态中景。清晨安静的书房，从入口朝向室内平视。画面中央偏左是一位25岁的成年女性，站在右侧墙面窗户旁的站立区域内，身形匀称，椭圆脸，五官自然，黑色齐肩直发自然垂落，穿米白色棉麻衬衫和深色长裤。她的躯干与头部均朝向室内及镜头方向，视线停在室内，尚未转头看窗外；双肩自然放松，双臂沿身体两侧下垂，双手空置且完整可见。取景上缘留少量头顶空间，下缘至大腿中段，人物不被左右边缘截断。前景为无额外物件的室内留白，中景为人物与画面右侧可辨认的窗，后景为低饱和中性色书房墙面，空间比例自然，材质真实。柔和晨光从右侧窗外照入，在人物头发、面部与棉麻衬衫上形成克制的自然明暗，肤质真实、织纹细微清晰。画面只出现这一位女性，不添加家具、道具、其他人物或文字。",
+    "originalVideoTaskId": 173,
+    "originalComposeTaskId": 174,
+    "originalWorkId": 80,
+    "originalCandidateId": 276,
+    "canonicalSourceRecovery": "原成片已成功，但本机对象键顺序与后端JSON Map顺序不同，字面source不等而语义完全相同；修复后沿原174/276找回并保存，未新建模型/媒体/合成。",
+    "completedFlowReplay": {
+      "sameWorkId": 80,
+      "newModelMediaComposeTaskAuthorizationChargeOrLedgerEvents": 0
+    },
+    "correctedPromptComparison": {
+      "explicitNewAuthorization": true,
+      "oldWholeStartOccurrences": 4,
+      "oldWholeEndOccurrences": 4,
+      "newWholeStartOccurrences": 1,
+      "newWholeEndOccurrences": 1,
+      "oldPromptCharacters": 1639,
+      "newPromptCharacters": 818,
+      "newPromptSha256": "754fbb9f4d7f92cff103e939205c2c5e821305873372aa27702ac76da9be5613",
+      "reusedFirstFrameAssetId": 118,
+      "newImageGenerations": 0,
+      "videoTaskId": 175,
+      "videoCandidateId": 277,
+      "composeTaskId": 176,
+      "workId": 81,
+      "composedCandidateId": 278,
+      "latestWorkReopenedThroughClient": true,
+      "newRequestsOnReopen": 0,
+      "media": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "h264",
+            "codec_type": "video",
+            "width": 720,
+            "height": 1280,
+            "r_frame_rate": "30/1"
+          },
+          {
+            "codec_name": "aac",
+            "codec_type": "audio",
+            "r_frame_rate": "0/0"
+          }
+        ],
+        "format": {
+          "duration": "6.000000"
+        }
+      },
+      "visualInspection": "0/3/5.5秒抽帧：同一人物、服装、窗与机位保持；正面逐渐转向右侧窗外并停住，未见结尾重新转头或多格拼接。"
+    },
+    "taskStatuses": [
+      {
+        "id": 169,
+        "task_type": "STUDIO",
+        "status": "SUCCEEDED",
+        "authorization_id": 502
+      },
+      {
+        "id": 170,
+        "task_type": "GENERATE",
+        "status": "SUCCEEDED",
+        "authorization_id": null
+      },
+      {
+        "id": 171,
+        "task_type": "STUDIO",
+        "status": "SUCCEEDED",
+        "authorization_id": 504
+      },
+      {
+        "id": 172,
+        "task_type": "GENERATE",
+        "status": "SUCCEEDED",
+        "authorization_id": null
+      },
+      {
+        "id": 173,
+        "task_type": "GENERATE",
+        "status": "SUCCEEDED",
+        "authorization_id": null
+      },
+      {
+        "id": 174,
+        "task_type": "COMPOSE",
+        "status": "SUCCEEDED",
+        "authorization_id": null
+      },
+      {
+        "id": 175,
+        "task_type": "GENERATE",
+        "status": "SUCCEEDED",
+        "authorization_id": null
+      },
+      {
+        "id": 176,
+        "task_type": "COMPOSE",
+        "status": "SUCCEEDED",
+        "authorization_id": null
+      }
+    ],
+    "artifacts": [
+      {
+        "path": "data/audit/real-recovery-20261031/complete-work-80.mp4",
+        "bytes": 707163,
+        "sha256": "aa1a25ebcbc889ba42a62dcb0b03fb6c930f7feee3a64d6a2d2f8890525cbdab"
+      },
+      {
+        "path": "data/audit/real-recovery-20261031/complete-work-81.mp4",
+        "bytes": 695356,
+        "sha256": "37d586f9d994223690b150d27a5b5cdac1e34d85ef2125ca720231d3351eb512"
+      },
+      {
+        "path": "data/audit/real-recovery-20261031/actual-first-frame.png",
+        "bytes": 1016352,
+        "sha256": "5a393b0d56a7c036883a8221b4799973298282dffb6d403d1ec2b94d62dfa4d2"
+      },
+      {
+        "path": "data/audit/real-recovery-20261031/boundary-comparison-frames.png",
+        "bytes": 636203,
+        "sha256": "fb21b29ce5500e0e46827e5d69253203661f42afc0070011a226bdce12ea913b"
+      }
+    ]
+  },
+  "fixedIssues": [
+    "恢复授权拒绝被旧网络诊断覆盖；新增受控TEXT_BUDGET_EXHAUSTED并在真实168核对，不释放原未知费用。",
+    "自然语言剧本本地识别零设定时，一键制作将空集合当全部完成；现在先识别，重复点击仍仅一任务。",
+    "成片来源依赖JSON对象键顺序导致重开后结果不可认领；使用稳定内容比较并兼容旧v1收据，真实原174及新176均可找回。",
+    "缺少独立静态首帧细节；新增可选2000字符firstFramePrompt，贯穿编排、编辑、存读、图片与引用签名。",
+    "兼容时间轴每段重复整镜起止状态；新边界编译版本仅约束首尾，保留明确局部状态、原文和历史冻结输入。",
+    "旧原版模板不经过普通Schema；新冻结版本可请求静态详情，来源映射有证据才采用，历史请求及固定原引擎不改。",
+    "真实验收脚本初始化revision0半文档、未确认启动就等待、成片缺精确归属；统一规范化与收据校验，沿同项目恢复。",
+    "正常前端构建中的裸pnpm可能命中PATH不同版本；全部内部调用使用Corepack固定版本，正常完整构建通过。"
+  ],
+  "validation": {
+    "desktop": {
+      "total": 1578,
+      "passed": 1537,
+      "skipped": 41,
+      "failed": 0,
+      "reasonForSkips": "未配置LAOMA_ORIGINAL_ROOT的可选原发行差分",
+      "log": "logs/compatible-boundary-states-all-final-20261031.log",
+      "normalBuild": true
+    },
+    "admin": {
+      "passed": 129,
+      "skipped": 0,
+      "failed": 0,
+      "normalBuild": true,
+      "log": "logs/first-frame-workspace-tests-final-20261031.log"
+    },
+    "host": {
+      "passed": 162,
+      "skipped": 0,
+      "failed": 0,
+      "typecheck": true,
+      "build": true,
+      "log": "data/audit/host-budget-code-tests-20261031.log"
+    },
+    "backendOffline": {
+      "suites": 229,
+      "total": 1651,
+      "passed": 1108,
+      "skipped": 543,
+      "failed": 0,
+      "errors": 0,
+      "log": "data/audit/backend-live-final2.log",
+      "isolatedOutput": true
+    },
+    "backendRealMysql": {
+      "passed": 23,
+      "skipped": 0,
+      "failed": 0,
+      "randomPrivateDatabasesCleaned": true,
+      "log": "data/audit/backend-budget-refusal-mysql-final.log"
+    },
+    "python": {
+      "passed": 111,
+      "failed": 0,
+      "breakdown": {
+        "source": 33,
+        "media": 27,
+        "speech": 6,
+        "asr": 5,
+        "scripts": 40
+      },
+      "log": "logs/real-recovery-integrations-final-20261031.log"
+    },
+    "filmRecoveryBehavior": {
+      "passed": 15,
+      "includesLegacyKeyOrderCases": 2
+    },
+    "originalStaticDetailsOffline": {
+      "passed": 18,
+      "liveOriginalTemplateValidated": false
+    },
+    "repository": {
+      "markdownFiles": 128,
+      "optionalLocalEvidenceLinks": 6,
+      "sdkProvenance": true,
+      "passed": true
+    },
+    "fixedOriginalEnginesAndManifestsUnchanged": true
+  },
+  "promptSources": [
+    {
+      "repository": "Wan-Video/Wan2.2",
+      "commit": "1ea34ff48f87168174e12956e200b1d908b1c5ff",
+      "url": "https://github.com/Wan-Video/Wan2.2/blob/1ea34ff48f87168174e12956e200b1d908b1c5ff/wan/utils/system_prompt.py",
+      "license": "Apache-2.0 (code)"
+    },
+    {
+      "repository": "Lightricks/LTX-Video",
+      "commit": "4b2d053057623ddd4d0a1d3e9cd28890e9ef487f",
+      "url": "https://github.com/Lightricks/LTX-Video/blob/4b2d053057623ddd4d0a1d3e9cd28890e9ef487f/README.md#-prompt-engineering",
+      "license": "Apache-2.0 (code/docs; weights separate)"
+    }
+  ],
+  "limits": [
+    "实际完整媒体样本是当前已选真实模型的一条6秒工坊短片及一次明确新授权的对比版，不等于所有模型、长视频或全部业务流程通过。",
+    "自然传输失败和定向故障分别记录；恢复仍受原模型、授权、预算和时限约束，unknown费用不当作零。",
+    "默认普通分镜路径完成真实出片；原版静态扩展的来源映射经过离线原内核回放，未另发原版模板收费生成。",
+    "验收日志、图片、视频和收据保留在忽略的data/logs，Git仅提交代码、说明及脱敏元数据，不提交令牌、签名URL或本机模型。",
+    "专项与全量有重叠，不累计成独立测试总数。"
+  ]
+}

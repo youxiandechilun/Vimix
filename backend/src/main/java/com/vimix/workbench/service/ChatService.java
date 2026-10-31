@@ -34,6 +34,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Executor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -461,7 +462,7 @@ public class ChatService implements CompletionHandler {
         String receivedPayload = receivedMessage == null ? null : receivedMessage.payloadJson();
         String content = preservedCompletionText(result, savedPlan != null, missingPlan, !ok, received);
         var upstream=com.vimix.agent.model.TextModelFailure.from(result.error());
-        String errorCode = !ok && !cancelled && upstream!=null && "UPSTREAM_AUTH_FAILED".equals(upstream.code()) ? upstream.code()
+        String errorCode = !ok && !cancelled && upstream!=null && Set.of("UPSTREAM_AUTH_FAILED","TEXT_BUDGET_EXHAUSTED").contains(upstream.code()) ? upstream.code()
                 : missingPlan ? PLAN_NOT_SAVED : ok ? null : "UNIT_" + result.status().toUpperCase();
         String errorMessage = missingPlan ? PLAN_NOT_SAVED_MESSAGE
                 + (result.error() == null || result.error().isBlank() ? "" : " 模型未完成：" + readableFailure(result.error()).substring(0, Math.min(400, readableFailure(result.error()).length())))

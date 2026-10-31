@@ -41,6 +41,20 @@ test("AI分镜可选摄影字段透传，旧结果仍可应用，过长字段被
   assert.throws(() => prepareStudioAiApplication(job("STORYBOARD", { shots: incoming }), document), /机位/);
 });
 
+test("AI完整静态首帧描述通过应用与草稿往返原样保留，旧结果缺省兼容且超长不截断",()=>{
+  const document=source(),incoming=shotResult(document.shots),exact="  第0秒静态画面：人物位于左侧，灰墙背景，窗外柔光，平视中景。\n"+"质感细节。".repeat(200);
+  incoming[0].firstFramePrompt=exact;
+  const result=prepareStudioAiApplication(job("STORYBOARD",{shots:incoming}),document);
+  assert.equal(result.shots[0].firstFramePrompt,exact);
+  assert.equal(readStudio(JSON.parse(JSON.stringify({...document,...result}))).shots[0].firstFramePrompt,exact);
+  delete incoming[0].firstFramePrompt;
+  assert.equal(prepareStudioAiApplication(job("STORYBOARD",{shots:incoming}),document).shots[0].firstFramePrompt,undefined);
+  for(const value of ["字".repeat(2001),12,null]){
+    incoming[0].firstFramePrompt=value;assert.throws(()=>prepareStudioAiApplication(job("STORYBOARD",{shots:incoming}),document),/静态首帧/);
+    assert.throws(()=>readStudio({...document,shots:[{...document.shots[0],firstFramePrompt:value},...document.shots.slice(1)]}),/无效/);
+  }
+});
+
 test("AI同名设定只补充描述，保留图片、素材编号、独立身份与既有造型，重复结果不制造重复角色", () => {
   const existing = [
     { id: "main", kind: "character", name: "林夏", description: "用户确定的黑发", imageUrl: "/user.png", assetId: 19, voiceDescription: "用户固定声线", referenceAssetIds: [31, 32], referenceImages: ["/31.png", "/32.png"] },

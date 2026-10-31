@@ -37,6 +37,7 @@ async function listen(server: Server): Promise<number> {
 
 interface BackendFaults {
   denyAuthorization: boolean;
+  authorizationCode: string | null;
   failRecords: boolean;
   failResults: boolean;
   failStreams: boolean;
@@ -81,7 +82,7 @@ export async function harness(context: TestContext, modelHandler: ModelHandler) 
   }));
   const callbacks: { pathname: string; body: JsonObject }[] = [];
   const results: { body: JsonObject; remainingFiles: string[] }[] = [];
-  const faults: BackendFaults = { denyAuthorization: false, failRecords: false, failResults: false, failStreams: false };
+  const faults: BackendFaults = { denyAuthorization: false, authorizationCode: null, failRecords: false, failResults: false, failStreams: false };
   let beforeResultReply: (() => Promise<void>) | undefined;
   let beforeToolReply: (() => Promise<void>) | undefined;
   let runner: UnitRunner | undefined;
@@ -97,7 +98,9 @@ export async function harness(context: TestContext, modelHandler: ModelHandler) 
       assert.equal(body.account, "user:42");
       assert.equal(body.kind, "text");
       assert.equal(typeof body.id, "string");
-      data = { allowed: !faults.denyAuthorization, ...(faults.denyAuthorization ? { reason: "测试账户额度不足" } : {}) };
+      data = { allowed: !faults.denyAuthorization, ...(faults.denyAuthorization ? {
+        reason: "测试账户额度不足", ...(faults.authorizationCode !== null ? { code: faults.authorizationCode } : {}),
+      } : {}) };
     } else if (pathname.endsWith("/billing/record")) {
       assert.equal(object(body.charge).account, "user:42");
       const outcome = object(body.outcome);

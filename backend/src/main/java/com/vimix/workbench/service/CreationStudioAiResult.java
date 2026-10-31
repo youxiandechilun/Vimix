@@ -57,6 +57,7 @@ public final class CreationStudioAiResult {
                 +"镜头之间保持因果与人物位置连续。以settings.durationSeconds作为目标镜长，单镜最长为输入maxShotDurationSeconds（未提供则30秒），最短1秒。"
                 +"镜长必须是整数秒；对白建议约每秒3.8字并留动作和停顿，校验按每秒4.2个非空白/非标点符号字符加每段0.3秒计算。长段必须按原文顺序拆为更多镜头，不能删除、缩写原文或把对白挤进不足的时长。compatibility.planningDurationSeconds是15/30等逻辑段偏好，maxShotDurationSeconds始终是实际单镜上限。"
                 +"settings.storyboardTemplate为SMART、FIXED_15或FIXED_30，后两者表示15/30秒逻辑导演段，不能覆盖maxShotDurationSeconds；上游单段较短时拆为多镜连续片段。"
+                +"剧本明确给出的总时长、镜头数量与时间安排优先于settings.durationSeconds和逻辑导演段偏好；planningDurationSeconds只用于较长内容的分组上限，不是必须凑满的最短时长。短剧本可只用一个短镜头，不为凑足15/30秒新增镜头、重复原文动作或延长成片。明确时间安排无法同时满足对白可读性或单镜上限时，在warnings说明冲突，不虚构剧情填充。"
                 +"storyboardDensity为RELAXED/STANDARD/DENSE，分别采用克制长停顿、均衡节奏、紧凑动作密度；directorRevision仅标记模板版本，不改变原文事实。"
                 +"不把长对白挤进过短时长，不在一镜中塞多个机位。同场连续动作可continue，换场或不连续机位用rebuild。"
                 +(CreationStudioAiService.refinement(operation)?"返回sources数组，只覆盖各targetShot的完整原文区间，区间必须逐项完全一致。":"返回sources数组，按输入beats的顺序覆盖全部原文，一个字符不能丢失或重复。")+"beatId沿用输入beats.id；"
@@ -64,9 +65,12 @@ public final class CreationStudioAiResult {
                 +"startSeconds/endSeconds是此段落在该镜中的时间，首段从0开始，后段startSeconds必须等前段endSeconds且最终覆盖durationSeconds；按顺序排布，不重叠、不留空洞。"
                 +"绝不能重写对白；不另输出dialogue，前端从sources逐字还原。"
                 +"characters仅列该镜真实出镜的人名，不把旁白当画内人物。scene只能取已有场景设定名或对应原文段落sceneName；未标记场景要明确保留未知。props仅选assets中kind=prop的原名，不虚构物品编号。characterLooks为角色原名到同一主身份的造型assetName；不得改targetShots既有造型、手工linkedAssetIds/excludedAssetIds或完整prompt。visual描述可见动作和构图，不能用表情代替关键事件。"
+                +"firstFramePrompt独立描述本镜0秒的一张静态首帧，最多2000字，按实际内容写清人物身份与相对站位、身体和持物起始姿态、主体大小与画面边界、前中后景、场景材质、布景和光线方向；尊重已有角色/场景设定，不新增原文事实。"
+                +"首帧只能停在startState：不写正在完成本镜动作的连续过程，不提前画endState、尚未抵达的目的地或已完成的持物转移，不以多格拼图表示先后顺序。后续动作与运镜过程保留在visual/camera，不能复制动态visual充当首帧。"
+                +"startState/endState仍是简短的边界状态，不能借其500字上限省略firstFramePrompt中的必要构图、背景和光线。STORYBOARD_DETAIL须保留targetShots已有非空firstFramePrompt，只补缺失内容。"
                 +"shotSize写景别，camera写运镜，cameraPosition写机位，各最多160字；拆镜规划尚未细化时可写待细化，不宣称摄影已经完成。不同场景、角色造型、机位或景别不能continue。"
                 +"输出结构：{\"shots\":[{\"title\":\"镜头标题\",\"scene\":\"地点\",\"visual\":\"画面\",\"durationSeconds\":5,"
-                +"\"characters\":[\"人名\"],\"props\":[\"已有物品原名\"],\"characterLooks\":{},\"shotSize\":\"景别\",\"camera\":\"运镜\",\"cameraPosition\":\"机位\",\"startState\":\"开始状态\",\"endState\":\"结束状态\",\"transition\":\"rebuild|continue\","
+                +"\"characters\":[\"人名\"],\"props\":[\"已有物品原名\"],\"characterLooks\":{},\"shotSize\":\"景别\",\"camera\":\"运镜\",\"cameraPosition\":\"机位\",\"firstFramePrompt\":\"0秒静态首帧的主体位置、构图、背景与光线\",\"startState\":\"开始状态\",\"endState\":\"结束状态\",\"transition\":\"rebuild|continue\","
                 +"\"sources\":[{\"beatId\":\"beat-1\",\"start\":0,\"end\":10,\"startSeconds\":0,\"endSeconds\":5}]}],\"warnings\":[]}。";
     }
 
@@ -293,6 +297,7 @@ public final class CreationStudioAiResult {
             normalized.put("scene",CompatibleStoryboardPolicy.enabled(source)&&(shot.get("scene")==null||shot.get("scene") instanceof String scene&&scene.isBlank())
                     ?"未指定场景":text(shot.get("scene"),100,true));
             normalized.put("visual",text(shot.get("visual"),1000,true));
+            optional(shot,normalized,"firstFramePrompt",2000);
             optional(shot,normalized,"shotSize",160);optional(shot,normalized,"camera",160);optional(shot,normalized,"cameraPosition",160);
             double seconds=number(shot.get("durationSeconds"),1,maxSeconds);normalized.put("durationSeconds",seconds);
             List<String> characters=strings(shot.get("characters"),100,100);

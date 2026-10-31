@@ -97,6 +97,24 @@ class CreationStudioServiceTest {
         assertEquals("用户待编辑的剧本",saved.document().get("scriptDraft"));assertEquals(document.get("scriptBackup"),saved.document().get("scriptBackup"));
         verifyNoInteractions(plans,assets);
     }
+    @Test void optionalStaticFirstFrameSurvivesDocumentSaveAndReadWithoutChangingDynamicVisual() {
+        var document=new java.util.LinkedHashMap<String,Object>(doc("林夏拿起信。"));
+        String first="  人物位于左侧，手尚未拿起信；右侧窗光、木桌材质和后景虚化均保留。\n同一张0秒画面。  ";
+        document.put("shots",List.of(Map.of("id","shot-one","firstFramePrompt",first,"visual","随后拿起信")));
+        var saved=service.save(7,4,new SaveDocument(0,document));
+        when(rows.find(4)).thenReturn(Optional.of(new Row(4,saved.revision(),json.writeValueAsString(saved.document()),now)));
+        var restored=(Map<?,?>)((List<?>)service.get(7,4).document().get("shots")).getFirst();
+        assertEquals(first,restored.get("firstFramePrompt"));assertEquals("随后拿起信",restored.get("visual"));
+        verifyNoInteractions(plans,assets);
+    }
+    @Test void documentRejectsMalformedStaticFrameButKeepsHistoricalShotsWithoutIt() {
+        for(Object invalid:List.of("图".repeat(2001),123)) {
+            var document=new java.util.LinkedHashMap<String,Object>(doc("林夏拿起信。"));
+            document.put("shots",List.of(Map.of("id","one","firstFramePrompt",invalid)));
+            assertThrows(BusinessException.class,()->service.save(7,4,new SaveDocument(0,document)));
+        }
+        assertDoesNotThrow(()->service.save(7,4,new SaveDocument(0,doc("旧剧本"))));
+    }
     @Test void malformedScreenplayDraftAndRecommendationSourceDoNotPersist(){
         for(var value:List.of(Map.of("scriptDraft",(Object)"长".repeat(50001)),Map.of("scriptRecommendationIdea",(Object)"想".repeat(4001)),
                 Map.of("scriptBackup",(Object)Map.of("script","旧剧本","createdAt",123)))) {

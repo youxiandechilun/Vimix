@@ -31,7 +31,7 @@ final class CreationStudioOutputSchema {
             case "STORYBOARD","STORYBOARD_SPLIT","STORYBOARD_DETAIL","STORYBOARD_REFINE","STORYBOARD_REGENERATE" -> {
                 var shot=new LinkedHashMap<String,Object>();
                 for(String key:List.of("id","title","scene"))shot.put(key,text(100));
-                shot.put("visual",text(1000));shot.put("durationSeconds",integer(1,30));
+                shot.put("visual",text(1000));shot.put("firstFramePrompt",text(2000));shot.put("durationSeconds",integer(1,30));
                 shot.put("characters",array(text(100),100));shot.put("props",array(text(100),100));
                 shot.put("characterLooks",Map.of("type","object","additionalProperties",text(100)));
                 for(String key:List.of("shotSize","camera","cameraPosition"))shot.put(key,text(160));
@@ -39,6 +39,7 @@ final class CreationStudioOutputSchema {
                 shot.put("sources",array(object(Map.of("beatId",text(100),"start",integer(0,50000),"end",integer(1,50000),
                         "startSeconds",number(0,30),"endSeconds",number(0,30)),List.of("beatId","start","end","startSeconds","endSeconds")),1000));
                 var required=new java.util.ArrayList<>(shot.keySet());
+                required.remove("firstFramePrompt"); // Legacy saved/model results remain valid without the new channel.
                 if(!CreationStudioAiService.refinement(operation))required.remove("id");
                 fields.put("shots",array(object(shot,required),300));
             }

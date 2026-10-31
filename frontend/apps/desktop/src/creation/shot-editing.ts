@@ -72,6 +72,7 @@ export function splitCreationShot(shot: CreationShot, splitAtSeconds?: number): 
     visual: timeline.map(beat => beat.dialogue ? `${beat.speaker ? beat.speaker + "：" : ""}${beat.dialogue}` : `${beat.actionContinuation ? "动作延续：" : ""}${beat.action}`).join("\n"),
     transition: second ? "continue" : shot.transition,
     startState: second ? "承接前镜末尾的人物、持物与空间状态，动作连续，不重复执行" : shot.startState,
+    ...(second ? { firstFramePrompt: undefined } : {}),
     endState: second ? shot.endState : "保持当前动作的连续状态，交由下一镜继续",
     imageUrl: undefined, videoUrl: undefined, imageAssetId: undefined, videoAssetId: undefined, imageCandidateId: undefined, videoCandidateId: undefined,
     firstFrameAssetId: undefined, firstFrameUrl: undefined, firstFrameSignature: undefined, firstFrameSignatureVersion: undefined,

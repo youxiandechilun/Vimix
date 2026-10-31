@@ -48,6 +48,20 @@ class UserTaskRecoveryProgressTest {
         when(row.status()).thenReturn("FAILED");
         assertEquals("上游已完成，视频文件尚未取回",new UserTaskService(mapper).activity(2,4).task().progressText());
     }
+    @Test void taskListKeepsBudgetCodeAndControlledExplanationForTextTasks() {
+        var mapper=mock(UserTaskMapper.class);var row=mock(UserTaskRow.class);
+        when(row.id()).thenReturn(4L);when(row.status()).thenReturn("FAILED");
+        when(row.errorCode()).thenReturn("TEXT_BUDGET_EXHAUSTED");
+        when(row.internalErrorMessage()).thenReturn("private-provider-details");
+        when(mapper.findOwned(2,4)).thenReturn(Optional.of(row));
+        for(String type:List.of("STUDIO","CHAT","ANALYSIS","DISTILL")) {
+            when(row.taskType()).thenReturn(type);
+            var result=new UserTaskService(mapper).activity(2,4);
+            assertEquals("TEXT_BUDGET_EXHAUSTED",result.task().errorCode());
+            assertTrue(result.task().errorMessage().contains("调整预算重新授权"));
+            assertFalse(result.task().errorMessage().contains("private-provider"));
+        }
+    }
 
     private String progress(String status, String text) {
         var mapper = mock(UserTaskMapper.class);

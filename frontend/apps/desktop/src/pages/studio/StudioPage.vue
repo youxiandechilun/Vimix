@@ -457,7 +457,7 @@ async function startSetup(){
 async function makeSettings() {
   if(setupFlow.running.value && !assetPipeline.running.value)return;
   if(!projectId.value){await startSetup();return;}
-  if(document.value.assets.some(asset=>!asset.description.trim())){await startSetup();return;}
+  if(!document.value.assets.length||document.value.assets.some(asset=>!asset.description.trim())){await startSetup();return;}
   const missing=document.value.assets.filter(asset=>!hasFinishedAssetImage(asset));
   if(!missing.length){toast.success("所有设定图已回填，可直接生成分镜");return;}
   if(document.value.script===document.value.analysedScript&&document.value.assets.length

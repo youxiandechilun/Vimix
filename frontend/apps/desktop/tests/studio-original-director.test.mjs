@@ -3,7 +3,7 @@ import { after, test } from "node:test";
 import { resolve } from "node:path";
 import { defineComponent, h, ref } from "vue";
 import { componentServer, mountComponent, settle } from "./helpers/component-host.mjs";
-import { project, director15Response, legacyResponse } from "./fixtures/laoma-original-cases.mjs";
+import { project, director15Response, legacyResponse, rawShot } from "./fixtures/laoma-original-cases.mjs";
 
 const server = await componentServer(resolve(import.meta.dirname, ".."));
 after(() => server.close());
@@ -12,8 +12,12 @@ const { useStudioAi } = await server.ssrLoadModule("/src/composables/use-studio-
 const { modelApi } = await server.ssrLoadModule("/src/api/modules.ts");
 const { ApiError } = await server.ssrLoadModule("/src/api/http.ts");
 const { emptyStudio, readStudio } = await server.ssrLoadModule("/src/creation/studio-document.ts");
-const { parseScreenplay } = await server.ssrLoadModule("/src/creation/algorithms.ts");
+const { parseScreenplay, compileFirstFramePrompt } = await server.ssrLoadModule("/src/creation/algorithms.ts");
+const {studioVideoInput}=await server.ssrLoadModule("/src/creation/studio-video-input.ts");
 const {patchOriginalStudioShot,resizeOriginalStudioShot}=await server.ssrLoadModule("/src/creation/original-shot-edit.ts");
+const {buildOriginalDirectorRequest,decodeOriginalDirectorResponse}=await server.ssrLoadModule("/src/creation/laoma-original-workflow.ts");
+const {projectOriginalFrameSources}=await server.ssrLoadModule("/src/creation/original-static-frames.ts");
+const {packStoryboards}=await server.ssrLoadModule("/src/creation/laoma-kernel.js");
 const canonical = value => JSON.parse(JSON.stringify(value));
 const reverseKeys = value => Array.isArray(value) ? value.map(reverseKeys) : value && typeof value === "object"
   ? Object.fromEntries(Object.entries(value).reverse().map(([key, item]) => [key, reverseKeys(item)])) : value;
@@ -72,6 +76,66 @@ test("原请求冻结含完整剧本、原资产/造型/图片和设置；await�
   assert.equal(frozen.singleRequestKey, "original_request_001");
   original.validateFrozenOriginalDirectorRequest(frozen, { projectId: 8, modelId: 3, requestKey: "original_request_001" });
   assert.throws(() => original.validateFrozenOriginalDirectorRequest(frozen, { projectId: 9 }), /不一致/);
+});
+
+test("新原版分镜仅冻结版本化首帧扩展标记，原捕获消息不变，历史无标记仍按原回复应用",async()=>{
+  const document=fixture(),frozen=await original.freezeOriginalDirectorRequest(document,8,3,"static_contract_001");
+  assert.deepEqual(frozen.outputContract,{kind:"vimix-original-shot-details",version:1});
+  const base=await buildOriginalDirectorRequest(frozen.input);assert.equal(frozen.system,base.system);assert.equal(frozen.content,base.content);
+  for(const outputContract of [{kind:"vimix-original-shot-details",version:2},{kind:"other",version:1},{...frozen.outputContract,extra:true},null])
+    assert.throws(()=>original.validateFrozenOriginalDirectorRequest({...frozen,outputContract}),/冻结请求/);
+  const historical=canonical(frozen);delete historical.outputContract;
+  const application=await original.applyOriginalDirectorResponse(document,historical,legacyResponse,190,4);
+  assert.equal(application.warnings.some(text=>text.includes("静态首帧")),false);assert.equal(application.shots[0].firstFramePrompt,undefined);
+});
+
+test("原版legacy独立静态详情经可证明离线来源映射原样投影，原raw与pack完全不改",async()=>{
+  const document=fixture(),frozen=await original.freezeOriginalDirectorRequest(document,8,3,"static_details_001"),body=JSON.parse(legacyResponse);
+  const exact="  第0秒静态画面：林夏位于左侧沙发，右侧留出客厅纵深，柔和窗光与暖色室内补光，平视中景。\n"+"墙面、衣料和背景材质细节。".repeat(80);
+  body.vimixShotDetails=[{sourceShotIndex:1,firstFramePrompt:exact}];const raw=JSON.stringify(body);
+  const baseline=await decodeOriginalDirectorResponse(frozen.input,raw,frozen),application=await original.applyOriginalDirectorResponse(document,frozen,raw,190,4);
+  assert.equal(application.shots[0].firstFramePrompt,exact);assert.equal(application.originalStoryboard.responseText,raw);
+  assert.deepEqual(application.originalStoryboard.rawShots,baseline.rawShots);assert.deepEqual(application.originalStoryboard.packed.shots,baseline.shots);
+  assert.equal(application.warnings.some(text=>text.includes("静态首帧")),false);
+  assert.equal(readStudio(JSON.parse(JSON.stringify({...document,...application}))).shots[0].firstFramePrompt,exact);
+  const applied={...document,...application};applied.settings.video={referenceMode:"text"};
+  assert.equal(compileFirstFramePrompt(applied.shots[0],applied.assets,applied.settings.visualStyle),exact);
+  assert.notEqual(studioVideoInput(applied,applied.shots[0]).prompt,exact);assert.match(studioVideoInput(applied,applied.shots[0]).prompt,/你好/);
+});
+
+test("原版静态详情仅提供部分源镜时，已证明项可应用且缺项仍明确提示",async()=>{
+  const document=fixture();document.script+="\n林夏：再见。";document.analysedScript=document.script;document.beats=parseScreenplay(document.script).beats;
+  const body=JSON.parse(legacyResponse);body.shots.push(canonical(body.shots[0]));body.shots[1].title="道别";body.shots[1].timeline[0].dialogueIds=[2];
+  body.vimixShotDetails=[{sourceShotIndex:1,firstFramePrompt:"第0秒，林夏坐在客厅左侧沙发，暖色窗光，平视中景。"}];
+  const frozen=await original.freezeOriginalDirectorRequest(document,8,3,"static_partial_001"),application=await original.applyOriginalDirectorResponse(document,frozen,JSON.stringify(body),190,4);
+  assert.equal(application.shots[0].firstFramePrompt,body.vimixShotDetails[0].firstFramePrompt);assert.ok(application.warnings.some(text=>text.includes("静态首帧")));
+});
+
+test("新原版首帧缺失、过长、重复、未知来源或重整不能证明时保留旧起点并明确提示",async()=>{
+  for(const [template,response,detail] of [
+    ["标准分镜",legacyResponse,undefined],
+    ["标准分镜",legacyResponse,[{sourceShotIndex:1,firstFramePrompt:"字".repeat(2001)}]],
+    ["标准分镜",legacyResponse,[{sourceShotIndex:2,firstFramePrompt:"未存在的来源"}]],
+    ["标准分镜",legacyResponse,[{sourceShotIndex:1,firstFramePrompt:"甲"},{sourceShotIndex:1,firstFramePrompt:"乙"}]],
+    ["短剧15秒分镜专用",director15Response,[{sourceShotIndex:1,firstFramePrompt:"首原子尚未可证明，不能盲套"}]],
+  ]){
+    const document=fixture(template),frozen=await original.freezeOriginalDirectorRequest(document,8,3,"static_fallback_001"),body=JSON.parse(response);
+    if(detail!==undefined)body.vimixShotDetails=detail;
+    const application=await original.applyOriginalDirectorResponse(document,frozen,JSON.stringify(body),190,4);
+    assert.ok(application.shots.every(shot=>shot.firstFramePrompt===undefined),template);assert.ok(application.warnings.some(text=>text.includes("静态首帧")),template);
+  }
+});
+
+test("实际原版pack合并A与B后又拆出B续镜，B静态详情绝不误套后半段",()=>{
+  const raw=[rawShot("甲。".repeat(3)),rawShot("乙。".repeat(100))],sources=[],atoms=[];
+  const packed=packStoryboards(raw,15,undefined,false,indices=>sources.push(indices),{render:(items,_raw,shot)=>{
+    atoms.push(items.map(({shot,beat,first})=>({shot,beat,first})));return shot;
+  }});
+  assert.deepEqual(sources,[[0,1],[1]]);assert.equal(atoms[1][0].first,false);
+  const projection=projectOriginalFrameSources(raw,packed.shots,[0,1],sources,atoms,new Map([[0,"A镜第0秒静态"],[1,"B镜第0秒静态"]]));
+  assert.equal(projection.prompts.get(0),"A镜第0秒静态");assert.equal(projection.prompts.get(1),undefined);assert.ok(projection.warnings.length);
+  const changed=canonical(packed.shots);changed[0].timeline[0].continuityState.start="已到后续终态";
+  assert.equal(projectOriginalFrameSources(raw,changed,[0,1],sources,atoms,new Map([[0,"A镜静态"]])).prompts.size,0);
 });
 
 test("两条原legacy分支解码后保留未改写回包、raw与pack，不自动写当前文档", async () => {

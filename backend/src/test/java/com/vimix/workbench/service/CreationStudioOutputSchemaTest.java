@@ -41,6 +41,8 @@ class CreationStudioOutputSchemaTest {
                     "shotSize","camera","cameraPosition","startState","endState","transition","sources")),operation);
             assertEquals(CreationStudioAiService.refinement(operation),required.contains("id"));
             assertEquals("integer",((Map<?,?>)fields.get("durationSeconds")).get("type"));
+            assertEquals(2000,((Map<?,?>)fields.get("firstFramePrompt")).get("maxLength"));
+            assertFalse(required.contains("firstFramePrompt"),"Historical results may omit the separate static frame field");
             var source=(Map<?,?>)((Map<?,?>)fields.get("sources")).get("items");
             assertEquals(List.of("beatId","start","end","startSeconds","endSeconds"),source.get("required"));
             assertEquals(false,source.get("additionalProperties"));

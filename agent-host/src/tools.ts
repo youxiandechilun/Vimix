@@ -15,12 +15,12 @@ const shotSchema = {
   type: "object",
   properties: {
     durationSec: { type: "number", minimum: 1, maximum: 60, description: "本段目标秒数，不得超过 project_get.mediaWorkflow.video.maxDurationSeconds；长视频拆为多段，连续模式下一段衔接前一段末帧。" },
-    visual: { type: "string", maxLength: 1000 },
+    visual: { type: "string", maxLength: 1000, description: "供方案阅读的画面与情节摘要；完整0秒静态画面放execution.firstFramePrompt，连续动作过程放prompt，不用摘要替代执行细节。" },
     copy: { type: "string", maxLength: 1000 },
     subtitle: { type: "string", maxLength: 500, description: "烧录进画面的字幕原文；不要字幕时留空，不要写“无字幕”之类的说明" },
     audioNote: { type: "string", maxLength: 500 },
     method: { type: "string", enum: ["TEXT_TO_IMAGE", "IMAGE_EDIT", "IMAGE_TO_VIDEO", "VIDEO_TO_VIDEO", "TEXT_TO_VIDEO"] },
-    prompt: { type: "string", maxLength: 4000 },
+    prompt: { type: "string", maxLength: 4000, description: "本段视频的完整动态指令：按先后写清谁对谁/何物做什么、方向路径、接触及完成状态，复杂动作给镜内时间阶段；写具体运镜或固定机位、全程构图与连续性、必要环境变化/动作音效。图生视频以首帧已见内容为准，简要锚定身份与空间关系后重点写变化，不重复整段静态外观。保留用户动作与停顿，不用电影感/流畅等泛词代替动作，不杜撰未确认服饰、天气或剧情；对白原句及时码放speech。" },
     sourceRange: { type: "string", maxLength: 40 },
     execution: videoExecutionSchema,
     assetIds: {
@@ -89,7 +89,7 @@ export const TOOL_SPECS: readonly ToolSpec[] = [
           ...shotSchema,
           properties: {
             ...shotSchema.properties,
-            visual: { type: "string", maxLength: 1000, description: "可省略，使用execution.firstFramePrompt静态构图，不重复同一段描述。" },
+            visual: { ...shotSchema.properties.visual, description: "可省略，由execution.firstFramePrompt派生供方案阅读的摘要；完整首帧细节仍保存在execution.firstFramePrompt，不为缩短摘要而删去主体、空间、光线和构图。" },
             copy: { type: "string", maxLength: 1000, description: "可省略，由execution.speech的text逐字顺序拼接。无口播留空。" },
             audioNote: { type: "string", maxLength: 500, description: "可省略，由speech来源和时码生成；特殊音效明确填写。" },
             method: { ...shotSchema.properties.method, description: "可省略，默认IMAGE_TO_VIDEO。" },
