@@ -348,7 +348,7 @@ function useResult(asset:{id:number;url:string|null;name:string}){if(pendingShot
   if(!document.value.assets.some(a=>a.id===target)){pendingAssetId.value=null;mediaSeed.value=undefined;toast.success("已保存到素材库，原设定已不在当前草稿中");return;}
   document.value.assets=document.value.assets.map(a=>a.id===target?{...a,assetId:asset.id,imageUrl:asset.url||undefined}:a);pendingAssetId.value=null;mediaSeed.value=undefined;toast.success("已关联到素材设定");void selectTab("cast");}
 
-const studioAi=useStudioAi({preferOriginalAssets:true,originalWorkflowOnly:true,ownerId,projectId,revision:studio.revision,document,save:studio.save,apply:async(application,job)=>{
+const studioAi=useStudioAi({viewCurrentStoryboard:()=>router.replace({path:route.path,query:{...route.query,tab:"storyboard",aiTask:undefined}}),preferOriginalAssets:true,originalWorkflowOnly:true,ownerId,projectId,revision:studio.revision,document,save:studio.save,apply:async(application,job)=>{
   if(application.operation==="SCRIPT_RECOMMEND"){
     if(projectId.value!==job.projectId||!application.scriptRecommendation)throw Error("推荐设定与当前项目不一致");
     const brief=validatedScriptCreationBrief(application.scriptRecommendation);
@@ -391,6 +391,7 @@ const studioAi=useStudioAi({preferOriginalAssets:true,originalWorkflowOnly:true,
   warnings.value=application.warnings;
   if(["ASSET_AUDIT","ORIGINAL_ASSET_COVERAGE"].includes(application.operation)||application.operation.startsWith("STORYBOARD")||application.operation.startsWith("ORIGINAL_STORYBOARD")){
     const record={taskId:job.taskId,operation:application.operation,createdAt:job.updatedAt,sourceScript:job.sourceScript,warnings:[...application.warnings],
+      ...(job.status==="FAILED"&&job.result?.recoveryCandidate?.kind==="legacy-single-json-v1"?{applicationSource:"RECOVERED_RESULT" as const}:{}),
       ...(["ASSET_AUDIT","ORIGINAL_ASSET_COVERAGE"].includes(application.operation)?{assets:application.assets.map(({id,kind,name,description})=>({id,kind,name,description}))}:{}),
       ...(application.shots?{shots:application.shots.map(shot=>({id:shot.id,title:shot.title,sceneName:shot.sceneName,sourceQuotes:[...new Set(shot.timeline.map(piece=>{const beat=application.beats.find(item=>item.id===piece.sourceBeatId);return beat?.text.slice(piece.sourceStart,piece.sourceEnd)||beat?.text||"";}).filter(Boolean))]}))}:{})};
     document.value.calibrationRecords=[...(document.value.calibrationRecords||[]).filter(item=>item.taskId!==job.taskId),record].slice(-3);
@@ -404,12 +405,12 @@ watch([()=>route.query.aiTask,studio.ready,projectId],async([raw,ready,id])=>{
   const taskId=Number(raw),key=`${ownerId.value}:${id}:${taskId}`;
   if(!ready||!id||!Number.isSafeInteger(taskId)||taskId<=0||key===openedAiTask)return;
   openedAiTask=key;await studioAi.show("ASSETS",undefined,{background:true});
-  if(projectId.value===id&&Number(route.query.aiTask)===taskId){await studioAi.resume(taskId);if(projectId.value===id)studioAi.reveal();}
+  if(projectId.value===id&&Number(route.query.aiTask)===taskId){await studioAi.resume(taskId,{history:true});if(projectId.value===id)studioAi.reveal();}
 },{immediate:true});
 const generation=useStudioGeneration({ownerId,projectId,document,revision:studio.revision,save:studio.save,onError:message=>error.value=message,onChanged:library.refresh});
 const assetPipeline=useStudioAssetPipeline({ownerId,projectId,document,ready:computed(()=>studio.ready.value&&!studio.dirty.value&&!studio.saving.value&&!studio.conflict.value),generation,autoFill:true,autoLock:true,save:studio.save,onError:message=>error.value=message,onErrorCleared:previous=>{if(error.value===previous)error.value="";}});
 const restorationReady=computed(()=>studio.ready.value&&!studio.dirty.value&&!studio.saving.value&&!studio.conflict.value);
-const setupFlow=useStudioSetupFlow({ownerId,projectId,document,ready:studio.ready,restorationReady,ai:studioAi,images:assetPipeline,onError:message=>error.value=message,onReady:()=>selectTab(setupFlow.destination.value)});
+const setupFlow=useStudioSetupFlow({ownerId,projectId,document,ready:studio.ready,restorationReady,ai:studioAi,images:assetPipeline,onError:message=>error.value=message,onErrorCleared:previous=>{if(error.value===previous)error.value="";},onReady:()=>selectTab(setupFlow.destination.value)});
 watch([ownerId,projectId,restorationReady],()=>{if(restorationReady.value)void setupFlow.restorePending();},{immediate:true,flush:"post"});
 const pageError=computed(()=>{
   const message=error.value||studio.error.value;

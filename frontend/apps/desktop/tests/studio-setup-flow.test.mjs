@@ -19,14 +19,14 @@ const scriptBrief={idea:"两位邻居因一把旧钥匙和解",characterCount:2,
 async function setup(context, overrides = {}) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage"), storage = new Map([["vimix.token", "setup-flow-test"], ...(overrides.initialStorage ?? [])]);
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
-    getItem: key => storage.get(key) ?? null, setItem(key, value) { if (overrides.failStorage) throw Error("disk full"); storage.set(key, value); }, removeItem: key => storage.delete(key),
+    getItem: key => storage.get(key) ?? null, setItem(key, value) { if (overrides.failStorage) throw Error("disk full");overrides.storageWrite?.(key,value); storage.set(key, value); }, removeItem: key => storage.delete(key),
   } });
   context.after(() => { if (previous) Object.defineProperty(globalThis, "localStorage", previous); else delete globalThis.localStorage; });
   const ownerId = ref(1), projectId = ref(8), ready = ref(true), document = ref({ ...emptyStudio(), script: "林夏打开信封，走出咖啡店。", ...(overrides.document ?? {}) });
-  const calls = { show: [], showPresentations:[], start: [], apply: [], resume: [], recover: 0, close: 0, newRequest: 0, imageStart: 0, imageResume: 0, imageStop: 0, ready: 0, errors: [] };
+  const calls = { show: [], showPresentations:[], start: [], apply: [], resume: [], recover: 0, close: 0, newRequest: 0, imageStart: 0, imageResume: 0, imageStop: 0, ready: 0, errors: [],clearedErrors:[] };
   const jobs = new Map(overrides.jobs ?? []); let selectedOperation = "ASSETS", taskSequence = 100;
   const ai = {
-    activeJob: ref(null), applying: ref(false), preparingResult: ref(false), canApply: ref(true), uncertain: ref(false), error: ref(""), resultError: ref(""), canStart: ref(overrides.canStart ?? true), appliedTaskIds: ref(new Set(overrides.appliedIds??[])),
+    activeJob: ref(null), applying: ref(false), starting:ref(false),launching:ref(false),locked:ref(false),receiptBlocked:ref(false),currentAppliedStoryboard:ref(null),recentJobs:ref([]),preparingResult: ref(false), canApply: ref(true), uncertain: ref(false), error: ref(""), resultError: ref(""), canStart: ref(overrides.canStart ?? true), appliedTaskIds: ref(new Set(overrides.appliedIds??[])),
     async show(operation,_target,presentation) { calls.show.push(operation);calls.showPresentations.push(presentation); selectedOperation = operation; ai.activeJob.value = null;
       if (overrides.show) await overrides.show(operation, ai); },
     async start() { calls.start.push(selectedOperation);
@@ -55,7 +55,7 @@ async function setup(context, overrides = {}) {
   let flow;
   await mountComponent(context, defineComponent({ setup() {
     flow = useStudioSetupFlow({ ownerId, projectId, document, ready,restorationReady:overrides.restorationReady, ai, images,
-      onReady: () => calls.ready++, onError: message => calls.errors.push(message) }); return () => null;
+      onReady: () => calls.ready++, onError: message => {calls.errors.push(message);overrides.onError?.(message);},onErrorCleared:previous=>{calls.clearedErrors.push(previous);overrides.onErrorCleared?.(previous);} }); return () => null;
   } }), {});
   function completeAi(status = "SUCCEEDED") {
     const job = { ...ai.activeJob.value, status }; jobs.set(job.taskId, job); ai.activeJob.value = job;
@@ -613,4 +613,71 @@ test("本机应用记录尚未同步时不协调旧流程，同步稳定后再�
  const restorationReady=ref(false),fixture=appliedReplacementCase({restorationReady});
  const state=await setup(context,fixture.config);await state.flow.restorePending();assert.deepEqual(state.calls.resume,[]);assert.equal(state.flow.pending.value,true);
  restorationReady.value=true;await state.flow.restorePending();await flush();assert.deepEqual(state.calls.resume,[283,284]);assert.equal(state.flow.pending.value,false);
+});
+
+function unsubmittedBoardCase(){
+ const fixture=appliedReplacementCase(),saved=JSON.parse(fixture.config.initialStorage[0][1]);saved.taskId=null;
+ fixture.config.initialStorage=[[journalKey,JSON.stringify(saved)]];
+ fixture.config.document.assets=[{id:"setting",kind:"scene",name:"咖啡店",description:"已完成的场景",assetId:101,imageUrl:"/owned-image",imageSource:"GENERATED"}];
+ return fixture;
+}
+test("实际null-task旧BOARD仅凭严格已应用当前证明收尾，保留历史选择且重复重进不再暂停",async context=>{
+ const fixture=unsubmittedBoardCase(),state=await setup(context,fixture.config),before=JSON.stringify(state.document.value);
+ state.ai.activeJob.value=fixture.previous;state.ai.currentAppliedStoryboard.value=fixture.next;await flush();
+ assert.equal(state.flow.pending.value,false);assert.match(state.flow.status.value,/分镜已完成/);assert.doesNotMatch(state.flow.status.value,/暂停/);
+ const saved=JSON.parse(state.storage.get(journalKey));assert.equal(saved.stage,"READY");assert.equal(saved.taskId,284);assert.equal(saved.supersededTaskId,283);
+ assert.equal(state.ai.activeJob.value.taskId,283);assert.equal(JSON.stringify(state.document.value),before);
+ assert.deepEqual(state.calls.start,[]);assert.deepEqual(state.calls.apply,[]);assert.deepEqual(state.calls.resume,[]);assert.equal(state.calls.ready,0);
+ assert.equal([...state.storage.keys()].filter(key=>key.includes(":superseded-board:")).length,1);
+ for(let index=0;index<2;index++){state.flow.stop();state.projectId.value=9;await flush();state.projectId.value=8;await flush();assert.equal(state.flow.pending.value,false);assert.doesNotMatch(state.flow.status.value,/暂停/);}
+ assert.equal(JSON.parse(state.storage.get(journalKey)).stage,"READY");assert.equal(state.calls.ready,0);
+});
+for(const boundary of["no-proof","different-project","different-script","no-receipt","waiting-for-start","applying","starting","launching","uncertain","receipt-blocked","active-request","unfinished-image","wrong-flow"])
+ test(`null-task旧BOARD收尾保护${boundary}，不凭较大ID清理新意图`,async context=>{
+  const fixture=unsubmittedBoardCase();if(boundary==="no-receipt")fixture.config.document.calibrationRecords=[];
+  if(["waiting-for-start","wrong-flow"].includes(boundary)){const saved=JSON.parse(fixture.config.initialStorage[0][1]);if(boundary==="waiting-for-start")saved.waitingForStart=true;else saved.flow="SETUP";fixture.config.initialStorage=[[journalKey,JSON.stringify(saved)]];}
+  const state=await setup(context,fixture.config),before=JSON.stringify(state.document.value);state.ai.activeJob.value=fixture.previous;
+  if(boundary==="applying")state.ai.applying.value=true;if(boundary==="starting")state.ai.starting.value=true;if(boundary==="launching")state.ai.launching.value=true;
+  if(boundary==="uncertain")state.ai.uncertain.value=true;if(boundary==="receipt-blocked")state.ai.receiptBlocked.value=true;
+  if(boundary==="active-request")state.ai.recentJobs.value=[{...fixture.next,taskId:285,status:"UNKNOWN"}];
+  if(boundary==="unfinished-image")state.document.value.assets[0].assetId=undefined;
+  const proof={...fixture.next};if(boundary==="different-project")proof.projectId=9;if(boundary==="different-script")proof.sourceScript="其他剧本";
+  if(boundary!=="no-proof")state.ai.currentAppliedStoryboard.value=proof;await flush();
+  assert.equal(state.flow.pending.value,true);assert.equal(JSON.parse(state.storage.get(journalKey)).stage,"BOARD");assert.equal(state.calls.ready,0);
+  assert.deepEqual(state.calls.start,[]);assert.deepEqual(state.calls.apply,[]);assert.equal(state.ai.activeJob.value.taskId,283);
+  if(boundary!=="unfinished-image")assert.equal(JSON.stringify(state.document.value),before);
+ });
+
+test("新的纯GET证明收尾有taskId的旧BOARD也不切换正在阅读的历史，不自动应用",async context=>{
+ const fixture=appliedReplacementCase(),state=await setup(context,fixture.config),before=JSON.stringify(state.document.value),inspected=[];
+ state.ai.activeJob.value=fixture.previous;state.ai.inspectJob=async id=>state.jobs.get(id);state.ai.inspectAppliedStoryboard=async id=>{inspected.push(id);return{job:fixture.next,matches:true};};
+ await state.flow.restorePending();await flush();assert.deepEqual(inspected,[284]);assert.deepEqual(state.calls.resume,[]);assert.equal(state.ai.activeJob.value.taskId,283);
+ assert.equal(state.flow.pending.value,false);assert.equal(state.calls.ready,0);assert.deepEqual(state.calls.apply,[]);assert.equal(JSON.stringify(state.document.value),before);
+});
+
+test("已完成READY旧存储即使标PAUSED，重新加载和停止后仍保留真实完成状态",async context=>{
+ const fixture=unsubmittedBoardCase(),saved=JSON.parse(fixture.config.initialStorage[0][1]);saved.stage="READY";saved.state="PAUSED";saved.taskId=284;
+ fixture.config.initialStorage=[[journalKey,JSON.stringify(saved)]];const state=await setup(context,fixture.config);
+ assert.equal(state.flow.pending.value,false);assert.match(state.flow.status.value,/分镜已完成/);state.flow.stop();
+ state.projectId.value=9;await flush();state.projectId.value=8;await flush();assert.match(state.flow.status.value,/分镜已完成/);assert.doesNotMatch(state.flow.status.value,/暂停/);
+ assert.deepEqual(state.calls.start,[]);assert.deepEqual(state.calls.apply,[]);assert.equal(state.calls.ready,0);
+});
+
+test("null BOARD主记录写失败时旧记录保留、备份幂等，恢复后只清自身错误",async context=>{
+ let blocked=true,pageError="";const fixture=unsubmittedBoardCase();fixture.config.storageWrite=(key,value)=>{if(blocked&&key===journalKey&&JSON.parse(value).stage==="READY")throw Error("disk full");};
+ fixture.config.onError=message=>pageError=message;fixture.config.onErrorCleared=previous=>{if(pageError===previous)pageError="";};
+ const state=await setup(context,fixture.config);state.ai.activeJob.value=fixture.previous;
+ for(let index=0;index<2;index++){state.ai.currentAppliedStoryboard.value={...fixture.next};await flush();assert.equal(state.flow.pending.value,true);assert.equal(JSON.parse(state.storage.get(journalKey)).stage,"BOARD");}
+ assert.equal([...state.storage.keys()].filter(key=>key.includes(":superseded-board:")).length,1);assert.match(pageError,/未能更新/);
+ pageError="另一个新操作的错误";blocked=false;state.ai.currentAppliedStoryboard.value={...fixture.next};await flush();
+ assert.equal(state.flow.pending.value,false);assert.equal(state.flow.error.value,"");assert.equal(pageError,"另一个新操作的错误");assert.equal(state.calls.clearedErrors.length,1);
+});
+
+for(const change of["preview-url","authored-shot"])test(`有task旧BOARD核实期间${change}变化只按作者字段决定`,async context=>{
+ const fixture=appliedReplacementCase(),state=await setup(context,fixture.config),gate=deferred(),inspected=[];state.ai.activeJob.value=fixture.previous;
+ state.ai.inspectJob=async id=>state.jobs.get(id);state.ai.inspectAppliedStoryboard=async id=>{inspected.push(id);return gate.promise;};
+ const restoring=state.flow.restorePending();await waitFor(()=>inspected.length===1);
+ if(change==="preview-url")state.document.value.shots[0].videoUrl="/new-signed-url";else state.document.value.shots[0].title="用户改写的镜头";
+ gate.resolve({job:fixture.next,matches:true});await restoring;await flush();assert.equal(state.flow.pending.value,change!=="preview-url");
+ assert.equal(state.ai.activeJob.value.taskId,283);assert.deepEqual(state.calls.apply,[]);assert.deepEqual(state.calls.start,[]);assert.equal(state.calls.ready,0);
 });

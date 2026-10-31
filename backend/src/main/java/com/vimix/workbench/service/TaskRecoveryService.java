@@ -15,7 +15,7 @@ public class TaskRecoveryService {
     public record Recovery(long taskId, String state, String message, boolean canRecover, boolean canRetry, boolean billingPending, boolean canStopWaiting) {}
     private static final Set<String> TEXT_TASKS = Set.of("CHAT", "STUDIO", "ANALYSIS", "DISTILL");
     private static final Set<String> RETRY_ERRORS = Set.of("UNIT_FAILED", "UNIT_INTERRUPTED", "PLAN_NOT_SAVED", "OUTLINE_NOT_SAVED",
-            "STUDIO_MODEL_FAILED", "STUDIO_MODEL_TIMEOUT", "STUDIO_NOT_STARTED", "NOT_SAVED", "ANALYSIS_EXECUTION_FAILED",
+            "STUDIO_MODEL_FAILED", "STUDIO_MODEL_TIMEOUT", "STUDIO_NOT_STARTED", "STUDIO_RESULT_INVALID", "NOT_SAVED", "ANALYSIS_EXECUTION_FAILED",
             "ANALYSIS_INTERRUPTED", "UPSTREAM_RESPONSE_INTERRUPTED", "UPSTREAM_UNAVAILABLE", "UPSTREAM_RATE_LIMITED",
             "UPSTREAM_USAGE_UNCONFIRMED", "STREAM_RESULT_MISMATCH", "AGENT_UNAVAILABLE", "CHAT_PREPARATION_FAILED",
             "PREPARATION_INTERRUPTED", "WAITING_STOPPED", "TEXT_BUDGET_EXHAUSTED");
@@ -46,9 +46,7 @@ public class TaskRecoveryService {
         if (Set.of("FAILED", "CANCELLED", "PARTIAL").contains(task.status())) {
             boolean retry = "FAILED".equals(task.status()) && task.errorCode() != null && RETRY_ERRORS.contains(task.errorCode());
             return view(task, retry ? "RETRY_ALLOWED" : "FINISHED", retry
-                    ? ("TEXT_BUDGET_EXHAUSTED".equals(task.errorCode())
-                        ? "本次授权剩余额度不足，任务已停止；已有内容和已保存步骤保留，请核对用量后调整预算重新授权继续"
-                        : "已收到内容和已保存步骤保留，可从原页面重新授权继续") + (pending ? "；原请求用量仍待核实" : "")
+                    ? retryMessage(task) + (pending ? "；原请求用量仍待核实" : "")
                     : "原任务已结束，已保存内容和费用记录保留", false, retry, pending);
         }
         String unitId = unitId(task);
@@ -70,6 +68,14 @@ public class TaskRecoveryService {
     static boolean stoppable(TaskRow task, com.vimix.workbench.model.WorkbenchRows.AgentUnitRow unit) {
         return "UNKNOWN".equals(task.status()) && "UNIT_STALE".equals(task.errorCode()) && "FAILED".equals(unit.status())
                 && unit.userId() == task.userId() && unit.taskId() == task.id();
+    }
+
+    private static String retryMessage(TaskRow task) {
+        if("TEXT_BUDGET_EXHAUSTED".equals(task.errorCode()))
+            return "本次授权剩余额度不足，任务已停止；已有内容和已保存步骤保留，请核对用量后调整预算重新授权继续";
+        if("STUDIO_RESULT_INVALID".equals(task.errorCode()))
+            return "原结果未通过结构或原文校验，原草稿未修改；请核对输入后从原页面重新授权重试，新请求将使用当前结构化结果合同";
+        return "已收到内容和已保存步骤保留，可从原页面重新授权继续";
     }
 
     private String unitId(TaskRow task) {

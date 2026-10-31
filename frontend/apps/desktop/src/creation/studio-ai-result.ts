@@ -37,6 +37,8 @@ export interface StudioAiJob {
   status: "RUNNING" | "UNKNOWN" | "CANCEL_REQUESTED" | "SUCCEEDED" | "FAILED" | "CANCELLED";
   textModelId: number | null; priceVersionId: number | null; isDev: boolean;
   result: { scriptRecommendation?: ScriptCreationBrief; screenplay?: string; originalResponse?: string; assets?: StudioAiAsset[]; shots?: StudioAiShot[]; assetDescription?: StudioAiDescriptionTarget; warnings?: string[];
+    validatedRecoveredResult?: StudioAiJob["result"];
+    recoveryCandidate?: { kind:"legacy-single-json-v1"; taskId:number; sourceRevision:number; sourceFingerprint:string; modelResponseSha256:string; message:string };
     compatibility?: { version:1;origin:"VIMIX_COMPAT";operation:string;stage:string;planningDurationSeconds:number;maxShotDurationSeconds:number;videoCapabilityKnown:boolean;
       sourceScope:{assets:CreationAsset[];settings:StudioDocument["settings"];shots:CreationShot[]}};
     diagnostics?: {severity:"info"|"error"|"warning";code?:string;message:string;shot?:number}[];
@@ -66,6 +68,17 @@ export interface StudioAiApplication {
   calibration?: CalibrationResult;
   screenplay?: string;
   scriptRecommendation?: ScriptCreationBrief;
+}
+
+/** A separate validation view; the historical job and its FAILED status are never mutated. */
+export function recoveredStudioAiValidationJob(job:StudioAiJob|null|undefined):StudioAiJob|null {
+  const result=job?.result?.validatedRecoveredResult;
+  if(!job||job.status!=="FAILED"||job.errorCode!=="STUDIO_RESULT_INVALID"||job.isDev
+    ||job.result?.recoveryCandidate?.kind!=="legacy-single-json-v1"||job.result.recoveryCandidate.taskId!==job.taskId
+    ||job.result.recoveryCandidate.sourceRevision!==job.sourceRevision||typeof job.result.recoveryCandidate.sourceFingerprint!=="string"||!/^[a-f0-9]{64}$/.test(job.result.recoveryCandidate.sourceFingerprint)
+    ||typeof job.result.recoveryCandidate.modelResponseSha256!=="string"||!/^[a-f0-9]{64}$/.test(job.result.recoveryCandidate.modelResponseSha256)||!result||result.recoveryCandidate||result.validatedRecoveredResult
+    ||!job.operation.startsWith("STORYBOARD")||!result.compatibility)return null;
+  return{...job,status:"SUCCEEDED",result};
 }
 const normal = (value: string) => value.normalize("NFKC").trim().toLocaleLowerCase();
 const keyOf = (asset: { kind: string; name: string }) => `${asset.kind}:${normal(asset.name)}`;
@@ -172,6 +185,18 @@ const authoringSnapshotKey=(value:unknown)=>JSON.stringify(value,(_key,item)=>it
 const authoringShots=(shots:CreationShot[])=>shots.map(({imageUrl,videoUrl,imageAssetId,videoAssetId,imageCandidateId,videoCandidateId,firstFrameAssetId,firstFrameUrl,firstFrameSignature,firstFrameSignatureVersion,firstFrameSource,firstFrameSourceCandidateId,...shot})=>shot);
 const authoringAssets=(assets:CreationAsset[])=>assets.map(({id,kind,name,description,identityId,lookStage,lookEvidence,voiceDescription})=>({id,kind,name,description,identityId,lookStage,lookEvidence,voiceDescription}));
 const authoringSettings=(settings:StudioDocument["settings"])=>{const {video,...value}=settings;return value;};
+export const studioAiAuthoringKey=(document:StudioDocument)=>authoringSnapshotKey({script:document.script,assets:authoringAssets(document.assets),settings:authoringSettings(document.settings),shots:authoringShots(document.shots)});
+/** An applied receipt alone cannot prove that these are still the current authored shots. */
+export function appliedStudioAiStoryboardMatches(job:StudioAiJob,document:StudioDocument):boolean {
+  if(job.status!=="SUCCEEDED"||job.isDev||!["STORYBOARD","STORYBOARD_REGENERATE"].includes(job.operation)||job.sourceScript!==document.script
+    ||!document.calibrationRecords?.some(record=>record.taskId===job.taskId&&record.operation===job.operation&&record.sourceScript===job.sourceScript))return false;
+  const scope=job.result?.compatibility?.sourceScope;if(!scope)return false;
+  try{
+    const source={...document,assets:scope.assets,settings:scope.settings,shots:scope.shots,originalStoryboard:undefined,storyboardBackup:undefined,storyboardGroups:undefined};
+    const prepared=prepareStudioAiApplication(job,source);
+    return !!prepared.shots&&studioAiAuthoringKey({...source,assets:prepared.assets,shots:prepared.shots})===studioAiAuthoringKey(document);
+  }catch{return false;}
+}
 /** A retained response no longer matches the author's current draft. This is
  * separate from a failed model task and must never overwrite the new draft. */
 export class StudioAiSourceConflictError extends Error {

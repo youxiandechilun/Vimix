@@ -24,6 +24,7 @@ export interface StoryboardBackup {
 }
 export interface StudioCalibrationRecord {
   taskId: number; operation: string; createdAt: string; sourceScript: string; warnings: string[];
+  applicationSource?: "RECOVERED_RESULT";
   assets?: { id: string; kind: "character" | "scene" | "prop"; name: string; description: string }[];
   shots?: { id: string; title: string; sceneName: string; sourceQuotes: string[] }[];
 }
@@ -154,6 +155,7 @@ export function readStudio(value: unknown): StudioDocument {
   if (d.calibrationRecords !== undefined && (!Array.isArray(d.calibrationRecords) || d.calibrationRecords.length > 3
     || d.calibrationRecords.some(record => !recordObject(record) || !Number.isSafeInteger(record.taskId) || record.taskId <= 0
       || !recordText(record.operation, 64, false) || !/^[A-Z][A-Z_0-9]{0,63}$/.test(record.operation)
+      || record.applicationSource !== undefined && record.applicationSource !== "RECOVERED_RESULT"
       || !recordText(record.createdAt, 80, false) || !/^\d{4}-\d{2}-\d{2}T/.test(record.createdAt) || !Number.isFinite(Date.parse(record.createdAt))
       || !recordText(record.sourceScript, 50000, ["SCRIPT_CREATE","SCRIPT_RECOMMEND"].includes(record.operation)) || !Array.isArray(record.warnings) || record.warnings.length > 100
       || record.warnings.some(warning => !recordText(warning, 2000))

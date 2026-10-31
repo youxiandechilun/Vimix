@@ -991,7 +991,7 @@ test("真实设定页优化后用户改目标原描述，读取旧任务只展�
   await click(button(host,"AI优化描述"));await waitFor(()=>!!button(host,"应用描述")&&!button(host,"应用描述").props.disabled);
   assert.equal(host.nodes().some(node=>node.props["aria-label"]==="收起任务详情"),false);
   labeled(host,"设定描述").props.onInput({target:{value:"用户后来改好的目标原描述"}});await flush();await click(button(host,"任务设置与历史"));await flush();
-  const history=host.nodes().find(node=>node.tag==="button"&&String(node.props.class)==="history-row"&&textOf(node).includes("#752"));assert.ok(history);await click(history);await waitFor(()=>/目标设定.*已变化/.test(textOf(host.host)));
+  const history=host.nodes().find(node=>node.tag==="button"&&String(node.props.class)==="history-row"&&textOf(node).includes("优化描述"));assert.ok(history);assert.doesNotMatch(textOf(history),/#752/);await click(history);await waitFor(()=>/目标设定.*已变化/.test(textOf(host.host)));
   assert.equal(button(host,"应用描述").props.disabled,true);assert.equal(labeled(host,"优化后的素材描述").props.readonly,true);assert.equal(api.calls.run.length,1);assert.equal(host.calls.confirm,0);
   await click(host.nodes().find(node=>node.props["aria-label"]==="收起任务详情"));assert.equal(labeled(host,"设定描述").props.value,"用户后来改好的目标原描述");
 });
@@ -1043,7 +1043,7 @@ test("角色与场景下一步在已确认失败后真正重试分镜，保留�
   let host;const document=finishedStoryboardInput(),before=JSON.parse(JSON.stringify(document));
   const ai=await mockCompatibleStoryboardTransport(context,()=>host.records.get(8).document,{status:count=>count===1?"FAILED":"SUCCEEDED"});
   host=await setup(context,{path:"/studio/8?tab=cast",document,preferences:[...calibrationPreferences,{kind:"VIDEO",status:"OK",effective:{id:12,maxDurationSeconds:6}}]});
-  await click(button(host,"下一步：生成分镜"));await waitFor(()=>ai.run.length===1&&textOf(host.host).includes("生成失败"));
+  await click(button(host,"下一步：生成分镜"));await waitFor(()=>ai.run.length===1&&!!button(host,"重试生成分镜"));
   const originalKey=ai.run[0][1].clientRequestId;
   assert.equal(host.records.get(8).document.shots.length,0);
   await host.router.replace("/studio/8?tab=cast");await flush();
@@ -1075,7 +1075,7 @@ test("失败进度中的重试生成分镜按钮后台保存新结果，错误�
   const ai=await mockCompatibleStoryboardTransport(context,()=>host.records.get(8).document,{status:count=>count===1?"FAILED":"SUCCEEDED"});
   host=await setup(context,{path:"/studio/8?tab=cast",document,preferences:[...calibrationPreferences,{kind:"VIDEO",status:"OK",effective:{id:12,maxDurationSeconds:6}}]});
   await click(button(host,"下一步：生成分镜"));await waitFor(()=>!!button(host,"重试生成分镜"));
-  assert.equal(textOf(host.host).split("本轮文字任务未完成，原草稿未修改").length-1,1);
+  assert.equal(textOf(host.host).split("本轮文字任务未完成，原草稿未修改").length-1,0);await click(button(host,"查看原因"));assert.equal(textOf(host.host).split("本轮文字任务未完成，原草稿未修改").length-1,1);
   const failedKey=ai.run[0][1].clientRequestId;
   await click(button(host,"重试生成分镜"));await waitFor(()=>ai.run.length===2&&host.records.get(8).document.shots.length>0);
   assert.notEqual(ai.run[1][1].clientRequestId,failedKey);assert.equal(host.router.currentRoute.value.query.tab,"storyboard");
@@ -1088,7 +1088,7 @@ test("真实15秒兼容AI结果主动应用后生成native快照，可直接编�
   let host;const ai=await mockCompatibleStoryboardTransport(context,()=>host.records.get(8).document),document=documentFixture();document.settings.inference={template:"短剧专用15秒分镜",preferredDuration:15,stateReviewMode:"fast"};
   host=await setup(context,{path:"/studio/8?tab=storyboard",document,preferences:[...calibrationPreferences,{kind:"VIDEO",status:"OK",effective:{id:12,maxDurationSeconds:6}}]});
   await click(button(host,"AI 编排分镜"));await waitFor(()=>!!button(host,"查看并应用结果"));await click(button(host,"查看并应用结果"));await waitFor(()=>!!button(host,"应用到当前草稿")&&!button(host,"应用到当前草稿").props.disabled);
-  assert.equal(ai.run.length,1);assert.equal(ai.run[0][1].operation,"STORYBOARD");assert.ok(labeled(host,"原始模型回复"));assert.equal(host.records.get(8).document.originalStoryboard,undefined);
+  assert.equal(ai.run.length,1);assert.equal(ai.run[0][1].operation,"STORYBOARD");assert.equal(labeled(host,"原始模型回复"),undefined);assert.equal(host.records.get(8).document.originalStoryboard,undefined);
   await click(button(host,"应用到当前草稿"));await waitFor(()=>host.records.get(8).document.originalStoryboard?.provenance==="VIMIX_COMPAT");await click(button(host,"收起详情"));
   const saved=host.records.get(8).document;assert.equal(originalProjectionCurrent(saved),true);assert.ok(saved.shots.every(shot=>shot.durationSeconds===6));assert.deepEqual(saved.storyboardBackup.shots,JSON.parse(JSON.stringify(document.shots)));assert.match(saved.originalStoryboard.responseText,/modelResponse/);
   labeled(host,"当前镜头景别").props.onInput({target:{value:"用户改成近景"}});await flush();const edited=await saveStoryboardPage(host);assert.equal(edited.originalStoryboard.currentShots[0].timeline[0].shotSize,"用户改成近景");assert.equal(originalProjectionCurrent(edited),true);assert.equal(ai.run.length,1);assert.equal(host.calls.confirm,0);

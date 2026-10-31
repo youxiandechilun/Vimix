@@ -88,6 +88,17 @@ class TaskRecoveryServiceTest {
         assertTrue(result.message().contains("调整预算重新授权"));assertTrue(result.message().contains("原请求用量仍待核实"));
         verifyNoInteractions(host);verify(billing,never()).releaseUnused(anyLong());
     }
+    @Test void aRejectedStudioCandidateHasAnExplicitNewAuthorizationExitWithoutChangingTheHistoricalTask() {
+        task("STUDIO","FAILED","STUDIO_RESULT_INVALID","SETTLED");
+        var result=service.recover(7,31);
+        assertEquals("RETRY_ALLOWED",result.state());assertTrue(result.canRetry());
+        assertFalse(result.canRecover());assertFalse(result.canStopWaiting());assertFalse(result.billingPending());
+        assertTrue(result.message().contains("结构或原文校验"));assertTrue(result.message().contains("重新授权重试"));
+        verifyNoInteractions(host);
+        verify(tasks,never()).updateStatus(anyLong(),anyString(),any(),any(),any());
+        verify(billing,never()).releaseUnused(anyLong());verify(billing,never()).finalizeAuthorization(anyLong());
+        verify(billing,never()).authorize(any());
+    }
 
     @Test void ownershipAndMediaTasksAreRejectedBeforeHostOrBillingAccess() {
         task("CHAT", "UNKNOWN", "UNIT_STALE", "RESERVED");

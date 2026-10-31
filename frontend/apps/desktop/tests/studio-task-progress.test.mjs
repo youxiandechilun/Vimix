@@ -23,7 +23,7 @@ test("文字模型真实重连阶段无需展开即可显示，终态不会继�
  assert.match(textOf(host.host),/模型连接暂时中断，正在自动重连（第 1\/3 次）/);
  await click(button(host,"查看明细"));assert.match(textOf(host.host),/模型连接暂时中断/);
  ai.activeJob.value={...ai.activeJob.value,status:"FAILED",errorCode:"STUDIO_MODEL_TIMEOUT",errorMessage:"模型响应超时，本轮未保存新的创作结果"};await settle();
- assert.doesNotMatch(textOf(host.host),/正在自动重连/);assert.match(textOf(host.host),/模型响应超时/);
+ assert.doesNotMatch(textOf(host.host),/正在自动重连|模型响应超时/);await click(button(host,"查看中断原因"));assert.match(textOf(host.host),/模型响应超时/);
 });
 test("制作进度逐项显示三类对象及排队处理中完成状态，详情由用户展开",async context=>{
  const {ai,calls}=aiFixture();
@@ -64,17 +64,18 @@ test("旧文字结果与当前本地分镜冲突时归属原任务详情，不�
  ai.resultError.value="分镜生成期间剧本、设定、模板或镜头已变化，原结果已保留";ai.resultSourceChanged=ref(true);ai.canApply.value=false;
  const activity=Array.from({length:5},(_,id)=>({id:String(id),kind:"character",name:"设定"+id,description:"已经完成",state:"DONE"}));
  const host=await mountComponent(context,Progress,{ai,activity,pipelineRunning:false,pipelineStatus:"5 / 5 · 设定已完成",flowStatus:""});
- assert.match(textOf(host.host),/5 \/ 5.*设定已完成/);assert.match(textOf(host.host),/较早的文字任务 #105 结果待核对/);
+ assert.doesNotMatch(textOf(host.host),/5 \/ 5.*设定已完成/);assert.match(textOf(host.host),/较早的文字任务结果待核对/);
  assert.doesNotMatch(textOf(host.host),/分镜生成期间/);assert.equal(host.nodes().some(node=>node.props.role==="alert"),false);
- await click(button(host,"较早的文字任务 #105 结果待核对"));
- assert.match(textOf(host.host),/#105/);assert.match(textOf(host.host),/分镜生成期间/);assert.equal(ai.canApply.value,false);
+ await click(button(host,"较早的文字任务结果待核对"));
+ assert.doesNotMatch(textOf(host.host),/#105/);assert.match(textOf(host.host),/分镜生成期间/);assert.equal(ai.canApply.value,false);
 });
 
-test("真实文字任务失败仍直接展示错误，不被历史来源提示隐藏",async context=>{
+test("真实文字任务失败保留唯一可操作摘要，原因仅主动展开且不冒称历史成功",async context=>{
  const {ai}=aiFixture();ai.activeJob.value={taskId:106,operation:"STORYBOARD",status:"FAILED",sourceScript:"原剧本",createdAt:"2026-10-29T07:12:00Z",updatedAt:"2026-10-29T07:12:57Z"};
  ai.error.value="模型服务暂时不可用";ai.resultSourceChanged=ref(false);
  const host=await mountComponent(context,Progress,{ai,activity:[],pipelineRunning:false,pipelineStatus:"",flowStatus:""});
- assert.match(textOf(host.host),/模型服务暂时不可用/);assert.doesNotMatch(textOf(host.host),/较早的文字任务/);
+ assert.match(textOf(host.host),/编排分镜未完成/);assert.doesNotMatch(textOf(host.host),/模型服务暂时不可用|较早的文字任务/);
+ await click(button(host,"查看原因"));assert.match(textOf(host.host),/模型服务暂时不可用/);
  assert.equal(host.nodes().some(node=>node.props.role==="alert"),true);
 });
 
@@ -109,17 +110,17 @@ test("失败与已取消的分镜可显式重试，不自动提交，其他任�
  assert.equal(button(host,"重试生成分镜"),undefined);assert.equal(retries,2);
 });
 
-test("同一失败原因在折叠和展开时均只展示一次，保留不同的可行动错误",async context=>{
+test("同一失败原因默认不占正文，展开只展示一次且保留不同可行动错误",async context=>{
  const {ai}=aiFixture();const message="本轮文字任务未完成，原草稿未修改；已产生的用量按实际结算";
  ai.activeJob.value={taskId:149,operation:"STORYBOARD",status:"FAILED",errorMessage:message,sourceScript:"原剧本",createdAt:"2026-10-30T05:31:20Z",updatedAt:"2026-10-30T05:41:20Z"};
  ai.error.value=message;ai.resultError.value=` ${message} `;
  const host=await mountComponent(context,Progress,{ai,activity:[],pipelineRunning:false,pipelineStatus:"",flowStatus:""});
- const errors=()=>host.nodes().filter(node=>node.tag==="p"&&node.props.role==="alert").map(textOf);
- assert.deepEqual(errors(),[message]);await click(button(host,"查看明细"));
+ const errors=()=>host.nodes().find(node=>node.props["aria-label"]==="任务未完成原因")?.children.filter(node=>node.tag==="p").map(textOf)??[];
+ assert.deepEqual(errors(),[]);assert.equal(host.nodes().filter(node=>node.props.role==="alert").length,1);await click(button(host,"查看原因"));
  assert.deepEqual(errors(),[message]);
  ai.error.value="本机保存不可用，请恢复存储后再重试";await settle();
  assert.deepEqual(errors(),[message,"本机保存不可用，请恢复存储后再重试"]);
- await click(button(host,"收起进度"));assert.equal(errors().length,2);
+ await click(button(host,"收起原因"));assert.equal(errors().length,0);
 });
 
 const assetActivity=state=>Array.from({length:6},(_,index)=>({id:`setting-${index}`,kind:index<2?"character":index<4?"scene":"prop",
@@ -173,7 +174,7 @@ test("终态网络中断中性显示、原因按需查看，不改变失败状�
   const {ai}=aiFixture();ai.activeJob.value={taskId:199,operation:"STORYBOARD",status:"FAILED",sourceScript:"原稿",errorCode:"STUDIO_MODEL_TIMEOUT",errorMessage:"上游响应超时，尚未保存新分镜"};
   ai.error.value="上游响应超时，尚未保存新分镜";
   const host=await mountComponent(context,Progress,{ai,activity:[],pipelineRunning:false,pipelineStatus:"",flowStatus:""});
-  assert.match(textOf(host.host),/本次生成暂时中断/);assert.match(textOf(host.host),/查看中断原因/);assert.match(textOf(host.host),/上游响应超时/);
+  assert.match(textOf(host.host),/本次生成暂时中断/);assert.match(textOf(host.host),/查看中断原因/);assert.doesNotMatch(textOf(host.host),/上游响应超时/);await click(button(host,"查看中断原因"));assert.match(textOf(host.host),/上游响应超时/);
   assert.equal(ai.activeJob.value.status,"FAILED");assert.equal(host.nodes().some(n=>n.props.role==="alert"),false);
   for(const errorCode of ["UPSTREAM_AUTH_FAILED","PRICE_NOT_READY","INSUFFICIENT_CREDITS","TEXT_BUDGET_EXHAUSTED","VERSION_CONFLICT"]){
     ai.activeJob.value={...ai.activeJob.value,errorCode,errorMessage:"需要修正配置或当前版本"};ai.error.value="需要修正配置或当前版本";await settle();

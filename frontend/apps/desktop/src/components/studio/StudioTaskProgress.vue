@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import VIcon from "@/components/common/VIcon.vue";
 import TaskRecoveryAction from "@/components/common/TaskRecoveryAction.vue";
+import StudioTaskFailure from "./StudioTaskFailure.vue";
 import type { StudioAiController } from "@/composables/use-studio-ai";
 import { STUDIO_TASK_LABELS, studioTaskSubject, studioTaskStatus } from "@/creation/studio-task-display";
 import { dateTime } from "@/utils/format";
@@ -13,6 +14,7 @@ const props = defineProps<{ ai: StudioAiController; pipelineRunning: boolean; pi
   activity: { id: string; kind: CreationAssetKind; name: string; description: string; state: string }[] }>();
 const emit = defineEmits<{ retryStoryboard: []; recoverAssets: []; verifyAssets: []; retryAssets: [] }>();
 const job = computed(() => props.ai.activeJob.value);
+const failedJob = computed(() => !!job.value && ["FAILED","CANCELLED"].includes(job.value.status));
 const interrupted = computed(() => interruptedTask(job.value));
 const pipelineFocus = computed(() => props.pipelineRecoverable || props.pipelineRecovering
   || !!props.activity.length && (props.pipelineRunning || props.pipelinePending));
@@ -49,31 +51,33 @@ const canRetryStoryboard = computed(() => !!job.value && ["STORYBOARD", "STORYBO
   && ["FAILED", "CANCELLED"].includes(job.value.status) && !active.value && !pipelineFocus.value && !props.ai.preparingResult.value
   && !props.ai.applying.value && !props.ai.locked?.value && !props.ai.receiptBlocked?.value && !props.ai.uncertain?.value);
 function retryStoryboard() { if (canRetryStoryboard.value) emit("retryStoryboard"); }
-const taskErrors = computed(() => [...new Set([job.value?.errorMessage, props.ai.resultError.value, props.ai.error.value]
+const taskErrors = computed(() => pipelineFocus.value ? [] : [...new Set([job.value?.errorMessage, props.ai.resultError.value, props.ai.error.value]
   .map(message => message?.trim() ?? "").filter(message => !!message
     && !(retainedSourceConflict.value && !expanded.value && message === props.ai.resultError.value.trim())))]);
 const heading = computed(() => pipelineFocus.value
   ? props.pipelineRecovering ? "正在找回设定图" : hasVerifyingAssets.value ? "正在核实设定图结果"
     : failedAssets.value.length && !props.pipelineRunning ? "部分设定图未完成" : props.flowStatus || props.pipelineStatus || "正在生成设定图"
-  : props.flowStatus || (job.value && active.value ? STUDIO_TASK_LABELS[job.value.operation] : "")
+  : (job.value ? STUDIO_TASK_LABELS[job.value.operation] : "") || props.flowStatus
   || props.pipelineStatus || (job.value ? STUDIO_TASK_LABELS[job.value.operation] : STUDIO_TASK_LABELS[props.ai.operation?.value ?? ""] || "创作任务"));
 const kindLabel = { character: "角色", scene: "场景", prop: "物品" };
 const stateLabel:Record<string,string> = { DONE:"已回填并固定", FAILED:"生成失败", FILLING:"正在回填", RUNNING:"已提交，处理中",
   QUEUED:"等待制作", VERIFYING:"正在核实原请求", RECOVERING:"正在找回原结果", PAUSED:"已暂停" };
 const done = computed(() => props.activity.filter(item=>item.state==="DONE").length);
-const visible = computed(() => !!job.value || !!props.activity.length || !!props.flowStatus || pipelineFocus.value || !!props.ai.descriptionTarget?.value || props.ai.loading.value || props.ai.starting.value || !!props.ai.error.value);
+const visible = computed(() => (!props.ai.open?.value || pipelineFocus.value) && (!!job.value || !!props.activity.length || !!props.flowStatus || pipelineFocus.value || !!props.ai.descriptionTarget?.value || props.ai.loading.value || props.ai.starting.value || !!props.ai.error.value));
 </script>
 
 <template>
-  <section v-if="visible" class="studio-task-progress" aria-label="当前项目制作进度">
+  <section v-if="visible" class="studio-task-progress" aria-label="创作任务与制作进度">
+    <StudioTaskFailure v-if="failedJob && !pipelineFocus" :controller="ai" :can-retry="canRetryStoryboard || ai.canRetryFailed?.value" :retry-label="canRetryStoryboard ? '重试生成分镜' : undefined" @retry="canRetryStoryboard ? retryStoryboard() : ai.retryFailed()" />
+    <template v-else>
     <div class="progress-heading">
       <span v-if="active || ai.preparingResult.value" class="task-spinner" aria-hidden="true" />
       <VIcon v-else :name="interrupted ? 'info' : ai.error.value || ai.resultError.value && !retainedSourceConflict || job?.status==='FAILED' ? 'alert' : job?.status==='SUCCEEDED' || activity.length && done===activity.length ? 'check-circle' : 'layers'" :size="16" />
       <strong>{{ heading }}</strong>
       <span v-if="pipelineFocus && activity.length" class="subject">已完成 {{ done }} / {{ activity.length }}</span>
       <span v-else-if="job && active" class="subject">{{ studioTaskSubject(job) }}<template v-if="elapsed"> · 已等待 {{ elapsed }}</template></span>
-      <span v-else-if="activity.length" class="subject">已完成 {{ done }} / {{ activity.length }}</span>
       <span v-else-if="job" class="subject">{{ studioTaskSubject(job) }} · {{ studioTaskStatus(job,ai.appliedTaskIds.value.has(job.taskId)) }}</span>
+      <span v-else-if="activity.length" class="subject">已完成 {{ done }} / {{ activity.length }}</span>
       <button v-if="canRetryStoryboard" type="button" class="btn primary sm" @click="retryStoryboard"><VIcon name="refresh" :size="14" />重试生成分镜</button>
       <button v-else-if="ai.canRetryFailed?.value" type="button" class="btn sm" @click="ai.retryFailed()">按当前草稿重试</button>
       <button v-if="pipelineRecoverable || pipelineRecovering" type="button" class="btn sm" :disabled="pipelineRunning || pipelineRecovering" @click="recoverAssets"><VIcon name="refresh" :size="14" />{{ pipelineRecovering ? '正在找回设定图…' : '核实并找回设定图' }}</button>
@@ -85,14 +89,14 @@ const visible = computed(() => !!job.value || !!props.activity.length || !!props
     </div>
     <p v-if="pipelineStatusDetails" class="live-progress" role="status" aria-label="设定图任务状态">{{ pipelineStatusDetails }}</p>
     <p v-if="ai.connectionMessage?.value" class="live-progress" role="status">{{ ai.connectionMessage.value }}</p>
-    <TaskRecoveryAction v-if="job" :task-id="job.taskId" :status="job.status" :disabled="ai.starting.value || ai.polling?.value" @refreshed="ai.resume(job.taskId)" />
+    <TaskRecoveryAction v-if="job && !pipelineFocus" :task-id="job.taskId" :status="job.status" :disabled="ai.starting.value || ai.polling?.value" @refreshed="ai.resume(job.taskId)" />
     <p v-if="!pipelineFocus && active && job?.progressText && !expanded" class="live-progress" role="status">{{ job.progressText }}</p>
     <template v-if="interrupted && job"><p class="live-progress" role="status">{{ interruptionTitle(job) }}</p><details v-if="taskErrors.length" class="interruption-details"><summary>查看中断原因</summary><p v-for="message in taskErrors" :key="message">{{ message }}</p></details></template>
     <template v-else><p v-for="message in taskErrors" :key="message" class="task-error" role="alert">{{ message }}</p></template>
-    <p v-if="retainedSourceConflict && !expanded" class="retained-result-note"><button class="link-btn" @click="expanded=true">较早的文字任务 #{{ job?.taskId }} 结果待核对</button></p>
+    <p v-if="retainedSourceConflict && !expanded" class="retained-result-note"><button class="link-btn" @click="expanded=true">较早的文字任务结果待核对</button></p>
     <div v-if="expanded || descriptionReady" class="progress-detail">
-      <div v-if="job" class="text-task">
-        <div class="task-meta"><strong>{{ studioTaskSubject(job) }} · {{ STUDIO_TASK_LABELS[job.operation] }}</strong><span>#{{ job.taskId }} · {{ ai.preparingResult.value ? '正在校验生成结果' : studioTaskStatus(job,ai.appliedTaskIds.value.has(job.taskId)) }}</span></div>
+      <div v-if="job && !pipelineFocus" class="text-task">
+        <div class="task-meta"><strong>{{ studioTaskSubject(job) }} · {{ STUDIO_TASK_LABELS[job.operation] }}</strong><span>{{ ai.preparingResult.value ? '正在校验生成结果' : studioTaskStatus(job,ai.appliedTaskIds.value.has(job.taskId)) }}</span></div>
         <p>提交 {{ dateTime(job.createdAt) }}<template v-if="job.updatedAt!==job.createdAt"> · 更新 {{ dateTime(job.updatedAt) }}</template></p>
         <p v-if="active && job.progressText" class="live-progress" role="status">{{ job.progressText }}</p>
         <details v-if="!description"><summary>本次使用的剧本</summary><p class="source">{{ job.sourceScript }}</p></details>
@@ -102,13 +106,14 @@ const visible = computed(() => !!job.value || !!props.activity.length || !!props
           <div class="result-actions"><button class="btn primary sm" :disabled="!ai.canApply.value" @click="ai.applyResult()">{{ ai.applying.value ? '正在应用…' : '应用描述' }}</button><button class="btn ghost sm" @click="ai.discardDescriptionPreview()">保留原描述</button></div>
         </div>
       </div>
-      <ol v-if="activity.length" class="asset-activity" aria-label="设定图制作明细">
+      <ol v-if="activity.length && (pipelineFocus || !job)" class="asset-activity" aria-label="设定图制作明细">
         <li v-for="item in activity" :key="item.id" :data-state="item.state">
           <VIcon :name="item.state==='DONE' ? 'check-circle' : item.state==='FAILED' ? 'alert' : item.kind==='character' ? 'users' : item.kind==='scene' ? 'image' : 'layers'" :size="16" />
           <div><strong>{{ kindLabel[item.kind] }} · {{ item.name }}</strong><p>{{ item.description || '根据当前剧本设定制作' }}</p></div><span>{{ stateLabel[item.state] || item.state }}</span>
         </li>
       </ol>
     </div>
+    </template>
   </section>
 </template>
 

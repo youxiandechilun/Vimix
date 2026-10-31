@@ -291,6 +291,47 @@ class CreationStudioAiServiceTest {
         assertEquals("error",result.path("diagnostics").get(0).path("severity").asString());assertEquals(42,service.run(7,4,request).taskId());
         verify(billing,times(1)).authorize(notNull());verify(units,times(1)).start(any());verify(documents,never()).update(anyLong(),anyLong(),anyString(),any());
     }
+    @Test void legacyCandidateIsReadOnlyAndKeepsHistoricalFailureAndFrozenAuthoringBindings() {
+        prepareLegacyCandidate();Row before=saved.get();TaskRow failed=task.get();
+        clearInvocations(billing,units,documents,tasks,rows,creation);
+        var job=service.get(7,4,42);
+        assertEquals("FAILED",job.status());assertEquals("STUDIO_RESULT_INVALID",job.errorCode());
+        var candidate=(Map<?,?>)job.result().get("validatedRecoveredResult");assertNotNull(candidate);
+        assertEquals(1,((List<?>)candidate.get("shots")).size());
+        var scope=(Map<?,?>)((Map<?,?>)candidate.get("compatibility")).get("sourceScope");
+        assertEquals(List.of(),scope.get("shots"));assertNotNull(scope.get("assets"));assertNotNull(scope.get("settings"));
+        var metadata=(Map<?,?>)job.result().get("recoveryCandidate");
+        assertEquals(42L,metadata.get("taskId"));assertEquals(2L,metadata.get("sourceRevision"));
+        assertEquals(com.vimix.common.auth.Tokens.sha256(before.sourceDocument()),metadata.get("sourceFingerprint"));
+        assertEquals(com.vimix.common.auth.Tokens.sha256((String)job.result().get("modelResponse")),metadata.get("modelResponseSha256"));
+        assertEquals(before,saved.get());assertSame(failed,task.get());
+        assertFalse(json.readTree(saved.get().resultJson()).has("validatedRecoveredResult"));
+        verify(rows,never()).result(anyLong(),anyString(),any());verify(tasks,never()).updateStatus(anyLong(),anyString(),any(),any(),any());
+        verifyNoInteractions(billing,units,documents,creation);
+    }
+    @Test void sdkFailureOrUnrelatedCompletedUnitCanNeverAdvertiseALegacyCandidate() {
+        prepareLegacyCandidate();
+        for(var unit:List.of(new AgentUnitRow("u",7,42,4L,"STUDIO","hash","FAILED",null,null,null,null,null,null,null,false,null,now,now),
+                new AgentUnitRow("u",8,42,4L,"STUDIO","hash","COMPLETED",null,null,null,null,null,null,null,false,null,now,now),
+                new AgentUnitRow("u",7,99,4L,"STUDIO","hash","COMPLETED",null,null,null,null,null,null,null,false,null,now,now),
+                new AgentUnitRow("u",7,42,5L,"STUDIO","hash","COMPLETED",null,null,null,null,null,null,null,false,null,now,now))) {
+            when(tasks.unitByTask(42)).thenReturn(Optional.of(unit));
+            assertFalse(service.get(7,4,42).result().containsKey("validatedRecoveredResult"));
+            assertFalse(service.get(7,4,42).result().containsKey("recoveryCandidate"));
+        }
+    }
+    private void prepareLegacyCandidate() {
+        compatibleDocument();service.run(7,4,new RunRequest("STORYBOARD",2,"request_test_1",10L,20L,"high",30L));
+        var shot=new LinkedHashMap<String,Object>();shot.put("title","动作");shot.put("scene","未指定场景");shot.put("visual","起身跳舞");
+        shot.put("durationSeconds",6);shot.put("characters",List.of());shot.put("props",List.of());shot.put("characterLooks",Map.of());
+        shot.put("shotSize","中景");shot.put("camera","固定");shot.put("cameraPosition","平视");shot.put("startState","尚未起身");shot.put("endState","已经跳舞");shot.put("transition","rebuild");
+        shot.put("sources",List.of(Map.of("beatId","beat-1","start",0,"end",4,"startSeconds",0,"endSeconds",6)));
+        String raw=json.writeValueAsString(Map.of("shots",List.of(shot),"warnings",List.of()))+"\n附加说明不属于原结构。";
+        Row row=saved.get();saved.set(new Row(row.taskId(),row.projectId(),row.operation(),row.sourceRevision(),row.requestHash(),row.sourceDocument(),
+                json.writeValueAsString(Map.of("modelResponse",raw,"modelResponseTruncated",false)),row.createdAt(),row.updatedAt()));
+        task.set(copy(task.get(),"FAILED","STUDIO_RESULT_INVALID","结构未通过"));
+        when(tasks.unitByTask(42)).thenReturn(Optional.of(new AgentUnitRow("u",7,42,4L,"STUDIO","hash","COMPLETED",null,null,null,null,null,null,null,false,null,now,now)));
+    }
     private Map<String,Object> compatibleDocument() {
         var value=new LinkedHashMap<String,Object>();value.put("script","起身跳舞");value.put("analysedScript","起身跳舞");value.put("beats",CompatibleStoryboardPolicy.canonicalBeats("起身跳舞"));value.put("assets",List.of());value.put("shots",List.of());
         value.put("settings",Map.of("durationSeconds",15,"visualStyle","水彩","video",Map.of("voiceReferences",List.of("https://private.invalid/voice"))));

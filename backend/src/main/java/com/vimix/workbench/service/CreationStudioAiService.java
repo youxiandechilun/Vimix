@@ -295,8 +295,24 @@ public class CreationStudioAiService implements CompletionHandler {
         var source=json.readValue(row.sourceDocument(),MAP);
         String prefix="studio:"+projectId+":";
         String clientRequestId=task.idempotencyKey().startsWith(prefix)?task.idempotencyKey().substring(prefix.length()):null;
+        Map<String,Object> result=row.resultJson()==null?null:json.readValue(row.resultJson(),MAP);
+        if(result!=null) {
+            result.remove("validatedRecoveredResult");result.remove("recoveryCandidate");
+            if("STUDIO".equals(task.taskType())&&"FAILED".equals(task.status())&&"STUDIO_RESULT_INVALID".equals(task.errorCode())) {
+                var unit=task.sdkUnitId()==null?tasks.unitByTask(task.id()):tasks.unit(task.sdkUnitId());
+                if(unit.filter(value->value.taskId()==task.id()&&value.userId()==userId&&java.util.Objects.equals(value.projectId(),task.projectId())
+                        &&(task.sdkUnitId()==null||task.sdkUnitId().equals(value.unitId()))
+                        &&"STUDIO".equals(value.purpose())&&"COMPLETED".equals(value.status())).isPresent())
+                    LegacyStudioResultCandidate.recover(row.operation(),row.sourceDocument(),result).ifPresent(candidate->{
+                        result.put("validatedRecoveredResult",candidate);
+                        result.put("recoveryCandidate",Map.of("kind","legacy-single-json-v1","taskId",task.id(),"sourceRevision",row.sourceRevision(),
+                                "sourceFingerprint",Tokens.sha256(row.sourceDocument()),"modelResponseSha256",Tokens.sha256((String)result.get("modelResponse")),
+                                "message","已按原任务冻结的原文、素材和当前结构校验找回候选；可先查看，应用前仍须核对当前草稿是否变化"));
+                    });
+            }
+        }
         return new Job(task.id(),projectId,clientRequestId,row.operation(),row.sourceRevision(),(String)source.get("script"),task.status(),
-                task.modelConfigId(),task.priceVersionId(),task.isDev(),row.resultJson()==null?null:json.readValue(row.resultJson(),MAP),
+                task.modelConfigId(),task.priceVersionId(),task.isDev(),result,
                 task.errorCode(),safeError(task),row.createdAt(),task.updatedAt(),
                 descriptionOperation(row.operation())?snapshotTarget(source.get("targetAsset")):null,
                 refinement(row.operation())?maps(source.get("targetShots")):null,

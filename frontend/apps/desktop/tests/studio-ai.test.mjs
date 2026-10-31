@@ -7,9 +7,11 @@ const server = await componentServer(resolve(import.meta.dirname, ".."), { hoist
 after(() => server.close());
 const { useStudioAi } = await server.ssrLoadModule("/src/composables/use-studio-ai.ts");
 const StudioAiPanel = (await server.ssrLoadModule("/src/components/studio/StudioAiPanel.vue")).default;
+const StudioTaskProgress = (await server.ssrLoadModule("/src/components/studio/StudioTaskProgress.vue")).default;
 const CastStudio = (await server.ssrLoadModule("/src/components/studio/CastStudio.vue")).default;
 const { modelApi } = await server.ssrLoadModule("/src/api/modules.ts");
 const { ApiError } = await server.ssrLoadModule("/src/api/http.ts");
+const {prepareStudioAiApplication,recoveredStudioAiValidationJob,appliedStudioAiStoryboardMatches}=await server.ssrLoadModule("/src/creation/studio-ai-result.ts");
 const { emptyStudio } = await server.ssrLoadModule("/src/creation/studio-document.ts");
 const { parseScreenplay, buildStoryboards } = await server.ssrLoadModule("/src/creation/algorithms.ts");
 const button = (view, label) => view.nodes().find(node => node.tag === "button" && textOf(node).trim() === label);
@@ -45,7 +47,7 @@ async function setup(context, overrides = {}) {
       save: async () => { calls.save++; if (overrides.save) return overrides.save({ revision, document }); revision.value++; return true; },
       apply: async (application, task) => { calls.apply.push({ application, task }); if (overrides.apply) await overrides.apply(application, task); },
     });
-    return () => h(StudioAiPanel, { controller: ai });
+    return () => overrides.withProgress?h("div",[h(StudioTaskProgress,{ai,pipelineRunning:false,pipelineStatus:"",flowStatus:"",activity:[{id:"setting",kind:"scene",name:"已完成设定",description:"保留的场景",state:"DONE"}]}),h(StudioAiPanel,{controller:ai})]):h(StudioAiPanel, { controller: ai });
   } });
   const view = await mountComponent(context, Harness, {});
   return { view, ai, ownerId, projectId, revision, document, calls, storage };
@@ -481,9 +483,9 @@ test("原生来源标记决定REFINE路由，兼容快照保真实targets，真�
   });
 });
 
-test("兼容模型失败原回包只读保留可查看，不自动纠错再收费",async context=>{
+test("兼容模型失败原回包保留在任务数据，普通页不转储JSON且不自动纠错收费",async context=>{
   const raw="  上游非法JSON {shots:[ \n完整诊断留存  ",state=await setup(context,{options:{originalWorkflowOnly:true},run:async(_id,input)=>job(input,{status:"FAILED",result:{modelResponse:raw,modelResponseTruncated:true},errorCode:"MODEL_VALIDATION",errorMessage:"分镜结果未通过来源检查"})});
-  await state.ai.show("STORYBOARD_SPLIT");await state.ai.start();await flush();assert.equal(state.ai.canApply.value,false);assert.equal(state.calls.run.length,1);assert.equal(state.calls.apply.length,0);assert.equal(labelled(state.view,"原始模型回复").props.value,raw);assert.ok([true,""].includes(labelled(state.view,"原始模型回复").props.readonly));assert.match(textOf(state.view.host),/原始回复（部分）/);assert.match(textOf(state.view.host),/分镜结果未通过来源检查/);assert.equal(state.ai.canResumeContinuation.value,false);
+  await state.ai.show("STORYBOARD_SPLIT");await state.ai.start();await flush();assert.equal(state.ai.canApply.value,false);assert.equal(state.calls.run.length,1);assert.equal(state.calls.apply.length,0);assert.equal(state.ai.activeJob.value.result.modelResponse,raw);assert.equal(labelled(state.view,"原始模型回复"),undefined);assert.doesNotMatch(textOf(state.view.host),/上游非法JSON|原始回复/);await click(button(state.view,"查看原因"));assert.match(textOf(state.view.host),/分镜结果未通过来源检查/);assert.equal(state.ai.canResumeContinuation.value,false);
 });
 
 function compatibleJob(state,input){
@@ -494,6 +496,82 @@ function compatibleJob(state,input){
     compatibility:{version:1,origin:"VIMIX_COMPAT",operation:input.operation,stage:"DIRECT",planningDurationSeconds:15,maxShotDurationSeconds:6,videoCapabilityKnown:true,
       sourceScope:{assets:document.assets,settings:document.settings,shots:document.shots}}}});
 }
+
+function retainedCandidate(state,taskId=90){
+ const request={operation:"STORYBOARD",expectedRevision:3,textModelId:3,priceVersionId:7,clientRequestId:"retained_original_request"},successful=compatibleJob(state,request);
+ return{...successful,taskId,status:"FAILED",errorCode:"STUDIO_RESULT_INVALID",errorMessage:"原结果未通过当时的结构校验，原稿未修改",result:{modelResponse:"原始回复与历史尾注保持不变",validatedRecoveredResult:successful.result,
+   recoveryCandidate:{kind:"legacy-single-json-v1",taskId,sourceRevision:3,sourceFingerprint:"a".repeat(64),modelResponseSha256:"b".repeat(64),message:"可预览后手动应用"}}};
+}
+
+test("失败任务原结果候选只读预览不收费，独立手动应用保留FAILED并防止重复应用",async context=>{
+ let state,answer;state=await setup(context,{get:async()=>answer,apply:async(application,task)=>{
+  assert.equal(task.status,"FAILED");state.document.value={...state.document.value,assets:application.assets,beats:application.beats,shots:application.shots,originalStoryboard:application.originalStoryboard,storyboardGroups:application.storyboardGroups,storyboardSourceScript:application.sourceScript,
+    calibrationRecords:[{taskId:task.taskId,operation:task.operation,sourceScript:task.sourceScript,createdAt:task.updatedAt,warnings:[],applicationSource:"RECOVERED_RESULT"}]};
+ }});answer=retainedCandidate(state);const raw=JSON.stringify(answer),before=JSON.stringify(state.document.value);
+ await state.ai.resume(90,{history:true});assert.equal(state.ai.hasRecoveredResult.value,true);assert.equal(state.ai.application.value,null);assert.equal(state.ai.canApply.value,false);
+ assert.equal(await state.ai.applyRecoveredResult(),false);assert.equal(state.calls.apply.length,0);
+ state.ai.previewRecoveredResult();await flush();assert.equal(JSON.stringify(state.document.value),before);assert.equal(state.ai.canApplyRecovered.value,true);
+ assert.equal(await state.ai.applyRecoveredResult(),true);assert.equal(state.ai.activeJob.value.status,"FAILED");assert.equal(JSON.stringify(answer),raw);
+ assert.equal(state.document.value.calibrationRecords[0].applicationSource,"RECOVERED_RESULT");assert.equal(await state.ai.applyRecoveredResult(),false);
+ assert.equal(state.calls.apply.length,1);assert.equal(state.calls.run.length,0);assert.equal(state.calls.quote.length,0);assert.equal(state.calls.save,0);
+ const reopened=await setup(context,{get:async()=>answer});reopened.document.value=JSON.parse(JSON.stringify(state.document.value));await reopened.ai.resume(90);
+ assert.equal(reopened.ai.appliedTaskIds.value.has(90),true);assert.equal(reopened.ai.activeJob.value.status,"FAILED");assert.equal(reopened.ai.canApplyRecovered.value,false);
+});
+
+test("旧候选来源零镜而当前已有分镜时仍可预览，应用被来源保护禁用且文档不变",async context=>{
+ let answer;const state=await setup(context,{get:async()=>answer});answer=retainedCandidate(state);
+ state.document.value.shots=buildStoryboards(state.document.value.beats,{targetDurationSeconds:6});const before=JSON.stringify(state.document.value);
+ await state.ai.resume(90,{history:true});state.ai.previewRecoveredResult();await flush();assert.ok(state.ai.recoveredResult.value.shots.length);
+ assert.match(state.ai.recoveredResultError.value,/已变化/);assert.equal(state.ai.canApplyRecovered.value,false);assert.equal(await state.ai.applyRecoveredResult(),false);
+ assert.equal(JSON.stringify(state.document.value),before);assert.equal(state.calls.apply.length,0);assert.equal(state.calls.run.length,0);assert.equal(state.calls.quote.length,0);
+ state.ai.close();assert.equal(state.ai.recoveredPreviewOpen.value,false);
+});
+
+test("已查看的过期候选且没有当前成功证明时仍能手动新授权重试，双击只产生一次新键",async context=>{
+ let answer;const state=await setup(context,{get:async()=>answer,run:async(_id,input)=>({...job(input),taskId:91})});answer=retainedCandidate(state);const retained=JSON.stringify(answer);
+ state.document.value.shots=buildStoryboards(state.document.value.beats,{targetDurationSeconds:6});const before=JSON.stringify(state.document.value);
+ await state.ai.resume(90,{history:true});state.ai.previewRecoveredResult();await flush();assert.equal(state.ai.canApplyRecovered.value,false);
+ const retry=button(state.view,"按当前草稿重试");assert.ok(retry);assert.ok(button(state.view,"调整设置"));retry.props.onClick();retry.props.onClick();
+ await until(()=>state.calls.run.length===1);assert.notEqual(state.calls.run[0].input.clientRequestId,answer.clientRequestId);assert.equal(state.ai.activeJob.value.taskId,91);
+ assert.equal(JSON.stringify(answer),retained);assert.equal(JSON.stringify(state.document.value),before);assert.equal(state.calls.apply.length,0);
+});
+
+test("候选身份、版本与hash严格绑定，数组或带额外前后缀的hash不能冒充可用结果",async context=>{
+ const state=await setup(context),original=retainedCandidate(state);assert.ok(recoveredStudioAiValidationJob(original));
+ for(const patch of [{taskId:91},{sourceRevision:4},{kind:"other"},{sourceFingerprint:"x"+"a".repeat(64)},{modelResponseSha256:"b".repeat(64)+"x"},{sourceFingerprint:["a".repeat(64)]},{modelResponseSha256:null}]){
+  const changed=JSON.parse(JSON.stringify(original));Object.assign(changed.result.recoveryCandidate,patch);assert.equal(recoveredStudioAiValidationJob(changed),null);
+ }
+ assert.equal(recoveredStudioAiValidationJob({...original,status:"RUNNING"}),null);assert.equal(recoveredStudioAiValidationJob({...original,errorCode:"UPSTREAM_UNAVAILABLE"}),null);
+});
+
+test("历史失败与严格已应用当前分镜隔离，只读核实不切历史；查看当前仅切视图",async context=>{
+ let old,current,viewed=0;const state=await setup(context,{get:async(_id,id)=>id===159?old:current,options:{viewCurrentStoryboard:()=>viewed++}});
+ old=retainedCandidate(state,159);current={...compatibleJob(state,{operation:"STORYBOARD",expectedRevision:3,textModelId:3,priceVersionId:7}),taskId:160};
+ const source=JSON.parse(JSON.stringify(state.document.value)),applied=prepareStudioAiApplication(current,source);
+ state.document.value={...source,assets:applied.assets,beats:applied.beats,shots:applied.shots,originalStoryboard:applied.originalStoryboard,storyboardGroups:applied.storyboardGroups,storyboardSourceScript:source.script,
+  calibrationRecords:[{taskId:160,operation:"STORYBOARD",sourceScript:source.script,createdAt:current.updatedAt,warnings:[]}]};
+ const before=JSON.stringify(state.document.value);await state.ai.resume(159,{history:true});state.ai.reveal();await flush();assert.equal(state.ai.activeJob.value.taskId,159);assert.equal(state.ai.currentAppliedStoryboard.value.taskId,160);
+ assert.equal(JSON.stringify(state.document.value),before);assert.ok(button(state.view,"查看当前分镜"));assert.equal(button(state.view,"按当前草稿重试"),undefined);
+ assert.equal(state.ai.error.value,old.errorMessage);state.ai.connectionMessage.value="旧任务连接中断";
+ await click(button(state.view,"查看当前分镜"));assert.equal(viewed,1);assert.equal(state.ai.activeJob.value.taskId,160);assert.equal(JSON.stringify(state.document.value),before);
+ assert.equal(state.ai.error.value,"");assert.equal(state.ai.connectionMessage.value,"");state.ai.reveal();await flush();
+ assert.match(textOf(state.view.host),/已应用/);assert.doesNotMatch(textOf(state.view.host),/原结果未通过当时的结构校验|旧任务连接中断/);
+ await state.ai.resume(159,{history:true});state.ai.error.value="另一个新操作的错误";state.ai.viewCurrentStoryboard();await flush();
+ assert.equal(state.ai.error.value,"另一个新操作的错误","切当前只清旧任务自己的失败说明");assert.equal(JSON.stringify(state.document.value),before);
+ const urls=JSON.parse(before);urls.assets[0].imageUrl="/new-signed-address";assert.equal(appliedStudioAiStoryboardMatches(current,urls),true);
+ for(const mutate of [doc=>doc.shots[0].visual+="用户改写",doc=>doc.shots[0].timeline[0].endSeconds+=1,doc=>doc.assets[0].description+="改变",doc=>doc.settings.visualStyle="新风格",doc=>doc.script+="新原文",doc=>doc.calibrationRecords=[]]){
+  const changed=JSON.parse(before);mutate(changed);assert.equal(appliedStudioAiStoryboardMatches(current,changed),false);
+ }
+ const wrong=await state.ai.inspectJob(999);assert.equal(wrong,null,"同项目其它task也不能冒充请求的ID");assert.equal(state.calls.run.length,0);assert.equal(state.calls.quote.length,0);
+});
+
+for(const action of["newRequest","show"])test(`旧只读证明GET晚到遇到${action}新意图时作废，不恢复旧证据`,async context=>{
+ const gate=deferred();let answer;const state=await setup(context,{get:async()=>gate.promise});answer=compatibleJob(state,{operation:"STORYBOARD",expectedRevision:3,textModelId:3,priceVersionId:7});answer.taskId=160;
+ const source=JSON.parse(JSON.stringify(state.document.value)),applied=prepareStudioAiApplication(answer,source);
+ state.document.value={...source,assets:applied.assets,beats:applied.beats,shots:applied.shots,originalStoryboard:applied.originalStoryboard,storyboardSourceScript:source.script,calibrationRecords:[{taskId:160,operation:"STORYBOARD",sourceScript:source.script,createdAt:answer.updatedAt,warnings:[]}]};
+ const checking=state.ai.inspectAppliedStoryboard(160);await flush();if(action==="newRequest")state.ai.newRequest();else await state.ai.show("STORYBOARD");
+ gate.resolve(answer);assert.equal(await checking,null);assert.equal(state.ai.currentAppliedStoryboard.value,null);assert.equal(state.calls.run.length,0);
+});
 
 test("兼容分镜成功应用自身新镜头后不再将原快照不同误报为生成失败",async context=>{
   let state;state=await setup(context,{run:async(_id,input)=>compatibleJob(state,input),apply:async application=>{
@@ -601,6 +679,32 @@ test("只读恢复任务面板只查询模型和历史，不为导航准备新�
  const state=await setup(context);await state.ai.show("STORYBOARD",undefined,{background:true,readOnly:true});
  assert.equal(state.calls.recent.length,1);assert.equal(state.calls.quote.length,0);assert.equal(state.calls.run.length,0);
  assert.equal(state.ai.open.value,false);assert.equal(state.ai.canStart.value,true);
+});
+
+test("刷新后的任务设置与历史入口只读加载真实模型和最近任务，双击与重开不报价或提交",async context=>{
+ const history=job({operation:"STORYBOARD",expectedRevision:2,textModelId:3,priceVersionId:7},{taskId:89,status:"FAILED",errorMessage:"历史失败保留"});
+ const state=await setup(context,{withProgress:true,recent:async()=>[history]}),before=JSON.stringify(state.document.value);
+ const entry=button(state.view,"任务设置与历史");assert.ok(entry);entry.props.onClick();entry.props.onClick();await until(()=>state.ai.models.value.length>0);await flush();
+ assert.deepEqual(state.ai.models.value.map(item=>item.id),[3,4]);assert.equal(state.calls.recent.length,1);assert.equal(state.ai.recentJobs.value[0].taskId,89);
+ assert.doesNotMatch(textOf(state.view.host),/暂无可用文字模型/);assert.match(textOf(state.view.host),/最近任务|文字模型3/);assert.equal(state.ai.activeJob.value,null);
+ state.ai.close();state.ai.reveal();await flush();assert.equal(state.calls.recent.length,1);assert.equal(state.calls.quote.length,0);assert.equal(state.calls.run.length,0);assert.equal(state.calls.save,0);
+ assert.equal(JSON.stringify(state.document.value),before);
+});
+
+test("只读展开不会重置已选择的历史任务或错误，切项目后重新加载各自列表",async context=>{
+ let answer;const state=await setup(context,{get:async()=>answer,recent:async id=>[job({operation:"STORYBOARD",expectedRevision:2,textModelId:3,priceVersionId:7},{taskId:88,projectId:id,status:"SUCCEEDED"})]});
+ answer=retainedCandidate(state);await state.ai.resume(90,{history:true});const selected=state.ai.activeJob.value,previousError=state.ai.error.value;
+ state.ai.reveal();await flush();assert.equal(state.ai.activeJob.value,selected);assert.equal(state.ai.isHistoricalJob.value,true);assert.equal(state.ai.error.value,previousError);assert.equal(state.calls.recent.length,0);
+ state.projectId.value=9;await flush();state.ai.reveal();await until(()=>state.ai.models.value.length>0);await flush();
+ assert.equal(state.calls.recent.length,1);assert.equal(state.calls.recent[0].id,9);assert.equal(state.ai.recentJobs.value[0].projectId,9);assert.equal(state.ai.activeJob.value,null);
+ assert.equal(state.calls.quote.length,0);assert.equal(state.calls.run.length,0);
+});
+
+test("只读初次加载中收起再打开会重新查询，不受已取消请求影响且不新建授权",async context=>{
+ const pending=deferred();let reads=0;const state=await setup(context,{recent:async()=>++reads===1?pending.promise:[]});
+ state.ai.reveal();await until(()=>state.calls.recent.length===1);state.ai.close();pending.resolve([]);await flush();
+ assert.equal(state.ai.open.value,false);state.ai.reveal();await until(()=>state.calls.recent.length===2);await flush();
+ assert.equal(state.ai.models.value.length,2);assert.equal(state.ai.open.value,true);assert.equal(state.calls.quote.length,0);assert.equal(state.calls.run.length,0);
 });
 
 test("提交超时保留原收据并在后台使用同一请求键恢复，不重复保存或授权", async context => {

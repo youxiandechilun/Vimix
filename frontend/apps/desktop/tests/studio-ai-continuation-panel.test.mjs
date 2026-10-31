@@ -28,7 +28,7 @@ test("页内任务详情显示真实重连进展，终态隐藏原重试状态",
 });
 
 test("旧controller没有续轮字段时保持可用，历史成功任务不凭状态出现收费恢复入口",async context=>{
-  const ai=controller();ai.recentJobs.value=[{taskId:12,operation:"ORIGINAL_STORYBOARD_REORDER",status:"SUCCEEDED"}];const view=await mountComponent(context,Panel,{controller:ai});assert.match(textOf(view.host),/#12 · 重排问题镜头/);assert.match(textOf(view.host),/已完成，可查看结果/);assert.equal(button(view,"继续修正"),undefined);assert.equal(button(view,"停止后续修正"),undefined);assert.equal(view.nodes().some(node=>node.props["aria-label"]==="后续镜头修正"),false);
+  const ai=controller();ai.recentJobs.value=[{taskId:12,operation:"ORIGINAL_STORYBOARD_REORDER",status:"SUCCEEDED"}];const view=await mountComponent(context,Panel,{controller:ai});assert.match(textOf(view.host),/重排问题镜头/);assert.doesNotMatch(textOf(view.host),/#12|任务 #/);assert.match(textOf(view.host),/已完成，可查看结果/);assert.equal(button(view,"继续修正"),undefined);assert.equal(button(view,"停止后续修正"),undefined);assert.equal(view.nodes().some(node=>node.props["aria-label"]==="后续镜头修正"),false);
   await click(button(view,"刷新任务"));assert.deepEqual(ai.calls,[["resume",12]]);
 });
 
@@ -84,4 +84,20 @@ test("AI任务设置与结果始终在页面内，不创建遮罩或模态窗口
  assert.equal(textOf(view.body),"");
  await click(view.nodes().find(node=>node.props["aria-label"]==="收起任务详情"));
  assert.equal(ai.open.value,false);assert.equal(textOf(view.body),"");
+});
+
+test("原因和历史展开后查看原结果会先收起两者，候选直接可见且不提交或应用",async context=>{
+ const ai=controller({operation:ref("STORYBOARD"),locked:ref(false),hasRecoveredResult:ref(true),recoveredPreviewOpen:ref(false),
+  recoveredResult:ref({shots:[{title:"保留的第一镜",visual:"人物坐在书房，窗边暖光",durationSeconds:6,scene:"书房"}]}),
+  recoveredResultError:ref("当前分镜已变化，请先比较原结果"),canApplyRecovered:ref(false)});
+ ai.activeJob.value={...ai.activeJob.value,operation:"STORYBOARD",status:"FAILED",errorCode:"STUDIO_RESULT_INVALID",errorMessage:"原结果未通过当时的校验"};
+ ai.recentJobs.value=[ai.activeJob.value];ai.previewRecoveredResult=()=>{ai.calls.push("preview");ai.recoveredPreviewOpen.value=true;};
+ const view=await mountComponent(context,Panel,{controller:ai});
+ await click(button(view,"查看原因"));await click(button(view,"任务历史"));
+ assert.ok(view.nodes().some(node=>node.props["aria-label"]==="任务未完成原因"));assert.match(textOf(view.host),/最近任务/);
+ await click(button(view,"查看原结果"));
+ assert.equal(view.nodes().some(node=>node.props["aria-label"]==="任务未完成原因"),false);assert.doesNotMatch(textOf(view.host),/最近任务|原结果未通过当时的校验/);
+ assert.ok(view.nodes().some(node=>node.props["aria-label"]==="原结果候选预览"));assert.match(textOf(view.host),/原结果候选 · 1 镜|保留的第一镜/);
+ assert.equal(button(view,"查看原因").props["aria-expanded"],false);assert.equal(button(view,"任务历史").props["aria-expanded"],false);
+ assert.deepEqual(ai.calls,["preview"]);assert.equal(ai.activeJob.value.status,"FAILED");assert.equal(button(view,"应用找回结果").props.disabled,true);
 });

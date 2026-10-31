@@ -10,7 +10,7 @@ import { freezeOriginalCalibrationRequest,originalCalibrationSourceCurrent,decod
 import { buildOriginalReorderRequest, decodeOriginalReorderResponse, type FrozenOriginalReorderRequest } from "@/creation/original-repair-workflow";
 import { originalStudioApplication, validateOriginalStudioRequest, validateOriginalStudioMessages } from "@/creation/studio-original-operation";
 import { freezeOriginalDirectorRequest, portableOriginalTemplate, sameOriginalSnapshot } from "@/creation/studio-original-director";
-import { STUDIO_AI_OPERATIONS, StudioAiSourceConflictError, prepareStudioAiApplication, type StudioAiApplication, type StudioAiJob, type StudioAiOperation, type StudioAiDescriptionTarget,
+import { STUDIO_AI_OPERATIONS, StudioAiSourceConflictError, prepareStudioAiApplication, recoveredStudioAiValidationJob, appliedStudioAiStoryboardMatches, studioAiAuthoringKey, type StudioAiApplication, type StudioAiJob, type StudioAiOperation, type StudioAiDescriptionTarget,
   type StudioAiQuote, type StudioAiQuoteRequest, type StudioAiRunRequest } from "@/creation/studio-ai-result";
 import { validatedScriptCreationBrief, type ScriptCreationBrief } from "@/creation/script-creation";
 import { transientRequestFailure, recoveryDelay } from "@/utils/request-recovery";
@@ -34,6 +34,7 @@ export interface StudioAiOptions {
   save(): Promise<boolean>;
   apply(application: StudioAiApplication, job: StudioAiJob): void | Promise<void>;
   transport?: StudioAiTransport; pollIntervalMs?: number; preferOriginalAssets?: boolean; originalWorkflowOnly?: boolean;
+  viewCurrentStoryboard?():unknown;
 }
 interface Receipt { request: StudioAiRunRequest; quote: StudioAiQuote; sourceScript: string; taskId?: number; targetAsset?: StudioAiDescriptionTarget;
   scriptBrief?: ScriptCreationBrief; sourceScriptDraft?: string;
@@ -74,6 +75,7 @@ export function useStudioAi(options: StudioAiOptions) {
   const loading = ref(false), quoting = ref(false), launching = ref(false), starting = ref(false), polling = ref(false), applying = ref(false);
   const uncertain = ref(false), receiptBlocked = ref(false), error = ref(""), historyError = ref("");
   const connectionMessage = ref("");
+  let panelInitialized=false;
   let connectionFailures = 0;
   let connectionBlocked = false;
   let recoveryInFlight = false;
@@ -82,9 +84,10 @@ export function useStudioAi(options: StudioAiOptions) {
   // sharing a revision or shot count is not evidence that it was applied.
   const appliedTaskIds = computed(() => {
     const ids = new Set(sessionAppliedTaskIds.value);
-    for (const job of [activeJob.value, ...recentJobs.value]) if (job?.status === "SUCCEEDED"
+    for (const job of [activeJob.value, ...recentJobs.value]) if (job&&(job.status === "SUCCEEDED" || recoveredStudioAiValidationJob(job))
       && job.projectId === options.projectId.value && options.document.value.calibrationRecords?.some(record =>
-        record.taskId === job.taskId && record.operation === job.operation && record.sourceScript === job.sourceScript)) ids.add(job.taskId);
+        record.taskId === job.taskId && record.operation === job.operation && record.sourceScript === job.sourceScript
+        &&(job.status==="SUCCEEDED"||record.applicationSource==="RECOVERED_RESULT"))) ids.add(job.taskId);
     return ids;
   });
   const continuationState=ref<ContinuationState>("idle"),continuationMessage=ref(""),autoContinue=ref(false);
@@ -141,6 +144,32 @@ export function useStudioAi(options: StudioAiOptions) {
     catch (cause) { return { application: null, message: errorMessage(cause), sourceChanged: cause instanceof StudioAiSourceConflictError }; }
   });
   const baseApplication = computed(() => resultState.value.application);
+  const recoveredPreviewOpen=ref(false);
+  const appliedStoryboardEvidence=ref<{job:StudioAiJob;signature:string}|null>(null);
+  const inspectionControllers=new Set<AbortController>();
+  let inspectionEpoch=0;
+  const currentAppliedStoryboard=computed(()=>appliedStoryboardEvidence.value
+    &&studioAiAuthoringKey(options.document.value)===appliedStoryboardEvidence.value.signature?appliedStoryboardEvidence.value.job:null);
+  const viewingHistory=ref(false);
+  const isHistoricalJob=computed(()=>!!activeJob.value&&terminal(activeJob.value)&&viewingHistory.value);
+  const recoveredValidationJob=computed(()=>recoveredStudioAiValidationJob(activeJob.value));
+  const hasRecoveredResult=computed(()=>!!recoveredValidationJob.value);
+  const recoveredResult=computed(()=>recoveredValidationJob.value?.result??null);
+  const recoveredResultState=computed(()=>{
+    const job=recoveredValidationJob.value;if(!job)return{application:null,error:""};
+    try{return{application:prepareStudioAiApplication(job,options.document.value),error:""};}
+    catch(cause){return{application:null,error:errorMessage(cause)};}
+  });
+  const recoveredApplication=computed(()=>recoveredResultState.value.application);
+  const recoveredResultError=computed(()=>recoveredResultState.value.error);
+  const canApplyRecovered=computed(()=>recoveredPreviewOpen.value&&!!recoveredApplication.value&&!applying.value&&!locked.value
+    &&!receiptBlocked.value&&!!activeJob.value&&!appliedTaskIds.value.has(activeJob.value.taskId));
+  watch(()=>activeJob.value?.taskId,()=>{recoveredPreviewOpen.value=false;viewingHistory.value=false;},{flush:"sync"});
+  watch(open,value=>{if(!value)recoveredPreviewOpen.value=false;},{flush:"sync"});
+  function clearInspections(){inspectionEpoch++;appliedStoryboardEvidence.value=null;for(const request of inspectionControllers)request.abort();inspectionControllers.clear();}
+  watch([options.ownerId,options.projectId],clearInspections,{flush:"sync"});
+  onBeforeUnmount(()=>{for(const request of inspectionControllers)request.abort();inspectionControllers.clear();});
+  function previewRecoveredResult(){if(!hasRecoveredResult.value)return;recoveredPreviewOpen.value=true;open.value=true;}
   watch([()=>activeJob.value?.taskId??null,baseApplication],([taskId,prepared])=>{
     if(descriptionPreviewTaskId.value!==taskId){descriptionPreviewTaskId.value=null;descriptionPreview.value="";descriptionPreviewDiscarded.value=false;}
     if(taskId&&activeJob.value&&descriptionOperation(activeJob.value.operation)&&prepared?.assetDescription&&descriptionPreviewTaskId.value!==taskId){
@@ -236,6 +265,7 @@ export function useStudioAi(options: StudioAiOptions) {
   }
   watch([options.ownerId, options.projectId], () => {
     scopeVersion++; cancelRequests(); receipt = null; open.value = false; quote.value = null; activeJob.value = null; descriptionTarget.value = null;
+    panelInitialized=false;
     recentJobs.value = []; models.value = []; modelId.value = null; reasoningEffort.value = null;
     loading.value = false; quoting.value = false; launching.value = false; starting.value = false; polling.value = false; applying.value = false;
     uncertain.value = false; receiptBlocked.value = false; error.value = ""; historyError.value = ""; connectionMessage.value = ""; connectionFailures = 0; connectionBlocked = false; recoveryInFlight = false; sessionAppliedTaskIds.value = new Set();
@@ -454,7 +484,8 @@ export function useStudioAi(options: StudioAiOptions) {
   },{deep:true});
   async function show(next: StudioAiOperation, target?: string | string[], presentation: { background?: boolean; readOnly?: boolean } = {}) {
     if (launching.value || starting.value || applying.value) return;
-    scopeVersion++; cancelRequests(); const check = current();
+    if(!presentation.readOnly)clearInspections();
+    scopeVersion++; cancelRequests();panelInitialized=false; const check = current();
     continuationState.value="idle";continuationMessage.value="";
     if(next==="ASSETS"&&options.preferOriginalAssets)next="ORIGINAL_ASSETS";
     if(next==="ASSET_AUDIT"&&options.preferOriginalAssets)next="ORIGINAL_ASSET_COVERAGE";
@@ -476,6 +507,7 @@ export function useStudioAi(options: StudioAiOptions) {
     try {
       const [preferences, jobs] = await Promise.allSettled([modelApi.preferences(signal), api.recent(options.projectId.value, signal)]);
       if (!check() || signal.aborted) return;
+      panelInitialized=preferences.status==="fulfilled"&&jobs.status==="fulfilled";
       if (preferences.status === "fulfilled") {
         const preference = preferences.value.find(item => item.kind === "TEXT");
         models.value = (preference?.options || []).filter(model => model.kind === "TEXT" && !model.isDev && model.priceReady
@@ -602,6 +634,7 @@ export function useStudioAi(options: StudioAiOptions) {
   }
   async function start() {
     if (!canStart.value) return;
+    clearInspections();
     const check = current(), documentSnapshot = JSON.stringify(options.document.value);
     const input = JSON.stringify([operation.value, modelId.value, reasoningEffort.value, maxPoints.value, descriptionTarget.value, targetShotIds.value]);
     launching.value = true; error.value = "";
@@ -630,14 +663,38 @@ export function useStudioAi(options: StudioAiOptions) {
       if (known) receive(known); else await submitReceipt(); // Exact original key, revision, model, price and budget.
     } finally { if (check()) recoveryInFlight = false; }
   }
-  async function resume(taskId: number) {
+  async function resume(taskId: number,presentation?:{history?:boolean}) {
     if (!options.projectId.value || starting.value || polling.value) return;
     connectionBlocked = false;
     if(descriptionPreviewTaskId.value===taskId&&descriptionPreviewDiscarded.value){descriptionPreviewTaskId.value=null;descriptionPreviewDiscarded.value=false;}
     const check = current(); taskController?.abort(); taskController = new AbortController(); polling.value = true; error.value = "";
-    try { const job = await api.get(options.projectId.value, taskId, taskController.signal); if (check()) receive(job); }
+    try { const job = await api.get(options.projectId.value, taskId, taskController.signal); if (check()) {receive(job);if(presentation?.history){viewingHistory.value=true;await inspectCurrentStoryboard();}} }
     catch (cause) { if (check() && !taskController.signal.aborted) connectionFailed(cause); }
     finally { if (check()) polling.value = false; }
+  }
+  async function inspectJob(taskId:number):Promise<StudioAiJob|null>{
+    if(!options.projectId.value)return null;const check=current(),epoch=inspectionEpoch,request=new AbortController();inspectionControllers.add(request);
+    try{const job=verifyJob(await api.get(options.projectId.value,taskId,request.signal));return epoch===inspectionEpoch&&job.taskId===taskId&&check()&&!request.signal.aborted?job:null;}
+    catch{return null;}finally{inspectionControllers.delete(request);}
+  }
+  async function inspectAppliedStoryboard(taskId:number):Promise<{job:StudioAiJob;matches:boolean}|null>{
+    const job=await inspectJob(taskId);if(!job)return null;const matches=appliedStudioAiStoryboardMatches(job,options.document.value);
+    if(matches)appliedStoryboardEvidence.value={job,signature:studioAiAuthoringKey(options.document.value)};
+    return{job,matches};
+  }
+  async function inspectCurrentStoryboard(){
+    const check=current(),epoch=inspectionEpoch,records=[...(options.document.value.calibrationRecords??[])].filter(record=>["STORYBOARD","STORYBOARD_REGENERATE"].includes(record.operation)
+      &&record.sourceScript===options.document.value.script).sort((a,b)=>b.taskId-a.taskId);
+    for(const record of records){const proof=await inspectAppliedStoryboard(record.taskId);if(!check()||epoch!==inspectionEpoch)return;if(proof?.matches)return;}
+  }
+  function viewCurrentStoryboard(){
+    const job=currentAppliedStoryboard.value;if(!job)return;
+    const previous=activeJob.value,previousError=error.value;
+    const previousFailure=previous&&["FAILED","CANCELLED"].includes(previous.status)
+      ?previous.errorMessage||(previous.status==="FAILED"?"AI任务失败，原草稿已保留":"任务已取消，原草稿已保留"):null;
+    receive(job);
+    if(previousFailure!==null&&previousError===previousFailure&&error.value===previousError)error.value="";
+    open.value=false;options.viewCurrentStoryboard?.();
   }
   async function applyResult(): Promise<boolean> {
     if (!canApply.value || !activeJob.value) return false;
@@ -664,6 +721,17 @@ export function useStudioAi(options: StudioAiOptions) {
     catch (cause) { if (check()) error.value = errorMessage(cause); return false; }
     finally { if (check()) applying.value = false; }
   }
+  async function applyRecoveredResult():Promise<boolean>{
+    if(!canApplyRecovered.value||!activeJob.value||!recoveredValidationJob.value)return false;
+    const check=current(),job=activeJob.value,validation=recoveredValidationJob.value;
+    applying.value=true;error.value="";
+    try{
+      const prepared=prepareStudioAiApplication(validation,options.document.value);
+      await options.apply(prepared,job);if(!check()||activeJob.value?.taskId!==job.taskId)return false;
+      sessionAppliedTaskIds.value=new Set([...sessionAppliedTaskIds.value,job.taskId]);recoveredPreviewOpen.value=false;return true;
+    }catch(cause){if(check())error.value=errorMessage(cause);return false;}
+    finally{if(check())applying.value=false;}
+  }
   function selectModel(id: number | null) {
     if (locked.value) return;
     modelId.value = models.value.some(model => model.id === id) ? id : null;
@@ -683,12 +751,19 @@ export function useStudioAi(options: StudioAiOptions) {
     if (canStart.value) await start(); else open.value = true;
   }
   function close() { if (launching.value || starting.value || applying.value) return;open.value = false; loadController?.abort(); quoteController?.abort(); }
-  function newRequest() { if (locked.value || receiptBlocked.value||receipt&&continuationOperation(receipt.request.operation)) return; activeJob.value = null; quote.value = null; connectionMessage.value="";connectionFailures=0;connectionBlocked=false;error.value = unavailableOperation.value ? unavailableMessage : "";continuationState.value="idle";continuationMessage.value="";void refreshQuote(); }
+  function reveal(){
+    open.value=true;
+    if(!panelInitialized&&!loading.value&&!activeJob.value&&!receipt&&!launching.value&&!starting.value&&!applying.value)
+      void show(operation.value,undefined,{readOnly:true});
+  }
+  function newRequest() { if (locked.value || receiptBlocked.value||receipt&&continuationOperation(receipt.request.operation)) return; clearInspections();activeJob.value = null; quote.value = null; connectionMessage.value="";connectionFailures=0;connectionBlocked=false;error.value = unavailableOperation.value ? unavailableMessage : "";continuationState.value="idle";continuationMessage.value="";void refreshQuote(); }
   return { open, operation, descriptionTarget, descriptionPreview,descriptionPreviewAvailable,descriptionPreviewValid,setDescriptionPreview,discardDescriptionPreview,targetShotIds, models, modelId, selectedModel, reasoningEffort, maxPoints, quote, activeJob, recentJobs,
     loading, quoting, launching, starting, polling, applying, uncertain, receiptBlocked, error, historyError, connectionMessage, locked, validBudget,
     canQuote, canConfirm, canStart, unavailableOperation, sourceMatches, application, preparingResult, resultError, resultSourceChanged, canApply, appliedTaskIds,
     currentRevision: options.revision, canRetryFailed, retryFailed,
+    hasRecoveredResult,recoveredResult,recoveredApplication,recoveredResultError,recoveredPreviewOpen,previewRecoveredResult,canApplyRecovered,applyRecoveredResult,isHistoricalJob,
+    currentAppliedStoryboard,inspectJob,inspectAppliedStoryboard,viewCurrentStoryboard,
     continuationState,continuationMessage,canResumeContinuation,canStopContinuation,resumeContinuation,stopContinuation,
-    reveal: () => { open.value = true; }, show, close, refreshQuote, confirm, start, recover, resume, refreshRecent, applyResult, selectModel, selectEffort, setMaxPoints, newRequest };
+    reveal, show, close, refreshQuote, confirm, start, recover, resume, refreshRecent, applyResult, selectModel, selectEffort, setMaxPoints, newRequest };
 }
 export type StudioAiController = ReturnType<typeof useStudioAi>;

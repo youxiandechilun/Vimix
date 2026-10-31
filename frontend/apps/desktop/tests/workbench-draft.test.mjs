@@ -279,7 +279,11 @@ test("恢复不同于服务器的本地草稿会重试同步，同值在途请�
   first.scope.stop(); again.scope.stop();
   const retried = setup(context, { userId, projectId: ref(104), project, save: async () => { calls++; } });
   assert.equal(retried.text.value, "上次断网的本地草稿");
-  context.mock.timers.runAll();
+  await settle();
+  context.mock.timers.tick(799);
+  await settle();
+  assert.equal(calls, 1);
+  context.mock.timers.tick(1);
   await settle();
   assert.equal(calls, 2);
 });

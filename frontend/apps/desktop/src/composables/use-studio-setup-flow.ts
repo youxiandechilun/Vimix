@@ -3,6 +3,7 @@ import { errorMessage, getToken } from "@/api/http";
 import type { StudioAiController } from "./use-studio-ai";
 import { hasFinishedAssetImage } from "@/creation/asset-workflow";
 import type { StudioDocument } from "@/creation/studio-document";
+import { studioAiAuthoringKey } from "@/creation/studio-ai-result";
 
 interface Options {
   ownerId: Readonly<Ref<number | null>>; projectId: Readonly<Ref<number | null>>; document: Readonly<Ref<StudioDocument>>;
@@ -10,10 +11,10 @@ interface Options {
   /** Only a synchronized document can reconcile a different session's applied task. */
   restorationReady?: Readonly<Ref<boolean>>;
   images: { start(): Promise<boolean>; resume(): Promise<boolean>; stop(): void; running: Readonly<Ref<boolean>>; hasPending: Readonly<Ref<boolean>>; error: Readonly<Ref<string>> };
-  onReady(): unknown; onError?(message: string): void;
+  onReady(): unknown; onError?(message: string): void; onErrorCleared?(previous:string):void;
 }
 interface Journal { version: 1; flow?:"SETUP"|"CALIBRATE"|"STORYBOARD"|"SCRIPT"|"RECOMMEND"; stage: "RECOMMEND" | "SCRIPT" | "IDENTIFY" | "AUDIT" | "DETAIL" | "BOARD" | "IMAGES" | "READY"; sourceScript: string;
-  taskId: number | null; state: "RUNNING" | "PAUSED"; waitingForStart: boolean; imagesThen?: "BOARD" | "READY" }
+  taskId: number | null; state: "RUNNING" | "PAUSED"; waitingForStart: boolean; imagesThen?: "BOARD" | "READY"; supersededTaskId?:number }
 
 /** One explicit action authorizes identification, completeness audit and missing-setting images. */
 export function useStudioSetupFlow(options: Options) {
@@ -27,11 +28,12 @@ export function useStudioSetupFlow(options: Options) {
   const awaitingStoryboard=computed(()=>journal.value?.state==="PAUSED"&&journal.value.stage==="IMAGES"&&journal.value.flow==="STORYBOARD"
     &&journal.value.imagesThen==="BOARD"&&journal.value.sourceScript===options.document.value.script&&imagesComplete.value&&!options.document.value.shots.length);
   const resumeLabel=computed(()=>awaitingStoryboard.value?"继续生成分镜":"继续原制作");
-  const status = computed(() => !journal.value ? "" : awaitingStoryboard.value?"设定已完成，待生成分镜":journal.value.state === "PAUSED" ? "创作流程已暂停" : journal.value.waitingForStart && !journal.value.taskId && journal.value.stage!=="IMAGES" && !options.ai.activeJob.value && !options.ai.loading?.value && !options.ai.canStart.value ? "等待选择文字模型" : ({ RECOMMEND:"正在推荐人物与场景", SCRIPT:"正在创作剧本", IDENTIFY: "正在识别角色、场景与物品", AUDIT: "正在校对并补全设定", DETAIL:"正在校准全片分镜", BOARD:"正在生成分镜", IMAGES: "正在生成设定图", READY: journal.value.flow==="RECOMMEND"?"推荐设定已生成，可继续调整":journal.value.flow==="SCRIPT"?"剧本已生成":journal.value.flow==="CALIBRATE"?"全片校准已完成":journal.value.flow==="STORYBOARD"?"分镜已完成":"设定已完成" })[journal.value.stage]);
+  const status = computed(() => !journal.value ? "" : awaitingStoryboard.value?"设定已完成，待生成分镜":journal.value.state === "PAUSED" && journal.value.stage !== "READY" ? "创作流程已暂停" : journal.value.waitingForStart && !journal.value.taskId && journal.value.stage!=="IMAGES" && !options.ai.activeJob.value && !options.ai.loading?.value && !options.ai.canStart.value ? "等待选择文字模型" : ({ RECOMMEND:"正在推荐人物与场景", SCRIPT:"正在创作剧本", IDENTIFY: "正在识别角色、场景与物品", AUDIT: "正在校对并补全设定", DETAIL:"正在校准全片分镜", BOARD:"正在生成分镜", IMAGES: "正在生成设定图", READY: journal.value.flow==="RECOMMEND"?"推荐设定已生成，可继续调整":journal.value.flow==="SCRIPT"?"剧本已生成":journal.value.flow==="CALIBRATE"?"全片校准已完成":journal.value.flow==="STORYBOARD"?"分镜已完成":"设定已完成" })[journal.value.stage]);
   const operationFor=(stage:Journal["stage"])=>stage==="RECOMMEND"?"SCRIPT_RECOMMEND":stage==="SCRIPT"?"SCRIPT_CREATE":stage==="IDENTIFY"?"ASSETS":stage==="BOARD"?"STORYBOARD":stage==="DETAIL"?"STORYBOARD_DETAIL":"ASSET_AUDIT";
   const operationMatches=(expected:string,actual:string)=>expected===actual||expected==="STORYBOARD"&&actual==="ORIGINAL_STORYBOARD"||expected==="ASSETS"&&actual==="ORIGINAL_ASSETS"||expected==="ASSET_AUDIT"&&actual==="ORIGINAL_ASSET_COVERAGE";
   const current = () => { const captured = revision,capturedIntent=intent, token = getToken(); return () => mounted && captured === revision && capturedIntent===intent && token === getToken(); };
   function report(message: string) { error.value = message; options.onError?.(message); }
+  function clearError(){const previous=error.value;error.value="";if(previous)options.onErrorCleared?.(previous);}
   function persist() { if (!key.value || storageBlocked.value) return false; try { localStorage.setItem(key.value, JSON.stringify(journal.value)); return true; }
     catch { storageBlocked.value = true; report("一键设定进度无法保存，请恢复本机存储后继续。"); return false; } }
   function pause(message: string) { if (journal.value) { journal.value.state = "PAUSED"; persist(); } report(message); }
@@ -183,6 +185,10 @@ export function useStudioSetupFlow(options: Options) {
     if (!journal.value || storageBlocked.value || running.value || !options.ready.value||restoring) return;
     const saved=journal.value,check=current();restoring=true;restoreOnLoad=false;readOnlyRecovery=false;error.value="";
     try{
+      if(saved.taskId&&typeof options.ai.inspectJob==="function"){
+        const previous=await options.ai.inspectJob(saved.taskId);if(!check()||journal.value!==saved)return;
+        if(previous&&await reconcileAppliedTask(saved,previous,check))return;
+      }
       if (saved.stage === "IMAGES") saved.waitingForStart = false;
       if(saved.taskId||saved.waitingForStart&&saved.stage!=="IMAGES"){
         await options.ai.show(operationFor(saved.stage), undefined, { background: true });if(!check()||journal.value!==saved)return;
@@ -199,6 +205,10 @@ export function useStudioSetupFlow(options: Options) {
     const saved=journal.value,check=current();restoreOnLoad=false;restoring=true;readOnlyRecovery=true;
     try{
       if(saved.sourceScript!==options.document.value.script)throw Error("剧本已变化，一键设定已暂停，原结果仍保留");
+      if(saved.taskId&&typeof options.ai.inspectJob==="function"){
+        const previous=await options.ai.inspectJob(saved.taskId);if(!check()||journal.value!==saved)return;
+        if(previous&&await reconcileAppliedTask(saved,previous,check))return;
+      }
       await options.ai.show(operationFor(saved.stage),undefined,{background:true,readOnly:true});
       if(!check()||journal.value!==saved)return;
       if(saved.taskId){await options.ai.resume(saved.taskId);if(!check()||journal.value!==saved)return;}
@@ -220,11 +230,23 @@ export function useStudioSetupFlow(options: Options) {
   async function reconcileAppliedTask(saved:Journal,previous:NonNullable<StudioAiController["activeJob"]["value"]>,check:()=>boolean):Promise<boolean>{
     const synchronized=()=>options.restorationReady?.value!==false;
     if(!["SUCCEEDED","FAILED","CANCELLED"].includes(previous.status)||!synchronized())return false;
-    const snapshot=JSON.stringify(options.document.value),expected=operationFor(saved.stage);
+    const snapshot=JSON.stringify(options.document.value),authoredSnapshot=studioAiAuthoringKey(options.document.value),expected=operationFor(saved.stage);
     const applied=[...(options.document.value.calibrationRecords??[])].filter(record=>Number.isSafeInteger(record.taskId)
       &&record.taskId>previous.taskId&&record.sourceScript===saved.sourceScript&&operationMatches(expected,record.operation))
       .sort((left,right)=>right.taskId-left.taskId);
     for(const record of applied){
+      if(saved.stage==="BOARD"&&typeof options.ai.inspectAppliedStoryboard==="function"){
+        const proof=await options.ai.inspectAppliedStoryboard(record.taskId);if(!check()||journal.value!==saved)return false;
+        if(authoredSnapshot!==studioAiAuthoringKey(options.document.value)||!synchronized()){
+          pause("核实期间草稿已变化，旧制作记录保留，请按当前内容继续。");return true;
+        }
+        if(proof?.matches&&proof.job.taskId===record.taskId&&proof.job.projectId===options.projectId.value&&proof.job.status==="SUCCEEDED"
+          &&proof.job.sourceScript===saved.sourceScript&&operationMatches(expected,proof.job.operation)&&record.operation===proof.job.operation){
+          saved.supersededTaskId=previous.taskId;saved.taskId=proof.job.taskId;saved.stage="READY";saved.waitingForStart=false;saved.state="RUNNING";clearError();
+          return persist();
+        }
+        continue;
+      }
       await options.ai.resume(record.taskId);
       if(!check()||journal.value!==saved)return false;
       if(snapshot!==JSON.stringify(options.document.value)||!synchronized())break;
@@ -239,18 +261,37 @@ export function useStudioSetupFlow(options: Options) {
     if(applied.length&&check()&&journal.value===saved)await options.ai.resume(previous.taskId);
     return false;
   }
-  function stop() { intent++;again=false;driving=false;restoring=false;restoreOnLoad=false;if (journal.value) { journal.value.state = "PAUSED"; persist(); } options.images.stop(); }
+  function reconcileUnsubmittedBoard():void {
+    const saved=journal.value,job=options.ai.currentAppliedStoryboard?.value;
+    if(!saved||saved.flow!=="STORYBOARD"||saved.stage!=="BOARD"||saved.state!=="PAUSED"||saved.taskId!==null||saved.waitingForStart||restoring||driving
+      ||!options.ready.value||options.restorationReady?.value===false||saved.sourceScript!==options.document.value.script
+      ||!imagesComplete.value||options.ai.applying.value||options.ai.starting.value||options.ai.launching?.value||options.ai.locked?.value||options.ai.uncertain.value||options.ai.receiptBlocked?.value
+      ||!job||job.projectId!==options.projectId.value||job.status!=="SUCCEEDED"||job.sourceScript!==saved.sourceScript
+      ||!operationMatches("STORYBOARD",job.operation)||!options.document.value.calibrationRecords?.some(record=>record.taskId===job.taskId&&record.operation===job.operation&&record.sourceScript===saved.sourceScript)
+      ||options.ai.recentJobs?.value.some(item=>item.projectId===options.projectId.value&&!["SUCCEEDED","FAILED","CANCELLED"].includes(item.status)))return;
+    const selected=options.ai.activeJob.value,oldTask=selected&&selected.projectId===job.projectId&&selected.sourceScript===job.sourceScript
+      &&selected.taskId<job.taskId&&operationMatches("STORYBOARD",selected.operation)&&["FAILED","CANCELLED"].includes(selected.status)?selected.taskId:undefined;
+    const next:Journal={...saved,stage:"READY",state:"RUNNING",taskId:job.taskId,waitingForStart:false,...(oldTask?{supersededTaskId:oldTask}:{})};
+    try{
+      if(!key.value)return;
+      const archiveKey=`${key.value}:superseded-board:${job.taskId}`;
+      if(localStorage.getItem(archiveKey)===null)localStorage.setItem(archiveKey,JSON.stringify(saved));
+      localStorage.setItem(key.value,JSON.stringify(next));journal.value=next;clearError();
+    }catch{report("已完成的分镜保留，本机旧流程记录未能更新，请恢复存储后再核实。");}
+  }
+  function stop() { intent++;again=false;driving=false;restoring=false;restoreOnLoad=false;if (journal.value&&journal.value.stage!=="READY") { journal.value.state = "PAUSED"; persist(); } options.images.stop(); }
   watch([options.ownerId, options.projectId], () => {
     revision++; journal.value = null; error.value = ""; storageBlocked.value = false; again = false;driving=false;restoring=false;restoreOnLoad=false;continueOnLoad=false;readOnlyRecovery=false;
     if (!key.value) return;
     try { const raw = localStorage.getItem(key.value); if (!raw) return; const saved = JSON.parse(raw) as Journal;
       if (saved === null) return;
       if (saved.version !== 1 || !["RECOMMEND", "SCRIPT", "IDENTIFY", "AUDIT", "DETAIL", "BOARD", "IMAGES", "READY"].includes(saved.stage) || typeof saved.sourceScript !== "string"
+        || saved.supersededTaskId!==undefined&&(!Number.isSafeInteger(saved.supersededTaskId)||saved.supersededTaskId<1)
         || saved.flow!==undefined&&!["SETUP","CALIBRATE","STORYBOARD","SCRIPT","RECOMMEND"].includes(saved.flow)
         || saved.imagesThen!==undefined&&(!["BOARD","READY"].includes(saved.imagesThen)||saved.flow!=="STORYBOARD")
         || !["RUNNING", "PAUSED"].includes(saved.state) || typeof saved.waitingForStart !== "boolean"
         || saved.taskId !== null && (!Number.isSafeInteger(saved.taskId) || saved.taskId < 1)) throw Error("invalid setup flow");
-      journal.value = { ...saved, state: "PAUSED" };
+      journal.value = { ...saved, state: saved.stage==="READY"?"RUNNING":"PAUSED" };
       restoreOnLoad=saved.stage!=="READY"&&saved.stage!=="IMAGES"&&(!!saved.taskId||saved.waitingForStart);
       continueOnLoad=saved.state==="RUNNING";
     } catch { storageBlocked.value = true; report("一键设定记录无法读取，原记录已保留。"); }
@@ -265,6 +306,8 @@ export function useStudioSetupFlow(options: Options) {
   },{flush:"sync"});
   watch([options.ai.activeJob, options.ai.applying, options.images.running, options.images.hasPending,
     ()=>options.ai.preparingResult?.value??false,()=>options.ai.canApply?.value??true,options.ai.resultError], () => { if (running.value) void drive(); }, { deep: true });
+  watch([()=>options.ai.currentAppliedStoryboard?.value??null,options.ready,()=>options.restorationReady?.value,
+    options.images.running,options.images.hasPending,options.ai.applying,options.ai.starting,()=>options.ai.launching?.value,()=>options.ai.locked?.value,options.ai.uncertain],reconcileUnsubmittedBoard,{immediate:true});
   onScopeDispose(() => { mounted = false; revision++; });
   return { running, pending, status,resumeLabel, error, start,startScript,recommendScript,startCalibration,startStoryboard, resume,restorePending, stop, discard, destination:computed(() => ["SCRIPT","RECOMMEND"].includes(journal.value?.flow??"") ? "write" as const : journal.value?.flow === "CALIBRATE" || journal.value?.flow === "STORYBOARD" ? "storyboard" as const : "cast" as const), storageBlocked };
 }

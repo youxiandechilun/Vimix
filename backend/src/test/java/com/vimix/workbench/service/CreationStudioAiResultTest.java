@@ -78,6 +78,11 @@ class CreationStudioAiResultTest {
         assertThrows(RuntimeException.class,()->CreationStudioAiResult.validate(json,"ASSETS",json.writeValueAsString(document),"我已经帮你生成了"));
         assertThrows(RuntimeException.class,()->CreationStudioAiResult.validate(json,"ASSETS",json.writeValueAsString(document),"x".repeat(1000001)));
     }
+    @Test void validStoryboardFollowedByAssistantCommentaryIsStillRejectedWithoutRelaxingSourceValidation() {
+        String candidate=json.writeValueAsString(Map.of("shots",List.of(shot(List.of(piece("b1",0,5,0,2),piece("b2",0,6,2,5))))));
+        assertDoesNotThrow(()->CreationStudioAiResult.validate(json,"STORYBOARD",json.writeValueAsString(document),candidate));
+        assertThrows(RuntimeException.class,()->CreationStudioAiResult.validate(json,"STORYBOARD",json.writeValueAsString(document),candidate+"\n附加说明不属于结构化结果"));
+    }
     @Test void singleDescriptionUsesOriginalTargetAndRejectsOtherFieldsOrEmptyText() {
         var source=new LinkedHashMap<String,Object>(document);
         source.put("targetAsset",Map.of("id","actor-1","kind","character","name"," 林夏 ","description","原来的描述"));
