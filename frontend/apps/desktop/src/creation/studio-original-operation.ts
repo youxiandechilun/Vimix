@@ -7,6 +7,7 @@ import { applyOriginalCoverageResponse,validateFrozenOriginalCoverageRequest,typ
 import { applyOriginalCalibrationResponse, validateFrozenOriginalCalibrationRequest, validateOriginalCalibrationMessages,
   type FrozenOriginalCalibrationRequest } from "./studio-original-calibration";
 import { applyOriginalDescriptionResponse, validateFrozenOriginalDescriptionRequest, type FrozenOriginalDescriptionRequest } from "./studio-original-description";
+import { assertStudioDurationTotal, assertStudioTargetDuration } from "./studio-target-duration";
 export type FrozenOriginalStudioRequest = FrozenOriginalDirectorRequest | FrozenOriginalReorderRequest | FrozenOriginalAssetsRequest | FrozenOriginalCoverageRequest | FrozenOriginalCalibrationRequest | FrozenOriginalDescriptionRequest;
 const reorder = (value: FrozenOriginalStudioRequest): value is FrozenOriginalReorderRequest => "mode" in value && value.mode === "original-reorder-v1";
 const calibration = (value: FrozenOriginalStudioRequest): value is FrozenOriginalCalibrationRequest => "mode" in value && value.mode === "original-storyboard-calibration-v1";
@@ -50,9 +51,11 @@ export async function originalStudioApplication(document:StudioDocument,job:Stud
   if(reorder(request)) {
     const result=await decodeOriginalReorderResponse(document,request,job.result.originalResponse);
     if(result.status!=="complete")throw Error(result.status==="failed"?result.error:`${result.failedShotIds.length} 个镜头未通过原校验，原分镜和回包已保留`);
+    assertStudioDurationTotal(result.application.shots,document.shots.reduce((sum,shot)=>sum+shot.durationSeconds,0),"原分镜总时长");
     return {operation:job.operation,sourceScript:job.sourceScript,assets:document.assets,beats:document.beats,shots:result.application.shots,
       originalStoryboard:result.application.originalState,warnings:[],addedAssets:0,updatedAssets:0};
   }
   const result=await applyOriginalDirectorResponse(document,request as FrozenOriginalDirectorRequest,job.result.originalResponse,job.taskId,job.sourceRevision);
+  assertStudioTargetDuration(document,result.shots);
   return {...result,operation:job.operation,sourceScript:job.sourceScript,assets:document.assets,addedAssets:0,updatedAssets:0};
 }

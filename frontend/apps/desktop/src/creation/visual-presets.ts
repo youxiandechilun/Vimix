@@ -76,9 +76,9 @@ export const SCRIPT_STYLE_PRESETS: readonly ScriptStylePreset[] = [
 ];
 
 /** Expand a named workshop preset only at prompt compilation; stored legacy and custom values remain untouched. */
-export function resolveScriptStylePrompt(value: string): string {
+export function resolveScriptStylePrompt(value: string, options: { includeCamera?:boolean } = {}): string {
   const preset = SCRIPT_STYLE_PRESETS.find(style => style.value === value && style.key !== "custom");
-  return preset ? [preset.label, `视觉材质：${preset.look}`, `构图与运镜：${preset.camera}`, `避免：${preset.avoid}`].join("\n") : value;
+  return preset ? [preset.label, `视觉材质：${preset.look}`, options.includeCamera===false?"":`构图与运镜：${preset.camera}`, `避免：${preset.avoid}`].filter(Boolean).join("\n") : value;
 }
 
 export const CATEGORY_COVERS: Record<CreationAssetKind, string> = {

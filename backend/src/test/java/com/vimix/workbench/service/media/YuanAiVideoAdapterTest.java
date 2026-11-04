@@ -151,6 +151,36 @@ class YuanAiVideoAdapterTest {
         assertEquals("task_original",result.providerTaskId());assertEquals(1,submits.get());
     }
 
+    @Test void largeFirstFramePreservesThePngBytesInBothYuanAiEncodings() throws Exception {
+        Path first = dir.resolve("large-first.png");
+        BufferedImage frame = new BufferedImage(1280, 720, BufferedImage.TYPE_INT_RGB);
+        var random = new java.util.Random(42);
+        for (int y = 0; y < frame.getHeight(); y++) {
+            for (int x = 0; x < frame.getWidth(); x++) frame.setRGB(x, y, random.nextInt(1 << 24));
+        }
+        ImageIO.write(frame, "png", first.toFile());
+        byte[] original = Files.readAllBytes(first);
+        assertTrue(original.length > 1024 * 1024, "需超过旧 multipart 有损转码阈值");
+
+        adapter().submit(input(6000, first));
+        var body = JsonMapper.builder().build().readTree(submitted);
+        assertDataUri(original, body.path("input_reference").asString());
+
+        var standard = model("grok-imagine-video-6s", "yuanai-video", "/v1", 6);
+        adapter().submit(withModel(input(6000, first), standard));
+        String multipart = new String(submitted, StandardCharsets.ISO_8859_1);
+        assertTrue(multipart.contains("name=\"input_reference\"; filename=\"large-first.png\"\r\nContent-Type: image/png"));
+        assertTrue(multipart.contains(new String(original, StandardCharsets.ISO_8859_1)));
+    }
+
+    @Test void oversizedFirstFrameIsRejectedBeforeSending() throws Exception {
+        Path first = dir.resolve("oversized-first.png");
+        Files.write(first, new byte[8 * 1024 * 1024 + 1]);
+        var error = assertThrows(MediaAdapter.RejectedException.class, () -> adapter().submit(input(6000, first)));
+        assertEquals("INPUT_TOO_LARGE", error.errorCode());
+        assertEquals(0, submits.get());
+    }
+
     @Test void referenceDataUrisPreserveOrderAndBytesSeparatelyFromOptionalFirstFrame() throws Exception {
         Path first=dir.resolve("first.png"),reference=dir.resolve("reference.png"),second=dir.resolve("second.png");
         Files.write(first,png);

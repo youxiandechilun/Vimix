@@ -4,7 +4,7 @@ import { assetApi, workApi, workbenchApi } from "@/api/modules";
 import { errorMessage, getToken, request } from "@/api/http";
 import { assetGenerationOrder } from "@/creation/algorithms";
 import { compileAssetDesignPrompt, resolveAssetReferenceIds, assetDesignAspectRatio, type AssetImageRatio } from "@/creation/asset-design";
-import { assetIsLocked, assetWorkflowSignature, assetWorkflowSignatureMatches,assetWorkflowGeneratedResultMatches,hasAssetImage } from "@/creation/asset-workflow";
+import { assetImageInputIssue, assetIsLocked, assetWorkflowSignature, assetWorkflowSignatureMatches,assetWorkflowGeneratedResultMatches,hasAssetImage, isUnnamedAssetDraft } from "@/creation/asset-workflow";
 import { deduplicateClientOperation } from "@/creation/laoma-queue";
 import type { StudioDocument } from "@/creation/studio-document";
 import type { CreationAsset, CreationAssetKind } from "@/creation/types";
@@ -44,6 +44,10 @@ export interface StudioGenerationOptions {
   save(): Promise<boolean>; onError(message: string): void; onChanged?(): unknown;
   transport?: StudioGenerationTransport; pollIntervalMs?: number;
 }
+export interface StudioAssetFailure {
+  assetId:string;planId:number;taskId:number;shotId:number;shotNo:number|null;stepNo:number|null;
+  errorCode:string|null;reason:string;taskStatus:string;stepStatus:string;
+}
 interface Batch {
   planId: number; kind: CreationAssetKind; signature: string; shotToAsset: Record<string, string>;
   phase: "DRAFT" | "AWAITING" | "RUNNING" | "FINISHED"; createdAt: string;
@@ -55,6 +59,11 @@ const activeStatus = (status: string) => ["QUEUED", "RUNNING", "CANCEL_REQUESTED
 const pendingBatch = (batch: Batch) => batch.phase === "AWAITING" || batch.phase === "RUNNING";
 const MAX_BATCHES = 50, MAX_HISTORY_PAGES = 25;
 const digest = async (value: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))].map(byte => byte.toString(16).padStart(2, "0")).join("");
+function latestTaskSteps(task:TaskView):TaskView["steps"] {
+  const latest=new Map<string,TaskView["steps"][number]>();
+  for(const step of [...task.steps].sort((a,b)=>a.stepNo-b.stepNo))latest.set(`${step.stepType}:${step.shotNo??`step-${step.stepNo}`}`,step);
+  return [...latest.values()];
+}
 
 /** 保存并校验设定图方案后直接提交，原请求的确认参数先落盘以支持安全恢复。 */
 export function useStudioGeneration(options: StudioGenerationOptions) {
@@ -68,13 +77,27 @@ export function useStudioGeneration(options: StudioGenerationOptions) {
   let timer: ReturnType<typeof setTimeout> | undefined, refreshPromise: Promise<boolean> | null = null,readFailures=0;
   const pollingPaused=ref(false);
   const storageKey = computed(() => options.ownerId.value && options.projectId.value ? `vimix.studio.asset-plans.v1:${options.ownerId.value}:${options.projectId.value}` : null);
-  const generatingIds = computed(() => [...new Set(batches.value.filter(pendingBatch).flatMap(batch => Object.values(batch.shotToAsset)))]);
   const hasPendingSubmission = computed(() => batches.value.some(batch => !!batch.submission));
+  const latestBindings=computed(()=>{
+    const latest=new Map<string,{batch:Batch;shot:string}>();
+    for(const batch of [...batches.value].sort((a,b)=>a.planId-b.planId))for(const [shot,id]of Object.entries(batch.shotToAsset))latest.set(id,{batch,shot});
+    return latest;
+  });
+  const latestTasks=computed(()=>{
+    const latest=new Map<number,TaskView>();
+    for(const task of taskViews.value){
+      if(task.planVersionId===null||task.taskType!=="GENERATE"||task.isDev||task.generationStage&&task.generationStage!=="IMAGES")continue;
+      if((latest.get(task.planVersionId)?.id??0)<task.id)latest.set(task.planVersionId,task);
+    }
+    return latest;
+  });
+  const adopted=(id:string,batch:Batch)=>options.document.value.assets.some(asset=>asset.id===id&&!!batch.assetSignatures?.[id]
+    &&assetWorkflowGeneratedResultMatches(asset,batch.assetSignatures[id]!));
   const availableResults = computed<Record<string, CanvasCandidate>>(() => {
     const output: Record<string, CanvasCandidate> = Object.create(null), mappings = new Map<string, { asset: string; signature: string | undefined }>(batches.value.flatMap(batch => Object.entries(batch.shotToAsset).map(([shot, asset]) => [`${batch.planId}:${shot}`, { asset, signature: batch.assetSignatures?.[asset] }] as const)));
     for (const item of [...candidates.value].sort((a, b) => b.candidateId - a.candidateId)) {
       const mapping = mappings.get(`${item.planVersionId}:${item.shotId}`), asset = mapping?.asset;
-      if (asset && options.document.value.assets.some(current => current.id === asset && (!mapping.signature || assetWorkflowSignatureMatches(current,mapping.signature)
+      if (asset && latestBindings.value.get(asset)?.batch.planId===item.planVersionId&&options.document.value.assets.some(current => current.id === asset && !assetImageInputIssue(current) && (!mapping.signature || assetWorkflowSignatureMatches(current,mapping.signature)
         ||current.imageCandidateId===item.candidateId&&assetWorkflowGeneratedResultMatches(current,mapping.signature))) && !output[asset] && item.kind === "IMAGE" && !item.isDev
         && ["AVAILABLE", "SAVED"].includes(item.status) && typeof item.previewUrl === "string" && item.previewUrl.trim()
         && (item.status === "SAVED" || !Number.isFinite(Date.parse(item.expiresAt)) || Date.parse(item.expiresAt) > Date.now())) output[asset] = item;
@@ -84,29 +107,59 @@ export function useStudioGeneration(options: StudioGenerationOptions) {
   const verifiedResults = computed<Record<string, CanvasCandidate>>(() => Object.fromEntries(Object.entries(availableResults.value)
     .filter(([id, candidate]) => batches.value.some(batch => batch.planId === candidate.planVersionId && !!batch.assetSignatures?.[id]))));
   const generatedImages = computed<Record<string, string>>(() => Object.fromEntries(Object.entries(availableResults.value).map(([id, candidate]) => [id, candidate.previewUrl!])));
-  const finishedWithoutResultIds = computed(() => {
-    const latest = new Map<string, Batch>();
-    batches.value.forEach(batch => Object.values(batch.shotToAsset).forEach(id => latest.set(id, batch)));
-    return [...latest].filter(([id, batch]) => batch.phase === "FINISHED" && !availableResults.value[id]
-      &&!options.document.value.assets.some(asset=>asset.id===id&&!!batch.assetSignatures?.[id]&&assetWorkflowGeneratedResultMatches(asset,batch.assetSignatures[id]!))).map(([id]) => id);
-  });
-  const verifyingIds=computed(()=>{
-    const ids=new Set<string>();
-    for(const batch of batches.value){
-      const tasks=taskViews.value.filter(task=>task.planVersionId===batch.planId);
-      for(const [shot,id]of Object.entries(batch.shotToAsset)){
-        if(availableResults.value[id]||options.document.value.assets.some(asset=>asset.id===id&&!!batch.assetSignatures?.[id]
-          &&assetWorkflowGeneratedResultMatches(asset,batch.assetSignatures[id]!)))continue;
-        const no=batch.shotNos?.[shot];
-        if(tasks.some(task=>no!==undefined?task.steps.some(step=>step.shotNo===no&&step.status==="UNKNOWN"):task.status==="UNKNOWN"))ids.add(id);
-      }
+  const assetStates=computed(()=>{
+    const states=new Map<string,{batch:Batch;shot:string;task:TaskView|undefined;step:TaskView["steps"][number]|undefined;done:boolean;generating:boolean;verifying:boolean;failed:boolean}>();
+    for(const [id,{batch,shot}]of latestBindings.value){
+      if(!options.document.value.assets.some(asset=>asset.id===id))continue;
+      const task=latestTasks.value.get(batch.planId),no=batch.shotNos?.[shot];
+      const step=no===undefined?undefined:task?.steps.filter(item=>item.stepType==="IMAGE"&&item.shotNo===no).sort((a,b)=>b.stepNo-a.stepNo)[0];
+      const done=!!availableResults.value[id]||adopted(id,batch);
+      const status=step?.status??task?.status;
+      const generating=!done&&(!!batch.submission||(status?activeStatus(status):pendingBatch(batch))
+        ||status==="SUCCEEDED"&&!!task&&activeStatus(task.status));
+      const verifying=!done&&(!!batch.submission||status==="UNKNOWN");
+      // A succeeded unit whose candidate has not arrived is delivery work, not
+      // permission to submit again. Legacy terminal batches still expose gaps.
+      const failed=!done&&!generating&&(step?.status==="FAILED"||step?.status==="CANCELLED"||task&&!activeStatus(task.status)||!task&&batch.phase==="FINISHED");
+      states.set(id,{batch,shot,task,step,done,generating,verifying,failed:!!failed});
     }
-    return [...ids];
+    return states;
   });
+  const generatingIds=computed(()=>[...assetStates.value].filter(([,state])=>state.generating).map(([id])=>id));
+  const verifyingIds=computed(()=>[...assetStates.value].filter(([,state])=>state.verifying).map(([id])=>id));
+  const finishedWithoutResultIds=computed(()=>[...assetStates.value].filter(([,state])=>state.failed).map(([id])=>id));
+  const latestFailures=computed<Record<string,StudioAssetFailure>>(()=>{
+    const failures:Record<string,StudioAssetFailure>=Object.create(null);
+    for(const [id,state]of assetStates.value){
+      const {batch,shot,task,step}=state,current=options.document.value.assets.find(asset=>asset.id===id),signature=batch.assetSignatures?.[id];
+      if(!state.failed||!task||batch.submission||state.verifying||!current||!signature||!assetWorkflowSignatureMatches(current,signature))continue;
+      if(step?step.status!=="FAILED":!["FAILED","PARTIAL"].includes(task.status))continue;
+      failures[id]={assetId:id,planId:batch.planId,taskId:task.id,shotId:Number(shot),shotNo:batch.shotNos?.[shot]??null,stepNo:step?.stepNo??null,
+        errorCode:step?.errorCode??task.errorCode??null,reason:step?.errorMessage||task.errorMessage||"本项设定图未交付，请查看原任务原因",
+        taskStatus:task.status,stepStatus:step?.status??task.status};
+    }
+    return failures;
+  });
+  const retryableFailures=computed<Record<string,StudioAssetFailure>>(()=>{
+    const retryable:Record<string,StudioAssetFailure>=Object.create(null);
+    if(hasPendingSubmission.value||storageBlocked.value||refreshing.value||resultRecovery.blocked.value)return retryable;
+    for(const [id,failure]of Object.entries(latestFailures.value)){
+      const state=assetStates.value.get(id)!,task=state.task!;
+      // Expired/unknown upstream outcomes and backend-exhausted retries never
+      // authorize a fresh paid batch. This metadata is advisory, not a submit.
+      if(!["FAILED","PARTIAL"].includes(task.status)||!state.step||state.step.status!=="FAILED"
+        ||!failure.errorCode||!["MEDIA_NOT_SUBMITTED","PROVIDER_UNAVAILABLE"].includes(failure.errorCode)
+        ||task.canRecoverResult||task.recoveryInProgress||latestTaskSteps(task).some(step=>activeStatus(step.status))
+        ||/权限|鉴权|认证|余额|积分不足|额度不足|参数|审核|违规|不支持|取消|已停止|auth|forbidden|balance|quota|invalid|moderation|content.?policy|cancel/iu.test(failure.reason))continue;
+      retryable[id]=failure;
+    }
+    return retryable;
+  });
+  const retryableFailedIds=computed(()=>Object.keys(retryableFailures.value));
   const eligibleRecoveryIds=computed(()=>{
-    const plans=new Set(batches.value.filter(batch=>Object.entries(batch.shotToAsset).some(([,id])=>!availableResults.value[id]
-      &&options.document.value.assets.some(asset=>asset.id===id&&(!batch.assetSignatures?.[id]||assetWorkflowSignatureMatches(asset,batch.assetSignatures[id]!))))).map(batch=>batch.planId));
-    return new Set(taskViews.value.filter(task=>task.planVersionId!==null&&plans.has(task.planVersionId)).map(task=>task.id));
+    return new Set([...assetStates.value].filter(([id,state])=>!state.done&&!!state.task
+      &&options.document.value.assets.some(asset=>asset.id===id&&(!state.batch.assetSignatures?.[id]||assetWorkflowSignatureMatches(asset,state.batch.assetSignatures[id]!))))
+      .map(([,state])=>state.task!.id));
   });
   const resultRecovery=useStudioResultRecovery({ownerId:options.ownerId,projectId:options.projectId,ready:computed(()=>!!options.ownerId.value&&!!options.projectId.value),
     tasks:taskViews,eligibleTaskIds:eligibleRecoveryIds,mediaLabel:"设定图",onError:report,
@@ -118,7 +171,7 @@ export function useStudioGeneration(options: StudioGenerationOptions) {
     return automatic?resultRecovery.attemptAutomatic():resultRecovery.recover();
   }
   const resultStatus=computed(()=>resultRecovery.running.value?resultRecovery.status.value:verifyingIds.value.length
-    ?`${verifyingIds.value.length} 项请求尚未收到上游受理确认，正在核实原任务；不会重复提交。`
+    ?`${verifyingIds.value.length} 项设定图结果待核实，尚不能确认是否已受理或交付；继续核实原任务，不重复提交。`
     :finishedWithoutResultIds.value.length?`${finishedWithoutResultIds.value.length} 项设定图未交付，已完成的设定保留，可重试未完成项。`:"");
   const current = () => {
     const captured = version, owner = options.ownerId.value, project = options.projectId.value, token = getToken();
@@ -157,9 +210,10 @@ export function useStudioGeneration(options: StudioGenerationOptions) {
     const tasks = tasksFrom(messages);
     taskViews.value=tasks.map(row=>row.task);
     batches.value = batches.value.map(batch => {
-      const matching = tasks.filter(row => row.task.planVersionId === batch.planId && !row.task.continuationTaskId);
+      const matching = tasks.filter(row => row.task.planVersionId === batch.planId && row.task.taskType==="GENERATE"&&!row.task.isDev
+        &&(!row.task.generationStage||row.task.generationStage==="IMAGES")).sort((a,b)=>b.task.id-a.task.id);
       if (!matching.length) return batch;
-      return { ...batch, submission: undefined, phase: matching.some(row => activeStatus(row.task.status)) ? "RUNNING" : "FINISHED" };
+      return { ...batch, submission: undefined, phase: activeStatus(matching[0]!.task.status) ? "RUNNING" : "FINISHED" };
     });
     if (batches.value.length && !storageBlocked.value) persist();
     return tasks.flatMap(({ task, createdAt }) => task.candidates.map(item => ({ candidateId: item.id, kind: item.kind, title: item.title, status: item.status,
@@ -184,14 +238,14 @@ export function useStudioGeneration(options: StudioGenerationOptions) {
         let asset=options.document.value.assets.find(asset=>asset.id===item?.assetKey);
         if(item&&!asset){
           const same=options.document.value.assets.filter(current=>{
-            if(assetIsLocked(current)||["UPLOAD","LIBRARY"].includes(current.imageSource??""))return false;
+            if(assetImageInputIssue(current)||assetIsLocked(current)||["UPLOAD","LIBRARY"].includes(current.imageSource??""))return false;
             try{return compileAssetDesignPrompt(current,options.document.value.assets,options.document.value.settings.visualStyle)===shot.prompt
               &&JSON.stringify(resolveAssetReferenceIds(current,options.document.value.assets).sort((a,b)=>a-b))===JSON.stringify([...(plan.shotAssets[String(shot.id)]??[])].sort((a,b)=>a-b));}catch{return false;}
           });
           // Legacy re-identification can change local IDs. Recover only one exact, owned input match.
           if(same.length===1)asset=same[0];
         }
-        if (!item || !asset || assetIsLocked(asset) || ["UPLOAD","LIBRARY"].includes(asset.imageSource??"")) continue;
+        if (!item || !asset || assetImageInputIssue(asset) || assetIsLocked(asset) || ["UPLOAD","LIBRARY"].includes(asset.imageSource??"")) continue;
         try {
           const reference=resolveAssetReferenceIds(item.identitySourceShotId ? {...asset,identityId:undefined} : asset,options.document.value.assets);
           const bound=plan.shotAssets[String(shot.id)]??[];
@@ -212,7 +266,7 @@ export function useStudioGeneration(options: StudioGenerationOptions) {
   }
   function schedule() {
     stopTimer(); const interval = options.pollIntervalMs ?? 3000;
-    if (interval > 0 && !pollingPaused.value && batches.value.some(pendingBatch)) timer = setTimeout(() => { void refreshResults(true); }, interval);
+    if (interval > 0 && !pollingPaused.value && generatingIds.value.length) timer = setTimeout(() => { void refreshResults(true); }, interval);
   }
   async function refreshResults(automatic=false): Promise<boolean> {
     if (!options.projectId.value || !options.ownerId.value) return false;
@@ -274,7 +328,7 @@ export function useStudioGeneration(options: StudioGenerationOptions) {
       dependency.set(asset.id,asset);
       if (asset.identityId) {
         const parent=all.find(item=>item.id===asset.identityId);
-        if (!parent || parent.identityId || parent.id===asset.id || parent.kind!=="character" || asset.kind!=="character") throw Error(`${asset.name}的主角色关联无效`);
+        if (!parent || parent.identityId || parent.id===asset.id || parent.kind!=="character" || asset.kind!=="character" || isUnnamedAssetDraft(parent)) throw Error(`${asset.name}的主角色关联无效`);
         if (selectedSet.has(parent.id) || !hasAssetImage(parent)) include(parent);
       }
     };
@@ -283,7 +337,8 @@ export function useStudioGeneration(options: StudioGenerationOptions) {
     dependency.forEach(asset=>{ if(asset.identityId && !ordering.has(asset.identityId)) ordering.set(asset.identityId,all.find(item=>item.id===asset.identityId)!); });
     const ordered = assetGenerationOrder([...ordering.values()]).filter(asset=>dependency.has(asset.id));
     const items = ordered.map(asset => {
-      if (!asset.name.trim()) throw Error("请先为每个设定填写名称");
+      const issue = assetImageInputIssue(asset);
+      if (issue) throw Error(issue);
       const identitySourceKey=asset.identityId && dependency.has(asset.identityId) ? asset.identityId : undefined;
       const referenceAssetIds = resolveAssetReferenceIds(identitySourceKey ? { ...asset,identityId:undefined } : asset, all);
       const prompt = compileAssetDesignPrompt(asset, all, options.document.value.settings.visualStyle);
@@ -475,6 +530,6 @@ export function useStudioGeneration(options: StudioGenerationOptions) {
   }, { immediate: true });
   watch(()=>options.document.value.assets.map(asset=>asset.id).join("|"),async()=>{const check=current();if(refreshPromise)await refreshPromise;if(check()&&api.assetPlans)void refreshResults();});
   onBeforeUnmount(() => { mounted = false; version++; stopTimer(); prepareController?.abort(); resultsController?.abort(); });
-  return { planId, confirmOpen, generatingIds, verifyingIds, resultStatus,generatedImages, availableResults, verifiedResults, finishedWithoutResultIds, adoptingIds, busy, refreshing, error, prepare, confirmed, hasPendingSubmission, retryPendingSubmission, refreshResults, adoptResult,
+  return { planId, confirmOpen, generatingIds, verifyingIds, latestFailures,retryableFailures,retryableFailedIds,resultStatus,generatedImages, availableResults, verifiedResults, finishedWithoutResultIds, adoptingIds, busy, refreshing, error, prepare, confirmed, hasPendingSubmission, retryPendingSubmission, refreshResults, adoptResult,
     recoverable:resultRecovery.available,recovering:resultRecovery.running,recoveryBlocked:resultRecovery.blocked,recoverMissingResults,pollingPaused };
 }

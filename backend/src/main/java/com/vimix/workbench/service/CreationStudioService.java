@@ -10,6 +10,7 @@ import com.vimix.workbench.service.PlanService.PlanDetail;
 import com.vimix.workbench.service.PlanService.PlanDraft;
 import com.vimix.workbench.service.PlanService.ShotDraft;
 import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -17,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.type.TypeReference;
@@ -35,6 +37,7 @@ public class CreationStudioService {
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private StudioVideoBindingService videoBindings;
     private static final TypeReference<Map<String,Object>> DOCUMENT_TYPE = new TypeReference<>() { };
+    private static final Pattern UNNAMED_ASSET = Pattern.compile("^未命名(?:人物|角色|场景|道具|物品)(?:\\s*[-#]?\\s*\\d+|\\s*\\(\\d+\\))?$");
 
     public CreationStudioService(CreationStudioMapper studio, ProjectMapper projects, ProjectService projectService,
             PlanService plans, AssetService assets, JsonMapper json, Clock clock) {
@@ -81,7 +84,7 @@ public class CreationStudioService {
     public PlanDetail mediaPlan(long userId, long projectId, MediaPlan request) {
         lockOwned(userId,projectId);
         var draft=mediaDraft(userId,request);
-        var binding=captureVideo(projectId,request.expectedRevision(),request);
+        var binding=captureVideo(userId,projectId,request.expectedRevision(),request,Set.of());
         var plan=plans.saveStudio(userId,projectId,new PlanDraft(draft.title(),null,draft.prompt(),null,null,null,null,draft.shots(),draft.ratio()),draft.kind());
         if(binding==null)studio.markMedia(plan.plan().id());
         else videoBindings.bind(projectId,plan.shots().getFirst().id(),binding);
@@ -96,11 +99,13 @@ public class CreationStudioService {
         String title=required(request.title(),100,"批量视频标题");
         List<ShotDraft> shots=new ArrayList<>();String ratio=null;
         var bindings=new ArrayList<StudioVideoBindingService.Captured>();
-        boolean hasBindings=request.items().stream().anyMatch(item->item!=null&&item.studioShotId()!=null);
+        var batchShotIds=request.items().stream().filter(item->item!=null&&item.studioShotId()!=null)
+                .map(MediaPlan::studioShotId).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        boolean hasBindings=!batchShotIds.isEmpty();
         for(var item:request.items()) {
             var draft=mediaDraft(userId,item);
             if(hasBindings&&item.studioShotId()==null)throw bad("批量分镜视频缺少镜头关联");
-            bindings.add(captureVideo(projectId,request.expectedRevision(),item));
+            bindings.add(captureVideo(userId,projectId,request.expectedRevision(),item,batchShotIds));
             if(!"VIDEO".equals(draft.kind()) || draft.shots().size()!=1)throw bad("批量视频只能包含单镜视频输入");
             if(ratio!=null&&!ratio.equals(draft.ratio()))throw bad("同一批视频需使用相同画幅");
             ratio=draft.ratio();shots.addAll(draft.shots());
@@ -109,10 +114,10 @@ public class CreationStudioService {
         for(int i=0;i<bindings.size();i++)if(bindings.get(i)!=null)videoBindings.bind(projectId,plan.shots().get(i).id(),bindings.get(i));
         return plan;
     }
-    private StudioVideoBindingService.Captured captureVideo(long projectId,Long expectedRevision,MediaPlan input){
+    private StudioVideoBindingService.Captured captureVideo(long userId,long projectId,Long expectedRevision,MediaPlan input,Set<String> batchShotIds){
         if(input.studioShotId()==null)return null;
         if(videoBindings==null)throw new IllegalStateException("分镜视频关联服务不可用");
-        return videoBindings.capture(projectId,expectedRevision,input);
+        return videoBindings.capture(userId,projectId,expectedRevision,input,batchShotIds);
     }
     private record MediaDraft(String title,String prompt,String ratio,String kind,List<ShotDraft> shots) { }
     private MediaDraft mediaDraft(long userId,MediaPlan request) {
@@ -161,15 +166,7 @@ public class CreationStudioService {
         var savedDocument=studio.lock(projectId);
         long revision = savedDocument.map(Row::revision).orElse(0L);
         if (revision != request.expectedRevision()) throw conflict();
-        var lockedKeys=new java.util.HashSet<String>();
-        var definitionsByKey=new LinkedHashMap<String,Map<?,?>>();
-        if(savedDocument.isPresent()) {
-            Object definitions=json.readValue(savedDocument.get().documentJson(),DOCUMENT_TYPE).get("assets");
-            if(definitions instanceof List<?> items) for(Object value:items) if(value instanceof Map<?,?> item && item.get("id") instanceof String key) {
-                definitionsByKey.put(key,item);
-                if (Boolean.TRUE.equals(item.get("identityLocked"))) lockedKeys.add(key);
-            }
-        }
+        var definitionsByKey=assetDefinitions(savedDocument.orElseThrow(()->bad("请先保存当前项目的设定")));
         if (!Set.of("1:1", "9:16", "16:9", "2:1", "3:4", "4:3").contains(Objects.toString(request.aspectRatio(), "")))
             throw bad("当前生成链路不支持此画幅");
         if (request.items() == null || request.items().isEmpty() || request.items().size() > 300)
@@ -180,28 +177,25 @@ public class CreationStudioService {
         for (AssetPlanItem item : request.items()) {
             if (item == null) throw bad("设定内容无效");
             String key = required(item.assetKey(), 100, "设定编号");
-            if(lockedKeys.contains(key))throw bad("该设定已固定，请先解锁再重新生成");
+            if(!key.equals(item.assetKey()))throw bad("设定编号须与当前已保存的设定一致");
             if (!keys.add(key)) throw bad("同一批设定编号不能重复");
+            var definition=generatableAsset(definitionsByKey,key);
             String ratio=item.aspectRatio()==null ? request.aspectRatio() : item.aspectRatio();
             if (!Set.of("1:1","9:16","16:9","2:1","3:4","4:3").contains(ratio)) throw bad("当前生成链路不支持此画幅");
             if (item.identitySourceKey()!=null) {
                 String source=required(item.identitySourceKey(),100,"主角色编号");
                 var parent=requested.get(source);
-                var authored=definitionsByKey.get(key); var identity=definitionsByKey.get(source);
-                if (parent==null || parent.identitySourceKey()!=null || source.equals(key) || authored==null || identity==null
-                        || !"character".equals(authored.get("kind")) || !"character".equals(identity.get("kind"))
-                        || !source.equals(authored.get("identityId")) || identity.get("identityId")!=null)
+                if (!source.equals(item.identitySourceKey()) || parent==null || parent.identitySourceKey()!=null
+                        || !source.equals(definition.get("identityId")))
                     throw bad("主角色关联无效，请先保存正确的人物与造型关系");
             }
             requested.put(key,item);
             String prompt = required(item.prompt(), 4000, "设定提示词");
             List<Long> references = checkedImageReferences(userId, item.referenceAssetIds());
-            var definition=definitionsByKey.get(key);
-            String kind=definition==null ? "设定" : switch(Objects.toString(definition.get("kind"),"")) {
+            String kind=switch(Objects.toString(definition.get("kind"),"")) {
                 case "character" -> "角色"; case "scene" -> "场景"; case "prop" -> "物品"; default -> "设定";
             };
-            String subject=definition==null ? "设定图" : kind + " · " + Objects.toString(definition.get("name"),"未命名设定");
-            if(subject.length()>500)subject=subject.substring(0,500);
+            String subject=kind + " · " + definition.get("name");
             shots.add(new ShotDraft(1000, prompt.length() > 1000 ? prompt.substring(0, 1000) : prompt,
                     null, subject, null, references.isEmpty() && item.identitySourceKey()==null ? "TEXT_TO_IMAGE" : "IMAGE_EDIT", prompt, null, references));
         }
@@ -218,6 +212,68 @@ public class CreationStudioService {
             studio.insertAssetPlan(row); frozen.put(shot.id(),row); shotByKey.put(item.assetKey(),shot.id());
         }
         return new PlanDetail(plan.plan(),plan.shots(),plan.shotAssets(),plan.firstFrameAssets(),frozen);
+    }
+
+    /** Only new confirmation of a setting-image unit needs a current, usable authoring binding. */
+    void validateAssetPlanConfirmation(long projectId,long planId,List<GenerationPlanner.UnitPlan> units,boolean locked) {
+        var imageShots=new java.util.HashSet<Long>();
+        for(var unit:units)if("IMAGE".equals(unit.stepType()))imageShots.add(unit.shotId());
+        if(imageShots.isEmpty())return;
+        var bindings=studio.assetPlanItems(planId);
+        var selected=bindings.stream().filter(binding->imageShots.contains(binding.shotId())).toList();
+        if(selected.isEmpty())return;
+
+        var saved=(locked?studio.lock(projectId):studio.find(projectId)).orElseThrow(()->bad("请先保存当前项目的设定"));
+        var definitions=assetDefinitions(saved);
+        var byShot=new LinkedHashMap<Long,AssetPlanRow>();
+        for(var binding:bindings)byShot.put(binding.shotId(),binding);
+        for(var binding:selected) {
+            var current=generatableAsset(definitions,binding.assetKey());
+            if(binding.identitySourceShotId()!=null) {
+                var parent=byShot.get(binding.identitySourceShotId());
+                if(parent==null||!parent.assetKey().equals(current.get("identityId")))
+                    throw bad("待生成设定的主角色已变化，请按当前项目重新准备设定图");
+            }
+        }
+    }
+
+    private Map<String,Map<?,?>> assetDefinitions(Row saved) {
+        var definitions=new LinkedHashMap<String,Map<?,?>>();
+        Object value=json.readValue(saved.documentJson(),DOCUMENT_TYPE).get("assets");
+        if(value instanceof List<?> items)for(Object item:items)if(item instanceof Map<?,?> definition&&definition.get("id") instanceof String key) {
+            if(definitions.putIfAbsent(key,definition)!=null)throw bad("当前项目存在重复设定编号，请先修正设定");
+        }
+        return definitions;
+    }
+
+    private static Map<?,?> generatableAsset(Map<String,Map<?,?>> definitions,String key) {
+        var asset=definitions.get(key);
+        if(asset==null)throw bad("待生成设定不在当前项目中或已删除，请重新选择");
+        if(Boolean.TRUE.equals(asset.get("identityLocked")))throw bad("该设定已固定，请先解锁再重新生成");
+        if(!Set.of("character","scene","prop").contains(Objects.toString(asset.get("kind"),"")))throw bad("设定类型无效");
+        if(!authoredName(asset.get("name")))throw bad("请先为待生成的设定填写名称");
+        if(!authoredText(asset.get("description"),2000)&&!authoredText(asset.get("imagePrompt"),2000))
+            throw bad("请先填写设定描述或自定义图片提示词，再生成设定图");
+        if(asset.get("identityId")!=null) {
+            var parent=asset.get("identityId") instanceof String id&&!id.equals(key)?definitions.get(id):null;
+            if(parent==null||!"character".equals(asset.get("kind"))||!"character".equals(parent.get("kind"))
+                    ||parent.get("identityId")!=null||!authoredName(parent.get("name")))
+                throw bad("主角色已删除或关联无效，请先保存正确的人物与造型关系");
+        }
+        return asset;
+    }
+
+    private static boolean authoredName(Object value) {
+        if(!authoredText(value,100))return false;
+        String normalized=Normalizer.normalize((String)value,Normalizer.Form.NFKC).strip()
+                .replaceAll("^[\\uFEFF\\s]+|[\\uFEFF\\s]+$", "");
+        return !UNNAMED_ASSET.matcher(normalized).matches();
+    }
+
+    private static boolean authoredText(Object value,int max) {
+        return value instanceof String text&&text.length()<=max&&text.codePoints().anyMatch(codePoint->
+                !Character.isWhitespace(codePoint)&&!Character.isSpaceChar(codePoint)&&!Character.isISOControl(codePoint)
+                        &&Character.getType(codePoint)!=Character.FORMAT);
     }
 
     private Document view(Row row) {
@@ -242,6 +298,7 @@ public class CreationStudioService {
                 throw bad(key.equals("assets") ? "素材最多300项" : "分镜最多300项");
         }
         if(document.get("shots") instanceof List<?> shots)for(Object item:shots) {
+            if(item instanceof Map<?,?> shot)StudioVideoPrompt.read(shot.get("videoPrompt"),false);
             if(item instanceof Map<?,?> shot && shot.get("firstFramePrompt")!=null
                     && (!(shot.get("firstFramePrompt") instanceof String firstFrame)||firstFrame.length()>2000))
                 throw bad("静态首帧描述最多2000字");

@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.vimix.asset.mapper.StorageMapper;
+import com.vimix.asset.mapper.AssetMapper;
+import com.vimix.asset.model.AssetRows.AssetRow;
 import com.vimix.asset.model.StorageRows.*;
 import com.vimix.asset.service.*;
 import com.vimix.audio.service.AudioTimelineService;
@@ -14,9 +16,11 @@ import com.vimix.work.service.WorkService;
 import com.vimix.workbench.mapper.*;
 import com.vimix.workbench.model.CreationStudioModels.*;
 import com.vimix.workbench.model.WorkbenchRows.*;
+import java.awt.image.BufferedImage;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.Executor;
+import javax.imageio.ImageIO;
 import org.apache.ibatis.jdbc.ScriptRunner;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -39,11 +43,13 @@ class StudioComposeMysqlTest extends ProjectConversationMysqlFixture {
             }
         inputs=mapper(StudioCompositionMapper.class);var documents=mapper(CreationStudioMapper.class);
         bindings=new StudioVideoBindingService(inputs,documents,json,clock);
-        studio=new CreationStudioService(documents,projects,projectService,planService,mock(AssetService.class),json,clock);
-        ReflectionTestUtils.setField(studio,"videoBindings",bindings);studio=proxy(studio,CreationStudioService.class);
         props=mock(VimixProperties.class);when(props.dataPath()).thenReturn(data);when(props.candidateTtlHours()).thenReturn(48);
         when(props.ffmpegTool(anyString())).thenAnswer(call->"E:/tools/ffmpeg-9.0.2-essentials_build/bin/"+call.getArgument(0)+".exe");
         storage=new StorageService(mapper(StorageMapper.class),new MediaProbe(props),props,clock);
+        var assets=new AssetService(mapper(AssetMapper.class),storage,null,transaction(),clock);
+        var studioPlans=proxy(new PlanService(plans,projectService,assets,clock,projects),PlanService.class);
+        studio=new CreationStudioService(documents,projects,projectService,studioPlans,assets,json,clock);
+        ReflectionTestUtils.setField(studio,"videoBindings",bindings);studio=proxy(studio,CreationStudioService.class);
         var works=new WorkService(mapper(WorkMapper.class),null,null,storage,transaction(),clock);
         media=new CandidateMediaAccess(tasks,storage,works,clock);audio=mock(AudioTimelineService.class);
         doAnswer(call->{jdbc.update("INSERT IGNORE INTO task_audio_input(task_id,object_id) VALUES(?,?)",call.getArgument(0,Long.class),call.getArgument(1,Long.class));return null;}).when(audio).pin(anyLong(),anyLong());
@@ -66,16 +72,22 @@ class StudioComposeMysqlTest extends ProjectConversationMysqlFixture {
             storage,audio,mapper(com.vimix.audio.mapper.AudioMapper.class),new VideoQualityMedia(props),mock(com.vimix.analysis.service.TranscriptService.class),planService,json,clock);
     }
     private StudioComposeService service(ComposeService renderer){return new StudioComposeService(projects,mapper(CreationStudioMapper.class),inputs,bindings,tasks,planService,media,renderer,transaction(),json,clock,storage,audio,mapper(com.vimix.asset.mapper.AssetMapper.class));}
-    record Sample(long user,long project,Map<String,Object> document,Document saved,List<Long> candidates,List<Long> plans){}
+    record Sample(long user,long project,Map<String,Object> document,Document saved,List<Long> candidates,List<Long> plans,long firstFrame){}
     private Sample sample()throws Exception{
         long user=user(),project=project(user).id();jdbc.update("UPDATE project SET workspace='STUDIO' WHERE id=?",project);
+        Path frameFile=data.resolve("first-frame-"+project+".png");
+        ImageIO.write(new BufferedImage(8,8,BufferedImage.TYPE_INT_RGB),"png",frameFile.toFile());
+        ObjectRow frame;
+        try(var stream=Files.newInputStream(frameFile)){frame=storage.commit(user,Scope.PERSISTENT,storage.stage(stream,20_000_000));}
+        var frameId=new GeneratedId();
+        mapper(AssetMapper.class).insert(frameId,new AssetRow(0,user,"IMAGE","镜头首帧",null,frame.id(),null,"UPLOAD",null,clock.instant(),clock.instant()),clock.instant());
         var document=new LinkedHashMap<String,Object>();document.put("schemaVersion",1);document.put("script","两人先后推门");document.put("storyboardSourceScript","两人先后推门");
         document.put("settings",new LinkedHashMap<>(Map.of("aspectRatio","9:16","visualStyle","写实","video",Map.of("referenceMode","all"))));document.put("assets",List.of());
-        document.put("shots",List.of(new LinkedHashMap<>(Map.of("id","local-1","durationSeconds",1,"visual","先看门","transition","rebuild")),
-                new LinkedHashMap<>(Map.of("id","local-2","durationSeconds",1,"visual","再推门","transition","rebuild"))));
+        document.put("shots",List.of(new LinkedHashMap<>(Map.of("id","local-1","durationSeconds",1,"visual","先看门","transition","rebuild","firstFrameAssetId",frameId.value())),
+                new LinkedHashMap<>(Map.of("id","local-2","durationSeconds",1,"visual","再推门","transition","rebuild","firstFrameAssetId",frameId.value()))));
         var saved=studio.save(user,project,new SaveDocument(0,document));var candidateIds=new ArrayList<Long>();var planIds=new ArrayList<Long>();
         for(int i=0;i<2;i++){
-            var plan=studio.mediaPlan(user,project,new MediaPlan("VIDEO","镜头"+i,"片段","9:16",List.of(),1,1,null,saved.revision(),"local-"+(i+1)));
+            var plan=studio.mediaPlan(user,project,new MediaPlan("VIDEO","镜头"+i,"片段","9:16",List.of(),1,1,frameId.value(),saved.revision(),"local-"+(i+1)));
             plans.confirm(plan.plan().id(),clock.instant());planIds.add(plan.plan().id());
             long task=task(user,project,"GENERATE",i==0?"PARTIAL":"SUCCEEDED");jdbc.update("UPDATE business_task SET plan_version_id=? WHERE id=?",plan.plan().id(),task);
             var step=new GeneratedId();tasks.insertStep(step,task,1,"VIDEO",plan.shots().getFirst().id(),"test");tasks.updateStep(step.value(),"SUCCEEDED",null,null,null,clock.instant());
@@ -83,7 +95,7 @@ class StudioComposeMysqlTest extends ProjectConversationMysqlFixture {
             ObjectRow object;try(var stream=Files.newInputStream(file)){object=storage.commit(user,Scope.TEMPORARY,storage.stage(stream,20_000_000));}
             var candidate=new GeneratedId();tasks.insertCandidate(candidate,new CandidateRow(0,user,project,task,step.value(),1,"VIDEO","片段",object.id(),null,"AVAILABLE",false,false,clock.instant(),clock.instant().plusSeconds(3600)));candidateIds.add(candidate.value());
         }
-        return new Sample(user,project,document,saved,List.copyOf(candidateIds),List.copyOf(planIds));
+        return new Sample(user,project,document,saved,List.copyOf(candidateIds),List.copyOf(planIds),frameId.value());
     }
     private StudioComposeService.Request request(Sample s,String key){return new StudioComposeService.Request(s.saved.revision(),key,List.of(new StudioComposeService.Item("local-1",s.candidates.get(0)),new StudioComposeService.Item("local-2",s.candidates.get(1))));}
     /** Reproduce the late-recovery service's durable receipt without reopening its failed source step. */
@@ -95,7 +107,7 @@ class StudioComposeMysqlTest extends ProjectConversationMysqlFixture {
         var receipts=mapper(GenerationLateRecoveryMapper.class);String claim=UUID.randomUUID().toString();var now=clock.instant();
         receipts.claim(s.user,old.taskId(),old.stepId(),claim,now.plusSeconds(600),now);
         assertEquals(1,receipts.finish(old.stepId(),claim,"RECOVERED",recovered.value(),now,now,"原结果已找回，未新增扣费"));
-        return new Sample(s.user,s.project,s.document,s.saved,List.of(recovered.value(),s.candidates.get(1)),s.plans);
+        return new Sample(s.user,s.project,s.document,s.saved,List.of(recovered.value(),s.candidates.get(1)),s.plans,s.firstFrame);
     }
     @Test void recoveredAndOriginallyDeliveredClipsComposeWithoutChangingFailedSourceOrCreatingGeneration()throws Exception{
         var original=sample();var s=recoverFirst(original);
@@ -163,7 +175,7 @@ class StudioComposeMysqlTest extends ProjectConversationMysqlFixture {
         assertEquals(candidatesBefore+1,jdbc.queryForObject("SELECT COUNT(*) FROM candidate WHERE user_id=?",Long.class,s.user),"Only genuine compose output is created");
         var object=storage.object(tasks.candidatesByTask(result.id()).getFirst().objectId());assertTrue(Math.abs(object.durationMs()-2000)<100);assertTrue(redDominant(storage.path(object),.2));assertFalse(redDominant(storage.path(object),1.7));
         assertEquals(result.id(),service.compose(s.user,s.project,request).id());
-        var snapshot=json.readTree(inputs.existing(s.user,s.project,request.idempotencyKey()).orElseThrow().clipsJson());assertEquals(2,snapshot.get("version").asInt());assertTrue(snapshot.get("clips").get(0).get("candidateId").isNull());assertEquals(request.items().getFirst().assetId().longValue(),snapshot.get("clips").get(0).get("assetId").asLong());
+        var snapshot=json.readTree(inputs.existing(s.user,s.project,request.idempotencyKey()).orElseThrow().clipsJson());assertEquals(3,snapshot.get("version").asInt());assertTrue(snapshot.get("clips").get(0).get("candidateId").isNull());assertEquals(request.items().getFirst().assetId().longValue(),snapshot.get("clips").get(0).get("assetId").asLong());
     }
     @Test void mixedOwnedAssetAndGeneratedCandidateComposeTogether()throws Exception{
         var s=sample();var request=assetRequest(s,"mixed-clip-film",true);var result=service.compose(s.user,s.project,request);assertEquals("SUCCEEDED",result.status());
@@ -248,23 +260,20 @@ class StudioComposeMysqlTest extends ProjectConversationMysqlFixture {
     }
     @Test void prepareBindsOnlySavedExactRevisionAndRejectsWrongDurationOrUnknownLocalShot()throws Exception{
         var s=sample();long before=jdbc.queryForObject("SELECT COUNT(*) FROM plan_version WHERE project_id=?",Long.class,s.project);
-        for(var input:List.of(new MediaPlan("VIDEO","画面","片段","9:16",List.of(),1,1,null,0L,"local-1"),
-                new MediaPlan("VIDEO","画面","片段","9:16",List.of(),1,2,null,1L,"local-1"),
-                new MediaPlan("VIDEO","画面","片段","9:16",List.of(),1,1,null,1L,"missing")))assertThrows(BusinessException.class,()->studio.mediaPlan(s.user,s.project,input));
+        for(var input:List.of(new MediaPlan("VIDEO","画面","片段","9:16",List.of(),1,1,s.firstFrame,0L,"local-1"),
+                new MediaPlan("VIDEO","画面","片段","9:16",List.of(),1,2,s.firstFrame,1L,"local-1"),
+                new MediaPlan("VIDEO","画面","片段","9:16",List.of(),1,1,s.firstFrame,1L,"missing")))assertThrows(BusinessException.class,()->studio.mediaPlan(s.user,s.project,input));
         assertEquals(before,jdbc.queryForObject("SELECT COUNT(*) FROM plan_version WHERE project_id=?",Long.class,s.project));
     }
     @Test void realMultiReferenceBatchPersistsFullGenerationMethodAndBothCurrentShotBindings()throws Exception{
-        var s=sample();var assets=mapper(com.vimix.asset.mapper.AssetMapper.class);var ids=new ArrayList<Long>();
-        for(String name:List.of("人物图","场景图")){var id=new GeneratedId();assets.insert(id,new com.vimix.asset.model.AssetRows.AssetRow(0,s.user,"IMAGE",name,null,null,null,"UPLOAD",null,clock.instant(),clock.instant()),clock.instant());ids.add(id.value());}
-        var assetService=new AssetService(assets,storage,null,transaction(),clock);
-        var planWriter=proxy(new PlanService(plans,projectService,assetService,clock,projects),PlanService.class);
-        var writer=new CreationStudioService(mapper(CreationStudioMapper.class),projects,projectService,planWriter,assetService,json,clock);
-        ReflectionTestUtils.setField(writer,"videoBindings",bindings);writer=proxy(writer,CreationStudioService.class);
-        var result=writer.mediaPlans(s.user,s.project,new MediaBatchPlan("人物和场景参考",List.of(
-                new MediaPlan("VIDEO","使用人物图和场景图生成第一镜","第一镜","9:16",ids,1,1,null,null,"local-1"),
-                new MediaPlan("VIDEO","使用人物图和场景图生成第二镜","第二镜","9:16",ids,1,1,null,null,"local-2")),s.saved.revision()));
-        assertEquals(2,result.shots().size());assertTrue(result.shots().stream().allMatch(shot->"REFERENCE_TO_VIDEO".equals(shot.generationMethod())));
+        var s=sample();var assets=mapper(AssetMapper.class);var ids=new ArrayList<Long>();
+        for(String name:List.of("人物图","场景图")){var id=new GeneratedId();assets.insert(id,new AssetRow(0,s.user,"IMAGE",name,null,null,null,"UPLOAD",null,clock.instant(),clock.instant()),clock.instant());ids.add(id.value());}
+        var result=studio.mediaPlans(s.user,s.project,new MediaBatchPlan("人物和场景参考",List.of(
+                new MediaPlan("VIDEO","使用人物图和场景图生成第一镜","第一镜","9:16",ids,1,1,s.firstFrame,null,"local-1"),
+                new MediaPlan("VIDEO","使用人物图和场景图生成第二镜","第二镜","9:16",ids,1,1,s.firstFrame,null,"local-2")),s.saved.revision()));
+        assertEquals(2,result.shots().size());assertTrue(result.shots().stream().allMatch(shot->"IMAGE_TO_VIDEO".equals(shot.generationMethod())));
         assertEquals(ids,result.shotAssets().get(result.shots().getFirst().id()));
+        assertEquals(s.firstFrame,result.firstFrameAssets().get(result.shots().getFirst().id()));
         assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM project_studio_video_binding b JOIN plan_shot s ON s.id=b.shot_id WHERE s.plan_version_id=?",Integer.class,result.plan().id()));
         assertEquals(0,tasks.byProject(s.project).stream().filter(task->Long.valueOf(result.plan().id()).equals(task.planVersionId())).count(),"free preparation does not submit or charge media");
     }

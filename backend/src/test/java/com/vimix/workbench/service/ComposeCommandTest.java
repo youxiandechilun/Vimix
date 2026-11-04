@@ -2,6 +2,7 @@ package com.vimix.workbench.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.vimix.workbench.service.ComposeCommand.Clip;
@@ -9,6 +10,7 @@ import com.vimix.workbench.service.ComposeCommand.Soundtrack;
 import com.vimix.audio.model.AudioModels.Mix;
 import com.vimix.audio.model.AudioModels.MixTrack;
 import com.vimix.audio.model.AudioModels.Cue;
+import com.vimix.workbench.service.media.VideoFramePreparation;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -226,6 +228,42 @@ class ComposeCommandTest {
         cmd.add(dir.resolve(name).toString());
         run(cmd);
         return dir.resolve(name);
+    }
+
+    @Test void studioCompositionKeepsTheDecodedRgbPixelsOfBothSidesOfASeam() throws Exception {
+        Path seam=ffmpeg("seam.png","-f","lavfi","-i","testsrc=size=720x1280:rate=30","-frames:v","1");
+        Path previous=lockedFixture("previous.mp4","red",seam,"gte(t,0.46)");
+        Path next=lockedFixture("next.mp4","blue",seam,"lt(t,0.016)");
+        var clips=List.of(new Clip(previous,.5,false,null),new Clip(next,.5,false,null));
+        var mix=new Mix(1,List.of(),List.of());
+        Path film=dir.resolve("studio-film.mp4");
+        run(ComposeCommand.build("ffmpeg",clips,mix,film,"9:16",true));
+
+        String shared=rgbHash(previous,14);
+        assertEquals(shared,rgbHash(next,0));
+        assertEquals(shared,rgbHash(film,14));
+        assertEquals(shared,rgbHash(film,15));
+        assertNotEquals(shared,rgbHash(film,13));
+        assertNotEquals(shared,rgbHash(film,16));
+    }
+
+    private Path lockedFixture(String name,String color,Path seam,String enabled) throws Exception {
+        var args=new ArrayList<>(List.of("-f","lavfi","-i","color="+color+":s=720x1280:r=30:d=0.5",
+                "-i",seam.toString(),"-filter_complex",
+                "[0:v]format=rgb24[body];[1:v]format=rgb24[still];[body][still]overlay=enable='"+enabled+"':format=rgb[out]",
+                "-map","[out]"));
+        args.addAll(VideoFramePreparation.losslessRgb());
+        return ffmpeg(name,args.toArray(String[]::new));
+    }
+
+    private String rgbHash(Path file,int frame) throws Exception {
+        Process process=new ProcessBuilder("ffmpeg","-v","error","-i",file.toString(),"-map","0:v:0",
+                "-vf","select=eq(n\\,"+frame+"),format=rgb24","-frames:v","1","-f","hash","-")
+                .redirectErrorStream(true).start();
+        String hash=new String(process.getInputStream().readAllBytes(),StandardCharsets.UTF_8).strip();
+        assertEquals(0,process.waitFor(),hash);
+        assertTrue(hash.matches("SHA256=[0-9a-f]{64}"),hash);
+        return hash;
     }
 
     private void run(List<String> cmd) throws Exception {

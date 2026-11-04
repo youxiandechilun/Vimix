@@ -18,6 +18,9 @@ const { useLibrary } = await server.ssrLoadModule("/src/stores/library.ts");
 const { useToast } = await server.ssrLoadModule("/src/stores/toast.ts");
 const { emptyStudio, readStudio } = await server.ssrLoadModule("/src/creation/studio-document.ts");
 const { parseScreenplay, buildStoryboards, compileFirstFramePrompt, compileShotPrompt, resolveShotAssets } = await server.ssrLoadModule("/src/creation/algorithms.ts");
+const { studioVideoPrompt } = await server.ssrLoadModule("/src/creation/studio-video-input.ts");
+const { bindStudioVideoPrompts, studioVideoPromptIsCurrent } = await server.ssrLoadModule("/src/creation/studio-video-prompt-source.ts");
+const { studioAiTransport } = await server.ssrLoadModule("/src/composables/use-studio-ai.ts");
 const { IMAGE_STYLE_PRESETS } = await server.ssrLoadModule("/src/creation/visual-presets.ts");
 const { studioGenerationTransport } = await server.ssrLoadModule("/src/composables/use-studio-generation.ts");
 const {compileAssetDesignPrompt}=await server.ssrLoadModule("/src/creation/asset-design.ts");
@@ -40,6 +43,46 @@ function documentFixture() {
   const parsed = parseScreenplay(document.script); document.beats = parsed.beats; document.assets = parsed.assets;
   document.analysedScript = document.script; document.storyboardSourceScript = document.script;
   document.shots = buildStoryboards(parsed.beats, { targetDurationSeconds: 5 });
+  return document;
+}
+/** Media contract cases start after authored settings and prompt stages completed. */
+function mediaReady(document,{body=true}={}) {
+  document.assets.forEach((asset,index)=>Object.assign(asset,{assetId:asset.assetId??(1200+index),imageUrl:asset.imageUrl||`/finished-setting-${index}.png`,imageSource:asset.imageSource??"LIBRARY"}));
+  if(body){
+    document.shots=bindStudioVideoPrompts(document,document.shots.map(shot=>({...shot,
+      videoPrompt:studioVideoPrompt(document,{...shot,videoPrompt:undefined,videoPromptSourceKey:undefined}),
+      firstFrameDecision:{mode:"DIRECT",reason:"本镜由完整设定图和专属正文驱动"}})));
+  }
+  return document;
+}
+const studioMediaPreferences = (maxDurationSeconds = 30) => [
+  {kind:"VIDEO",status:"OK",effective:{id:12,maxDurationSeconds,videoInputCapabilities:{
+    firstFrame:true,maxReferenceImages:9,referenceImagesWithFirstFrame:true,referenceImagesWithoutFirstFrame:true,
+  }}},
+  {kind:"IMAGE",status:"OK",effective:{id:11,maxImageInputImages:9}},
+];
+async function studioShotSignature(document,shot,{frame=false}={}) {
+  const position=document.shots.findIndex(item=>item.id===shot.id);
+  let start=position;
+  while(start>0&&document.shots[start].transition==="continue")start--;
+  const chain=document.shots.slice(start,position+1).map(item=>{
+    const {title,imageUrl,videoUrl,videoAssetId,imageCandidateId,videoCandidateId,firstFrameAssetId,firstFrameUrl,firstFrameSignature,
+      firstFrameSignatureVersion,firstFrameSource,firstFrameSourceCandidateId,...input}=item;
+    if(frame){delete input.videoPrompt;delete input.videoPromptSourceKey;delete input.firstFrameDecision;}
+    return {shot:input,prompt:compileShotPrompt(frame?{...item,videoPrompt:undefined,videoPromptSourceKey:undefined,firstFrameDecision:undefined}:item,
+      document.assets,document.settings.visualStyle),refs:resolveShotAssets(item,document.assets).map(binding=>binding.assetId)};
+  });
+  const frozen={script:document.script,source:document.storyboardSourceScript,ratio:document.settings.aspectRatio,style:document.settings.visualStyle,chain};
+  const encoded=JSON.stringify(frozen,(_key,value)=>value&&typeof value==="object"&&!Array.isArray(value)?Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]])):value);
+  return [...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(encoded)))].map(byte=>byte.toString(16).padStart(2,"0")).join("");
+}
+async function bindFixtureFrames(document) {
+  const normalized=readStudio(document);
+  for (const [index,shot] of document.shots.entries()) {
+    const id=3100+index;
+    Object.assign(shot,{firstFrameAssetId:id,firstFrameUrl:`/fixture-frame-${id}.png`,firstFrameSignatureVersion:3,firstFrameSource:"MANUAL",
+      firstFrameSignature:await studioShotSignature(normalized,normalized.shots[index],{frame:true})});
+  }
   return document;
 }
 function nativeDocumentFixture(multiple=false){
@@ -75,6 +118,8 @@ const shotJournalKey = (host, projectId = 8) => `vimix.studio.shot-runs.v1:${hos
 const shotJournal = (host, projectId = 8) => JSON.parse(host.storage.get(shotJournalKey(host,projectId)));
 
 async function setup(context, options = {}) {
+  if(options.videoReady)mediaReady(options.document,{body:options.videoReady!=="images"});
+  if(options.videoReady===true)await bindFixtureFrames(options.document);
   const observer = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
   Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: class { observe() {} disconnect() {} } });
   context.after(() => { if (observer) Object.defineProperty(globalThis, "ResizeObserver", observer); else delete globalThis.ResizeObserver; });
@@ -83,7 +128,22 @@ async function setup(context, options = {}) {
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) } });
   context.after(() => { if (originalStorage) Object.defineProperty(globalThis, "localStorage", originalStorage); else delete globalThis.localStorage; });
   const records = new Map([8, 9].map(id => [id, { projectId: id, revision: 3, document: structuredClone(options.document ?? emptyStudio()) }]));
-  const calls = { put: [], post: [], compose: [], links: [], assetPlans: [], quotes: [], confirm: 0, confirmArgs: [], history: [], messages: [], saveCandidate: [], move: [], asset: [] };
+  const calls = { put: [], post: [], compose: [], links: [], assetPlans: [], quotes: [], confirm: 0, confirmArgs: [], history: [], messages: [], saveCandidate: [], move: [], asset: [], aiQuote:[], aiRun:[], aiGet:[], aiRecent:[], events:[] };
+  if(options.videoPromptAi){
+    const jobs=new Map();
+    context.mock.method(studioAiTransport,"quote",async(id,input)=>{calls.aiQuote.push([id,structuredClone(input)]);calls.events.push("ai-quote");return{...input,modelName:"视频提示词模型",priceVersionId:7,rateUncachedInput:2,rateOutput:8,rateCacheRead:.5,rateCacheWrite:2.5,isDev:false};});
+    context.mock.method(studioAiTransport,"run",async(id,input)=>{
+      calls.aiRun.push([id,structuredClone(input)]);calls.events.push("ai-run");assert.equal(input.operation,"VIDEO_PROMPT");
+      const source=structuredClone(records.get(id).document),targetShots=source.shots.filter(shot=>input.targetShotIds.includes(shot.id));
+      const task={taskId:1800+calls.aiRun.length,projectId:id,operation:input.operation,clientRequestId:input.clientRequestId,sourceRevision:input.expectedRevision,sourceScript:source.script,status:"SUCCEEDED",textModelId:input.textModelId,priceVersionId:input.priceVersionId,isDev:false,targetShots,
+        result:{shots:targetShots.map(shot=>({id:shot.id,videoPrompt:`${shot.title}专属AI视频正文。${shot.sceneName}，${shot.characters.join("、")}。${shot.visual}。${shot.startState}。${shot.endState}。${shot.dialogue}`,
+          firstFrameDecision:{mode:"GENERATE",reason:"按本镜首帧固定人物与场景"}})),warnings:[],compatibility:{version:1,origin:"VIMIX_COMPAT",operation:"VIDEO_PROMPT",stage:"VIDEO_PROMPT",videoPromptVersion:1,frameDecisionVersion:2,planningDurationSeconds:15,maxShotDurationSeconds:30,videoCapabilityKnown:false,sourceScope:{assets:source.assets,settings:source.settings,shots:source.shots}}},
+        errorCode:null,errorMessage:null,createdAt:"2026-11-03T12:00:00Z",updatedAt:"2026-11-03T12:01:00Z"};
+      jobs.set(task.taskId,task);return options.videoPromptRun?options.videoPromptRun(task,source):task;
+    });
+    context.mock.method(studioAiTransport,"get",async(id,taskId)=>{calls.aiGet.push([id,taskId]);return jobs.get(taskId);});
+    context.mock.method(studioAiTransport,"recent",async id=>{calls.aiRecent.push(id);return[...jobs.values()].filter(job=>job.projectId===id);});
+  }
   const mediaPlans = new Map(), mediaResults = [];
   context.mock.method(studioGenerationTransport,"assetPlans",async()=>[]);
   context.mock.method(creativeApi,"mediaHistory",(...args)=>creativeApi.studioHistory(...args));
@@ -106,6 +166,7 @@ async function setup(context, options = {}) {
       return body.items.map(item=>({...item,candidate:rows.filter(row=>row.planVersionId===item.planVersionId&&row.shotId===item.shotId&&row.kind===item.kind&&(!item.candidateId||item.candidateId===row.candidateId)).sort((a,b)=>b.candidateId-a.candidateId)[0]??null,unavailableReason:null}));
     }
     calls.post.push([path, structuredClone(body)]);
+    calls.events.push(path.endsWith("/studio/media-plans")?"media-plan":"post");
     if (options.post) return options.post(path, body);
     if(path.endsWith("/studio/media-plans")) {
       const detail=batchPlanFixture(Number(path.split("/")[4]),body.items,500+calls.post.length);
@@ -135,20 +196,30 @@ async function setup(context, options = {}) {
       thumbnailUrl: null, generatedAt: "2026-10-27T12:00:00Z", expiresAt: "2099-01-01T00:00:00Z", isDev: false });
     return {id:800,projectId:8,planVersionId:args[0],status:"QUEUED"};
   });
-  context.mock.method(workbenchApi, "saveCandidate", async id => { calls.saveCandidate.push(id); return { id: 8000 + id, workType: "IMAGE", projectId: 8, isDev: false, status: "SAVED" }; });
+  context.mock.method(workbenchApi, "saveCandidate", async id => {
+    calls.saveCandidate.push(id);
+    const candidate=mediaResults.find(item=>item.candidateId===id);
+    return {id:8000+id,workType:"IMAGE",projectId:mediaPlans.get(candidate?.planVersionId)?.plan.projectId??8,isDev:false,status:"SAVED"};
+  });
   context.mock.method(workApi, "move", async id => { calls.move.push(id); return { id: 9001 }; });
   context.mock.method(assetApi, "get", async id => { calls.asset.push(id); return options.asset ? options.asset(id) : { asset: { id, name: `实际图片${id}`, assetType: "IMAGE", url: `/controlled-asset-${id}.png` } }; });
   context.mock.method(studioGenerationTransport, "prepare", async (id,input) => { calls.assetPlans.push([id,structuredClone(input)]); return {plan:{id:201,projectId:id,outputKind:"IMAGE",aspectRatio:input.aspectRatio,status:"DRAFT"},shots:input.items.map((item,index)=>({id:300+index,shotNo:index+1,planVersionId:201,prompt:item.prompt})),shotAssets:Object.fromEntries(input.items.map((item,index)=>[300+index,item.referenceAssetIds]))}; });
-  context.mock.method(modelApi, "preferences", async () => options.preferences ?? []);
+  context.mock.method(modelApi, "preferences", async () => {
+    const preferences=await(options.preferences??studioMediaPreferences());
+    return options.videoPromptAi?[...preferences.filter(item=>item.kind!=="TEXT"),{kind:"TEXT",selectedModelId:3,reasoningEffort:"medium",options:[{id:3,kind:"TEXT",displayName:"视频提示词模型",isDev:false,priceReady:true,priceVersionId:7,reasoningEfforts:["medium"]}]}]:preferences;
+  });
   context.mock.method(creativeApi, "history", async () => ({ candidates: [], total: 0 }));
   context.mock.method(creativeApi, "studioHistory", async (...args) => { calls.history.push(args); return options.history ? options.history(...args) : { candidates: mediaResults, total: mediaResults.length, page: args[2] ?? 1, pageSize: 12 }; });
-  context.mock.method(assetApi, "list", async () => ({ list: [], total: 0 }));
+  context.mock.method(assetApi, "list", async () => ({list:options.assetList??[],total:options.assetList?.length??0}));
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: "/studio/:projectId?", component: StudioPage }, { path: "/workbench/:projectId", component: { render: () => null } },
   ] });
   await router.push(options.path ?? "/studio/8?tab=script");
   const pinia = createPinia(); setActivePinia(pinia);
   const session = useSession(pinia); session.profile = { id: ++ownerSequence, nickname: "测试用户" };
+  if(options.assetQueue)storage.set(`vimix.studio.asset-pipeline.v1:${session.profile.id}:8`,JSON.stringify({
+    ...options.assetQueue,ownerId:session.profile.id,projectId:8,
+  }));
   const library = useLibrary(pinia); library.loaded = true; library.projects = options.workbenchProjects ?? [{id:88,title:"工作台专属会话",workspace:"WORKBENCH"}]; library.studioProjects = options.projects ?? [8, 9].map(id => ({ id, title: `项目${id}`,workspace:"STUDIO" }));
   context.mock.method(library, "refresh", async () => {});
   const notices = []; context.mock.method(useToast(pinia), "success", text => notices.push(text));
@@ -168,7 +239,8 @@ test("从管理页打开侧栏未加载的旧项目仍显示真实名称和当�
 });
 
 test("创作总览和项目下拉只读创作空间缓存，新建项目明确归属创作空间", async context => {
-  const host = await setup(context, { path: "/studio?section=overview" });
+  const old = mediaReady(nativeDocumentFixture());
+  const host = await setup(context, { path: "/studio?section=overview", document:old });
   assert.match(textOf(host.host), /项目8/);
   assert.doesNotMatch(textOf(host.host), /工作台专属会话/);
   await host.router.push("/studio/8?section=creative&tab=script"); await flush();
@@ -178,6 +250,11 @@ test("创作总览和项目下拉只读创作空间缓存，新建项目明确�
   assert.equal(button(host, "打开项目对话"), undefined);
   await click(button(host, "新建项目")); await click(button(host, "创建项目")); await flush();
   assert.equal(workbenchApi.create.mock.calls[0].arguments[0].workspace, "STUDIO");
+  assert.equal(host.router.currentRoute.value.params.projectId,"55");
+  assert.equal(host.router.currentRoute.value.query.tab,"write");
+  assert.deepEqual(host.records.get(55).document,emptyStudio());
+  assert.deepEqual(host.records.get(8).document,old);
+  assert.equal(host.calls.put.some(([path])=>path==="/api/v1/projects/55/studio"),false);
 });
 
 test("误用工作台深链接进入工坊只提示原来源，不展示创作表单或转换项目", async context => {
@@ -225,7 +302,9 @@ test("搜索状态下添加资产保留新项选择，窄屏有当前素材下�
 });
 
 test("单张设定点击后在本页直接生成，不打开报价或改变影像草稿", async context => {
-  const host = await setup(context, { path: "/studio/8?tab=cast", document: documentFixture() });
+  const document=documentFixture();
+  document.assets.find(asset=>asset.kind==="character").description="青年，短发，灰色外套";
+  const host = await setup(context, { path: "/studio/8?tab=cast", document });
   await click(button(host, "创作设定图")); await flush();
   await waitFor(() => host.calls.confirm === 1);
   assert.equal(host.router.currentRoute.value.query.tab, "cast");
@@ -277,20 +356,20 @@ test("图片页从本机新稿创建项目，云端文档读取不卸载或清�
 });
 
 test("先填图片视频再切分镜创建项目，非活跃媒体稿完整带入且原本机稿保留", async context => {
-  const host = await setup(context, { path: "/studio?tab=image" });
+  const host = await setup(context, { path: "/studio?tab=image", mediaResults: true });
   const imageInput = host.nodes().find(node => node.tag === "textarea" && node.props.id === "studio-prompt-image");
   imageInput.props["onUpdate:modelValue"]("跨模块保留的图片灵感"); await flush();
   await click(button(host,"视频创作")); await flush();
   const videoInput = host.nodes().find(node => node.tag === "textarea" && node.props.id === "studio-prompt-video");
   videoInput.props["onUpdate:modelValue"]("跨模块保留的视频镜头"); await flush();
   await host.router.push("/studio?section=creative&tab=script"); await flush();
-  const native=nativeDocumentFixture();for(const shot of native.shots)for(const key of ["imageUrl","imageCandidateId","videoUrl","videoCandidateId"])delete shot[key];
+  const native=mediaReady(nativeDocumentFixture());for(const shot of native.shots)for(const key of ["imageUrl","imageCandidateId","videoUrl","videoCandidateId"])delete shot[key];
   const importer=host.nodes().find(node=>node.tag==="input"&&node.props.accept===".json,application/json");
   await importer.props.onChange({target:{files:[{size:1000,text:async()=>JSON.stringify(native)}],value:"native.json"}});await flush();
   assert.ok(labeled(host,"导入创作项目"));await click(button(host,"替换当前草稿"));await flush();
   await host.router.push("/studio?section=creative&tab=storyboard");await flush();
   await click(button(host,"生成视频")); await click(button(host,"创建项目")); await flush();
-  await waitFor(() => host.calls.confirm === 1);
+  await waitFor(() => host.calls.confirm === 2 && shotJournal(host,55)?.queue===null);
   assert.equal(host.router.currentRoute.value.params.projectId,"55");
   const owner = host.session.profile.id;
   assert.equal(JSON.parse(host.storage.get(`vimix.studio.media.v1:${owner}:new:image`)).description,"跨模块保留的图片灵感");
@@ -299,8 +378,8 @@ test("先填图片视频再切分镜创建项目，非活跃媒体稿完整带�
   assert.equal(host.nodes().find(node=>node.tag==="textarea"&&node.props.id==="studio-prompt-image").value,"跨模块保留的图片灵感");
   await click(button(host,"视频创作")); await flush();
   assert.equal(host.nodes().find(node=>node.tag==="textarea"&&node.props.id==="studio-prompt-video").value,"跨模块保留的视频镜头");
-  assert.equal(host.calls.confirm,1);
-  assert.ok(host.records.get(55).document.originalStoryboard);assert.equal(host.calls.confirmArgs[0][3],"DIRECT_VIDEO");
+  assert.ok(host.records.get(55).document.originalStoryboard);
+  assert.deepEqual(host.calls.confirmArgs.map(args=>args[3]),["IMAGES","DIRECT_VIDEO"]);
 });
 
 test("导入JSON读取期间切项目，迟到文件不在新项目打开替换确认", async context => {
@@ -345,7 +424,7 @@ test("改动作后旧镜头不能生成，重新识别后可明确选择本地�
 
 test("生成保存期间继续编辑不混用旧draft与新revision，不提交旧内容", async context => {
   const gate = deferred(); let first = true;
-  const host = await setup(context, { path: "/studio/8?tab=storyboard", document: documentFixture(), put: async (path, body, records) => {
+  const host = await setup(context, {videoReady:true,videoPromptAi:true, path: "/studio/8?tab=storyboard", document: documentFixture(), put: async (path, body, records) => {
     if (first) { first = false; await gate.promise; }
     const result = { projectId: 8, revision: body.expectedRevision + 1, document: structuredClone(body.document) }; records.set(8, result); return result;
   } });
@@ -364,7 +443,7 @@ test("生成保存期间继续编辑不混用旧draft与新revision，不提交�
 
 test("旧项目发布响应与旧账号创建响应不导航或弹出当前项目确认", async context => {
   const published = deferred();
-  const host = await setup(context, { path: "/studio/8?tab=storyboard", document: documentFixture(), post: () => published.promise });
+  const host = await setup(context, {videoReady:true, path: "/studio/8?tab=storyboard", document: documentFixture(), post: () => published.promise });
   await click(button(host, "生成视频")); await flush();
   await waitFor(() => host.calls.post.length === 1);
   assert.equal(host.calls.post.length, 1);
@@ -383,21 +462,22 @@ test("手动出镜人物只修改画面资产，发布沿同revision保存并不
   const document = documentFixture();
   const actor = document.assets.find(asset => asset.kind === "character" && asset.name === "林夏"); actor.assetId = 99;
   document.shots[0].characters = []; document.shots[0].characterLooks = {};
-  const host = await setup(context, { path: "/studio/8?tab=storyboard", document });
+  const host = await setup(context, {videoReady:"images", path: "/studio/8?tab=storyboard", document, mediaResults:true });
   const checkbox = labeled(host, "出镜人物 林夏"); assert.equal(checkbox.props.checked, false);
-  checkbox.props.onChange(); await flush();
+  checkbox.props.onChange({target:{checked:true}}); await flush();
   assert.equal(labeled(host, "出镜人物 林夏").props.checked, true);
   await click(button(host, "提示词"));
-  const shownPrompt = labeled(host, "分镜完整提示词").value;
+  const shownPrompt = labeled(host, "实际视频提示词").value;
+  labeled(host,"分镜完整提示词").props.onInput({target:{value:shownPrompt}});await flush();
   await click(button(host, "生成视频")); await flush();
-  await waitFor(() => host.calls.confirm === 1);
-  const submission = host.calls.post.find(([path]) => path.endsWith("/studio/media-plans"));
+  await waitFor(() => host.calls.confirm === 2 && shotJournal(host)?.queue===null);
+  const submission = host.calls.post.find(([path,body]) => path.endsWith("/studio/media-plan")&&body.kind==="VIDEO");
   assert.ok(submission);
-  assert.equal(host.records.get(8).revision, 4);
-  assert.ok(submission[1].items[0].referenceAssetIds.includes(99));
-  assert.equal(submission[1].items[0].prompt, shownPrompt);
-  assert.equal(host.calls.confirmArgs[0][3],"DIRECT_VIDEO");
-  assert.equal(host.calls.confirm, 1);
+  assert.equal(submission[1].expectedRevision,host.records.get(8).revision);
+  assert.ok(submission[1].referenceAssetIds.includes(99));
+  assert.equal(submission[1].firstFrameAssetId,host.records.get(8).document.shots[0].firstFrameAssetId);
+  assert.equal(submission[1].prompt, shownPrompt);
+  assert.deepEqual(host.calls.confirmArgs.map(args=>args[3]),["IMAGES","DIRECT_VIDEO"]);
 });
 
 test("/studio无tab默认真实项目总览，旧tab链接仍进入对应工坊", async context => {
@@ -437,24 +517,24 @@ test("本页单镜首帧实际生成并固定后驱动视频，静态与运动�
   document.shots = buildStoryboards(document.beats, { targetDurationSeconds: 15 });
   document.shots[0].startState = "林夏坐在桌前，手尚未碰杯"; document.shots[0].endState = "林夏已经走出咖啡店";
   document.assets = document.assets.map((asset, index) => ({ ...asset, assetId: index + 21, imageUrl: "/actual-asset-" + (index + 21) + ".png" }));
-  const host = await setup(context, { path: "/studio/8?section=creative&tab=storyboard", document, mediaResults: true });
+  const host = await setup(context, {path: "/studio/8?section=creative&tab=storyboard", document:mediaReady(document), mediaResults: true });
   const journalKey = `vimix.studio.shot-runs.v1:${host.session.profile.id}:8`;
-  await click(button(host, "生成本镜头图片"));
-  await waitFor(() => host.calls.saveCandidate.length === 1 && host.records.get(8).document.shots[0].firstFrameAssetId === 9001
+  await click(button(host, "生成本镜头视频"));
+  await waitFor(() => host.calls.confirm === 2 && host.records.get(8).document.shots[0].firstFrameAssetId === 9001
     && JSON.parse(host.storage.get(journalKey)).queue === null);
   assert.equal(host.router.currentRoute.value.query.section, "creative"); assert.equal(host.router.currentRoute.value.query.tab, "storyboard");
-  const expectedFrame = compileFirstFramePrompt(document.shots[0], document.assets, document.settings.visualStyle);
+  const shot=document.shots[0],opening={...shot,visual:shot.firstFramePrompt??"",timeline:[],endState:""};
+  const expectedFrame = compileFirstFramePrompt(opening, document.assets, document.settings.visualStyle);
   const imageInput = host.calls.post.find(([path, body]) => path.endsWith("/media-plan") && body.kind === "IMAGE")[1];
-  assert.equal(imageInput.prompt, expectedFrame); assert.equal(imageInput.firstFrameAssetId, null); assert.equal(imageInput.aspectRatio, "16:9");
+  assert.ok(imageInput.prompt.startsWith(expectedFrame)); assert.equal(imageInput.firstFrameAssetId, null); assert.equal(imageInput.aspectRatio, "16:9");
   assert.match(expectedFrame, /0 秒|0秒/); assert.match(expectedFrame, /动作尚未开始/); assert.doesNotMatch(expectedFrame, /已经走出咖啡店/);
   const refs = resolveShotAssets(document.shots[0], document.assets).map(binding => binding.assetId);
   assert.deepEqual(imageInput.referenceAssetIds, refs); assert.deepEqual(host.calls.saveCandidate, [7001]); assert.deepEqual(host.calls.move, [15001]);
   const savedShot = host.records.get(8).document.shots[0];
   assert.equal(savedShot.firstFrameUrl, "/controlled-asset-9001.png"); assert.match(savedShot.firstFrameSignature, /^[a-f0-9]{64}$/); assert.equal(savedShot.durationSeconds, 15);
-  await click(labeled(host, "显示分镜视频")); await click(button(host, "生成本镜头视频"));
-  await waitFor(() => host.calls.confirm === 2 && JSON.parse(host.storage.get(journalKey)).queue === null);
-  const videoInput = host.calls.post.find(([path]) => path.endsWith("/media-plans"))[1].items[0];
-  assert.equal(videoInput.prompt, compileShotPrompt(document.shots[0], document.assets, document.settings.visualStyle));
+  const videoInput = host.calls.post.find(([path, body]) => path.endsWith("/media-plan") && body.kind === "VIDEO")[1];
+  const videoDocument=host.records.get(8).document;
+  assert.equal(videoInput.prompt, studioVideoPrompt(videoDocument, videoDocument.shots[0]));
   assert.match(videoInput.prompt, /已经走出咖啡店/); assert.equal(videoInput.durationSeconds, 15); assert.equal(videoInput.aspectRatio, "16:9");
   assert.equal(videoInput.firstFrameAssetId, 9001); assert.deepEqual(videoInput.referenceAssetIds, refs); assert.equal(videoInput.referenceAssetIds.includes(9001), false);
   assert.equal(host.calls.post.length, 2); assert.equal(host.calls.saveCandidate.length, 1);
@@ -487,7 +567,7 @@ test("移除v2受控首帧同时清除签名版本，草稿可保存并重新读
 });
 
 test("本页native时长改短保存current但不缩原时间轴或清媒体，视频在准备/报价前明确拒绝",async context=>{
-  const document=nativeDocumentFixture(),snapshot=structuredClone(document.originalStoryboard),host=await setup(context,{path:"/studio/8?tab=storyboard",document});
+  const document=nativeDocumentFixture(),snapshot=structuredClone(document.originalStoryboard),host=await setup(context,{videoReady:"images",videoPromptAi:true,path:"/studio/8?tab=storyboard",document});
   const duration=labeled(host,"当前镜头时长");assert.equal(Number(duration.props.max),300);assert.equal(Number(duration.props.step),1);
   duration.props.onChange({target:{value:"3"}});await flush();await waitFor(()=>host.calls.put.length>=1);
   const saved=host.records.get(8).document;assert.equal(saved.shots[0].durationSeconds,3);assert.equal(saved.shots[0].timeline[0].endSeconds,5);
@@ -497,7 +577,7 @@ test("本页native时长改短保存current但不缩原时间轴或清媒体，�
   assert.deepEqual(saved.originalStoryboard.rawShots,snapshot.rawShots);assert.deepEqual(saved.originalStoryboard.packed,snapshot.packed);assert.equal(originalProjectionCurrent(saved),true);
   assert.doesNotThrow(()=>readStudio(saved));
   await click(button(host,"生成视频"));await waitFor(()=>/需要至少 5 秒/.test(textOf(host.host)));
-  assert.equal(host.calls.post.length,0);assert.equal(host.calls.quotes.length,0);assert.equal(host.calls.confirm,0);
+  assert.equal(host.calls.post.length,0);assert.equal(host.calls.quotes.length,0);assert.equal(host.calls.confirm,0);assert.equal(host.calls.aiQuote.length,0);assert.equal(host.calls.aiRun.length,0);
 });
 
 test("本页native可保存300秒原时长，实际6秒模型阻止提交而不截短内容",async context=>{
@@ -524,7 +604,7 @@ test("本页native场景/全文真实更新current，原timeline全文改写拒�
 });
 
 test("等待模型能力时native编辑改变冻结镜头，迟到生成意图不准备或确认旧输入",async context=>{
-  const capability=deferred(),document=nativeDocumentFixture(),host=await setup(context,{path:"/studio/8?tab=storyboard",document,preferences:capability.promise});
+  const capability=deferred(),document=nativeDocumentFixture(),host=await setup(context,{videoReady:true,path:"/studio/8?tab=storyboard",document,preferences:capability.promise});
   await click(labeled(host,"显示分镜视频"));await click(button(host,"生成本镜头视频"));await flush();
   labeled(host,"当前镜头时长").props.onChange({target:{value:"6"}});await flush();
   capability.resolve([{kind:"VIDEO",status:"OK",effective:{id:12,maxDurationSeconds:30}}]);await flush();await waitFor(()=>/草稿已更新/.test(textOf(host.host)));
@@ -545,7 +625,7 @@ test("native镜头标题输入保留原120字符边界",async context=>{
 
 test("分镜点击生成只提交一个DIRECT_VIDEO批次及视频模型，普通浏览和编排不会自动提交", async context => {
   const document=documentFixture();
-  const host=await setup(context,{path:"/studio/8?tab=storyboard",document,mediaResults:true});
+  const host=await setup(context,{videoReady:true,path:"/studio/8?tab=storyboard",document,mediaResults:true});
   assert.equal(host.calls.confirm,0);
   await click(button(host,"生成视频"));await flush();
   await waitFor(()=>host.calls.confirm===1&&shotJournal(host)?.queue===null);
@@ -574,7 +654,7 @@ test("整条分镜提交后真实候选按本地镜头回填，修改镜头语�
   document.shots = buildStoryboards(parsed.beats, { targetDurationSeconds: 5 });
   assert.equal(document.shots.length, 2);
   let plan;
-  const host = await setup(context, { path: "/studio/8?tab=storyboard", document,
+  const host = await setup(context, {videoReady:true, path: "/studio/8?tab=storyboard", document,
     post: async (path, body) => plan = batchPlanFixture(Number(path.split("/")[4]), body.items),
     quote: async (id, stage) => {
       const mapping = shotJournal(host);
@@ -591,17 +671,17 @@ test("整条分镜提交后真实候选按本地镜头回填，修改镜头语�
       selectedForVideo: false, canRestore: false, restoreUnavailableReason: null, textContent: null, isDev: false,
     })) : [] }),
   });
-  assert.match(textOf(host.host), /图片 0 · 视频 0/);
+  assert.match(textOf(host.host), /图片 2 · 视频 0/);
   await click(button(host, "生成视频")); await flush();
-  await waitFor(() => host.calls.confirm === 1 && /图片 0 · 视频 2/.test(textOf(host.host))&&shotJournal(host)?.queue===null);
+  await waitFor(() => host.calls.confirm === 1 && /图片 2 · 视频 2/.test(textOf(host.host))&&shotJournal(host)?.queue===null);
   assert.equal(host.calls.confirm, 1); assert.equal(host.calls.post.length, 1);
   assert.ok(host.calls.history.some(([_id, kind]) => kind === "CANDIDATE"));
-  assert.match(textOf(host.host), /图片 0 · 视频 2/);
+  assert.match(textOf(host.host), /图片 2 · 视频 2/);
   await click(labeled(host,"显示分镜视频"));await flush();
   await click(labeled(host, "选择分镜 2")); await flush();
   assert.ok(host.nodes().some(node => node.tag === "video" && node.props.src === "/board-2.mp4"));
   labeled(host, "分镜画面描述").props.onInput({ target: { value: "列车停稳后，林夏转身走向出口。" } }); await flush();
-  assert.match(textOf(host.host), /图片 0 · 视频 1/);
+  assert.match(textOf(host.host), /图片 1 · 视频 1/);
   assert.equal(host.nodes().some(node => node.tag === "video" && node.props.src === "/board-2.mp4"), false);
   await click(labeled(host,"选择分镜 1"));await flush();
   assert.ok(host.nodes().some(node => node.tag === "video" && node.props.src === "/board-1.mp4"));
@@ -661,7 +741,8 @@ test("视频模型上限6秒只阻止15秒镜头的视频，本页首帧图片�
 
 test("分镜提交响应未知后切项目和修改内容，只用持久化原参数核实一次请求", async context=>{
   let attempts=0;const document=documentFixture();
-  const host=await setup(context,{path:"/studio/8?tab=storyboard",document,confirm:async()=>{
+  const host=await setup(context,{videoReady:true,path:"/studio/8?tab=storyboard",document,
+    assetList:[{id:3100,assetType:"IMAGE",name:"原首帧图片",url:"/fixture-frame-3100.png"}],confirm:async()=>{
     if(++attempts===1)throw Error("响应中断");
     const plan=[...host.mediaPlans.values()][0];
     for(const shot of plan.shots)host.mediaResults.push({candidateId:600+shot.shotNo,kind:"VIDEO",status:"AVAILABLE",taskStatus:"SUCCEEDED",planVersionId:plan.plan.id,shotId:shot.id,shotNo:shot.shotNo,previewUrl:`/recovered-${shot.shotNo}.mp4`,expiresAt:"2099-01-01T00:00:00Z",isDev:false});
@@ -683,6 +764,13 @@ test("分镜提交响应未知后切项目和修改内容，只用持久化原�
   await waitFor(()=>/原队列的镜头或首帧已变化/.test(textOf(host.host)));
   assert.equal(host.calls.confirm,1);assert.deepEqual(shotJournal(host).runs[0].submission,receipt);
   visual.props.onInput({target:{value:document.shots[0].visual}});await flush();
+  if(button(host,"高级编辑"))await click(button(host,"高级编辑"));
+  await click(button(host,"素材库首帧"));
+  await waitFor(()=>!!button(host,"原首帧图片"));
+  await click(button(host,"原首帧图片"));
+  await waitFor(()=>host.records.get(8).document.shots[0].firstFrameAssetId===3100&&!button(host,"原首帧图片"));
+  const restored=readStudio(host.records.get(8).document);
+  assert.equal(await studioShotSignature(restored,restored.shots[0]),shotJournal(host).queue.signatures[restored.shots[0].id]);
   await click(button(host,"继续原队列"));await flush();
   await waitFor(()=>host.calls.confirm===2&&shotJournal(host)?.queue===null);
   assert.equal(host.calls.confirm,2);assert.deepEqual(host.calls.confirmArgs[1],original);
@@ -692,7 +780,7 @@ test("分镜提交响应未知后切项目和修改内容，只用持久化原�
 
 test("分镜生成在费用参数读取期间编辑，不提交迟到参数", async context=>{
   const estimate=deferred();
-  const host=await setup(context,{path:"/studio/8?tab=storyboard",document:documentFixture(),quote:()=>estimate.promise});
+  const host=await setup(context,{videoReady:true,path:"/studio/8?tab=storyboard",document:documentFixture(),quote:()=>estimate.promise});
   await click(button(host,"生成视频"));await flush();
   await waitFor(()=>host.calls.quotes.length===1);
   assert.equal(host.calls.quotes.length,1);
@@ -708,7 +796,7 @@ test("分镜生成在费用参数读取期间编辑，不提交迟到参数", as
 
 test("分镜批次报价读取期间切项目，迟到报价不写入新项目或创建提交收据",async context=>{
   const estimate=deferred();
-  const host=await setup(context,{path:"/studio/8?tab=storyboard",document:documentFixture(),quote:()=>estimate.promise});
+  const host=await setup(context,{videoReady:true,path:"/studio/8?tab=storyboard",document:documentFixture(),quote:()=>estimate.promise});
   await click(button(host,"生成视频"));await waitFor(()=>host.calls.quotes.length===1);
   const original=structuredClone(shotJournal(host)),plan=[...host.mediaPlans.values()][0];
   await host.router.push("/studio/9?tab=storyboard");await flush();
@@ -722,7 +810,7 @@ test("分镜批次报价读取期间切项目，迟到报价不写入新项目�
 
 test("批次报价读取失败保持原方案，继续队列核实价格后只提交一次",async context=>{
   let estimates=0;
-  const host=await setup(context,{path:"/studio/8?tab=storyboard",document:documentFixture(),mediaResults:true,
+  const host=await setup(context,{videoReady:true,path:"/studio/8?tab=storyboard",document:documentFixture(),mediaResults:true,
     quote:async(id,stage)=>{if(++estimates===1)throw Error("费用读取中断");return quoteFixture(id,stage,host.mediaPlans.get(id).shots);}});
   await click(button(host,"生成视频"));await waitFor(()=>!!button(host,"继续原队列")&&/费用读取中断/.test(textOf(host.host)));
   const original=structuredClone(shotJournal(host));
@@ -736,7 +824,7 @@ test("批次报价读取失败保持原方案，继续队列核实价格后只�
 
 test("生成视频按钮自动续查暂停批次，恢复后清除旧错误且只提交原方案一次",async context=>{
   let estimates=0;
-  const host=await setup(context,{path:"/studio/8?tab=storyboard",document:documentFixture(),mediaResults:true,
+  const host=await setup(context,{videoReady:true,path:"/studio/8?tab=storyboard",document:documentFixture(),mediaResults:true,
     quote:async(id,stage)=>{if(++estimates===1)throw Error("费用读取中断");return quoteFixture(id,stage,host.mediaPlans.get(id).shots);}});
   await click(button(host,"生成视频"));
   await waitFor(()=>!!button(host,"继续原队列")&&/费用读取中断/.test(textOf(host.host)));
@@ -751,7 +839,7 @@ test("生成视频按钮自动续查暂停批次，恢复后清除旧错误且�
 });
 
 test("全片生成按钮在所有实际镜头交付后自动按文档顺序合成并展示成片",async context=>{
-  const host=await setup(context,{path:'/studio/8?tab=storyboard',document:documentFixture(),mediaResults:true});
+  const host=await setup(context,{videoReady:true,path:'/studio/8?tab=storyboard',document:documentFixture(),mediaResults:true});
   await click(button(host,'生成视频'));
   await waitFor(()=>!!button(host,'查看正片') && !button(host,'查看正片').props.disabled);
   await click(button(host,'查看正片'));
@@ -785,7 +873,7 @@ async function setupPartialVideoRecovery(context,{manual=false}={}){
     task={...task,canRecoverResult:false,recoveryInProgress:false,recoveredResultCount:16};
     return {taskId:id,items:task.steps.slice(12).map(step=>({stepNo:step.stepNo,status:"RECOVERED",candidateId:81000+step.shotNo-1,message:"已按原任务找回",retrievedAt:"2026-10-30T06:05:00Z",expiresAt:"2099-01-01T00:00:00Z"}))};
   });
-  host=await setup(context,{path:"/studio/8?tab=storyboard",document:recoveryStoryboardDocument(),
+  host=await setup(context,{videoReady:true,path:"/studio/8?tab=storyboard",document:recoveryStoryboardDocument(),
     history:async(_,kind,page=1)=>({candidates:(host?.mediaResults??[]).slice((page-1)*12,page*12),total:host?.mediaResults.length??0,page,pageSize:12}),
     linkCandidates:()=>host?.mediaResults??[],
     messages:()=>accepted?[{id:151,createdAt:"2026-10-30T06:00:00Z",task}]:[],
@@ -826,7 +914,7 @@ test("原任务仍在处理时默认页面提供免费找回按钮，手动找�
 
 test("生成视频按钮核实未知提交时复用原标识，不另建方案或重复报价",async context=>{
   let attempts=0;
-  const host=await setup(context,{path:"/studio/8?tab=storyboard",document:documentFixture(),confirm:async()=>{
+  const host=await setup(context,{videoReady:true,path:"/studio/8?tab=storyboard",document:documentFixture(),confirm:async()=>{
     if(++attempts===1)throw Error("提交响应中断");
     const plan=[...host.mediaPlans.values()][0];
     for(const shot of plan.shots)host.mediaResults.push({candidateId:1600+shot.shotNo,kind:"VIDEO",status:"AVAILABLE",taskStatus:"SUCCEEDED",planVersionId:plan.plan.id,shotId:shot.id,shotNo:shot.shotNo,previewUrl:`/direct-recovered-${shot.shotNo}.mp4`,expiresAt:"2099-01-01T00:00:00Z",isDev:false});
@@ -844,7 +932,7 @@ test("生成视频按钮核实未知提交时复用原标识，不另建方案�
 
 test("报价期间改镜头后再次生成自动替换未提交旧队列，只按当前内容提交",async context=>{
   const estimate=deferred();let estimates=0;
-  const host=await setup(context,{path:"/studio/8?tab=storyboard",document:documentFixture(),mediaResults:true,
+  const host=await setup(context,{videoReady:true,videoPromptAi:true,path:"/studio/8?tab=storyboard",document:documentFixture(),mediaResults:true,
     quote:async(id,stage)=>++estimates===1?estimate.promise:quoteFixture(id,stage,host.mediaPlans.get(id).shots)});
   await click(button(host,"生成视频"));await waitFor(()=>host.calls.quotes.length===1);
   const originalPlan=[...host.mediaPlans.values()][0];
@@ -853,16 +941,18 @@ test("报价期间改镜头后再次生成自动替换未提交旧队列，只�
   await waitFor(()=>/分镜或首帧已变化/.test(textOf(host.host))&&!!button(host,"继续原队列"));
   assert.equal(host.calls.confirm,0);
   await click(button(host,"生成视频"));
-  await waitFor(()=>host.calls.confirm===1&&shotJournal(host)?.queue===null);
-  assert.equal(host.calls.post.length,2);assert.equal(host.calls.quotes.length,2);
+  await waitFor(()=>host.calls.confirm===2&&shotJournal(host)?.queue===null);
+  assert.equal(host.calls.post.length,3);assert.equal(host.calls.quotes.length,3);
   assert.notEqual(host.calls.confirmArgs[0][0],originalPlan.plan.id);
-  assert.match(host.calls.post[1][1].items[0].prompt,/咖啡店窗边，两人对视后收起信件/);
+  assert.equal(host.calls.post[1][1].kind,"IMAGE");
+  assert.match(host.calls.post[2][1].prompt,/咖啡店窗边，两人对视后收起信件/);
+  assert.equal(host.calls.post[2][1].firstFrameAssetId,9001);
   assert.doesNotMatch(textOf(host.host),/分镜或首帧已变化|请先继续或清除原队列/);
 });
 
 test("运行任务阻止新分镜生成，明确费用错误不留下未知提交记录",async context=>{
   let running=true;
-  const host=await setup(context,{path:"/studio/8?tab=storyboard",document:documentFixture(),messages:()=>running?[{task:{id:9,planVersionId:199,status:"RUNNING",generationStage:"DIRECT_VIDEO",candidates:[]}}]:[],confirm:async()=>{throw new ApiError("CREDIT_SHORTFALL","积分不足",400,null,"");}});
+  const host=await setup(context,{videoReady:true,path:"/studio/8?tab=storyboard",document:documentFixture(),messages:()=>running?[{task:{id:9,planVersionId:199,status:"RUNNING",generationStage:"DIRECT_VIDEO",candidates:[]}}]:[],confirm:async()=>{throw new ApiError("CREDIT_SHORTFALL","积分不足",400,null,"");}});
   await click(button(host,"生成视频"));await flush();
   await waitFor(()=>/当前任务仍在执行/.test(textOf(host.host)));
   assert.equal(host.calls.quotes.length,0);assert.equal(host.calls.confirm,0);
@@ -876,7 +966,7 @@ test("运行任务阻止新分镜生成，明确费用错误不留下未知提�
 
 test("分镜提交完成后切换页面不被旧提示覆盖，保留原项目收据并只读原任务恢复",async context=>{
   const submitted=deferred();let accepted=false;
-  const host=await setup(context,{path:"/studio/8?tab=storyboard",document:documentFixture(),confirm:()=>submitted.promise,
+  const host=await setup(context,{videoReady:true,path:"/studio/8?tab=storyboard",document:documentFixture(),confirm:()=>submitted.promise,
     messages:projectId=>accepted&&projectId===8?[{task:{id:800,planVersionId:host.calls.confirmArgs[0][0],status:"RUNNING",generationStage:"DIRECT_VIDEO",candidates:[]}}]:[]});
   await click(button(host,"生成视频"));await flush();await waitFor(()=>host.calls.confirm===1);assert.equal(host.calls.confirm,1);
   const key=shotJournalKey(host),original=structuredClone(shotJournal(host));
@@ -894,6 +984,7 @@ test("分镜提交完成后切换页面不被旧提示覆盖，保留原项目�
 test("本机单张设定点击生成后创建项目，保存草稿并恢复原生成意图",async context=>{
   const host=await setup(context,{path:"/studio?section=creative&tab=script"});
   await click(button(host,"载入示例"));await click(button(host,"下一步"));await flush();
+  await labeled(host,"设定描述").props.onInput({target:{value:"青年，短发，灰色外套"}});await flush();
   await click(button(host,"创作设定图"));await flush();
   assert.ok(labeled(host,"新建创作项目"));assert.equal(host.calls.confirm,0);
   await click(button(host,"创建项目"));await flush();
@@ -1017,10 +1108,19 @@ test("真实兼容页本地重编排后原生编辑移动拆分删除保存重�
   await click(button(host,"恢复分镜备份"));await click(button(host,"恢复备份"));const restored=await saveStoryboardPage(host);assert.deepEqual(restored.originalStoryboard,original.originalStoryboard);assert.deepEqual(restored.shots,original.shots);assert.equal(originalProjectionCurrent(restored),true);assert.equal(host.calls.confirm,0);assert.equal(host.calls.post.length,0);
 });
 
-test("真实兼容本地编排采用6秒能力后只提交DIRECT_VIDEO视频，原文和native保持一致",async context=>{
-  const host=await setup(context,{path:"/studio/8?tab=storyboard",document:documentFixture(),mediaResults:true,preferences:[{kind:"VIDEO",status:"OK",effective:{id:12,maxDurationSeconds:6}}]});
-  const built=await rebuildLocalPage(host);assert.equal(built.originalStoryboard.provenance,"VIMIX_COMPAT");assert.ok(built.shots.every(shot=>shot.durationSeconds<=6));assert.equal(button(host,"生成视频").props.disabled,false);await click(button(host,"生成视频"));await waitFor(()=>host.calls.confirm===1&&shotJournal(host)?.queue===null);
-  assert.equal(host.calls.post.length,1);assert.ok(host.calls.post[0][0].endsWith("/studio/media-plans"));assert.equal(host.calls.post[0][1].items.length,built.shots.length);assert.ok(host.calls.post[0][1].items.every(item=>item.kind==="VIDEO"&&item.durationSeconds<=6));assert.ok(host.calls.quotes.every(([,stage])=>stage==="DIRECT_VIDEO"));assert.equal(host.calls.confirmArgs[0][3],"DIRECT_VIDEO");assert.equal(host.calls.assetPlans.length,0);
+test("真实兼容本地编排采用6秒能力后先生成首帧再提交视频，原文和native保持一致",async context=>{
+  const host=await setup(context,{videoReady:"images",videoPromptAi:true,path:"/studio/8?tab=storyboard",document:documentFixture(),mediaResults:true,preferences:studioMediaPreferences(6)});
+  const built=await rebuildLocalPage(host);assert.equal(built.originalStoryboard.provenance,"VIMIX_COMPAT");assert.ok(built.shots.every(shot=>shot.durationSeconds<=6));assert.equal(button(host,"生成视频").props.disabled,false);
+  await click(button(host,"生成视频"));await waitFor(()=>host.calls.confirm===built.shots.length*2&&shotJournal(host)?.queue===null);
+  const submitted=host.calls.post.map(([,input])=>input),videos=submitted.filter(item=>item.kind==="VIDEO");
+  assert.equal(videos.length,built.shots.length);
+  assert.deepEqual(submitted.map(item=>item.kind),built.shots.flatMap(()=>["IMAGE","VIDEO"]));
+  assert.ok(videos.every(item=>item.durationSeconds<=6&&item.firstFrameAssetId===9001));
+  const saved=host.records.get(8).document;
+  assert.equal(saved.script,built.script);
+  assert.deepEqual(saved.originalStoryboard,built.originalStoryboard);
+  assert.deepEqual(host.calls.confirmArgs.map(args=>args[3]),built.shots.flatMap(()=>["IMAGES","DIRECT_VIDEO"]));
+  assert.equal(host.calls.assetPlans.length,0);
 });
 
 async function mockCompatibleStoryboardTransport(context,getDocument,options={}){
@@ -1028,8 +1128,11 @@ async function mockCompatibleStoryboardTransport(context,getDocument,options={})
   context.mock.method(studioAiTransport,"quote",async(id,input)=>{calls.quote.push([id,structuredClone(input)]);return{...input,modelName:"兼容文字模型",priceVersionId:7,rateUncachedInput:2,rateOutput:8,rateCacheRead:.5,rateCacheWrite:2.5,isDev:false};});
   context.mock.method(studioAiTransport,"run",async(id,input)=>{calls.run.push([id,structuredClone(input)]);const source=structuredClone(getDocument()),characters=source.assets.filter(asset=>asset.kind==="character"&&!asset.identityId).map(asset=>asset.name);
     const shots=source.beats.map((beat,index)=>({title:`兼容镜头${index+1}`,scene:beat.sceneName||source.assets.find(asset=>asset.kind==="scene")?.name||"客厅",visual:beat.text,durationSeconds:6,characters,props:[],startState:`${characters[0]}在${beat.sceneName||"客厅"}，姿态未知`,endState:`${characters[0]}在${beat.sceneName||"客厅"}，姿态与持物未知`,transition:"rebuild",shotSize:"中景",camera:"固定",sources:[{beatId:beat.id,start:0,end:beat.text.length,startSeconds:0,endSeconds:6}]}));
-    const status=options.status?.(calls.run.length)??"SUCCEEDED";
-    latest={taskId:752+calls.run.length,projectId:id,operation:input.operation,clientRequestId:input.clientRequestId,sourceRevision:input.expectedRevision,sourceScript:source.script,status,textModelId:input.textModelId,priceVersionId:input.priceVersionId,isDev:false,result:status==="SUCCEEDED"?{shots,warnings:[],modelResponse:JSON.stringify({shots}),compatibility:{version:1,origin:"VIMIX_COMPAT",operation:input.operation,stage:"DIRECT",planningDurationSeconds:15,maxShotDurationSeconds:6,videoCapabilityKnown:true,sourceScope:{assets:source.assets,settings:source.settings,shots:source.shots}}}:null,errorCode:status==="FAILED"?"STUDIO_MODEL_FAILED":null,errorMessage:status==="FAILED"?"本轮文字任务未完成，原草稿未修改":null,createdAt:"2026-10-27T12:00:00Z",updatedAt:"2026-10-27T12:01:00Z"};return latest;});
+    const targets=source.shots.filter(shot=>input.targetShotIds?.includes(shot.id));
+    const promptOperation=input.operation==="VIDEO_PROMPT",resultShots=promptOperation?targets.map(shot=>({id:shot.id,videoPrompt:`${shot.title}专属AI正文：${shot.sceneName}，${shot.visual}；${shot.dialogue}`,
+      firstFrameDecision:{mode:"DIRECT",reason:"素材图已明确本镜人物与场景"}})):shots;
+    const status=promptOperation?"SUCCEEDED":options.status?.(calls.run.filter(([,request])=>request.operation!=="VIDEO_PROMPT").length)??"SUCCEEDED";
+    latest={taskId:752+calls.run.length,projectId:id,operation:input.operation,clientRequestId:input.clientRequestId,sourceRevision:input.expectedRevision,sourceScript:source.script,status,textModelId:input.textModelId,priceVersionId:input.priceVersionId,isDev:false,...(promptOperation?{targetShots:targets}:{}),result:status==="SUCCEEDED"?{shots:resultShots,warnings:[],...(promptOperation?{}:{modelResponse:JSON.stringify({shots})}),compatibility:{version:1,origin:"VIMIX_COMPAT",operation:input.operation,stage:promptOperation?"VIDEO_PROMPT":"DIRECT",...(promptOperation?{videoPromptVersion:1,frameDecisionVersion:1}:{}),planningDurationSeconds:15,maxShotDurationSeconds:6,videoCapabilityKnown:true,sourceScope:{assets:source.assets,settings:source.settings,shots:source.shots}}}:null,errorCode:status==="FAILED"?"STUDIO_MODEL_FAILED":null,errorMessage:status==="FAILED"?"本轮文字任务未完成，原草稿未修改":null,createdAt:"2026-10-27T12:00:00Z",updatedAt:"2026-10-27T12:01:00Z",...(status==="FAILED"?options.failure:{})};return latest;});
   context.mock.method(studioAiTransport,"get",async(id,taskId)=>{calls.get.push([id,taskId]);return latest;});context.mock.method(studioAiTransport,"recent",async()=>latest?[latest]:[]);return calls;
 }
 
@@ -1049,8 +1152,8 @@ test("角色与场景下一步在已确认失败后真正重试分镜，保留�
   await host.router.replace("/studio/8?tab=cast");await flush();
   const retry=button(host,"下一步：生成分镜");assert.ok(retry);assert.equal(retry.props.disabled,false);
   retry.props.onClick();retry.props.onClick();
-  await waitFor(()=>ai.run.length===2&&host.records.get(8).document.shots.length>0);
-  assert.notEqual(ai.run[1][1].clientRequestId,originalKey);assert.deepEqual(ai.run.map(([,input])=>input.operation),["STORYBOARD","STORYBOARD"]);
+  await waitFor(()=>ai.run.length===3&&host.records.get(8).document.shots.every(shot=>studioVideoPromptIsCurrent(host.records.get(8).document,shot)));
+  assert.notEqual(ai.run[1][1].clientRequestId,originalKey);assert.deepEqual(ai.run.map(([,input])=>input.operation),["STORYBOARD","STORYBOARD","VIDEO_PROMPT"]);
   assert.ok(ai.run[1][1].expectedRevision>=ai.run[0][1].expectedRevision);
   const saved=host.records.get(8).document;assert.equal(saved.script,before.script);assert.equal(saved.analysedScript,before.analysedScript);assert.deepEqual(saved.assets,before.assets);
   assert.equal(saved.originalStoryboard.provenance,"VIMIX_COMPAT");assert.equal(originalProjectionCurrent(saved),true);
@@ -1077,11 +1180,31 @@ test("失败进度中的重试生成分镜按钮后台保存新结果，错误�
   await click(button(host,"下一步：生成分镜"));await waitFor(()=>!!button(host,"重试生成分镜"));
   assert.equal(textOf(host.host).split("本轮文字任务未完成，原草稿未修改").length-1,0);await click(button(host,"查看原因"));assert.equal(textOf(host.host).split("本轮文字任务未完成，原草稿未修改").length-1,1);
   const failedKey=ai.run[0][1].clientRequestId;
-  await click(button(host,"重试生成分镜"));await waitFor(()=>ai.run.length===2&&host.records.get(8).document.shots.length>0);
+  await click(button(host,"重试生成分镜"));await waitFor(()=>ai.run.length===3&&host.records.get(8).document.shots.every(shot=>studioVideoPromptIsCurrent(host.records.get(8).document,shot)));
   assert.notEqual(ai.run[1][1].clientRequestId,failedKey);assert.equal(host.router.currentRoute.value.query.tab,"storyboard");
   assert.equal(originalProjectionCurrent(host.records.get(8).document),true);assert.deepEqual(host.records.get(8).document.assets,assets);
   assert.equal(host.calls.assetPlans.length,0);assert.equal(host.calls.confirm,0);assert.doesNotMatch(textOf(host.host),/本轮文字任务未完成，原草稿未修改/);
   assert.equal(host.nodes().some(node=>node.props.role==="dialog"||node.props["aria-modal"]),false);
+});
+
+test("分镜总时长错误明确展示模型结果，编辑目标只保存设置不提交任务",async context=>{
+ let host;const document=finishedStoryboardInput(),script=document.script;
+ document.settings.targetDurationSeconds=45;document.settings.targetDurationSourceScript=script;
+ const ai=await mockCompatibleStoryboardTransport(context,()=>host.records.get(8).document,{status:()=>"FAILED",
+  failure:{errorCode:"STUDIO_RESULT_INVALID",errorMessage:"分镜总时长为46秒，与目标成片总时长45秒不符；原文未删改"}});
+ host=await setup(context,{path:"/studio/8?tab=cast",document,preferences:calibrationPreferences});
+ await click(button(host,"下一步：生成分镜"));await waitFor(()=>!!button(host,"编辑剧本与目标时长"));
+ assert.match(textOf(host.host),/模型给出的分镜合计 46 秒，本次目标为 45 秒/);
+ await click(button(host,"编辑剧本与目标时长"));await waitFor(()=>!!labeled(host,"全片目标时长"));
+ assert.equal(host.router.currentRoute.value.query.tab,"script");
+ const input=labeled(host,"全片目标时长");assert.equal(input.value,"45");
+ input.props.onInput({target:{value:"48"}});await flush();
+ const save=button(host,"保存目标时长");assert.ok(save&&!save.props.disabled);
+ save.parent.props.onSubmit({preventDefault(){}});
+ await waitFor(()=>host.records.get(8).document.settings.targetDurationSeconds===48);
+ assert.equal(host.records.get(8).document.settings.targetDurationSourceScript,script);
+ assert.equal(host.records.get(8).document.script,script);assert.deepEqual(host.records.get(8).document.assets,document.assets);
+ assert.deepEqual(host.records.get(8).document.shots,[]);assert.equal(ai.run.length,1);assert.equal(host.calls.confirm,0);
 });
 
 test("真实15秒兼容AI结果主动应用后生成native快照，可直接编辑且旧稿与原modelResponse保留",async context=>{
@@ -1160,12 +1283,17 @@ test("已有全部设定成品时一键制作直接沿用，不再次识别报�
 
 test("已有完整设定时一键只制作三类缺图，统一请求且不重复识别文字",async context=>{
   const document=documentFixture();
+  document.script="【场景：实验室】\n苏宁：样本盒准备好了。\n顾川：开始记录。";
+  document.analysedScript=document.storyboardSourceScript=document.script;
+  document.beats=parseScreenplay(document.script).beats;
+  document.shots=buildStoryboards(document.beats,{targetDurationSeconds:5});
   document.assets=[
     {id:"a",kind:"character",name:"苏宁",description:"青年，灰色外套"},
     {id:"b",kind:"character",name:"顾川",description:"青年，黑色短发"},
     {id:"s",kind:"scene",name:"实验室",description:"冷光实验台"},
     {id:"p",kind:"prop",name:"样本盒",description:"透明密封盒"},
     {id:"u",kind:"prop",name:"用户封面",description:"用户上传",assetId:809,imageUrl:"/owned.png",imageSource:"UPLOAD"},
+    {id:"placeholder",kind:"character",name:"未命名人物",description:""},
   ];
   const api=await mockDescriptionTransport(context);
   const host=await setup(context,{path:"/studio/8?tab=cast",document});
@@ -1181,6 +1309,33 @@ test("已有完整设定时一键只制作三类缺图，统一请求且不重�
   assert.match(textOf(host.host),/角色 · 苏宁/);assert.match(textOf(host.host),/场景 · 实验室/);assert.match(textOf(host.host),/物品 · 样本盒/);
 });
 
+test("删除剧本角色后，空白新建项不能冒充角色并继续制作",async context=>{
+  const document=documentFixture();
+  document.assets=document.assets.filter(asset=>asset.kind!=="character");
+  Object.assign(document.assets[0],{assetId:71,imageUrl:"/scene.png",imageSource:"UPLOAD"});
+  document.assets.push({id:"placeholder",kind:"character",name:"未命名人物",description:""});
+  const host=await setup(context,{path:"/studio/8?tab=cast",document});
+  await click(button(host,"下一步：进入分镜"));await flush();
+  assert.match(textOf(host.host),/缺少“林夏”的角色设定/);
+  assert.equal(host.router.currentRoute.value.query.tab,"cast");
+  assert.equal(host.calls.assetPlans.length,0);
+  assert.equal(host.calls.aiRun.length,0);
+});
+
+test("旧队列的设定被替换后，按当前缺图制作且不展示旧重试入口",async context=>{
+  const document=documentFixture();
+  document.assets=document.assets.map(asset=>({...asset,description:`${asset.name}的当前设定`}));
+  const assetQueue={version:1,id:"old-setting-queue",sourceScript:document.script,visualStyle:document.settings.visualStyle,
+    state:"PAUSED",autoLock:true,message:"原图片失败",items:[{id:"removed",signature:"old",state:"REQUESTED"}],
+    waves:[["removed"]],currentWave:["removed"]};
+  const host=await setup(context,{path:"/studio/8?tab=cast",document,assetQueue});
+  assert.equal(button(host,"继续原制作"),undefined);
+  assert.match(textOf(host.host),/2 张待制作/);
+  await click(button(host,"一键生成制作"));await waitFor(()=>host.calls.confirm===1);
+  assert.equal(host.calls.assetPlans.length,1);
+  assert.deepEqual(new Set(host.calls.assetPlans[0][1].items.map(item=>item.assetKey)),new Set(document.assets.map(asset=>asset.id)));
+});
+
 test("下一步列出三项缺图并只制作场景和信，回填后进入原五镜且不重复识别人物",async context=>{
   const document=documentFixture();document.shots=Array.from({length:5},(_,index)=>({...document.shots[0],id:`keep-${index}`,title:`原镜头${index+1}`}));
   document.assets=[
@@ -1191,7 +1346,7 @@ test("下一步列出三项缺图并只制作场景和信，回填后进入原�
     {id:"letter",kind:"prop",name:"信",description:"米白折叠信封"},
   ];
   const originalShots=JSON.parse(JSON.stringify(document.shots)),originalCharacters=structuredClone(document.assets.slice(0,2));
-  const api=await mockDescriptionTransport(context),host=await setup(context,{path:"/studio/8?tab=cast",document,mediaResults:true});
+  const api=await mockDescriptionTransport(context),host=await setup(context,{videoPromptAi:true,path:"/studio/8?tab=cast",document,mediaResults:true});
   context.mock.method(studioGenerationTransport,"prepare",async(id,input)=>{
     host.calls.assetPlans.push([id,structuredClone(input)]);
     const detail={plan:{id:201,projectId:id,outputKind:"IMAGE",aspectRatio:input.aspectRatio,status:"DRAFT"},shots:input.items.map((item,index)=>({id:300+index,shotNo:index+1,planVersionId:201,prompt:item.prompt})),shotAssets:Object.fromEntries(input.items.map((item,index)=>[300+index,item.referenceAssetIds]))};
@@ -1202,7 +1357,7 @@ test("下一步列出三项缺图并只制作场景和信，回填后进入原�
   await click(next);await waitFor(()=>host.router.currentRoute.value.query.tab==="storyboard");
   assert.equal(api.calls.run.length,0);assert.equal(host.calls.assetPlans.length,1);assert.equal(host.calls.confirm,1);
   assert.deepEqual(host.calls.assetPlans[0][1].items.map(item=>item.assetKey),["s1","s2","letter"]);
-  const saved=readStudio(host.records.get(8).document);assert.deepEqual(saved.shots,originalShots);assert.deepEqual(saved.assets.slice(0,2),originalCharacters);
+  const saved=readStudio(host.records.get(8).document);assert.deepEqual(saved.shots.map(({videoPrompt,videoPromptSourceKey,firstFrameDecision,...shot})=>shot),originalShots);assert.ok(saved.shots.every(shot=>studioVideoPromptIsCurrent(saved,shot)));assert.deepEqual(host.calls.aiRun.map(([,input])=>input.operation),["VIDEO_PROMPT"]);assert.deepEqual(saved.assets.slice(0,2),originalCharacters);
   assert.ok(saved.assets.slice(2).every(asset=>asset.assetId&&asset.imageSource==="GENERATED"));
   assert.equal(host.nodes().some(node=>node.props.role==="dialog"||node.props["aria-modal"]),false);
 });
@@ -1266,7 +1421,7 @@ test("手动AI编排点击后后台运行，设置与历史只能页内展开，
 
 const scriptCreationBriefFixture=()=>({idea:"两个陌生人在车站归还一把旧雨伞",characterCount:2,sceneCount:1,durationSeconds:45,genre:"温暖日常",characters:"林夏与陈默",scenes:"车站，保持同一场景",props:"旧雨伞",dialogueStyle:"自然简短"});
 const createdScreenplay="【场景：车站】\n林夏：这是你的伞吗？\n陈默接过旧雨伞，轻轻点头。\n陈默：是的，谢谢你还记得。";
-async function mockScriptCreationTransport(context,readDocument){
+async function mockScriptCreationTransport(context,readDocument,warnings=[]){
   const {studioAiTransport}=await server.ssrLoadModule("/src/composables/use-studio-ai.ts");
   const calls={quote:[],run:[],get:[],briefs:[]};let latest;
   context.mock.method(studioAiTransport,"quote",async(id,input)=>{calls.quote.push([id,structuredClone(input)]);return {...input,modelName:"隔离剧本模型",priceVersionId:7,rateUncachedInput:2,rateOutput:8,rateCacheRead:.5,rateCacheWrite:2.5,isDev:false};});
@@ -1274,19 +1429,20 @@ async function mockScriptCreationTransport(context,readDocument){
     calls.run.push([id,structuredClone(input)]);const frozen=structuredClone(readDocument(id));
     assert.ok(["SCRIPT_CREATE","SCRIPT_RECOMMEND"].includes(input.operation));assert.equal(input.originalRequest,undefined);calls.briefs.push(frozen.scriptBrief);
     latest={taskId:7700+calls.run.length,projectId:id,operation:input.operation,status:"SUCCEEDED",sourceScript:frozen.script,sourceScriptDraft:frozen.scriptDraft??"",scriptBrief:frozen.scriptBrief,sourceRevision:input.expectedRevision,
-      clientRequestId:input.clientRequestId,textModelId:input.textModelId,priceVersionId:input.priceVersionId,isDev:false,result:input.operation==="SCRIPT_RECOMMEND"?{scriptRecommendation:{...frozen.scriptBrief,characterCount:3,sceneCount:2,durationSeconds:80,characters:"林夏、陈默、站务员",scenes:"先站台，后车站出口",props:"一把旧雨伞",dialogueStyle:"口语简短，结尾留白"},warnings:[]}:{screenplay:createdScreenplay,warnings:[]},errorCode:null,errorMessage:null,createdAt:"2026-10-30T05:00:00Z",updatedAt:"2026-10-30T05:00:00Z"};return latest;
+      clientRequestId:input.clientRequestId,textModelId:input.textModelId,priceVersionId:input.priceVersionId,isDev:false,result:input.operation==="SCRIPT_RECOMMEND"?{scriptRecommendation:{...frozen.scriptBrief,characterCount:3,sceneCount:2,durationSeconds:80,characters:"林夏、陈默、站务员",scenes:"先站台，后车站出口",props:"一把旧雨伞",dialogueStyle:"口语简短，结尾留白"},warnings:[]}:{screenplay:createdScreenplay,warnings},errorCode:null,errorMessage:null,createdAt:"2026-10-30T05:00:00Z",updatedAt:"2026-10-30T05:00:00Z"};return latest;
   });
   context.mock.method(studioAiTransport,"get",async(_id,id)=>{calls.get.push(id);return latest;});
   context.mock.method(studioAiTransport,"recent",async()=>latest?[latest]:[]);return calls;
 }
 
 test("创作剧本按钮后台生成并自动保存草稿，使用前不改变已有剧本设定分镜",async context=>{
-  let host;const api=await mockScriptCreationTransport(context,id=>host.records.get(id).document);
+  let host;const api=await mockScriptCreationTransport(context,id=>host.records.get(id).document,["建议先核对连续动作是否能在余时内演完。"]);
   const document=documentFixture();document.scriptBrief=scriptCreationBriefFixture();const before=JSON.parse(JSON.stringify(document));
   host=await setup(context,{path:"/studio/8?section=creative&tab=write",document,preferences:calibrationPreferences});
   await click(button(host,"AI 一键创作剧本"));
   await waitFor(()=>host.records.get(8).document.scriptDraft===createdScreenplay&&!!button(host,"使用剧本并继续")&&!button(host,"使用剧本并继续").props.disabled);
   const saved=host.records.get(8).document;assert.equal(saved.script,before.script);assert.deepEqual(saved.assets,before.assets);assert.deepEqual(saved.shots,before.shots);assert.equal(saved.calibrationRecords.at(-1).operation,"SCRIPT_CREATE");
+  assert.match(textOf(host.host),/剧本创作提示/);assert.match(textOf(host.host),/建议先核对连续动作是否能在余时内演完/);
   assert.equal(labeled(host,"创作剧本文本").props.value,createdScreenplay);assert.equal(api.run.length,1);assert.equal(host.calls.confirm,0);assert.equal(host.calls.assetPlans.length,0);assert.equal(host.calls.post.length,0);
   assert.equal(host.nodes().some(node=>node.props.role==="dialog"||node.props["aria-modal"]),false);
   await click(button(host,"使用剧本并继续"));await flush();
@@ -1341,4 +1497,87 @@ test("新草稿只凭故事想法推荐时自动创建一次项目，不顺带�
   assert.equal(workbenchApi.create.mock.calls.length,1);assert.equal(host.router.currentRoute.value.path,"/studio/55");assert.deepEqual(api.run.map(([,input])=>input.operation),["SCRIPT_RECOMMEND"]);
   assert.equal(host.records.get(55).document.scriptBrief.idea,"失物招领处归还一件物品");assert.equal(host.records.get(55).document.scriptDraft,undefined);assert.equal(host.records.get(55).document.script,"");await flush();assert.equal(api.run.length,1);
   assert.equal(host.calls.post.length,0);assert.equal(host.calls.confirm,0);assert.equal(host.calls.assetPlans.length,0);assert.equal(host.nodes().some(node=>node.props.role==="dialog"),false);
+});
+
+
+test("真实视频按钮先生成并应用独立AI正文，再以人物场景物品成品图ID提交视频且不改镜头",async context=>{
+  const document=mediaReady(documentFixture(),{body:false});
+  document.assets.push({id:"owned-cup",kind:"prop",name:"杯子",description:"人物手中的白瓷杯",assetId:1900,imageUrl:"/owned-cup.png",imageSource:"LIBRARY"});
+  document.shots[0].linkedAssetIds=["owned-cup"];
+  const before=structuredClone(document),aiGate=deferred();let aiTask;
+  const host=await setup(context,{path:"/studio/8?tab=storyboard",document,videoPromptAi:true,mediaResults:true,
+    videoPromptRun:async task=>{aiTask=task;await aiGate.promise;return task;}});
+  await click(button(host,"生成视频"));await waitFor(()=>host.calls.aiRun.length===1);
+  assert.equal(host.calls.aiRun[0][1].operation,"VIDEO_PROMPT");assert.deepEqual(host.calls.aiRun[0][1].targetShotIds,document.shots.map(shot=>shot.id));
+  assert.equal(host.calls.post.length,0);assert.equal(host.calls.quotes.length,0);assert.equal(host.calls.confirm,0);
+  assert.equal(host.records.get(8).document.shots[0].videoPrompt,undefined);
+  aiGate.resolve();await waitFor(()=>host.calls.confirm===2&&shotJournal(host)?.queue===null);
+  const saved=host.records.get(8).document,request=host.calls.post.find(([,input])=>input.kind==="VIDEO")[1];
+  assert.equal(host.calls.aiQuote.length,1);assert.equal(host.calls.aiRun.length,1);
+  assert.deepEqual(host.calls.confirmArgs.map(args=>args[3]),["IMAGES","DIRECT_VIDEO"]);
+  assert.equal(saved.shots[0].videoPrompt,aiTask.result.shots[0].videoPrompt);assert.equal(studioVideoPromptIsCurrent(saved,saved.shots[0]),true);
+  assert.deepEqual(saved.shots[0].firstFrameDecision,aiTask.result.shots[0].firstFrameDecision);
+  assert.match(textOf(host.host),/AI 首帧策略 · 独立首帧/);assert.match(textOf(host.host),/按本镜首帧固定人物与场景/);
+  assert.equal(request.prompt,studioVideoPrompt(saved,saved.shots[0]));
+  assert.ok(request.prompt.startsWith("输入首帧：本镜第0秒画面"));
+  assert.ok(request.prompt.includes(aiTask.result.shots[0].videoPrompt));
+  assert.equal(request.firstFrameAssetId,9001);
+  const refs=resolveShotAssets(before.shots[0],before.assets);assert.deepEqual(new Set(refs.flatMap(item=>item.assets.map(asset=>asset.kind))),new Set(["character","scene","prop"]));
+  assert.deepEqual(request.referenceAssetIds,refs.map(item=>item.assetId));assert.ok(request.referenceAssetIds.includes(1900));
+  assert.deepEqual(host.calls.events.slice(0,4),["ai-quote","ai-run","post","post"]);
+  assert.deepEqual(host.calls.post.map(([,input])=>input.kind),["IMAGE","VIDEO"]);
+  const authored=shot=>{const{videoPrompt,videoPromptSourceKey,firstFrameDecision,imageUrl,videoUrl,imageAssetId,videoAssetId,imageCandidateId,videoCandidateId,firstFrameAssetId,firstFrameUrl,firstFrameSignature,firstFrameSignatureVersion,firstFrameSource,firstFrameSourceCandidateId,...rest}=shot;return rest;};
+  assert.deepEqual(JSON.parse(JSON.stringify(saved.shots.map(authored))),JSON.parse(JSON.stringify(before.shots.map(authored))));assert.deepEqual(saved.assets,before.assets);
+  assert.equal(saved.originalStoryboard,before.originalStoryboard);assert.ok(saved.calibrationRecords.some(record=>record.operation==="VIDEO_PROMPT"&&record.taskId===aiTask.taskId));
+  assert.equal(host.calls.assetPlans.length,0);assert.equal(host.nodes().some(node=>node.props.role==="dialog"||node.props["aria-modal"]),false);
+});
+
+test("真实全能多参缺少成品图时在文字报价和视频请求前明确拒绝",async context=>{
+  const document=mediaReady(documentFixture(),{body:false});delete document.assets.find(asset=>asset.kind==="scene").imageSource;
+  const host=await setup(context,{path:"/studio/8?tab=storyboard",document,videoPromptAi:true});
+  await click(button(host,"生成视频"));await waitFor(()=>/缺少成品图/.test(textOf(host.host)));
+  assert.equal(host.calls.aiQuote.length,0);assert.equal(host.calls.aiRun.length,0);assert.equal(host.calls.post.length,0);assert.equal(host.calls.confirm,0);
+});
+
+
+test("旧未知媒体收据重开没有独立AI正文时继续视频仅核实原请求，不先购买文字",async context=>{
+  let attempts=0;
+  const host=await setup(context,{videoReady:true,videoPromptAi:true,path:"/studio/8?tab=storyboard",document:documentFixture(),confirm:async()=>{
+    if(++attempts===1)throw Error("原视频提交响应中断");
+    const plan=[...host.mediaPlans.values()][0];
+    for(const shot of plan.shots)host.mediaResults.push({candidateId:2600+shot.shotNo,kind:"VIDEO",status:"AVAILABLE",taskStatus:"SUCCEEDED",planVersionId:plan.plan.id,shotId:shot.id,shotNo:shot.shotNo,previewUrl:`/old-receipt-${shot.shotNo}.mp4`,expiresAt:"2099-01-01T00:00:00Z",isDev:false});
+    return{id:801,status:"QUEUED"};
+  }});
+  await click(button(host,"生成视频"));
+  await waitFor(()=>host.calls.confirm===1&&!!shotJournal(host)?.runs[0]?.submission&&!!button(host,"继续原队列"));
+  const original=structuredClone(host.calls.confirmArgs[0]),oldJournal=structuredClone(shotJournal(host)),receipt=structuredClone(oldJournal.runs[0].submission),record=host.records.get(8);
+  // Model an older saved project: its funded video journal survives, while the
+  // document has never stored the later independent prose fields.
+  const legacy=structuredClone(record.document);
+  for(const shot of legacy.shots){
+    for(const field of ["videoPrompt","videoPromptSourceKey","firstFrameDecision","firstFrameAssetId","firstFrameUrl",
+      "firstFrameSignature","firstFrameSignatureVersion","firstFrameSource"])delete shot[field];
+  }
+  await host.router.push("/studio/9?tab=storyboard");await flush();
+  host.records.set(8,{...record,document:legacy});
+  // Seed the exact pre-prose v2 frozen input, rather than deleting prose from
+  // the input of a newer paid run and pretending its semantic hash still fits.
+  for(const shot of legacy.shots){
+    const hash=await studioShotSignature(legacy,shot);
+    oldJournal.queue.signatures[shot.id]=hash;
+    oldJournal.queue.firstFrames[shot.id]=null;
+    for(const run of oldJournal.runs.filter(run=>run.shotId===shot.id))run.signature=`${hash}:0`;
+    const plan=host.mediaPlans.get(oldJournal.queue.batchPlanId),run=oldJournal.runs.find(run=>run.shotId===shot.id);
+    delete plan.firstFrameAssets[run.backendShotId];
+    plan.shots.find(item=>item.id===run.backendShotId).prompt=studioVideoPrompt(legacy,shot);
+  }
+  host.storage.set(shotJournalKey(host),JSON.stringify(oldJournal));
+  await host.router.push("/studio/8?tab=storyboard");await flush();if(button(host,"高级编辑"))await click(button(host,"高级编辑"));
+  assert.ok(host.records.get(8).document.shots.every(shot=>shot.videoPrompt===undefined&&!shot.promptOverride));
+  assert.deepEqual(shotJournal(host).runs[0].submission,receipt);assert.equal(host.calls.confirm,1);
+  await click(button(host,"生成视频"));await waitFor(()=>host.calls.confirm===2&&shotJournal(host)?.queue===null);
+  assert.deepEqual(host.calls.confirmArgs[1],original);assert.equal(host.calls.post.length,1);assert.equal(host.calls.quotes.length,1);
+  assert.equal(host.calls.aiQuote.length,0);assert.equal(host.calls.aiRun.length,0);
+  assert.ok(host.records.get(8).document.shots.every(shot=>shot.videoPrompt===undefined));
+  assert.deepEqual(shotJournal(host).runs.map(run=>run.signature),oldJournal.runs.map(run=>run.signature));
 });

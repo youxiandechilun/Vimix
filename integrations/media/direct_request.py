@@ -20,6 +20,10 @@ class PreRequestConnectionError(OSError):
     """两次连接/握手均失败；HTTP请求头及正文从未发送。"""
 
 
+class RequiredImagePromptNotSent(OSError):
+    """The possible upload prefix does not contain any byte of the required edit prompt."""
+
+
 FAILURE_PHASES=frozenset(('setup','socket','bind','connect','tls','send-headers','expect-continue',
                          'send-body','response-headers','response-body','output'))
 FAILURE_KINDS=frozenset(('timeout','connection-reset','connection-refused','broken-pipe','tls-certificate',
@@ -46,7 +50,7 @@ def failure_diagnostic(error):
     phase=saved.get('phase','setup');kind=saved.get('kind',_failure_kind(error))
     result=dict(phase=phase if phase in FAILURE_PHASES else 'setup',
                 kind=kind if kind in FAILURE_KINDS else 'unknown')
-    for key in ('attempts','elapsedMs','uploadedBytes','receivedBytes'):
+    for key in ('attempts','elapsedMs','uploadedBytes','offeredBytes','requestBodyBytes','receivedBytes'):
         value=saved.get(key,0)
         result[key]=value if type(value) is int and 0<=value<=2**53-1 else 0
     return result
@@ -81,6 +85,11 @@ def _exchange(spec,state):
     if address.startswith(('198.18.','198.19.')):raise OSError('拒绝虚拟DNS地址')
     body=Path(spec['bodyFile']) if spec.get('bodyFile') else None
     size=body.stat().st_size if body else 0
+    state['requestBodyBytes']=size
+    prompt_start=spec.get('requiredImagePromptStart')
+    prompt_not_sent_proof=(spec.get('method')=='POST' and not spec.get('stream')
+                           and spec.get('requestBodyBytes')==size
+                           and type(prompt_start) is int and 0<prompt_start<size)
     def remaining(limit=600):
         left=deadline-time.monotonic()
         if left<=0:raise TimeoutError('物理网卡请求达到整体时限')
@@ -146,7 +155,19 @@ def _exchange(spec,state):
                 while data:=stream.read(8192):
                     # sendall already applies TCP backpressure. Sleeping for every 8 KiB
                     # imposed an extra ~2.56 seconds per MiB on every model/image upload.
-                    sock.settimeout(remaining());sock.sendall(data);sent+=len(data)
+                    sock.settimeout(remaining())
+                    # sendall may fail after part or all of this chunk entered the socket.
+                    # Only the upper bound can prove a mandatory field was never offered.
+                    state['offeredBytes']=sent+len(data)
+                    try:
+                        sock.sendall(data)
+                    except (ConnectionResetError,BrokenPipeError,TimeoutError) as error:
+                        if prompt_not_sent_proof and state['offeredBytes']<=prompt_start:
+                            failure=RequiredImagePromptNotSent()
+                            failure._vimix_transport_kind=_failure_kind(error)
+                            raise failure from None
+                        raise
+                    sent+=len(data)
                     state['uploadedBytes']=sent
         state['phase']='response-headers'
         if early:
@@ -185,4 +206,5 @@ if __name__=='__main__':
         if not spec.get('stream'):print(json.dumps(result),flush=True)
     except Exception as error:
         print('VIMIX_NATIVE_FAILURE '+json.dumps(failure_diagnostic(error),separators=(',',':')),file=sys.stderr,flush=True)
-        raise SystemExit(72 if isinstance(error,PreRequestConnectionError) else 1)
+        raise SystemExit(72 if isinstance(error,PreRequestConnectionError)
+                         else 73 if isinstance(error,RequiredImagePromptNotSent) else 1)

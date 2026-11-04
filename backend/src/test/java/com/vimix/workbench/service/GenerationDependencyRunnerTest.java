@@ -48,6 +48,58 @@ class GenerationDependencyRunnerTest {
         verify(f.adapter,times(2)).submit(any());
     }
 
+    @Test void provenUnsubmittedImageRetriesItsFrozenInputBeforeAdvancingDependentVideo() throws Exception {
+        var f=new Fixture(false);
+        when(f.completion.claimUnsubmittedRetry(2,101)).thenReturn(true);
+        var firstInput=new AtomicReference<MediaAdapter.Input>();
+        when(f.adapter.submit(any())).thenAnswer(call -> {
+            MediaAdapter.Input input=call.getArgument(0);
+            if (input.kind()==MediaAdapter.Kind.VIDEO) return new MediaAdapter.Submission("video",f.video);
+            if (firstInput.compareAndSet(null,input)) throw new MediaAdapter.RejectedException("MEDIA_NOT_SUBMITTED","尚未提交",true);
+            assertSame(firstInput.get(),input);
+            return new MediaAdapter.Submission(null,f.image);
+        });
+
+        f.runner.start(2);
+
+        assertEquals("SUCCEEDED",f.steps.get(101L).status());
+        assertEquals("SUCCEEDED",f.steps.get(102L).status());
+        verify(f.completion).begin(2,101);
+        verify(f.completion).claimUnsubmittedRetry(2,101);
+        verify(f.completion).submitted(2,101,null);
+        verify(f.adapter,times(2)).submit(same(firstInput.get()));
+        verify(f.completion,never()).finish(eq(2L),eq(101L),anyString(),any(),any(),any());
+    }
+
+    @Test void unknownAfterOneSafeRetryRemainsUnknownAndBlocksTheDependentVideo() throws Exception {
+        var f=new Fixture(false);
+        when(f.completion.claimUnsubmittedRetry(2,101)).thenReturn(true);
+        when(f.adapter.submit(any()))
+                .thenThrow(new MediaAdapter.RejectedException("MEDIA_NOT_SUBMITTED","尚未提交",true))
+                .thenThrow(new MediaAdapter.UnknownResultException("完整请求已发送但响应未知",null));
+
+        f.runner.start(2);
+        f.runner.resume(2);
+        f.runner.recoverUnknown();
+
+        assertEquals("UNKNOWN",f.steps.get(101L).status());
+        assertEquals("QUEUED",f.steps.get(102L).status());
+        verify(f.adapter,times(2)).submit(any());
+        verify(f.adapter,never()).poll(any(),any());
+        verify(f.completion,never()).begin(2,102);
+    }
+
+    @Test void retryMarkerDeniedLeavesConfirmedFailureWithoutAnotherSubmission() throws Exception {
+        var f=new Fixture(false);
+        when(f.adapter.submit(any())).thenThrow(new MediaAdapter.RejectedException("MEDIA_NOT_SUBMITTED","尚未提交",true));
+
+        f.runner.start(2);
+
+        verify(f.completion).claimUnsubmittedRetry(2,101);
+        verify(f.adapter).submit(any());
+        verify(f.completion).finish(2,101,"FAILED",null,"MEDIA_NOT_SUBMITTED","尚未提交");
+    }
+
     @Test void failedAutomaticSegmentStopsFutureDirectImagesAndVideosWithoutSubmittingThem() throws Exception {
         var f=new Fixture(true);
         when(f.adapter.submit(any())).thenAnswer(call -> {

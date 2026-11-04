@@ -139,7 +139,7 @@ test("原300秒作者时长可保存但视频不能静默截短，时间轴和15
   const exact=clone(document);exact.shots[0].prompt="【短剧专用｜15秒】原完整分镜";exact.shots[0].promptOverride=true;
   exact.originalStoryboard.currentShots=exact.originalStoryboard.packed.shots.map((shot,index)=>({...clone(shot),id:exact.originalStoryboard.shotIds[index]}));
   exact.originalStoryboard.currentShots[0].prompt=exact.shots[0].prompt;exact.originalStoryboard.editorFingerprint=stateApi.originalEditorFingerprint(exact.shots);
-  assert.doesNotThrow(()=>studioVideoInput(exact,exact.shots[0]));exact.settings.video={duration:10};assert.throws(()=>studioVideoInput(exact,exact.shots[0]),/固定为15秒/);
+  assert.doesNotThrow(()=>studioVideoInput(exact,exact.shots[0]));exact.settings.video={duration:10};assert.equal(studioVideoInput(exact,exact.shots[0]).durationSeconds,15,"历史全局时长不能覆盖可见分镜时长");
   exact.settings.video={duration:15};const changed=apply(exact,edits.resizeOriginalStudioShot(exact,"shot-1",10));assert.throws(()=>studioVideoInput(changed,changed.shots[0]),/固定为15秒/);
   const fractional=clone(document);fractional.shots[0].durationSeconds=1.5;fractional.settings.video={referenceMode:"text"};assert.throws(()=>studioVideoInput(fractional,fractional.shots[0]),/1至30秒整数/);
 });

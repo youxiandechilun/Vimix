@@ -64,6 +64,11 @@ export interface CreationTimelineBeat {
   actionContinuation: boolean;
 }
 
+export interface StudioFirstFrameDecision {
+  mode: "DIRECT" | "GENERATE" | "PREVIOUS_TAIL";
+  reason: string;
+}
+
 export interface CreationShot {
   id: string;
   order: number;
@@ -90,6 +95,12 @@ export interface CreationShot {
   prompt?: string;
   /** Manual full prompt: no automatic preamble, style, reference labels, or suffix is appended. */
   promptOverride?: boolean;
+  /** Per-shot video direction authored by the accepted AI storyboard result. */
+  videoPrompt?: string;
+  /** Compact authoring freshness marker; never a media/billing authorization. */
+  videoPromptSourceKey?: string;
+  /** Independent video prompt result. The decision shares its source key. */
+  firstFrameDecision?: StudioFirstFrameDecision;
   /** Explicit local asset IDs augment automatic matching; exclusions take priority. */
   linkedAssetIds?: string[];
   excludedAssetIds?: string[];
@@ -104,8 +115,9 @@ export interface CreationShot {
   firstFrameAssetId?: number;
   firstFrameUrl?: string;
   firstFrameSignature?: string;
-  /** Absent in older drafts whose frame hash used the original JSON key order. */
-  firstFrameSignatureVersion?: 2;
+  /** Absent in v1 drafts; v2 uses canonical video input, v3 identifies the
+   * unchanged still input independently from generated video direction. */
+  firstFrameSignatureVersion?: 2 | 3;
   /** A manual/independent still is different from the actual preceding video's tail. */
   firstFrameSource?: "MANUAL" | "GENERATED" | "PREVIOUS_TAIL";
   firstFrameSourceCandidateId?: number;

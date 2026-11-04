@@ -347,9 +347,9 @@ function twoShotFixture(state) {
 }
 const frozenShots = state => JSON.parse(JSON.stringify(state.document.value.shots));
 const refinedResult = shots => ({ shots: shots.map(shot => ({ id: shot.id, title: shot.title, scene: shot.sceneName,
-  visual: "细化后的画面与动作", durationSeconds: 2, characters: shot.characters, startState: shot.startState, endState: shot.endState,
+  visual: "细化后的画面与动作", durationSeconds: shot.durationSeconds, characters: shot.characters, startState: shot.startState, endState: shot.endState,
   transition: "rebuild", camera: "缓慢推近", sources: shot.timeline.map(beat => ({ beatId: beat.sourceBeatId, start: beat.sourceStart,
-    end: beat.sourceEnd, startSeconds: 0, endSeconds: 2 })) })), warnings: [] });
+    end: beat.sourceEnd, startSeconds: beat.startSeconds, endSeconds: beat.endSeconds })) })), warnings: [] });
 
 test("AI补全入口展示新增和修正预览，应用保持原图和辅助参考且打开本身不启动", async context => {
   let state;
@@ -415,7 +415,7 @@ test("选中分镜按文档顺序冻结目标，细化结果保留手写要求�
   assert.equal(await state.ai.applyResult(), true); assert.equal(state.calls.apply.length, 1);
   const prepared = state.calls.apply[0].application;
   assert.deepEqual(prepared.shots.map(shot => shot.id), [one.id, two.id]); assert.equal(prepared.shots[0].prompt, "用户手写要求1");
-  assert.deepEqual(prepared.shots[0].linkedAssetIds, ["old"]); assert.equal(prepared.shots[0].durationSeconds, 2);
+  assert.deepEqual(prepared.shots[0].linkedAssetIds, ["old"]); assert.equal(prepared.shots[0].durationSeconds, one.durationSeconds);
   assert.equal(JSON.stringify(state.document.value), before);
 });
 
@@ -755,4 +755,67 @@ test("设定识别等终态失败可按当前草稿显式重试，新键与新�
   await state.ai.retryFailed();
   assert.equal(state.calls.run.length, 2); assert.notEqual(state.calls.run[1].input.clientRequestId, original.clientRequestId);
   assert.equal(state.calls.save, 2); assert.equal(state.ai.activeJob.value.taskId, 91); assert.equal(state.calls.apply.length, 0);
+});
+
+
+function videoPromptJob(state,input,{status="SUCCEEDED",ids=input.targetShotIds}={}) {
+  const snapshot=JSON.parse(JSON.stringify(state.document.value));
+  return job(input,{status,targetShots:snapshot.shots.filter(shot=>ids.includes(shot.id)),
+    result:status==="SUCCEEDED"?{shots:snapshot.shots.filter(shot=>ids.includes(shot.id)).map(shot=>({id:shot.id,videoPrompt:`  ${shot.title}的AI视频提示词正文\n逐字保存。  `})),warnings:[],
+      compatibility:{version:1,origin:"VIMIX_COMPAT",operation:"VIDEO_PROMPT",stage:"VIDEO_PROMPT",videoPromptVersion:1,
+        planningDurationSeconds:15,maxShotDurationSeconds:30,videoCapabilityKnown:false,sourceScope:{assets:snapshot.assets,settings:snapshot.settings,shots:snapshot.shots}}}:null});
+}
+
+test("独立视频提示词允许原生已完成分镜，按文档顺序冻结目标并在页内显示正文",async context=>{
+  let state;state=await setup(context,{options:{originalWorkflowOnly:true},run:async(_id,input)=>videoPromptJob(state,input)});
+  twoShotFixture(state);state.document.value.analysedScript="";
+  state.document.value.originalStoryboard={provenance:"ORIGINAL",rawResponse:"保留的原版文本"};
+  const before=JSON.stringify(state.document.value);
+  await state.ai.show("VIDEO_PROMPT",["second-shot","first-shot"]);await flush();
+  assert.equal(state.ai.operation.value,"VIDEO_PROMPT");assert.equal(state.ai.unavailableOperation.value,false);
+  assert.ok(button(state.view,"生成视频提示词"));assert.equal(state.calls.run.length,0);
+  await state.ai.start();await flush();
+  assert.deepEqual(state.calls.run[0].input.targetShotIds,["first-shot","second-shot"]);
+  assert.equal(state.calls.run[0].input.originalRequest,undefined);assert.equal(state.ai.canApply.value,true);
+  assert.equal(state.ai.application.value.shots,undefined);assert.equal(state.ai.application.value.originalStoryboard,undefined);
+  assert.equal(state.ai.application.value.videoPrompts.length,2);assert.equal(JSON.stringify(state.document.value),before);
+  assert.ok(labelled(state.view,"AI生成的视频提示词"));assert.equal(labelled(state.view,"第1镜视频提示词正文").props.value,"  原镜头1的AI视频提示词正文\n逐字保存。  ");
+  assert.doesNotMatch(textOf(state.view.host),/应用将替换当前分镜/);
+  assert.equal(await state.ai.applyResult(),true);assert.equal(await state.ai.applyResult(),false);assert.equal(state.calls.apply.length,1);
+});
+
+test("视频提示词要求显式有效且不重复的镜头，保存时变更目标不提交旧授权",async context=>{
+  const gate=deferred();let savingDelayed=false;
+  const state=await setup(context,{save:async()=>savingDelayed?gate.promise:true});twoShotFixture(state);
+  for(const ids of [undefined,[],["unknown"],["first-shot","first-shot"],["first-shot","unknown"]]){
+    await state.ai.show("VIDEO_PROMPT",ids);await state.ai.start();
+    assert.equal(state.calls.run.length,0);assert.equal(state.calls.save,0);
+  }
+  savingDelayed=true;await state.ai.show("VIDEO_PROMPT",["first-shot"]);const starting=state.ai.start();await settle();
+  state.document.value.shots[0].visual="保存时新的作者动作";gate.resolve(true);await starting;
+  assert.equal(state.calls.run.length,0);assert.match(state.ai.error.value,/保存期间/);
+});
+
+test("视频提示词未知提交只恢复原targets和请求键，历史查看保持只读",async context=>{
+  let state;state=await setup(context,{run:async(_id,input,_signal,calls)=>{
+    if(calls.run.length===1)throw new ApiError("NETWORK","断线",0,null,"");return videoPromptJob(state,input);
+  }});twoShotFixture(state);
+  await state.ai.show("VIDEO_PROMPT",["second-shot"]);await state.ai.start();
+  assert.equal(state.ai.uncertain.value,true);const first=structuredClone(state.calls.run[0].input);
+  state.document.value.shots[0].visual="无关镜头新动作";
+  await state.ai.show("ASSETS");assert.equal(state.ai.operation.value,"VIDEO_PROMPT");await state.ai.recover();
+  assert.deepEqual(state.calls.run[1].input,first);assert.deepEqual(first.targetShotIds,["second-shot"]);
+  assert.equal(state.calls.quote.length,1);assert.equal(state.calls.save,1);assert.equal(state.calls.apply.length,0);
+  await state.ai.resume(90,{history:true});assert.equal(state.calls.apply.length,0);
+});
+
+test("视频提示词应用收据跨刷新识别已应用，正文历史预览继续保留",async context=>{
+  let retained,state;state=await setup(context,{run:async(_id,input)=>retained=videoPromptJob(state,input),get:async()=>retained});twoShotFixture(state);
+  await state.ai.show("VIDEO_PROMPT",["first-shot"]);await state.ai.start();
+  const application=state.ai.application.value,updates=new Map(application.videoPrompts.map(row=>[row.id,row]));
+  state.document.value={...state.document.value,shots:state.document.value.shots.map(shot=>updates.has(shot.id)?{...shot,...updates.get(shot.id)}:shot),
+    calibrationRecords:[{taskId:90,operation:"VIDEO_PROMPT",sourceScript:script,createdAt:retained.updatedAt,warnings:[]}]};
+  await state.ai.resume(90,{history:true});await flush();
+  assert.equal(state.ai.appliedTaskIds.value.has(90),true);assert.equal(state.ai.canApply.value,false);assert.equal(await state.ai.applyResult(),false);
+  assert.equal(state.calls.apply.length,0);assert.ok(labelled(state.view,"第1镜视频提示词正文"));
 });

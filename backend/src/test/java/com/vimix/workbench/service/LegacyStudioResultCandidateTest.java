@@ -14,7 +14,8 @@ class LegacyStudioResultCandidateTest {
         var source=new LinkedHashMap<String,Object>();source.put("script",script);source.put("analysedScript",script);
         source.put("beats",CompatibleStoryboardPolicy.canonicalBeats(script));source.put("settings",Map.of("durationSeconds",6));source.put("shots",List.of());
         source.put("assets",List.of(Map.of("id","actor","kind","character","name","甲"),Map.of("id","room","kind","scene","name","厅"),Map.of("id","letter","kind","prop","name","信")));
-        source.put("compatibleStoryboardContext",CompatibleStoryboardPolicy.freeze("STORYBOARD",source,6));return source;
+        var historical=CompatibleStoryboardPolicy.freeze("STORYBOARD",source,6);historical.remove("videoPromptVersion");
+        source.put("compatibleStoryboardContext",historical);return source;
     }
     private Map<String,Object> shot() {
         var shot=new LinkedHashMap<String,Object>();shot.put("title","拿信");shot.put("scene","厅");shot.put("visual","甲拿起信");
@@ -41,6 +42,12 @@ class LegacyStudioResultCandidateTest {
         assertTrue(LegacyStudioResultCandidate.recover("STORYBOARD",source,Map.of("modelResponse",valid,"modelResponseTruncated",true)).isEmpty());
         assertTrue(LegacyStudioResultCandidate.recover("STORYBOARD",source,Map.of("modelResponse",valid)).isEmpty());
         assertTrue(LegacyStudioResultCandidate.recover("ORIGINAL_STORYBOARD",source,retained(valid)).isEmpty());
+    }
+    @Test void aCurrentReceiptCannotUseTheHistoricalSchemaToBypassMissingVideoBody() {
+        var source=source();var historical=CompatibleStoryboardPolicy.freeze("STORYBOARD",source,6);historical.put("videoPromptVersion",1);source.put("compatibleStoryboardContext",historical);
+        assertTrue(LegacyStudioResultCandidate.recover("STORYBOARD",json.writeValueAsString(source),retained(candidate(shot()))).isEmpty());
+        var oldBody=shot();oldBody.put("videoPrompt","[0–6秒] 甲拿起信，镜末保持持信状态。");
+        assertTrue(LegacyStudioResultCandidate.recover("STORYBOARD",json.writeValueAsString(source),retained(candidate(oldBody))).isPresent());
     }
     @Test void nativeSchemaAndOriginalTextAssetsAndDurationAreStillEnforced() {
         for(var patch:List.of(Map.of("extra","untrusted"),Map.of("characters",List.of("乙")),Map.of("props",List.of("未知物")),

@@ -92,7 +92,11 @@ class CreationStudioAiServiceTest {
         assertEquals(BigDecimal.TEN,quote.rateOutput());verifyNoInteractions(billing,units,creation);
     }
     @Test void screenplayCreationFreezesBriefAndDraftUsesExistingIdempotencyAndNeverWritesUserScript(){
+        var video=new ModelRow(11,"video","6秒视频模型","VIDEO","grok-video","provider",null,null,"video",true,
+                null,null,null,"text,image",6,false,"v1",true,false,false,now,null);
+        when(catalog.resolve(7,Kind.VIDEO,null)).thenReturn(new Resolved(video,null,"PREFERENCE"));
         String sourceJson=json.writeValueAsString(Map.of("schemaVersion",1,"script","","scriptDraft","用户正在编辑的旧草稿", "scriptBrief",CreationStudioScriptPolicyTest.brief(),
+                "scriptProductionBudget",Map.of("maxShotDurationSeconds",999),
                 "assets",List.of(Map.of("id","unused","kind","prop","name","旧素材","imageUrl","https://unused.invalid/image"))));
         var source=new com.vimix.workbench.model.CreationStudioModels.Row(4,2,sourceJson,now);
         when(documents.find(4)).thenReturn(Optional.of(source));when(documents.lock(4)).thenReturn(Optional.of(source));
@@ -101,7 +105,13 @@ class CreationStudioAiServiceTest {
         var job=service.run(7,4,request);assertEquals("",job.sourceScript());assertEquals("用户正在编辑的旧草稿",job.sourceScriptDraft());
         assertEquals(CreationStudioScriptPolicyTest.brief(),job.scriptBrief());
         var start=ArgumentCaptor.forClass(AgentUnitService.StartRequest.class);verify(units).start(start.capture());
-        assertTrue(start.getValue().text().contains("scriptBrief"));assertFalse(start.getValue().text().contains("unused.invalid"));
+        var input=json.readTree(start.getValue().text());
+        assertTrue(input.has("scriptBrief"));assertFalse(start.getValue().text().contains("unused.invalid"));
+        var budget=input.path("scriptProductionBudget");
+        assertEquals(60,budget.path("targetDurationSeconds").asInt());assertEquals(6,budget.path("maxShotDurationSeconds").asInt());
+        assertEquals(10,budget.path("minimumShotCount").asInt());
+        assertEquals(4.2,budget.path("maximumDialogueCharactersPerSecond").asDouble());
+        assertTrue(budget.path("videoCapabilityKnown").asBoolean());
         assertTrue(start.getValue().instructions().contains("影视编剧"));assertTrue(start.getValue().tools().isEmpty());
         assertEquals(CreationStudioOutputSchema.forOperation("SCRIPT_CREATE"),start.getValue().outputSchema());
         assertTrue(start.getValue().instructions().contains("submit_result"));
@@ -262,6 +272,48 @@ class CreationStudioAiServiceTest {
         assertEquals(15,json.readTree(start.getValue().text()).path("settings").path("durationSeconds").asInt());
         verify(billing,times(1)).authorize(notNull());
     }
+    @Test void screenplayTwelveSecondTargetReachesProviderAndFortySixSecondReplyIsRetainedAsRejectedWithoutChangingScript() {
+        var source=compatibleDocument();source.put("scriptDraft"," \n"+source.get("script")+" \n");
+        var brief=CreationStudioScriptPolicyTest.brief();brief.put("durationSeconds",12);source.put("scriptBrief",brief);
+        var video=new ModelRow(11,"video","6秒视频模型","VIDEO","grok-video","provider",null,null,"video",true,
+                null,null,null,"text,image",6,false,"v1",true,false,false,now,null);
+        when(catalog.resolve(7,Kind.VIDEO,null)).thenReturn(new Resolved(video,null,"PREFERENCE"));
+        var row=new com.vimix.workbench.model.CreationStudioModels.Row(4,2,json.writeValueAsString(source),now);
+        when(documents.find(4)).thenReturn(Optional.of(row));when(documents.lock(4)).thenReturn(Optional.of(row));
+        service.run(7,4,new RunRequest("STORYBOARD_REGENERATE",2,"request_test_1",10L,20L,"high",30L));
+        var start=ArgumentCaptor.forClass(AgentUnitService.StartRequest.class);verify(units).start(start.capture());
+        var input=json.readTree(start.getValue().text());assertEquals(12,input.path("targetDurationSeconds").asInt());
+        assertEquals(12,input.path("settings").path("targetDurationSeconds").asInt());
+        assertEquals(12,input.path("compatibility").path("targetDurationSeconds").asInt());
+        assertEquals(6,input.path("maxShotDurationSeconds").asInt());assertEquals(15,input.path("compatibility").path("planningDurationSeconds").asInt());
+        assertTrue(start.getValue().instructions().contains("targetDurationSeconds"));assertTrue(start.getValue().instructions().contains("不能被单镜上限"));
+        assertEquals(source.get("script"),json.readTree(saved.get().sourceDocument()).path("script").asString());
+        var shots=new java.util.ArrayList<Map<String,Object>>();
+        for(int index=0;index<8;index++) {
+            int seconds=index==5?4:6;var piece=Map.of("beatId","beat-1","start",index==0?0:4,"end",4,"startSeconds",0,"endSeconds",seconds);
+            shots.add(Map.of("title","按原文继续动作","scene","未标记场景","visual","按原文起身跳舞","durationSeconds",seconds,
+                    "characters",List.of(),"startState","承接已发生的动作","endState","动作继续","transition","rebuild","sources",List.of(piece)));
+        }
+        String raw=json.writeValueAsString(Map.of("shots",shots));
+        service.complete(unit(),task.get(),new UnitResult("u","completed",raw,null,"run",true));
+        assertEquals("FAILED",task.get().status());assertEquals("STUDIO_RESULT_INVALID",task.get().errorCode());
+        assertTrue(task.get().errorMessage().contains("46秒"));assertTrue(task.get().errorMessage().contains("12秒"));
+        var retained=ArgumentCaptor.forClass(String.class);verify(rows).result(eq(42L),retained.capture(),any());
+        var result=json.readTree(retained.getValue());assertEquals(raw,result.path("modelResponse").asString());
+        assertEquals(12,result.path("compatibility").path("sourceScope").path("targetDurationSeconds").asInt());
+        verify(documents,never()).update(anyLong(),anyLong(),anyString(),any());verify(billing,times(1)).authorize(notNull());verify(units,times(1)).start(any());
+    }
+    @Test void selectedRefinementSendsFrozenLocalLengthSeparatelyFromTheWholeFilmTarget() {
+        var source=compatibleDocument();source.put("settings",Map.of("durationSeconds",15,"targetDurationSeconds",12,"targetDurationSourceScript",source.get("script")));
+        source.put("storyboardSourceScript",source.get("script"));
+        source.put("shots",List.of(Map.of("id","selected","durationSeconds",4,"timeline",List.of(Map.of("sourceBeatId","beat-1","sourceStart",0,"sourceEnd",4)))));
+        var row=new com.vimix.workbench.model.CreationStudioModels.Row(4,2,json.writeValueAsString(source),now);
+        when(documents.find(4)).thenReturn(Optional.of(row));when(documents.lock(4)).thenReturn(Optional.of(row));
+        service.run(7,4,new RunRequest("STORYBOARD_REFINE",2,"request_test_1",10L,20L,"high",30L,null,List.of("selected")));
+        var start=ArgumentCaptor.forClass(AgentUnitService.StartRequest.class);verify(units).start(start.capture());
+        var input=json.readTree(start.getValue().text());assertEquals(12,input.path("targetDurationSeconds").asInt());assertEquals(4,input.path("scopeDurationSeconds").asInt());
+        assertEquals(12,input.path("compatibility").path("targetDurationSeconds").asInt());assertEquals(4,input.path("compatibility").path("scopeDurationSeconds").asInt());
+    }
     @Test void compatibilityUsesOnlySanitizedAuthoringInputAndServerDerivedProvenance() {
         compatibleDocument();var request=new RunRequest("STORYBOARD_SPLIT",2,"request_test_1",10L,20L,"high",30L);
         var job=service.run(7,4,request);assertEquals("RUNNING",job.status());assertEquals(job.taskId(),service.run(7,4,request).taskId());
@@ -290,6 +342,135 @@ class CreationStudioAiServiceTest {
         assertEquals("FAILED",task.get().status());assertEquals(raw,result.path("modelResponse").asString());assertEquals("VIMIX_COMPAT",result.path("compatibility").path("origin").asString());
         assertEquals("error",result.path("diagnostics").get(0).path("severity").asString());assertEquals(42,service.run(7,4,request).taskId());
         verify(billing,times(1)).authorize(notNull());verify(units,times(1)).start(any());verify(documents,never()).update(anyLong(),anyLong(),anyString(),any());
+    }
+    @Test void missingAiVideoBodyRetainsOriginalReplyAndCannotSilentlyTriggerAnotherPaidRewrite() {
+        videoPromptDocument();var request=new RunRequest("VIDEO_PROMPT",2,"request_test_1",10L,20L,"high",30L,null,List.of("first"));service.run(7,4,request);
+        String raw=json.writeValueAsString(Map.of("shots",List.of(Map.of("id","first")),"warnings",List.of()));
+        service.complete(unit(),task.get(),new UnitResult("u","completed",raw,null,"run",true));
+        assertEquals("FAILED",task.get().status());assertTrue(task.get().errorMessage().contains("视频正文"));
+        var retained=ArgumentCaptor.forClass(String.class);verify(rows).result(eq(42L),retained.capture(),any());
+        assertEquals(raw,json.readTree(retained.getValue()).path("modelResponse").asString());
+        assertEquals(1,json.readTree(saved.get().sourceDocument()).path("compatibleStoryboardContext").path("videoPromptVersion").asInt());
+        assertEquals(42,service.run(7,4,request).taskId());verify(billing,times(1)).authorize(notNull());verify(units,times(1)).start(any());
+        verify(documents,never()).update(anyLong(),anyLong(),anyString(),any());
+    }
+    @Test void separateVideoPromptStepFreezesSelectedDocumentOrderAndOnlyPublishesBodies() {
+        videoPromptDocument();var quote=service.quote(7,4,new QuoteRequest("VIDEO_PROMPT",10L,"high",30L));assertEquals("VIDEO_PROMPT",quote.operation());verifyNoInteractions(billing,units);
+        var request=new RunRequest("VIDEO_PROMPT",2,"request_test_1",10L,20L,"high",30L,null,List.of("second","first"));
+        var job=service.run(7,4,request);assertEquals(List.of("first","second"),job.targetShots().stream().map(shot->shot.get("id")).toList());
+        var start=ArgumentCaptor.forClass(AgentUnitService.StartRequest.class);verify(units).start(start.capture());var input=json.readTree(start.getValue().text());
+        assertEquals("VIDEO_PROMPT",input.path("operation").asString());assertEquals("first",input.path("targetShots").get(0).path("id").asString());
+        assertEquals(22,input.path("referenceImageMetadata").get(0).path("assetId").asInt());assertFalse(start.getValue().text().contains("private.invalid"));
+        assertEquals(1,input.path("compatibility").path("videoPromptVersion").asInt());assertEquals("VIDEO_PROMPT",input.path("compatibility").path("stage").asString());
+        assertEquals(2,input.path("compatibility").path("frameDecisionVersion").asInt());
+        assertEquals("all",input.path("referenceMode").asString());
+        assertEquals(json.readTree("[\"GENERATE\"]"),input.path("targetShots").get(0).path("allowedFirstFrameModes"));
+        assertEquals(CreationStudioOutputSchema.forOperation("VIDEO_PROMPT"),start.getValue().outputSchema());assertTrue(start.getValue().images().isEmpty());
+        String first=" \n[0–3秒]（0–1秒）准备起身。（1–3秒）站稳后跳舞。 ",second="[0-3秒]（0–1秒）承接前镜的舞步。（1–3秒）维持原机位，人物继续跳舞。";
+        var decision=Map.of("mode","GENERATE","reason","用静态首帧建立本镜人物起身前的姿势");
+        String raw=json.writeValueAsString(Map.of("shots",List.of(Map.of("id","first","videoPrompt",first,"firstFrameDecision",decision),
+                Map.of("id","second","videoPrompt",second,"firstFrameDecision",decision)),"warnings",List.of()));
+        service.complete(unit(),task.get(),new UnitResult("u","completed",raw,null,"run",true));assertEquals("SUCCEEDED",task.get().status());
+        var retained=ArgumentCaptor.forClass(String.class);verify(rows).result(eq(42L),retained.capture(),any());var result=json.readTree(retained.getValue());
+        assertEquals(first,result.path("shots").get(0).path("videoPrompt").asString());assertFalse(result.path("shots").get(0).has("durationSeconds"));
+        assertEquals("GENERATE",result.path("shots").get(0).path("firstFrameDecision").path("mode").asString());
+        assertEquals("VIDEO_PROMPT",result.path("compatibility").path("operation").asString());
+        assertEquals("原手写全文",result.path("compatibility").path("sourceScope").path("shots").get(0).path("prompt").asString());
+        assertEquals(42,service.run(7,4,request).taskId());verify(billing,times(1)).authorize(notNull());verify(units,times(1)).start(any());verify(documents,never()).update(anyLong(),anyLong(),anyString(),any());
+    }
+    @Test void videoPromptRewriteUsesTheActualUnselectedPredecessorAndRetainsOnlyAuthoringDirectionInItsInput() {
+        var source=videoPromptDocument();
+        var original=(List<Map<String,Object>>)source.get("shots");
+        var first=new LinkedHashMap<>(original.getFirst());
+        first.put("videoPrompt","OLD_FIRST_GENERATED_BODY");
+        first.put("endState","第一镜状态不能代替紧邻前镜");
+        var middle=new LinkedHashMap<>(original.getLast());
+        middle.put("id","middle");middle.put("sceneName","排练室");middle.put("characters",List.of("甲"));
+        middle.put("characterLooks",Map.of("甲","练功服"));middle.put("endState","甲落脚站稳，面对镜子");
+        middle.put("shotSize","中景");middle.put("cameraPosition","平视");
+        middle.put("videoPrompt","OLD_MIDDLE_GENERATED_BODY");middle.put("firstFrameUrl","https://private.invalid/tail");
+        middle.put("firstFrameAssetId",9182);middle.put("prompt","PREVIOUS_MANUAL_ONLY");
+        var continued=new LinkedHashMap<>(original.getLast());
+        continued.put("id","continued");continued.put("transition","continue");
+        continued.put("sceneName","排练室");continued.put("characters",List.of("甲"));
+        continued.put("characterLooks",Map.of("甲","练功服"));continued.put("startState","甲落脚站稳，面对镜子");
+        continued.put("shotSize","中景");continued.put("cameraPosition","平视");
+        continued.put("videoPrompt","OLD_CONTINUED_GENERATED_BODY");continued.put("prompt","当前镜手写要求");
+        var rebuild=new LinkedHashMap<>(original.getLast());
+        rebuild.put("id","rebuild");rebuild.put("transition","rebuild");
+        source.put("shots",List.of(first,middle,continued,rebuild));
+        source.put("settings",Map.of("targetDurationSeconds",12,"targetDurationSourceScript",source.get("script")));
+        var documentRow=new com.vimix.workbench.model.CreationStudioModels.Row(4,2,json.writeValueAsString(source),now);
+        when(documents.find(4)).thenReturn(Optional.of(documentRow));when(documents.lock(4)).thenReturn(Optional.of(documentRow));
+
+        service.run(7,4,new RunRequest("VIDEO_PROMPT",2,"request_test_1",10L,20L,"high",30L,null,List.of("rebuild","continued","first")));
+        var start=ArgumentCaptor.forClass(AgentUnitService.StartRequest.class);verify(units).start(start.capture());
+        String sent=start.getValue().text();var targets=json.readTree(sent).path("targetShots");
+        assertEquals("first",targets.get(0).path("id").asString());assertFalse(targets.get(0).has("previousShotEndState"));
+        assertTrue(targets.get(0).path("promptOverride").asBoolean());assertEquals("原手写全文",targets.get(0).path("prompt").asString());
+        assertEquals("continued",targets.get(1).path("id").asString());assertEquals("当前镜手写要求",targets.get(1).path("prompt").asString());
+        assertEquals(json.readTree("[\"PREVIOUS_TAIL\"]"),targets.get(1).path("allowedFirstFrameModes"));
+        var previous=targets.get(1).path("previousShotEndState");assertEquals("middle",previous.path("id").asString());
+        assertEquals("排练室",previous.path("sceneName").asString());assertEquals("甲落脚站稳，面对镜子",previous.path("endState").asString());
+        assertEquals("练功服",previous.path("characterLooks").path("甲").asString());
+        assertEquals("rebuild",targets.get(2).path("id").asString());assertFalse(targets.get(2).has("previousShotEndState"));
+        assertFalse(sent.contains("OLD_"));assertFalse(sent.contains("PREVIOUS_MANUAL_ONLY"));assertFalse(sent.contains("private.invalid"));
+        assertFalse(previous.has("firstFrameAssetId"));assertTrue(start.getValue().images().isEmpty());
+
+        var frozen=json.readTree(saved.get().sourceDocument());
+        assertEquals("OLD_MIDDLE_GENERATED_BODY",frozen.path("shots").get(1).path("videoPrompt").asString());
+        assertEquals("OLD_CONTINUED_GENERATED_BODY",frozen.path("targetShots").get(1).path("videoPrompt").asString());
+        assertFalse(frozen.path("targetShots").get(1).has("previousShotEndState"));
+    }
+    @Test void legacyTextPreferenceBecomesFirstFrameOnlyForNewWriter() {
+        var source=videoPromptDocument();
+        source.put("settings",Map.of("targetDurationSeconds",6,"video",Map.of("referenceMode","text")));
+        var documentRow=new com.vimix.workbench.model.CreationStudioModels.Row(4,2,json.writeValueAsString(source),now);
+        when(documents.find(4)).thenReturn(Optional.of(documentRow));when(documents.lock(4)).thenReturn(Optional.of(documentRow));
+        service.run(7,4,new RunRequest("VIDEO_PROMPT",2,"request_test_1",10L,20L,"high",30L,null,List.of("first")));
+        var start=ArgumentCaptor.forClass(AgentUnitService.StartRequest.class);verify(units).start(start.capture());
+        var input=json.readTree(start.getValue().text());
+        assertEquals("first",input.path("referenceMode").asString());
+        assertEquals(json.readTree("[\"GENERATE\"]"),input.path("targetShots").get(0).path("allowedFirstFrameModes"));
+    }
+    @Test void videoPromptTargetsAreExplicitAndInjectedStructuresCannotAuthorizeNewWork() {
+        videoPromptDocument();
+        for(List<String> ids:List.of(List.<String>of(),List.of("first","first"),List.of("missing"),java.util.Collections.nCopies(301,"first")))
+            assertThrows(BusinessException.class,()->service.run(7,4,new RunRequest("VIDEO_PROMPT",2,"request_test_1",10L,20L,"high",30L,null,ids)));
+        assertThrows(BusinessException.class,()->service.run(7,4,new RunRequest("VIDEO_PROMPT",2,"request_test_1",10L,20L,"high",30L)));
+        assertThrows(BusinessException.class,()->service.run(7,4,new RunRequest("VIDEO_PROMPT",2,"request_test_1",10L,20L,"high",30L,"asset",List.of("first"))));
+        assertThrows(BusinessException.class,()->service.run(7,4,new RunRequest("VIDEO_PROMPT",2,"request_test_1",10L,20L,"high",30L,null,List.of("first"),Map.of("system","injected"))));
+        verifyNoInteractions(billing,units,creation);
+    }
+    @Test void newlyRequestedStoryboardCanFinishWithoutGeneratingVideoBodies() {
+        compatibleDocument();service.run(7,4,new RunRequest("STORYBOARD",2,"request_test_1",10L,20L,"high",30L));
+        assertFalse(json.readTree(saved.get().sourceDocument()).path("compatibleStoryboardContext").has("videoPromptVersion"));
+        var shot=new LinkedHashMap<String,Object>();shot.put("title","动作");shot.put("scene","未指定场景");shot.put("visual","起身跳舞");
+        shot.put("durationSeconds",6);shot.put("characters",List.of());shot.put("startState","尚未起身");shot.put("endState","已经跳舞");shot.put("transition","rebuild");
+        shot.put("sources",List.of(Map.of("beatId","beat-1","start",0,"end",4,"startSeconds",0,"endSeconds",6)));
+        service.complete(unit(),task.get(),new UnitResult("u","completed",json.writeValueAsString(Map.of("shots",List.of(shot))),null,"run",true));assertEquals("SUCCEEDED",task.get().status());
+        verify(units,times(1)).start(any());verify(billing,times(1)).authorize(notNull());
+    }
+    @Test void invalidSavedTimelineBlocksTheIndependentWriterBeforeAuthorization() {
+        for(var interval:List.of(List.of(1,3),List.of(0,5))){
+            var source=videoPromptDocument();var original=(Map<String,Object>)((List<?>)source.get("shots")).getFirst();var first=new LinkedHashMap<>(original);
+            first.put("timeline",List.of(Map.of("sourceBeatId","beat-1","sourceStart",0,"sourceEnd",4,"startSeconds",interval.get(0),"endSeconds",interval.get(1),"action","起身跳舞")));
+            source.put("shots",List.of(first,((List<?>)source.get("shots")).get(1)));
+            var row=new com.vimix.workbench.model.CreationStudioModels.Row(4,2,json.writeValueAsString(source),now);when(documents.find(4)).thenReturn(Optional.of(row));when(documents.lock(4)).thenReturn(Optional.of(row));
+            assertThrows(BusinessException.class,()->service.run(7,4,new RunRequest("VIDEO_PROMPT",2,"request_test_1",10L,20L,"high",30L,null,List.of("first"))));
+            assertEquals(3,first.get("durationSeconds"));assertEquals(interval.get(1),((Map<?,?>)((List<?>)first.get("timeline")).getFirst()).get("endSeconds"));
+        }
+        verifyNoInteractions(billing,units,creation);
+        verify(documents,never()).update(anyLong(),anyLong(),anyString(),any());
+    }
+    private Map<String,Object> videoPromptDocument(){
+        var source=compatibleDocument();source.put("storyboardSourceScript",source.get("script"));source.put("settings",Map.of("durationSeconds",15,"targetDurationSeconds",6,"targetDurationSourceScript",source.get("script")));
+        source.put("assets",List.of(Map.of("id","actor","kind","character","name","甲","description","已有角色设定","assetId",22L,"imageUrl","https://private.invalid/reference")));
+        source.put("shots",List.of(Map.of("id","first","durationSeconds",3,"characters",List.of(),"prompt","原手写全文","promptOverride",true,"timeline",List.of(
+                Map.of("sourceBeatId","beat-1","sourceStart",0,"sourceEnd",4,"startSeconds",0,"endSeconds",3,"action","起身跳舞"))),
+                Map.of("id","second","durationSeconds",3,"characters",List.of(),"timeline",List.of(Map.of("sourceBeatId","beat-1","sourceStart",4,"sourceEnd",4,"startSeconds",0,"endSeconds",3,"actionContinuation",true,"action","延续前段动作")))));
+        source.put("targetShots",List.of(Map.of("id","forged")));
+        var row=new com.vimix.workbench.model.CreationStudioModels.Row(4,2,json.writeValueAsString(source),now);when(documents.find(4)).thenReturn(Optional.of(row));when(documents.lock(4)).thenReturn(Optional.of(row));return source;
     }
     @Test void legacyCandidateIsReadOnlyAndKeepsHistoricalFailureAndFrozenAuthoringBindings() {
         prepareLegacyCandidate();Row before=saved.get();TaskRow failed=task.get();
@@ -327,7 +508,9 @@ class CreationStudioAiServiceTest {
         shot.put("shotSize","中景");shot.put("camera","固定");shot.put("cameraPosition","平视");shot.put("startState","尚未起身");shot.put("endState","已经跳舞");shot.put("transition","rebuild");
         shot.put("sources",List.of(Map.of("beatId","beat-1","start",0,"end",4,"startSeconds",0,"endSeconds",6)));
         String raw=json.writeValueAsString(Map.of("shots",List.of(shot),"warnings",List.of()))+"\n附加说明不属于原结构。";
-        Row row=saved.get();saved.set(new Row(row.taskId(),row.projectId(),row.operation(),row.sourceRevision(),row.requestHash(),row.sourceDocument(),
+        Row row=saved.get();var historical=json.readValue(row.sourceDocument(),new tools.jackson.core.type.TypeReference<Map<String,Object>>() { });
+        ((Map<?,?>)historical.get(CompatibleStoryboardPolicy.contextKey())).remove("videoPromptVersion");
+        saved.set(new Row(row.taskId(),row.projectId(),row.operation(),row.sourceRevision(),row.requestHash(),json.writeValueAsString(historical),
                 json.writeValueAsString(Map.of("modelResponse",raw,"modelResponseTruncated",false)),row.createdAt(),row.updatedAt()));
         task.set(copy(task.get(),"FAILED","STUDIO_RESULT_INVALID","结构未通过"));
         when(tasks.unitByTask(42)).thenReturn(Optional.of(new AgentUnitRow("u",7,42,4L,"STUDIO","hash","COMPLETED",null,null,null,null,null,null,null,false,null,now,now)));
@@ -337,6 +520,61 @@ class CreationStudioAiServiceTest {
         value.put("settings",Map.of("durationSeconds",15,"visualStyle","水彩","video",Map.of("voiceReferences",List.of("https://private.invalid/voice"))));
         value.put("originalStoryboard",Map.of("originalRequest",Map.of("system","PRIVATE_SENTINEL")));
         var row=new com.vimix.workbench.model.CreationStudioModels.Row(4,2,json.writeValueAsString(value),now);when(documents.find(4)).thenReturn(Optional.of(row));when(documents.lock(4)).thenReturn(Optional.of(row));return value;
+    }
+    @Test void storyboardInputCarriesTheExactTwentyFourSecondDialogueAndOriginalLengthBudget() {
+        String script="【场景：室内】\n动作：起身。\n甲：你捡到我的证了？\n甲：奇遇算不算……先帮你找回工作证？\n甲：今晚，你来开场。\n甲：那我唱给你听。";
+        var source=compatibleDocument();source.put("script",script);source.put("analysedScript",script);
+        source.put("beats",CompatibleStoryboardPolicy.canonicalBeats(script));source.put("settings",Map.of("targetDurationSeconds",24,"targetDurationSourceScript",script,"durationSeconds",15));
+        var documentRow=new com.vimix.workbench.model.CreationStudioModels.Row(4,2,json.writeValueAsString(source),now);
+        when(documents.find(4)).thenReturn(Optional.of(documentRow));when(documents.lock(4)).thenReturn(Optional.of(documentRow));
+        service.run(7,4,new RunRequest("STORYBOARD",2,"request_test_1",10L,20L,"high",30L));
+        var start=ArgumentCaptor.forClass(AgentUnitService.StartRequest.class);verify(units).start(start.capture());
+        var input=json.readTree(start.getValue().text());assertEquals(24,input.path("targetDurationSeconds").asInt());
+        var budget=input.path("dialogueBudget");assertEquals(4,budget.path("dialogueCount").asInt());assertEquals(32,budget.path("spokenCharacterCount").asInt());
+        assertEquals(9.0,budget.path("minimumDialogueSeconds").asDouble());assertEquals(15.0,budget.path("remainingSecondsForActions").asDouble());
+        assertEquals(3,input.path("beats").get(0).path("sourceLengthUtf16").asInt());
+        assertEquals(16,input.path("beats").get(2).path("sourceLengthUtf16").asInt());
+        assertEquals(3.4,input.path("beats").get(2).path("minimumDialogueSeconds").asDouble());
+        assertTrue(start.getValue().instructions().contains("严禁把总秒数机械均分成每镜2秒"));
+        verify(billing,times(1)).authorize(notNull());
+    }
+    @Test void impossibleDialogueBudgetBlocksQuoteAndNewRunBeforeBillingOrASecondModelCall() {
+        String script="甲："+"字".repeat(100)+"。";var source=compatibleDocument();source.put("script",script);source.put("analysedScript",script);
+        source.put("beats",CompatibleStoryboardPolicy.canonicalBeats(script));source.put("settings",Map.of("targetDurationSeconds",12,"targetDurationSourceScript",script));
+        var documentRow=new com.vimix.workbench.model.CreationStudioModels.Row(4,2,json.writeValueAsString(source),now);
+        when(documents.find(4)).thenReturn(Optional.of(documentRow));when(documents.lock(4)).thenReturn(Optional.of(documentRow));
+        assertThrows(BusinessException.class,()->service.quote(7,4,new QuoteRequest("STORYBOARD",10L,"high",30L)));
+        assertThrows(BusinessException.class,()->service.run(7,4,new RunRequest("STORYBOARD",2,"request_test_1",10L,20L,"high",30L)));
+        verifyNoInteractions(billing,units,creation);
+    }
+    @Test void failedHistoricalGetReplaysOnlyForSpecificDiagnosticsWithoutChangingHistoryOrCharging() {
+        prepareLegacyCandidate();Row original=saved.get();
+        var rawMap=json.readValue(((String)json.readTree(original.resultJson()).path("modelResponse").asString()).split("\\n附加说明",2)[0],new tools.jackson.core.type.TypeReference<Map<String,Object>>(){});
+        var shot=(Map<String,Object>)((List<?>)rawMap.get("shots")).getFirst();
+        shot.put("sources",List.of(Map.of("beatId","beat-1","start",0,"end",53,"startSeconds",0,"endSeconds",6)));
+        String raw=json.writeValueAsString(rawMap);
+        saved.set(new Row(original.taskId(),original.projectId(),original.operation(),original.sourceRevision(),original.requestHash(),original.sourceDocument(),
+                json.writeValueAsString(Map.of("modelResponse",raw,"modelResponseTruncated",false,"diagnostics",List.of(Map.of("message","untrusted private provider")))),original.createdAt(),original.updatedAt()));
+        task.set(copy(task.get(),"FAILED","STUDIO_RESULT_INVALID","Bearer private-provider-secret"));
+        Row before=saved.get();TaskRow failed=task.get();clearInvocations(rows,tasks,billing,units,documents,creation);
+        var job=service.get(7,4,42);
+        assertTrue(job.errorMessage().contains("第1镜beat-1"));assertTrue(job.errorMessage().contains("长度为4"));
+        assertFalse(job.errorMessage().contains("private"));assertEquals(raw,job.result().get("modelResponse"));
+        assertEquals("STORYBOARD_SOURCE_RANGE",((Map<?,?>)((List<?>)job.result().get("diagnostics")).getFirst()).get("reasonCode"));
+        assertFalse(job.result().containsKey("validatedRecoveredResult"));assertSame(before,saved.get());assertSame(failed,task.get());
+        verify(rows,never()).result(anyLong(),anyString(),any());verify(tasks,never()).updateStatus(anyLong(),anyString(),any(),any(),any());
+        verifyNoInteractions(billing,units,documents,creation);
+    }
+    @Test void emptyStoryboardKeepsSafeModelTimingExplanationAndNeverTurnsWarningsIntoAnApplicableCandidate() {
+        compatibleDocument();service.run(7,4,new RunRequest("STORYBOARD",2,"request_test_1",10L,20L,"high",30L));
+        String warning="时长冲突：12秒无法自然安排全部原文动作与对白，请增加目标时长。";
+        String raw=json.writeValueAsString(Map.of("shots",List.of(),"warnings",List.of(warning,"Bearer private-secret")));
+        service.complete(unit(),task.get(),new UnitResult("u","completed",raw,null,"run",true));
+        var receipt=ArgumentCaptor.forClass(String.class);verify(rows).result(eq(42L),receipt.capture(),any());
+        var retained=json.readTree(receipt.getValue());assertEquals(warning,retained.path("warnings").get(0).asString());
+        assertEquals(1,retained.path("warnings").size());assertTrue(task.get().errorMessage().contains("时长冲突"));
+        assertFalse(task.get().errorMessage().contains("private-secret"));assertEquals("FAILED",task.get().status());
+        assertEquals(raw,retained.path("modelResponse").asString());assertFalse(retained.has("shots"));verify(billing,times(1)).authorize(notNull());
     }
     @Test void ownershipBudgetExplicitModelAndEffortAreCheckedBeforeAuthorization() {
         doThrow(BusinessException.notFound()).when(projects).get(8,4);

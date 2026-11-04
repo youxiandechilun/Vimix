@@ -178,7 +178,10 @@ class CreationStudioMysqlTest extends ProjectConversationMysqlFixture {
         var images=mock(AssetService.class);
         for(long id:List.of(91L,12L,58L))when(images.get(user,id)).thenReturn(new AssetRow(id,user,"IMAGE","参考图",null,null,null,"UPLOAD",null,clock.instant(),clock.instant()));
         var batchStudio=proxy(new CreationStudioService(mapper(CreationStudioMapper.class),projects,projectService,planService,images,json,clock),CreationStudioService.class);
-        var saved=batchStudio.save(user,project,new SaveDocument(0,doc("林夏：你好。")));
+        var document=new java.util.LinkedHashMap<String,Object>(doc("林夏：你好。"));
+        document.put("assets",List.of(Map.of("id","character-1","kind","character","name","林夏","description","第一位角色"),
+                Map.of("id","character-2","kind","character","name","小满","description","第二位角色")));
+        var saved=batchStudio.save(user,project,new SaveDocument(0,document));
         var items=List.of(new AssetPlanItem("character-1","头肩特写和正侧背全身",List.of(91L,12L,91L,58L)),
                 new AssetPlanItem("character-2","独立人物三视图",List.<Long>of()));
         var plan=batchStudio.assetPlans(user,project,new AssetPlans(saved.revision(),"角色批量设定图","16:9",items));

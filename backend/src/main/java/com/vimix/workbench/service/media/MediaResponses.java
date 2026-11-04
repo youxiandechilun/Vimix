@@ -14,6 +14,7 @@ import tools.jackson.databind.JsonNode;
 
 /** 创建、查询共用的响应语义；明确失败与无法确认是否受理分开，不从缺少 ID 推断未创建。 */
 final class MediaResponses {
+    static final String IMAGE_ADMISSION_UNAVAILABLE = "MEDIA_UPSTREAM_UNAVAILABLE";
     static final Set<String> RUNNING = Set.of("queued", "pending", "in_progress", "processing", "running", "submitted", "not_start", "in_queue");
     static final Set<String> SUCCEEDED = Set.of("done", "completed", "succeeded", "success");
     private static final Set<String> FAILED = Set.of("failed", "failure", "cancelled", "canceled", "expired", "error", "rejected", "blocked", "content_filtered", "moderation_failed");
@@ -82,6 +83,13 @@ final class MediaResponses {
         // 网关的 5xx status=error/failure 并不证明生成任务失败，不能因此释放或重建。
         boolean failed = FAILED.contains(status) && (httpStatus < 500 || !Set.of("error", "failure").contains(status));
         RejectedException business = businessRejection(body);
+        // This exact image-gateway response is a complete pre-admission refusal.
+        // Generic 5xx/rate-limit text, a substring match, or any admission/result
+        // evidence below must never authorize another POST.
+        if ((business == null || "PROVIDER_UNAVAILABLE".equals(business.errorCode()))
+                && "openai-image".equals(protocol) && httpStatus == 503 && compatibleAccountsUnavailable(body))
+            business = new RejectedException(IMAGE_ADMISSION_UNAVAILABLE,
+                    "上游暂时没有可用生成账号，本次请求明确未受理", true);
         boolean error = hasError(body) || business != null;
         // ov/SC 的容量码来自老马自身网关，不是当前三种供应商协议的“未受理”合同。
         // 已知任务/结果优先保留；其余未证明的429（包括普通rate_limit）不能释放为确定未提交。
@@ -165,6 +173,17 @@ final class MediaResponses {
         for (JsonNode node : List.of(result(body), body, body.path("data").path(0))) {
             for (String field : List.of("code", "type")) {
                 if (CONTENT_CODES.contains(text(node.path("error"), field).toLowerCase(Locale.ROOT))) return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean compatibleAccountsUnavailable(JsonNode body) {
+        for (JsonNode node : List.of(result(body), body, body.path("data").path(0))) {
+            JsonNode error = node.path("error");
+            for (String raw : List.of(error.isString() ? error.asString() : text(error, "message"), text(node, "message"))) {
+                String message = raw.strip().toLowerCase(Locale.ROOT);
+                if (message.equals("no available compatible accounts") || message.equals("no available compatible accounts.")) return true;
             }
         }
         return false;

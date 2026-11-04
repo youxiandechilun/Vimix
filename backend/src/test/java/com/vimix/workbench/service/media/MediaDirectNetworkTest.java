@@ -87,7 +87,31 @@ class MediaDirectNetworkTest {
         try(var client=MediaHttp.networkClient(Map.of("VIMIX_MEDIA_DIRECT_BIND","127.0.0.1","VIMIX_PYTHON",python,"VIMIX_MEDIA_NATIVE_SCRIPT",failed.toString()))) {
             var request=HttpRequest.newBuilder(URI.create("http://127.0.0.1:1/")).POST(HttpRequest.BodyPublishers.ofString("{} ")).build();
             var error=assertThrows(MediaAdapter.RejectedException.class,()->client.send(request,HttpResponse.BodyHandlers.ofString()));
-            assertEquals("REQUEST_NOT_SENT",error.errorCode());assertFalse(error.retryable());
+            assertEquals("MEDIA_NOT_SUBMITTED",error.errorCode());assertTrue(error.retryable());
+        }
+    }
+    @Test void partialUploadExitRequiresFrozenImageEditProof() throws Exception {
+        Path failed=root.resolve("missing-prompt.py");
+        Files.writeString(failed,"""
+                import json, pathlib, sys
+                spec = json.load(sys.stdin)
+                if 'requiredImagePromptStart' in spec:
+                    assert spec['method'] == 'POST'
+                    assert spec['requestBodyBytes'] == 32768
+                    assert spec['requiredImagePromptStart'] == 24576
+                    assert pathlib.Path(spec['bodyFile']).stat().st_size == spec['requestBodyBytes']
+                raise SystemExit(73)
+                """);
+        String python=System.getenv().getOrDefault("VIMIX_PYTHON",System.getProperty("os.name").startsWith("Windows")
+                ? Path.of("../.venv/Scripts/python.exe").toAbsolutePath().normalize().toString() : "python3");
+        try(var client=new DirectCurlClient("127.0.0.1",Map.of("VIMIX_PYTHON",python,"VIMIX_MEDIA_NATIVE_SCRIPT",failed.toString()))) {
+            var request=HttpRequest.newBuilder(URI.create("http://127.0.0.1:1/"))
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(new byte[32768])).build();
+            var handler=HttpResponse.BodyHandlers.ofString();
+            var error=assertThrows(MediaAdapter.RejectedException.class,()->client.sendImageEdit(request,handler,24576));
+            assertEquals("MEDIA_NOT_SUBMITTED",error.errorCode());assertTrue(error.retryable());
+            assertThrows(java.io.IOException.class,()->client.send(request,handler));
+            assertThrows(java.io.IOException.class,()->client.sendImageEdit(request,handler,32768));
         }
     }
 }

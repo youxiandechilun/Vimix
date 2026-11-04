@@ -48,6 +48,10 @@ public interface GenerationInputMapper {
             + " source_candidate_id, reference_object_ids, created_at, source_step_id, input_mode, aspect_ratio, execution_json FROM task_media_input WHERE step_id = #{stepId}")
     Optional<InputRow> find(@Param("stepId") long stepId);
 
+    @Select("SELECT EXISTS(SELECT 1 FROM task_step s JOIN project_studio_video_binding b ON b.shot_id=s.shot_id"
+            + " WHERE s.id=#{stepId} AND s.step_type='VIDEO')")
+    boolean studioVideoShot(@Param("stepId") long stepId);
+
     record DependencyRow(long sourceStepId, String status, Long candidateId, Long objectId, String kind) {}
 
     /** 只允许同一任务、同一用户的较早步骤；绑定原步骤交付，绝不回退到别轮镜头候选。 */

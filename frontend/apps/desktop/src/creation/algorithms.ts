@@ -517,6 +517,7 @@ export function compileFirstFramePrompt(shot: CreationShot, assets: CreationAsse
   return result;
 }
 
+/** Legacy authoring output also identifies existing media and first-frame signatures. */
 export function compileShotPrompt(shot: CreationShot, assets: CreationAsset[], visualStyle = "",
   options: { numberedReferences?: boolean } = {}): string {
   if(shot.promptOverride===true){

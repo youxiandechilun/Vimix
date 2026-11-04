@@ -135,10 +135,19 @@ public class GenerationLateRecoveryService {
                 };
                 return finish(task,claim,status,message);
             }
-            Path file="VIDEO".equals(step.stepType())
-                    ? frames.video(poll.resultFile(),dir,"recovered",frozen.aspectRatio())
-                    : frames.image(poll.resultFile(),dir,"recovered",inputs.designAspectRatio(step.id()).isEmpty()
-                            && Set.of("9:16","16:9").contains(frozen.aspectRatio()),frozen.aspectRatio());
+            Path file;
+            if ("VIDEO".equals(step.stepType())) {
+                if (inputs.studioVideoShot(step.id()) && "IMAGE".equals(frozen.inputKind()) && frozen.inputObjectId()!=null) {
+                    var object=storage.object(frozen.inputObjectId());
+                    if (object.ownerUserId()!=task.userId() || !"IMAGE".equals(object.kind().name()) || !storage.exists(object))
+                        return finish(task,claim,"UNAVAILABLE","原首帧已不可用，无法核验视频开头。未新增扣费");
+                    Path opening=frames.videoImage(storage.path(object),dir,"frozen-opening",frozen.aspectRatio());
+                    file=frames.studioVideo(poll.resultFile(),opening,dir,"recovered",frozen.aspectRatio());
+                } else file=frames.video(poll.resultFile(),dir,"recovered",frozen.aspectRatio());
+            } else {
+                file=frames.image(poll.resultFile(),dir,"recovered",inputs.designAspectRatio(step.id()).isEmpty()
+                        && Set.of("9:16","16:9").contains(frozen.aspectRatio()),frozen.aspectRatio());
+            }
             log.info("媒体主动找回规格处理完成 task={} step={} elapsedMs={}",task.id(),step.stepNo(),elapsed(started));
             try (var in=Files.newInputStream(file)) { staged=storage.stage(in,2L*1024*1024*1024); }
             if (!staged.probe().kind().name().equals(step.stepType())) throw new IllegalStateException("结果文件类型不匹配");

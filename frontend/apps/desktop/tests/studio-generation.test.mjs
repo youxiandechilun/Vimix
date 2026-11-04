@@ -199,15 +199,19 @@ test("六项设定四项交付两项受理未知时准确显示待核实，五�
  project("UNKNOWN");await state.generation.refreshResults();
  assert.deepEqual(state.generation.verifyingIds.value,["station","paper"]);
  assert.equal(Object.keys(state.generation.verifiedResults.value).length,4);
- assert.match(state.generation.resultStatus.value,/2 项请求尚未收到上游受理确认/);
- assert.match(state.generation.resultStatus.value,/不会重复提交/);
+ assert.match(state.generation.resultStatus.value,/2 项设定图结果待核实，尚不能确认是否已受理或交付/);
+ assert.match(state.generation.resultStatus.value,/不重复提交/);
+ assert.deepEqual(state.generation.generatingIds.value,["station","paper"],"已交付四项不再被整个pending batch标成处理中");
+ assert.deepEqual({...state.generation.latestFailures.value},{});
+ assert.deepEqual(state.generation.retryableFailedIds.value,[]);
  assert.deepEqual(state.generation.finishedWithoutResultIds.value,[]);
  assert.equal(state.generation.recoverable.value,false);
  waiting.delete("paper");project("UNKNOWN");await state.generation.refreshResults();
  assert.deepEqual(state.generation.verifyingIds.value,["station"]);
  assert.equal(Object.keys(state.generation.verifiedResults.value).length,5);
  assert.ok(state.generation.verifiedResults.value.paper);
- assert.match(state.generation.resultStatus.value,/1 项请求尚未收到上游受理确认/);
+ assert.match(state.generation.resultStatus.value,/1 项设定图结果待核实/);
+ assert.deepEqual(state.generation.generatingIds.value,["station"]);
  project("PARTIAL");await state.generation.refreshResults();
  assert.deepEqual(state.generation.verifyingIds.value,[]);
  assert.deepEqual(state.generation.finishedWithoutResultIds.value,["station"]);
@@ -216,7 +220,70 @@ test("六项设定四项交付两项受理未知时准确显示待核实，五�
  assert.match(state.generation.resultStatus.value,/已完成的设定保留/);
  assert.equal(state.generation.recoverable.value,false);
  assert.equal(state.calls.prepare.length,1);assert.equal(state.calls.quote.length,1);assert.equal(state.calls.confirm.length,1);
+ assert.equal(state.generation.latestFailures.value.station.errorCode,"MEDIA_RECONCILIATION_EXPIRED");
+ assert.deepEqual(state.generation.retryableFailedIds.value,[],"核实到期不授权自动新批次");
  assert.deepEqual(recoveryCalls,[]);assert.equal(state.calls.saveCandidate.length,0);assert.equal(state.calls.moveWork.length,0);
+});
+
+const failedStep=(shotNo,code="PROVIDER_UNAVAILABLE",message="上游模型当前过载")=>({stepNo:shotNo,shotNo,stepType:"IMAGE",status:"FAILED",errorCode:code,errorMessage:message});
+function projectedImageTask(planId,id,status,steps){const message=taskMessage(planId,status);message.task={...message.task,id,steps};return message;}
+function combinedAssetJournal(assets,plans){return[["vimix.studio.asset-plans.v1:1:8",JSON.stringify({batches:plans.flatMap(planId=>JSON.parse(finishedAssetJournal(assets,planId)[0][1]).batches)})]];}
+
+test("最新批次失败不被旧UNKNOWN或旧候选盖住，最新成功候选又优先于滞后的失败投影",async context=>{
+ const assets=[{id:"room",kind:"scene",name:"房间",description:"安静房间"}],old=projectedImageTask(201,901,"UNKNOWN",[{stepNo:1,shotNo:1,stepType:"IMAGE",status:"UNKNOWN",errorCode:"RESULT_UNKNOWN",errorMessage:null}]);
+ const recent=projectedImageTask(202,902,"FAILED",[failedStep(1,"MEDIA_UPSTREAM_UNAVAILABLE","上游容量暂不可用，本次授权内的有限重试已结束")]);
+ let history=[candidate(9000,201,201001,{status:"SAVED"})];
+ const state=await setup(context,{assets,initialStorage:combinedAssetJournal(assets,[202,201]),messages:async()=>[recent,old],history:async()=>({candidates:history,total:history.length})});
+ await state.generation.refreshResults();
+ assert.deepEqual(state.generation.generatingIds.value,[]);assert.deepEqual(state.generation.verifyingIds.value,[]);
+ assert.deepEqual(state.generation.finishedWithoutResultIds.value,["room"]);assert.equal(state.generation.availableResults.value.room,undefined);
+ assert.equal(state.generation.latestFailures.value.room.taskId,902);assert.equal(state.generation.latestFailures.value.room.planId,202);
+ assert.equal(state.generation.latestFailures.value.room.reason,recent.task.steps[0].errorMessage);assert.deepEqual(state.generation.retryableFailedIds.value,[]);
+ history=[...history,candidate(8000,202,202001)];await state.generation.refreshResults();
+ assert.equal(state.generation.availableResults.value.room.candidateId,8000);assert.deepEqual(state.generation.finishedWithoutResultIds.value,[]);
+ assert.deepEqual({...state.generation.latestFailures.value},{});assert.deepEqual(state.generation.generatingIds.value,[]);
+ assert.equal(state.calls.prepare.length,0);assert.equal(state.calls.confirm.length,0);
+});
+
+test("同方案只采用最新任务和本镜最新IMAGE步骤，成功采用结果不再提示失败或核实",async context=>{
+ const assets=[{id:"room",kind:"scene",name:"房间",description:"安静房间"}];
+ const old=projectedImageTask(201,901,"UNKNOWN",[{stepNo:1,shotNo:1,stepType:"IMAGE",status:"UNKNOWN",errorCode:"RESULT_UNKNOWN",errorMessage:null}]);
+ const recent=projectedImageTask(201,902,"FAILED",[{...old.task.steps[0]}, {...failedStep(1),stepNo:2}]);
+ const state=await setup(context,{assets,initialStorage:finishedAssetJournal(assets),messages:async()=>[recent,old]});
+ await state.generation.refreshResults();assert.deepEqual(state.generation.generatingIds.value,[]);assert.deepEqual(state.generation.verifyingIds.value,[]);
+ assert.equal(state.generation.latestFailures.value.room.taskId,902);assert.equal(state.generation.latestFailures.value.room.stepNo,2);
+ assert.deepEqual(state.generation.retryableFailedIds.value,["room"]);
+ state.document.value.assets[0]={...state.document.value.assets[0],assetId:502,imageUrl:"/adopted.png",imageCandidateId:703,imageSource:"GENERATED",identityLocked:true};
+ await flush();assert.deepEqual(state.generation.generatingIds.value,[]);assert.deepEqual(state.generation.verifyingIds.value,[]);
+ assert.deepEqual(state.generation.finishedWithoutResultIds.value,[]);assert.deepEqual({...state.generation.latestFailures.value},{});
+ assert.deepEqual(state.generation.retryableFailedIds.value,[]);assert.equal(state.calls.prepare.length,0);assert.equal(state.calls.confirm.length,0);
+});
+
+test("重试信息仅来自明确终态未受理白名单，UNKNOWN、到期、后端耗尽和永久错误均不能提供新授权依据",async context=>{
+ const assets=[{id:"room",kind:"scene",name:"房间",description:"安静房间"}];
+ for(const code of ["PROVIDER_UNAVAILABLE","MEDIA_NOT_SUBMITTED","MEDIA_UPSTREAM_UNAVAILABLE","MEDIA_RECONCILIATION_EXPIRED","RESULT_UNKNOWN","CONTENT_REJECTED","INPUT_INVALID","BALANCE_INSUFFICIENT",null]){
+  const message=projectedImageTask(201,901,"FAILED",[failedStep(1,code)]);
+  const state=await setup(context,{assets,initialStorage:finishedAssetJournal(assets),messages:async()=>[message]});await state.generation.refreshResults();
+  assert.equal(state.generation.latestFailures.value.room.errorCode,code);
+  assert.deepEqual(state.generation.retryableFailedIds.value,["PROVIDER_UNAVAILABLE","MEDIA_NOT_SUBMITTED"].includes(code)?["room"]:[],String(code));
+  assert.equal(state.calls.prepare.length,0);assert.equal(state.calls.quote.length,0);assert.equal(state.calls.confirm.length,0,"证据本身不发付费任务");
+ }
+ for(const reason of ["上游账户余额不足","输入参数无效","内容审核未通过","权限认证失败","用户已取消"]){
+  const message=projectedImageTask(201,901,"FAILED",[failedStep(1,"PROVIDER_UNAVAILABLE",reason)]);
+  const state=await setup(context,{assets,initialStorage:finishedAssetJournal(assets),messages:async()=>[message]});await state.generation.refreshResults();
+  assert.equal(state.generation.latestFailures.value.room.reason,reason);assert.deepEqual(state.generation.retryableFailedIds.value,[]);
+ }
+});
+
+test("失败步骤仍有同任务UNKNOWN或免费找回资格时保留原请求约束，改稿后不把旧失败套给新输入",async context=>{
+ const assets=[{id:"room",kind:"scene",name:"房间",description:"安静房间"}];
+ const message=projectedImageTask(201,901,"PARTIAL",[failedStep(1)]);message.task.canRecoverResult=true;
+ const state=await setup(context,{assets,initialStorage:finishedAssetJournal(assets),messages:async()=>[message]});
+ await state.generation.refreshResults();assert.deepEqual(state.generation.retryableFailedIds.value,[]);assert.equal(state.generation.recoveryBlocked.value,true);
+ message.task.canRecoverResult=false;message.task.steps.push({stepNo:2,shotNo:2,stepType:"IMAGE",status:"UNKNOWN",errorCode:"RESULT_UNKNOWN",errorMessage:null});
+ await state.generation.refreshResults();assert.deepEqual(state.generation.retryableFailedIds.value,[]);
+ state.document.value.assets[0].description="用户后来改稿";await flush();assert.deepEqual({...state.generation.latestFailures.value},{});
+ assert.deepEqual(state.generation.retryableFailedIds.value,[]);assert.equal(state.calls.prepare.length,0);assert.equal(state.calls.confirm.length,0);
 });
 
 test("有原任务找回资格的设定图只免费取回缺失结果，不重新准备报价或确认生成",async context=>{

@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import com.vimix.audio.model.AudioModels.Mix;
 import com.vimix.audio.model.AudioModels.MixTrack;
 import com.vimix.audio.model.AudioModels.Cue;
+import com.vimix.workbench.service.media.VideoFramePreparation;
 import com.vimix.workbench.service.media.VideoFrameSize;
 import java.util.ArrayList;
 import java.util.List;
@@ -54,6 +55,10 @@ final class ComposeCommand {
     }
 
     static List<String> build(String ffmpeg,List<Clip> clips,Mix sound,Path out,String aspectRatio) {
+        return build(ffmpeg,clips,sound,out,aspectRatio,false);
+    }
+
+    static List<String> build(String ffmpeg,List<Clip> clips,Mix sound,Path out,String aspectRatio,boolean studioLossless) {
         VideoFrameSize size=VideoFrameSize.of(aspectRatio);
         List<String> cmd = new ArrayList<>(List.of(ffmpeg, "-hide_banner", "-loglevel", "error", "-y"));
         StringBuilder f = new StringBuilder();
@@ -63,7 +68,8 @@ final class ComposeCommand {
             cmd.addAll(List.of("-i", c.file().toString()));
             String d = num(c.durationSec());
             f.append('[').append(i).append(":v]").append(size.fit())
-                    .append(",fps=30,format=yuv420p,tpad=stop_mode=clone:stop_duration=")
+                    .append(",fps=30,format=").append(studioLossless ? "rgb24" : "yuv420p")
+                    .append(",tpad=stop_mode=clone:stop_duration=")
                     .append(d).append(",trim=duration=").append(d)
                     .append(",setpts=PTS-STARTPTS");
             for (var effect:c.effects()) if ("MONOCHROME".equals(effect.type()))
@@ -124,8 +130,9 @@ final class ComposeCommand {
         }
         f.append(String.join("", mix)).append("amix=inputs=").append(mix.size())
                 .append(":duration=first:normalize=0,alimiter=limit=0.95[aout]");
-        cmd.addAll(List.of("-filter_complex", f.toString(), "-map", video, "-map", "[aout]", "-c:v", "libx264", "-pix_fmt",
-                "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out.toString()));
+        cmd.addAll(List.of("-filter_complex", f.toString(), "-map", video, "-map", "[aout]"));
+        cmd.addAll(studioLossless ? VideoFramePreparation.losslessRgb() : List.of("-c:v", "libx264", "-pix_fmt", "yuv420p"));
+        cmd.addAll(List.of("-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out.toString()));
         return cmd;
     }
 

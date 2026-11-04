@@ -70,6 +70,7 @@ export function useStudioAi(options: StudioAiOptions) {
   const descriptionTarget = ref<StudioAiDescriptionTarget | null>(null);
   const descriptionPreview=ref(""),descriptionPreviewTaskId=ref<number|null>(null),descriptionPreviewDiscarded=ref(false);
   const targetShotIds = ref<string[]>([]);
+  let invalidVideoPromptTargets=false;
   const modelId = ref<number | null>(null), reasoningEffort = ref<string | null>(null), maxPoints = ref(50);
   const quote = ref<StudioAiQuote | null>(null), activeJob = ref<StudioAiJob | null>(null), recentJobs = ref<StudioAiJob[]>([]);
   const loading = ref(false), quoting = ref(false), launching = ref(false), starting = ref(false), polling = ref(false), applying = ref(false);
@@ -107,7 +108,7 @@ export function useStudioAi(options: StudioAiOptions) {
   // Missing private storyboard services now use the explicitly identified Vimix
   // compatibility workflow. Existing original requests keep their own messages.
   const unavailableOperation = computed(() => options.originalWorkflowOnly === true
-    && !scriptOperation(operation.value)&&!operation.value.startsWith("ORIGINAL_")&&!operation.value.startsWith("STORYBOARD"));
+    && !scriptOperation(operation.value)&&operation.value!=="VIDEO_PROMPT"&&!operation.value.startsWith("ORIGINAL_")&&!operation.value.startsWith("STORYBOARD"));
   const unavailableMessage = "此操作的原版流程尚未接齐，未提交新任务";
   const quoteMatches = computed(() => !!quote.value && quote.value.operation === operation.value && quote.value.textModelId === modelId.value
     && quote.value.reasoningEffort === reasoningEffort.value && quote.value.maxPoints === maxPoints.value && !quote.value.isDev);
@@ -237,8 +238,8 @@ export function useStudioAi(options: StudioAiOptions) {
         ||value.submissionAttempted!==undefined&&typeof value.submissionAttempted!=="boolean"
         || descriptionOperation(input.operation) && (!validTarget(value.targetAsset) || input.targetAssetId !== value.targetAsset.id)
         || !descriptionOperation(input.operation) && input.targetAssetId !== undefined
-        || input.operation === "STORYBOARD_REFINE" && input.targetShotIds === undefined
-        || input.targetShotIds !== undefined && (input.operation !== "STORYBOARD_REFINE"
+        || ["STORYBOARD_REFINE","VIDEO_PROMPT"].includes(input.operation) && input.targetShotIds === undefined
+        || input.targetShotIds !== undefined && (!["STORYBOARD_REFINE","VIDEO_PROMPT"].includes(input.operation)
           || !Array.isArray(input.targetShotIds) || !input.targetShotIds.length || input.targetShotIds.length > 300
           || input.targetShotIds.some(id => typeof id !== "string" || !id || id.length > 100)
           || new Set(input.targetShotIds).size !== input.targetShotIds.length)) throw Error("invalid receipt");
@@ -499,7 +500,9 @@ export function useStudioAi(options: StudioAiOptions) {
     const asset = targets.length === 1 ? targets[0] : undefined;
     descriptionTarget.value = descriptionOperation(next) && asset ? { id: asset.id, kind: asset.kind, name: asset.name, description: asset.description } : null;
     const requested = Array.isArray(target) ? new Set(target) : null;
-    targetShotIds.value = ["STORYBOARD_REFINE", "STORYBOARD_DETAIL", "ORIGINAL_STORYBOARD_REORDER"].includes(next) ? options.document.value.shots.filter(shot=>next==="STORYBOARD_DETAIL"||requested?.has(shot.id)).map(shot=>shot.id) : [];
+    invalidVideoPromptTargets=next==="VIDEO_PROMPT"&&(!Array.isArray(target)||!target.length||target.length>300||requested?.size!==target.length
+      ||target.some(id=>typeof id!=="string"||!id||id.length>100||!options.document.value.shots.some(shot=>shot.id===id)));
+    targetShotIds.value = ["STORYBOARD_REFINE", "STORYBOARD_DETAIL", "ORIGINAL_STORYBOARD_REORDER","VIDEO_PROMPT"].includes(next) ? options.document.value.shots.filter(shot=>next==="STORYBOARD_DETAIL"||requested?.has(shot.id)).map(shot=>shot.id) : [];
     loading.value = false; quoting.value = false; polling.value = false; uncertain.value = false;
     models.value = []; modelId.value = null; reasoningEffort.value = null;
     if (!options.ownerId.value || !options.projectId.value) { error.value = "请先创建并保存当前创作项目"; return; }
@@ -521,6 +524,7 @@ export function useStudioAi(options: StudioAiOptions) {
         operation.value = receipt.request.operation; modelId.value = receipt.request.textModelId; reasoningEffort.value = receipt.request.reasoningEffort;
         descriptionTarget.value = receipt.targetAsset ? { ...receipt.targetAsset } : null;
         targetShotIds.value = receipt.request.targetShotIds ? [...receipt.request.targetShotIds] : [];
+        invalidVideoPromptTargets=false;
         maxPoints.value = receipt.request.maxPoints; quote.value = receipt.quote; uncertain.value = !receipt.taskId;
         const known = recentJobs.value.find(job => job.taskId === receipt?.taskId || !!job.clientRequestId && job.clientRequestId === receipt?.request.clientRequestId);
         if (known) receive(known); else if (receipt.taskId) await resume(receipt.taskId); else schedulePoll();
@@ -600,7 +604,8 @@ export function useStudioAi(options: StudioAiOptions) {
         || !sameTarget(descriptionTarget.value, options.document.value.assets.find(asset => asset.id === descriptionTarget.value?.id))))
         throw Error("目标设定已变化，请关闭窗口后重新选择需要优化的设定");
       if (operation.value.startsWith("STORYBOARD") && (options.document.value.analysedScript !== snapshot || !options.document.value.beats.length)) throw Error("请先识别当前剧本的原文段落并保存，再生成分镜");
-      if (["STORYBOARD_DETAIL", "STORYBOARD_REFINE", "ORIGINAL_STORYBOARD_REORDER"].includes(operation.value) && (!targetShotIds.value.length || targetShotIds.value.some(id => !options.document.value.shots.some(shot => shot.id === id)))) throw Error("请选择需要优化的有效镜头");
+      if (["STORYBOARD_DETAIL", "STORYBOARD_REFINE", "ORIGINAL_STORYBOARD_REORDER","VIDEO_PROMPT"].includes(operation.value) && (!targetShotIds.value.length || targetShotIds.value.some(id => !options.document.value.shots.some(shot => shot.id === id)))) throw Error("请选择需要优化的有效镜头");
+      if(operation.value==="VIDEO_PROMPT"&&invalidVideoPromptTargets)throw Error("请选择1至300个有效且不重复的镜头，再生成视频提示词");
       if (!await options.save()) throw Error("当前草稿尚未保存，请解决同步问题后再确认");
       if (!check()) return;
       if (documentSnapshot !== JSON.stringify(options.document.value) || !quoteMatches.value || options.revision.value < 1) throw Error("保存期间剧本或报价已变化，请按当前内容重新开始");
@@ -622,7 +627,7 @@ export function useStudioAi(options: StudioAiOptions) {
         expectedRevision: options.revision.value, clientRequestId: requestKey,
         ...(originalRequest ? { originalRequest } : {}),
         ...(descriptionOperation(estimate.operation) ? { targetAssetId: descriptionTarget.value!.id } : {}),
-        ...(estimate.operation === "STORYBOARD_REFINE" ? { targetShotIds: [...targetShotIds.value] } : {}) },
+        ...(["STORYBOARD_REFINE","VIDEO_PROMPT"].includes(estimate.operation) ? { targetShotIds: [...targetShotIds.value] } : {}) },
         ...(descriptionOperation(estimate.operation) ? { targetAsset: { ...descriptionTarget.value! } } : {}),
         ...(scriptOperation(estimate.operation)?{scriptBrief:validatedScriptCreationBrief(options.document.value.scriptBrief),sourceScriptDraft:options.document.value.scriptDraft??""}:{}) };
       if(continuationOperation(estimate.operation))value.continueReorder=true;

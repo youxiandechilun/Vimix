@@ -2,7 +2,7 @@
 import { useStudioFinishedFilm } from "@/composables/use-studio-finished-film";
 import { reconcileScriptAssets,reconcileRecognizedAssets } from "@/creation/script-assets";
 import StudioTaskProgress from "@/components/studio/StudioTaskProgress.vue";
-import { hasFinishedAssetImage, hasAssetImage } from "@/creation/asset-workflow";
+import { assetImageInputIssue, hasAssetImage, isUnnamedAssetDraft, missingAssetImages } from "@/creation/asset-workflow";
 import { originalStoryboardJson, originalCalibrationRecord } from "@/creation/native-storyboard-export";
 import { buildCompatibleStoryboard } from "@/creation/compatible-storyboard";
 import { resizeCreationShot } from "@/creation/shot-editing";
@@ -32,16 +32,20 @@ import { useStudioGeneration } from "@/composables/use-studio-generation";
 import { useStudioStoryboardResults } from "@/composables/use-studio-storyboard-results";
 import { useStudioShotGeneration } from "@/composables/use-studio-shot-generation";
 import { studioFilmSource, useStudioFilm } from "@/composables/use-studio-film";
+import { studioTargetDurationSeconds } from "@/creation/studio-target-duration";
+import { studioFirstFrameMode, studioVideoPrompt, studioVideoPromptOrigin, type StudioVideoPromptOrigin } from "@/creation/studio-video-input";
 import { useStudioAssetPipeline } from "@/composables/use-studio-asset-pipeline";
 import { useStudioSetupFlow } from "@/composables/use-studio-setup-flow";
+import { useStudioVideoPromptFlow } from "@/composables/use-studio-video-prompt-flow";
+import { assertStudioTargetDuration } from "@/creation/studio-target-duration";
 import { buildDirectedStoryboards, repairStoryboards, restoreStoryboardBackup, withStoryboardBackup } from "@/creation/storyboard-workflow";
-import type { StudioAiOperation } from "@/creation/studio-ai-result";
+import { resolvedFailedStudioStoryboard, type StudioAiOperation } from "@/creation/studio-ai-result";
 import { migrateNewMediaDrafts, type MediaStudioSeed } from "@/components/studio/use-media-studio";
 import { useSession } from "@/stores/session";
 import { useLibrary } from "@/stores/library";
 import { useToast } from "@/stores/toast";
 import { useStudioDocument } from "@/composables/use-studio-document";
-import { assetGenerationOrder, buildStoryboards, parseScreenplay, validateDialogueCoverage, compileFirstFramePrompt, compileShotPrompt, resolveShotAssets } from "@/creation/algorithms";
+import { assetGenerationOrder, buildStoryboards, parseScreenplay, validateDialogueCoverage, compileFirstFramePrompt, resolveShotAssets } from "@/creation/algorithms";
 import { readStudio, studioPlanDraft, type StudioDocument } from "@/creation/studio-document";
 import type { CreationAsset, CreationShot } from "@/creation/types";
 import type { PlanDetail } from "@/types/content";
@@ -58,6 +62,12 @@ const ownerId=computed(()=>session.profile?.id ?? null);
 const scopeKey=computed(()=>`${ownerId.value ?? 'anonymous'}:${projectId.value ?? 'new'}`);
 const studio=useStudioDocument(projectId,ownerId);
 const document=studio.document;
+const firstFrameModes=computed(()=>Object.fromEntries(document.value.shots.map(shot=>[shot.id,studioFirstFrameMode(document.value,shot)??"MANUAL"] as const)));
+const submittedVideoPrompts=computed(()=>{
+  const prompts:Record<string,string>={},errors:Record<string,string>={},origins:Record<string,StudioVideoPromptOrigin>={};
+  for(const shot of document.value.shots){origins[shot.id]=studioVideoPromptOrigin(document.value,shot);try{prompts[shot.id]=studioVideoPrompt(document.value,shot);}catch(cause){errors[shot.id]=errorMessage(cause);}}
+  return {prompts,errors,origins};
+});
 const tabs=[{id:"image",label:"图片创作",icon:"image",detail:"让灵感成为画面"},{id:"video",label:"视频创作",icon:"video",detail:"从一个镜头开始"},{id:"write",label:"创作剧本",icon:"edit",detail:"从一个想法开始"},{id:"script",label:"剧本编辑",icon:"text",detail:"故事的起点"},{id:"cast",label:"角色与场景",icon:"users",detail:"建立视觉档案"},{id:"storyboard",label:"分镜制作",icon:"film",detail:"从故事到银幕"}] as const;
 type Tab=typeof tabs[number]["id"];
 type Workshop="creative"|"media";
@@ -113,14 +123,19 @@ onBeforeUnmount(()=>projectExportController?.abort());
 let adoption:{id:number;ownerId:number;document:StudioDocument;publish:boolean;assetIds:string[];setup?:boolean;scriptCreate?:"SCRIPT"|"RECOMMEND"}|null=null, publishAfterCreate=false,setupAfterCreate=false,scriptAfterCreate:false|"SCRIPT"|"RECOMMEND"=false;
 let pageRevision=0, seedSequence=0, pageMounted=true, generateAfterCreate:string[]=[];
 const maxShotDurationSeconds=ref<number|undefined>();
+const selectedVideoCapabilities=ref<import("@/types/api").ModelOption["videoInputCapabilities"]>();
+const maxFirstFrameReferences=ref<number>();
 let capabilityVersion=0, capabilityRequest:Promise<void>|null=null, capabilityController:AbortController|null=null;
 function refreshVideoCapability():Promise<void>{
   const version=++capabilityVersion,scope=scopeKey.value,token=getToken();
   capabilityController?.abort();capabilityController=new AbortController();maxShotDurationSeconds.value=undefined;
+  selectedVideoCapabilities.value=undefined;maxFirstFrameReferences.value=undefined;
   if(!ownerId.value)return Promise.resolve();
   const request=modelApi.preferences(capabilityController.signal).then(preferences=>{
     if(!pageMounted||version!==capabilityVersion||scope!==scopeKey.value||token!==getToken())return;
     const video=preferences.find(item=>item.kind==="VIDEO"&&item.status==="OK")?.effective;
+    selectedVideoCapabilities.value=video?.videoInputCapabilities;
+    maxFirstFrameReferences.value=preferences.find(item=>item.kind==="IMAGE"&&item.status==="OK")?.effective?.maxImageInputImages;
     const seconds=video?.maxDurationSeconds;
     if(typeof seconds==="number"&&Number.isFinite(seconds)&&seconds>=1)maxShotDurationSeconds.value=Math.min(60,Math.floor(seconds));
   }).catch(()=>{/* Generation still validates the current model on the server. */});
@@ -129,7 +144,9 @@ function refreshVideoCapability():Promise<void>{
 watch([ownerId,projectId,tab,section],()=>{void refreshVideoCapability();},{immediate:true});
 onBeforeUnmount(()=>{capabilityVersion++;capabilityController?.abort();});
 const boardResults=useStudioStoryboardResults({ownerId,projectId,document,ready:studio.ready,onError:message=>error.value=message});
-const shotGeneration=useStudioShotGeneration({ownerId,projectId,document,ready:studio.ready,revision:studio.revision,maxDurationSeconds:maxShotDurationSeconds,save:studio.save,onError:message=>error.value=message,onErrorCleared:previous=>{if(error.value===previous)error.value="";},onChanged:library.refresh,externalVideos:()=>shotVideos.value});
+const shotGeneration=useStudioShotGeneration({ownerId,projectId,document,ready:studio.ready,revision:studio.revision,maxDurationSeconds:maxShotDurationSeconds,
+  videoCapabilities:selectedVideoCapabilities,maxImageInputImages:maxFirstFrameReferences,save:studio.save,onError:message=>error.value=message,
+  onErrorCleared:previous=>{if(error.value===previous)error.value="";},onChanged:library.refresh,externalVideos:()=>shotVideos.value});
 function newestShotResults(first:Record<string,CanvasCandidate>,second:Record<string,CanvasCandidate>){const merged={...first};for(const[id,item]of Object.entries(second))if(!merged[id]||merged[id]!.candidateId<item.candidateId)merged[id]=item;return merged;}
 const shotImages=computed(()=>newestShotResults(boardResults.generatedImages.value,shotGeneration.generatedImages.value));
 const shotVideos=computed(()=>newestShotResults(boardResults.generatedVideos.value,shotGeneration.generatedVideos.value));
@@ -144,20 +161,32 @@ const boardSubmission=ref<StudioPlanSubmission|null>(null), boardStorageBlocked=
 const boardStorageKey=computed(()=>ownerId.value&&projectId.value?`vimix.studio.board-submission.v1:${ownerId.value}:${projectId.value}`:null);
 const scriptStale=computed(()=>!!document.value.beats.length && document.value.script!==document.value.analysedScript);
 const stale=computed(()=>scriptStale.value || !!document.value.shots.length && document.value.storyboardSourceScript!==document.value.script);
+const currentStoryboard=computed(()=>{
+  if(!document.value.shots.length||stale.value)return false;
+  try{assertStudioTargetDuration(document.value);return true;}catch{return false;}
+});
 const validation=computed(()=>{try{return originalProjectionCurrent(document.value)?{valid:true,errors:[]}:validateDialogueCoverage(document.value.beats,document.value.shots);}catch{return {valid:false,errors:["分镜结构需要重新编排"]};}});
 const characterCount=computed(()=>document.value.assets.filter(a=>a.kind==="character").length);
-const missingSettings=computed(()=>document.value.assets.filter(asset=>!hasFinishedAssetImage(asset)));
+const namedSettings=computed(()=>document.value.assets.filter(asset=>!isUnnamedAssetDraft(asset)));
+const missingSettings=computed(()=>missingAssetImages(document.value.assets));
+const showAssetQueue=computed(()=>!studio.ready.value||assetPipeline.inputsCurrent.value||assetPipeline.running.value
+  ||generation.hasPendingSubmission.value||generation.generatingIds.value.length>0||generation.recoverable.value);
+const missingScriptCharacter=computed(()=>{
+  const nameKey=(name:string)=>name.normalize("NFKC").trim().toLowerCase();
+  const names=new Set(namedSettings.value.filter(asset=>asset.kind==="character").map(asset=>nameKey(asset.name)));
+  return parseScreenplay(document.value.script).assets.find(asset=>asset.kind==="character"&&!names.has(nameKey(asset.name)));
+});
 const settingsReady=computed(()=>!missingSettings.value.length);
 const preparingStoryboard=ref(false);
 const storyboardActionLabel=computed(()=>missingSettings.value.length
-  ? `生成 ${missingSettings.value.length} 项设定图并${document.value.shots.length?'进入':'生成'}分镜`
-  : document.value.shots.length ? '下一步：进入分镜' : '下一步：生成分镜');
+  ? `生成 ${missingSettings.value.length} 项设定图并${currentStoryboard.value?'进入':'生成'}分镜`
+  : currentStoryboard.value ? '下一步：进入分镜' : '下一步：生成分镜');
 const missingSettingNames=computed(()=>missingSettings.value.map(asset=>asset.name||'未命名设定').join('、'));
 const sceneCount=computed(()=>document.value.assets.filter(a=>a.kind==="scene").length);
 const sample="【场景：雨夜的咖啡店】\n林夏：你真的决定离开了吗？\n陈默：等雨停了，我就走。\n林夏从包里取出一封信，轻轻放在桌上。\n林夏：这是三年前，你留给我的。\n陈默：我以为，你早就扔掉了。\n\n【场景：清晨的车站】\n林夏站在站台上，攥着那封信。\n旁白：有些告别，直到多年以后，才真正开始。";
 
 async function selectTab(value:Tab){await router.replace({path:route.path,query:{...route.query,section:["image","video"].includes(value)?"media":"creative",tab:value}});}
-function createStudioProject(value:Workshop){newProjectSection.value=value;createTitle.value=value==="media"?"未命名影像项目":"未命名创作项目";publishAfterCreate=false;setupAfterCreate=false;generateAfterCreate=[];createOpen.value=true;}
+function createStudioProject(value:Workshop){newProjectSection.value=value;createTitle.value=value==="media"?"未命名影像项目":"未命名创作项目";publishAfterCreate=false;setupAfterCreate=false;scriptAfterCreate=false;generateAfterCreate=[];createOpen.value=true;}
 function navigateStudioSection(value:Workshop){void router.push({path:route.path,query:{section:value,tab:value==="media"?"image":"write"}});}
 function openStudioProject(id:number,value:Workshop){void router.push({path:`/studio/${id}`,query:{section:value,tab:value==="media"?"image":"script"}});}
 async function showAi(operation:StudioAiOperation,target?:string|string[]){
@@ -171,7 +200,7 @@ async function showAi(operation:StudioAiOperation,target?:string|string[]){
   else studioAi.reveal();
 }
 watch([projectId,ownerId,studio.ready],()=>{if(adoption && adoption.id===projectId.value && adoption.ownerId===ownerId.value && studio.ready.value){const next=adoption;adoption=null;studio.replace(next.document);if(next.scriptCreate)void createScreenplay(next.document.scriptBrief!,next.scriptCreate==="RECOMMEND");else if(next.setup)void setupFlow.start();else if(next.publish)void generateFilmVideos();else if(next.assetIds.length)void generateAssets(document.value.assets.filter(asset=>next.assetIds.includes(asset.id)));}},{flush:"post"});
-watch(scopeKey,()=>{pageRevision++;projectExportController?.abort();exportingProject.value=false;pendingAssetId.value=null;mediaSeed.value=undefined;warnings.value=[];error.value="";replaceAction.value=null;imported.value=null;createOpen.value=false;publishAfterCreate=false;setupAfterCreate=false;scriptAfterCreate=false;scriptUsePending.value=null;firstFramePicker.value=null;generateAfterCreate=[];busy.value=false;creating.value=false;preparingStoryboard.value=false;
+watch(scopeKey,()=>{pageRevision++;projectExportController?.abort();exportingProject.value=false;pendingAssetId.value=null;pendingShotId.value=null;mediaSeed.value=undefined;warnings.value=[];error.value="";replaceAction.value=null;imported.value=null;createOpen.value=false;publishAfterCreate=false;setupAfterCreate=false;scriptAfterCreate=false;scriptUsePending.value=null;firstFramePicker.value=null;generateAfterCreate=[];busy.value=false;creating.value=false;preparingStoryboard.value=false;
   if(adoption && (adoption.id!==projectId.value || adoption.ownerId!==ownerId.value))adoption=null;
 },{flush:"sync"});
 watch(boardStorageKey,()=>{boardSubmission.value=null;boardStorageBlocked.value=false;
@@ -184,15 +213,27 @@ watch(tab,(value,previous)=>{if(["image","video"].includes(previous)&&!["image",
 watch(studio.conflict,value=>{conflictOpen.value=!!value;});
 
 async function changeProject(event:Event){const id=Number((event.target as HTMLSelectElement).value),version=pageRevision,scope=scopeKey.value,token=getToken();await studio.save();if(version!==pageRevision||scope!==scopeKey.value||token!==getToken())return;await router.push({path:id?`/studio/${id}`:"/studio",query:{section:section.value,tab:tab.value}});}
-function closeCreate(){if(creating.value)return;createOpen.value=false;publishAfterCreate=false;generateAfterCreate=[];}
+function closeCreate(){if(creating.value)return;createOpen.value=false;publishAfterCreate=false;setupAfterCreate=false;scriptAfterCreate=false;generateAfterCreate=[];}
 async function createProject(){if(creating.value)return;creating.value=true;error.value="";
   const version=pageRevision,scope=scopeKey.value,token=getToken(),owner=ownerId.value;
   const current=()=>version===pageRevision&&scope===scopeKey.value&&token===getToken()&&owner===ownerId.value;
-  try{if(!owner)throw Error("请先登录后创建项目");const carry=JSON.parse(JSON.stringify(document.value)) as StudioDocument;const result=await workbenchApi.create({creatorId:null,mode:"SAME_STYLE",replaceMode:"NONE",title:createTitle.value.trim()||"未命名创作",workspace:"STUDIO"});
+  const promotingDraft=projectId.value===null;
+  const destination=promotingDraft&&section.value!=="overview"
+    ? {section:section.value,tab:tab.value}
+    : {section:newProjectSection.value,tab:newProjectSection.value==="media"?"image":"write"};
+  try{if(!owner)throw Error("请先登录后创建项目");
+    if(!promotingDraft&&studio.dirty.value&&!await studio.save())throw Error(studio.error.value||"请先保存当前项目草稿");
     if(!current())return;
-    if(projectId.value===null){const migrated=migrateNewMediaDrafts(owner,result.project.id);if(migrated.failed.length)toast.error("项目已创建，但部分图片或视频草稿未能带入。原本机草稿仍保留，请返回本机新草稿查看并导出备份。");}
-    adoption={id:result.project.id,ownerId:owner,document:carry,publish:publishAfterCreate,assetIds:[...generateAfterCreate],setup:setupAfterCreate,scriptCreate:scriptAfterCreate||undefined};publishAfterCreate=false;setupAfterCreate=false;scriptAfterCreate=false;generateAfterCreate=[];createOpen.value=false;
-    await library.refresh();if(current())await router.push({path:`/studio/${result.project.id}`,query:{section:section.value==="overview"?newProjectSection.value:section.value,tab:section.value==="overview"?(newProjectSection.value==="media"?"image":"write"):tab.value}});
+    const carry=promotingDraft ? JSON.parse(JSON.stringify(document.value)) as StudioDocument : null;
+    const result=await workbenchApi.create({creatorId:null,mode:"SAME_STYLE",replaceMode:"NONE",title:createTitle.value.trim()||"未命名创作",workspace:"STUDIO"});
+    if(!current())return;
+    if(carry){
+      const migrated=migrateNewMediaDrafts(owner,result.project.id);
+      if(migrated.failed.length)toast.error("项目已创建，但部分图片或视频草稿未能带入。原本机草稿仍保留，请返回本机新草稿查看并导出备份。");
+      adoption={id:result.project.id,ownerId:owner,document:carry,publish:publishAfterCreate,assetIds:[...generateAfterCreate],setup:setupAfterCreate,scriptCreate:scriptAfterCreate||undefined};
+    }
+    publishAfterCreate=false;setupAfterCreate=false;scriptAfterCreate=false;generateAfterCreate=[];createOpen.value=false;
+    await library.refresh();if(current())await router.push({path:`/studio/${result.project.id}`,query:destination});
   }catch(cause){if(current())error.value=errorMessage(cause);}finally{if(current())creating.value=false;}
 }
 async function analyse(){
@@ -296,20 +337,35 @@ async function publish(){if(busy.value)return;if(boardSubmission.value){await re
   }catch(cause){if(current())error.value=errorMessage(cause);}finally{if(current())busy.value=false;}}
 async function generateAssets(assets:CreationAsset[]):Promise<void>{
   if(!assets.length)return;
+  const issue=assets.map(assetImageInputIssue).find(Boolean);
+  if(issue){error.value=issue;return;}
   if(!projectId.value){generateAfterCreate=assets.map(asset=>asset.id);publishAfterCreate=false;newProjectSection.value="creative";createOpen.value=true;return;}
   if(assets.every(asset=>!hasAssetImage(asset))) {
+    const scope=scopeKey.value;
+    if(!await clearStaleAssetQueue()||scope!==scopeKey.value)return;
     if(await assetPipeline.enqueue(assets))toast.success(assetPipeline.running.value ? "已加入设定图制作队列" : "设定图已完成");
   } else await generation.prepare(assets);
 }
 async function generateAsset(asset:CreationAsset):Promise<void>{await generateAssets([asset]);}
 async function generateFilmVideos(){
-  if(busy.value||generation.busy.value||assetPipeline.running.value||setupFlow.running.value||studioAi.locked.value)return;
+  if(busy.value||generation.busy.value||assetPipeline.running.value||setupFlow.running.value||studioAi.locked.value||videoPromptFlow.running.value)return;
   error.value="";
   if(boardStorageBlocked.value){error.value="本机生成记录需先恢复，不能开始新任务";return;}
   if(boardSubmission.value){await retryBoardSubmission();return;}
   if(generation.hasPendingSubmission.value){await generation.retryPendingSubmission();return;}
   if(!projectId.value){publishAfterCreate=true;generateAfterCreate=[];newProjectSection.value="creative";createOpen.value=true;return;}
-  await film.start();
+  // An earlier media receipt owns recovery. Do not rewrite its semantic input
+  // or purchase new prose while the original video outcome is still pending.
+  if(shotGeneration.recoverable.value){await recoverVideoResults();return;}
+  if(shotGeneration.pending.value&&shotGeneration.hasPendingSubmission.value){const scope=scopeKey.value,token=getToken(),completed=await shotGeneration.resume();if(completed&&scope===scopeKey.value&&token===getToken())await film.start();return;}
+  const scope=scopeKey.value,token=getToken();
+  try{
+    await capabilityRequest;if(scope!==scopeKey.value||token!==getToken())return;
+    assertStudioTargetDuration(document.value);
+    const missing=document.value.shots.filter(shot=>!shotVideos.value[shot.id]?.candidateId&&!shot.videoAssetId).map(shot=>shot.id);
+    if(missing.length&&!await videoPromptFlow.prepare(missing))return;
+    if(scope===scopeKey.value&&token===getToken())await film.start();
+  }catch(cause){if(scope===scopeKey.value)error.value=errorMessage(cause);}
 }
 async function recoverVideoResults(){
   if(busy.value||generation.busy.value||assetPipeline.running.value||setupFlow.running.value||studioAi.locked.value||shotGeneration.running.value||shotGeneration.recovering.value||film.running.value)return;
@@ -381,6 +437,12 @@ const studioAi=useStudioAi({viewCurrentStoryboard:()=>router.replace({path:route
         ||result.id!==source.id||result.kind!==source.kind||result.name!==source.name)throw Error("目标设定已变化，优化结果保留");
     }
     document.value={...document.value,assets:document.value.assets.map(asset=>asset.id===result.id?{...asset,description:result.description}:asset)};
+  }else if(application.operation==="VIDEO_PROMPT"){
+    const prompts=new Map(application.videoPrompts?.map(item=>[item.id,item]));
+    document.value={...document.value,shots:document.value.shots.map(shot=>{
+      const body=prompts.get(shot.id);
+      return body?{...shot,videoPrompt:body.videoPrompt,videoPromptSourceKey:body.videoPromptSourceKey,firstFrameDecision:body.firstFrameDecision}:shot;
+    })};
   }else {
     const recognition=["ASSETS","ORIGINAL_ASSETS","ASSET_AUDIT","ORIGINAL_ASSET_COVERAGE"].includes(application.operation);
     const frozen=job.originalRequest as {sourceAssets?:CreationAsset[]}|undefined;
@@ -389,7 +451,7 @@ const studioAi=useStudioAi({viewCurrentStoryboard:()=>router.replace({path:route
       ...(application.shots?{shots:application.shots,storyboardSourceScript:application.sourceScript,originalStoryboard:application.originalStoryboard,storyboardGroups:application.storyboardGroups}:{})};
   }
   warnings.value=application.warnings;
-  if(["ASSET_AUDIT","ORIGINAL_ASSET_COVERAGE"].includes(application.operation)||application.operation.startsWith("STORYBOARD")||application.operation.startsWith("ORIGINAL_STORYBOARD")){
+  if(application.operation==="VIDEO_PROMPT"||["ASSET_AUDIT","ORIGINAL_ASSET_COVERAGE"].includes(application.operation)||application.operation.startsWith("STORYBOARD")||application.operation.startsWith("ORIGINAL_STORYBOARD")){
     const record={taskId:job.taskId,operation:application.operation,createdAt:job.updatedAt,sourceScript:job.sourceScript,warnings:[...application.warnings],
       ...(job.status==="FAILED"&&job.result?.recoveryCandidate?.kind==="legacy-single-json-v1"?{applicationSource:"RECOVERED_RESULT" as const}:{}),
       ...(["ASSET_AUDIT","ORIGINAL_ASSET_COVERAGE"].includes(application.operation)?{assets:application.assets.map(({id,kind,name,description})=>({id,kind,name,description}))}:{}),
@@ -397,9 +459,19 @@ const studioAi=useStudioAi({viewCurrentStoryboard:()=>router.replace({path:route
     document.value.calibrationRecords=[...(document.value.calibrationRecords||[]).filter(item=>item.taskId!==job.taskId),record].slice(-3);
   }
   if(!await studio.save())throw Error(studio.error.value||"结果已留在本机，请先处理保存冲突");
-  toast.success(["ASSET_DESCRIPTION","ORIGINAL_ASSET_DESCRIPTION"].includes(application.operation)?"AI描述已应用":["ASSETS","ORIGINAL_ASSETS"].includes(application.operation)?"已从剧本识别角色、场景与物品":["ASSET_AUDIT","ORIGINAL_ASSET_COVERAGE"].includes(application.operation)?"素材完整性校对已应用":"AI分镜已应用，原文校验通过");
-  await selectTab(application.operation.startsWith("STORYBOARD")||application.operation.startsWith("ORIGINAL_STORYBOARD")?"storyboard":"cast");
+  toast.success(application.operation==="VIDEO_PROMPT"?"AI视频提示词已应用，镜头结构保持原稿":["ASSET_DESCRIPTION","ORIGINAL_ASSET_DESCRIPTION"].includes(application.operation)?"AI描述已应用":["ASSETS","ORIGINAL_ASSETS"].includes(application.operation)?"已从剧本识别角色、场景与物品":["ASSET_AUDIT","ORIGINAL_ASSET_COVERAGE"].includes(application.operation)?"素材完整性校对已应用":"AI分镜已应用，原文校验通过");
+  await selectTab(application.operation==="VIDEO_PROMPT"||application.operation.startsWith("STORYBOARD")||application.operation.startsWith("ORIGINAL_STORYBOARD")?"storyboard":"cast");
 }});
+const scriptDraftWarnings=computed(()=>{
+  const {scriptDraft,scriptBrief}=document.value;
+  if(!scriptDraft||!scriptBrief)return [];
+  const job=[studioAi.activeJob.value,...studioAi.recentJobs.value].find(job=>job?.operation==="SCRIPT_CREATE"
+    &&job.status==="SUCCEEDED"&&job.projectId===projectId.value&&job.result?.screenplay===scriptDraft
+    &&job.scriptBrief?.durationSeconds===scriptBrief.durationSeconds);
+  return job?.result?.warnings??[];
+});
+const videoPromptFlow=useStudioVideoPromptFlow({ownerId,projectId,document,ai:studioAi,maxDurationSeconds:maxShotDurationSeconds,
+  videos:()=>shotVideos.value,onError:message=>error.value=message});
 let openedAiTask="";
 watch([()=>route.query.aiTask,studio.ready,projectId],async([raw,ready,id])=>{
   const taskId=Number(raw),key=`${ownerId.value}:${id}:${taskId}`;
@@ -411,10 +483,14 @@ const generation=useStudioGeneration({ownerId,projectId,document,revision:studio
 const assetPipeline=useStudioAssetPipeline({ownerId,projectId,document,ready:computed(()=>studio.ready.value&&!studio.dirty.value&&!studio.saving.value&&!studio.conflict.value),generation,autoFill:true,autoLock:true,save:studio.save,onError:message=>error.value=message,onErrorCleared:previous=>{if(error.value===previous)error.value="";}});
 const restorationReady=computed(()=>studio.ready.value&&!studio.dirty.value&&!studio.saving.value&&!studio.conflict.value);
 const setupFlow=useStudioSetupFlow({ownerId,projectId,document,ready:studio.ready,restorationReady,ai:studioAi,images:assetPipeline,onError:message=>error.value=message,onErrorCleared:previous=>{if(error.value===previous)error.value="";},onReady:()=>selectTab(setupFlow.destination.value)});
+const resolvedStoryboardFailure=computed(()=>!!projectId.value&&studio.ready.value&&studioAi.activeJob.value?.projectId===projectId.value
+  &&resolvedFailedStudioStoryboard(studioAi.activeJob.value,document.value));
 watch([ownerId,projectId,restorationReady],()=>{if(restorationReady.value)void setupFlow.restorePending();},{immediate:true,flush:"post"});
 const pageError=computed(()=>{
   const message=error.value||studio.error.value;
   // Task errors have a single home beside their progress and retry action.
+  if(section.value==="creative"&&tab.value==="storyboard"&&!workspaceMismatch.value
+    &&message&&message===shotGeneration.queueFailure.value?.message)return "";
   if(section.value==="creative"&&!workspaceMismatch.value&&message&&
     [studioAi.activeJob.value?.errorMessage,studioAi.error.value,studioAi.resultError.value].some(value=>value?.trim()===message.trim()))return "";
   return message;
@@ -441,36 +517,56 @@ async function applyCreatedScript(draft?:string){
   if(pending&&(pending.scope!==scopeKey.value||pending.script!==document.value.script||pending.draft!==document.value.scriptDraft?.trim())){scriptUsePending.value=null;error.value="剧本已有修改，请重新选择使用";return;}
   const value=draft??pending?.draft;if(!value)return;
   const old=document.value.script;scriptUsePending.value=null;
-  document.value={...document.value,script:value,...(old.trim()&&old!==value?{scriptBackup:{script:old,createdAt:new Date().toISOString()}}:{})};
+  let brief:ScriptCreationBrief;try{brief=validatedScriptCreationBrief(document.value.scriptBrief);}catch(cause){error.value=errorMessage(cause);return;}
+  document.value={...document.value,script:value,settings:{...document.value.settings,targetDurationSeconds:brief.durationSeconds,targetDurationSourceScript:value},...(old.trim()&&old!==value?{scriptBackup:{script:old,createdAt:new Date().toISOString()}}:{})};
   const scope=scopeKey.value;if(await studio.save()&&scope===scopeKey.value)await selectTab("script");
 }
 async function startSetup(){
   if(!projectId.value){createStudioProject("creative");setupAfterCreate=true;return;}
   if(setupFlow.running.value||assetPipeline.running.value)return;
-  if(!await generation.refreshResults()){error.value=generation.error.value||"原制作状态暂不可读取，请稍后重试";return;}
+  const scope=scopeKey.value;
+  if(!await generation.refreshResults()){if(scope===scopeKey.value)error.value=generation.error.value||"原制作状态暂不可读取，请稍后重试";return;}
+  if(scope!==scopeKey.value)return;
   await assetPipeline.fillCompleted();
-  if(generation.hasPendingSubmission.value||generation.generatingIds.value.length){error.value="正在核实原设定图任务，请继续原制作";return;}
+  if(scope!==scopeKey.value)return;
+  if(generation.hasPendingSubmission.value||generation.generatingIds.value.length||generation.recoverable.value){error.value="正在核实原设定图任务，请继续原制作";return;}
   if(assetPipeline.hasPending.value&&assetPipeline.inputsCurrent.value){if(setupFlow.pending.value)await setupFlow.resume();else await assetPipeline.resume();return;}
   if(assetPipeline.hasPending.value){if(!assetPipeline.discard())return;}
   if(setupFlow.pending.value&&!setupFlow.discard()){await setupFlow.resume();return;}
   await setupFlow.start();
 }
+async function clearStaleAssetQueue(resultsChecked=false):Promise<boolean>{
+  if(!assetPipeline.hasPending.value||assetPipeline.inputsCurrent.value)return true;
+  const scope=scopeKey.value;
+  if(!resultsChecked){
+    if(!await generation.refreshResults()){if(scope===scopeKey.value)error.value=generation.error.value||"原制作状态暂不可读取，请稍后重试";return false;}
+    if(scope!==scopeKey.value)return false;
+    await assetPipeline.fillCompleted();
+    if(scope!==scopeKey.value)return false;
+  }
+  if(generation.hasPendingSubmission.value||generation.generatingIds.value.length||generation.recoverable.value){
+    error.value="正在核实原设定图任务，请继续原制作";return false;
+  }
+  if(!assetPipeline.hasPending.value||assetPipeline.inputsCurrent.value)return true;
+  return assetPipeline.discard();
+}
 async function makeSettings() {
   if(setupFlow.running.value && !assetPipeline.running.value)return;
   if(!projectId.value){await startSetup();return;}
-  if(!document.value.assets.length||document.value.assets.some(asset=>!asset.description.trim())){await startSetup();return;}
-  const missing=document.value.assets.filter(asset=>!hasFinishedAssetImage(asset));
-  if(!missing.length){toast.success("所有设定图已回填，可直接生成分镜");return;}
-  if(document.value.script===document.value.analysedScript&&document.value.assets.length
-    &&document.value.assets.every(asset=>!!asset.description.trim())) {
-    error.value="";
-    if(setupFlow.pending.value && !assetPipeline.running.value && !setupFlow.discard()){await setupFlow.resume();return;}
-    await assetPipeline.enqueue(missing);
-  } else await startSetup();
+  if(!namedSettings.value.length||missingScriptCharacter.value||document.value.script!==document.value.analysedScript){await startSetup();return;}
+  const issue=missingSettings.value.map(assetImageInputIssue).find(Boolean);
+  if(issue){error.value=issue;return;}
+  if(!missingSettings.value.length){toast.success("所有设定图已回填，可直接生成分镜");return;}
+  error.value="";
+  const scope=scopeKey.value;
+  if(!await clearStaleAssetQueue()||scope!==scopeKey.value)return;
+  if(setupFlow.pending.value && !assetPipeline.running.value && !setupFlow.discard()){await setupFlow.resume();return;}
+  await assetPipeline.enqueue(missingSettings.value);
 }
 async function resumeSettings() {
   if(busy.value||preparingStoryboard.value||setupFlow.running.value||assetPipeline.running.value)return;
   error.value="";
+  if(assetPipeline.hasPending.value&&!assetPipeline.inputsCurrent.value){await makeSettings();return;}
   if(setupFlow.pending.value)await setupFlow.resume();
   else if(assetPipeline.hasPending.value)await assetPipeline.resume();
 }
@@ -510,12 +606,33 @@ async function oneClickStoryboard(){
 async function retryStoryboard(){
   const job=studioAi.activeJob.value;
   if(!job||!["STORYBOARD","STORYBOARD_REGENERATE","ORIGINAL_STORYBOARD"].includes(job.operation)
-    ||!["FAILED","CANCELLED"].includes(job.status)||studioAi.loading.value||studioAi.applying.value||studioAi.receiptBlocked.value)return;
+    ||!["FAILED","CANCELLED"].includes(job.status)||studioAi.loading.value||studioAi.applying.value||studioAi.receiptBlocked.value||resolvedStoryboardFailure.value)return;
   await oneClickStoryboard();
+}
+async function continueStoryboardPrompts(){
+  if(!setupFlow.awaitingPrompts.value||timingLocked.value)return;
+  studioAi.close();
+  await setupFlow.resume();
+}
+const timingEditable=computed(()=>tab.value!=="script"&&!!projectId.value&&studio.ready.value&&!studio.conflict.value
+  &&studioAi.activeJob.value?.projectId===projectId.value&&studioAi.activeJob.value.sourceScript===document.value.script);
+const timingLocked=computed(()=>busy.value||studio.saving.value||!!studio.conflict.value||setupFlow.running.value||studioAi.locked.value
+  ||generation.busy.value||assetPipeline.running.value||shotGeneration.running.value||film.running.value||videoPromptFlow.running.value);
+function editStoryboardTiming(){
+  if(!timingEditable.value||timingLocked.value)return;
+  studioAi.close();
+  void selectTab("script");
+}
+async function saveTargetDuration(seconds:number){
+  if(timingLocked.value||!document.value.script.trim()||!Number.isFinite(seconds)||seconds<1||seconds>3600)return;
+  const scope=scopeKey.value;
+  document.value.settings={...document.value.settings,targetDurationSeconds:seconds,targetDurationSourceScript:document.value.script};
+  if(await studio.save()&&scope===scopeKey.value)toast.success(`全片目标时长已保存为 ${seconds} 秒`);
 }
 async function nextStoryboard(){
   if(preparingStoryboard.value||busy.value||generation.busy.value||setupFlow.running.value||assetPipeline.running.value||shotGeneration.running.value)return;
   if(scriptStale.value||!document.value.beats.length){error.value="请先按当前剧本完成角色与场景整理，再进入分镜";return;}
+  if(missingScriptCharacter.value){error.value=`当前剧本缺少“${missingScriptCharacter.value.name}”的角色设定，请先重新识别角色`;return;}
   if(studioAi.locked.value||shotGeneration.pending.value||boardSubmission.value||boardStorageBlocked.value){error.value="请先完成或核实原AI与分镜生成任务，再进入分镜";return;}
   const version=pageRevision,scope=scopeKey.value,token=getToken();
   const current=()=>pageMounted&&version===pageRevision&&scope===scopeKey.value&&token===getToken();
@@ -535,12 +652,13 @@ async function nextStoryboard(){
     if(!current())return;
     assertSource();
     if(generation.hasPendingSubmission.value||generation.generatingIds.value.length){error.value="正在核实原设定图任务，请继续原制作，结果确认后再进入分镜";return;}
+    if(!await clearStaleAssetQueue(true)||!current())return;
     if(!await studio.save()||!current())return;
     assertSource();
     if(!settingsReady.value||setupFlow.pending.value)await setupFlow.startStoryboard({generateMissingImages:true});
     else {
       await selectTab("storyboard");
-      if(current()&&!document.value.shots.length)await setupFlow.startStoryboard();
+      if(current()&&!currentStoryboard.value)await setupFlow.startStoryboard();
     }
   } catch(cause) {if(current())error.value=errorMessage(cause);}
   finally {if(current())preparingStoryboard.value=false;}
@@ -586,15 +704,41 @@ async function adoptGeneratedAsset(target:CreationAsset){const id=projectId.valu
   if(await studio.save())toast.success("已固定设定图，后续分镜将使用此素材");
 }
 async function generateShot(shot:CreationShot,stage:"image"|"video"){
+  if(videoPromptFlow.running.value)return;
+  if(stage==="video"&&shotGeneration.recoverable.value){await recoverVideoResults();return;}
+  if(stage==="video"&&shotGeneration.pending.value&&shotGeneration.hasPendingSubmission.value&&!shotGeneration.running.value){await shotGeneration.resume();return;}
   const version=pageRevision,scope=scopeKey.value,token=getToken(),signature=studioFilmSource(document.value);
   error.value="";
   try{await capabilityRequest;if(!pageMounted||version!==pageRevision||scope!==scopeKey.value||token!==getToken())return;
     if(signature!==studioFilmSource(document.value))throw Error("草稿已更新，请按当前内容重新生成");
     if(stage==="video"&&shot.durationSeconds>(maxShotDurationSeconds.value??30))throw Error(`当前视频模型每镜最多${maxShotDurationSeconds.value??30}秒，请先调整镜长或拆分镜头`);
-    const prompt=stage==="image"?compileFirstFramePrompt(shot,document.value.assets,document.value.settings.visualStyle):compileShotPrompt(shot,document.value.assets,document.value.settings.visualStyle);
-    if(prompt.length>4000)throw Error("本镜提示词超过4000字，请先精简或拆分镜头");
+    if(stage==="video"){
+      assertStudioTargetDuration(document.value);
+      if(!await videoPromptFlow.prepare([shot.id]))return;
+      if(!pageMounted||version!==pageRevision||scope!==scopeKey.value||token!==getToken())return;
+    }
+    const current=document.value.shots.find(item=>item.id===shot.id);if(!current)throw Error("当前镜头已移除");
+    const prompt=stage==="image"?compileFirstFramePrompt(current,document.value.assets,document.value.settings.visualStyle):studioVideoPrompt(document.value,current);
+    if(prompt.length>(stage==="image"?2000:20000))throw Error(`本镜提示词超过${stage==="image"?2000:20000}字，请先精简或拆分镜头`);
     await shotGeneration.enqueue({stage,shotIds:[shot.id],skipExisting:false});
   }catch(cause){error.value=errorMessage(cause);}
+}
+async function generateShotRange(request:{stage:"image"|"video";shotIds:string[];skipExisting:boolean;retryFailed?:boolean}){
+  if(videoPromptFlow.running.value)return;
+  if(request.stage==="image"||request.retryFailed){await (request.retryFailed?shotGeneration.retryFailed(request.shotIds,request.stage):shotGeneration.start(request));return;}
+  if(shotGeneration.recoverable.value){await recoverVideoResults();return;}
+  if(shotGeneration.pending.value&&shotGeneration.hasPendingSubmission.value){await shotGeneration.resume();return;}
+  const scope=scopeKey.value,token=getToken();
+  try{await capabilityRequest;if(scope!==scopeKey.value||token!==getToken())return;assertStudioTargetDuration(document.value);
+    const ids=request.shotIds.filter(id=>!request.skipExisting||!shotVideos.value[id]?.candidateId&&!document.value.shots.find(shot=>shot.id===id)?.videoAssetId);
+    if(ids.length&&!await videoPromptFlow.prepare(ids))return;
+    if(scope===scopeKey.value&&token===getToken())await shotGeneration.start(request);
+  }catch(cause){if(scope===scopeKey.value)error.value=errorMessage(cause);}
+}
+async function optimizeVideoPrompts(ids:string[]){
+  if(busy.value||generation.busy.value||setupFlow.running.value||assetPipeline.running.value||shotGeneration.running.value||videoPromptFlow.running.value||studioAi.locked.value)return;
+  if(shotGeneration.hasPendingSubmission.value||shotGeneration.recoverable.value){error.value="请先继续或核实原视频任务，再优化提示词";return;}
+  await videoPromptFlow.prepare(ids,{force:true,forVideo:false});
 }
 async function uploadShotFrame(file:File,shotId:string){const version=pageRevision,scope=scopeKey.value,token=getToken(),signature=JSON.stringify(document.value);
   try{if(shotGeneration.running.value)throw Error("本镜生成进行中，请稍后更换首帧");if(!file.type.startsWith("image/"))throw Error("请选择图片首帧");
@@ -616,21 +760,21 @@ function clearShotFrame(id:string){if(shotGeneration.running.value)return;docume
     <div v-if="pageError" class="studio-error" role="alert"><VIcon name="alert" :size="16" /><span>{{ pageError }}</span><button class="btn ghost icon sm" aria-label="收起提示" @click="error='';studio.error.value=''"><VIcon name="close" :size="14" /></button></div>
     <button v-if="!workspaceMismatch && (boardSubmission || generation.hasPendingSubmission.value)" type="button" class="btn sm pending-submission" :disabled="busy || generation.busy.value" @click="boardSubmission ? retryBoardSubmission() : generation.retryPendingSubmission()">核实原请求</button>
     <ContentTransition :view-key="`${scopeKey}:${section}:${tab}`" :pending="studio.loading.value" preserve fill>
-    <StudioTaskProgress v-if="section==='creative' && !workspaceMismatch" :ai="studioAi" :activity="assetPipeline.activity.value"
-      :pipeline-running="assetPipeline.running.value" :pipeline-status="assetPipeline.status.value"
-      :pipeline-pending="assetPipeline.hasPending.value" :pipeline-recoverable="generation.recoverable.value" :pipeline-recovering="generation.recovering.value"
-      :pipeline-status-details="generation.resultStatus.value" @verify-assets="verifySettings" @recover-assets="recoverSettings" @retry-assets="resumeSettings"
-      :flow-status="setupFlow.running.value ? setupFlow.status.value : ''" @retry-storyboard="retryStoryboard" />
-    <StudioAiPanel v-if="section==='creative' && !workspaceMismatch" :controller="studioAi" />
+    <StudioTaskProgress v-if="section==='creative' && !workspaceMismatch" :ai="studioAi" :activity="showAssetQueue ? assetPipeline.activity.value : []"
+      :pipeline-running="assetPipeline.running.value" :pipeline-status="showAssetQueue ? assetPipeline.status.value : ''"
+      :pipeline-pending="showAssetQueue && assetPipeline.hasPending.value" :pipeline-recoverable="generation.recoverable.value" :pipeline-recovering="generation.recovering.value"
+      :pipeline-status-details="showAssetQueue ? generation.resultStatus.value : ''" @verify-assets="verifySettings" @recover-assets="recoverSettings" @retry-assets="resumeSettings"
+      :flow-status="setupFlow.running.value || setupFlow.awaitingPrompts.value ? setupFlow.status.value : videoPromptFlow.running.value ? videoPromptFlow.status.value : ''" :timing-editable="timingEditable" :resolved-storyboard="resolvedStoryboardFailure" :continue-prompts="setupFlow.awaitingPrompts.value" @edit-timing="editStoryboardTiming" @resume-prompts="continueStoryboardPrompts" @retry-storyboard="retryStoryboard" />
+    <StudioAiPanel v-if="section==='creative' && !workspaceMismatch" :controller="studioAi" :timing-editable="timingEditable" :resolved-storyboard="resolvedStoryboardFailure" :continue-prompts="setupFlow.awaitingPrompts.value" @edit-timing="editStoryboardTiming" @resume-prompts="continueStoryboardPrompts" />
     <section v-if="section==='creative' && !workspaceMismatch && film.running.value && film.status.value" class="studio-film-result" aria-label="完整视频生成进度">
       <p role="status">{{ film.status.value }}</p>
     </section>
     <div class="studio-content" :aria-busy="studio.loading.value"><div v-if="workspaceMismatch" class="workspace-mismatch" role="alert"><p>此会话属于工作台，请在工作台中查看。</p><RouterLink class="btn" :to="`/workbench/${projectId}`">打开工作台</RouterLink></div><StudioOverview v-else-if="section==='overview'" :projects="library.studioProjects" :nickname="session.profile?.nickname" :loading="!library.loaded" :project-sections="projectSections" :focus-project-id="projectId" @create="createStudioProject" @open="openStudioProject" @navigate="navigateStudioSection" /><MediaStudio v-else-if="tab==='image'||tab==='video'" :key="`${ownerId}:${tab}`" :mode="tab" :project-id="projectId" :seed="mediaSeed" @request-project="createOpen=true" @changed="library.refresh" @use-result="useResult" />
       <div v-else-if="studio.loading.value" class="loading"><span class="spinner" />正在读取创作项目…</div>
-      <ScriptCreatorStudio v-else-if="tab==='write'" :recommended="!!document.scriptRecommendationIdea && document.scriptRecommendationIdea===document.scriptBrief?.idea.trim()" :recommending="setupFlow.running.value && studioAi.operation.value==='SCRIPT_RECOMMEND'" @recommend="createScreenplay($event,true)" :key="`${ownerId}:${projectId}:write`" :model-value="document.scriptDraft??''" :brief="document.scriptBrief??defaultScriptCreationBrief()" :busy="setupFlow.running.value || studioAi.locked.value" :disabled="busy || creating || generation.busy.value || shotGeneration.running.value" :status="setupFlow.status.value" :error="error" @update:model-value="document.scriptDraft=$event" @update:brief="document.scriptBrief=$event" @create="createScreenplay" @next="useCreatedScript" @use-existing="selectTab('script')" />
-      <ScriptStudio v-else-if="tab==='script'" :key="`${ownerId}:${projectId}:script`" v-model:script="document.script" v-model:visual-style="document.settings.visualStyle" :beat-count="document.beats.length" :character-count="characterCount" :scene-count="sceneCount" :warnings="warnings" :stale="scriptStale" :ai-enabled="true" :ai-busy="studioAi.starting.value" :setup-running="setupFlow.running.value || busy" :setup-pending="setupFlow.pending.value" :setup-status="setupFlow.status.value" @setup="startSetup" @setup-resume="setupFlow.resume" @setup-stop="setupFlow.stop" @ai-analyse="showAi('ASSETS')" @analyse="analyse" @sample="setSample" @next="analyse" />
-      <CastStudio v-else-if="tab==='cast'" :key="`${ownerId}:${projectId}:cast`" v-model="document.assets" :visual-style="document.settings.visualStyle" :identification-enabled="true" :identifying="studioAi.starting.value || setupFlow.running.value && !assetPipeline.running.value" :auto-fill="true" :pipeline-running="assetPipeline.running.value || setupFlow.running.value" :pipeline-pending="assetPipeline.hasPending.value || setupFlow.pending.value" :pipeline-resume-label="setupFlow.resumeLabel.value" :pipeline-status="assetPipeline.running.value || assetPipeline.hasPending.value ? assetPipeline.status.value : setupFlow.status.value || assetPipeline.status.value" @make="makeSettings" @generate-missing="makeSettings" @pipeline-resume="resumeSettings" @pipeline-stop="setupFlow.stop" @pipeline-discard="assetPipeline.discard" @ai-audit="showAi('ASSET_AUDIT')" :adopting-ids="generation.adoptingIds.value" @adopt-result="adoptGeneratedAsset" :generating-ids="generation.generatingIds.value" :generated-images="generation.generatedImages.value" @identify="showAi('ASSETS')" @optimize-description="optimizeDescription" @generate-many="generateAssets" @generate="generateAsset" @next="nextStoryboard" />
-      <StoryboardStudio v-else @ai-one-click="oneClickStoryboard" :queue-recoverable="shotGeneration.recoverable.value" :queue-recovering="shotGeneration.recovering.value" @recover-queue="recoverVideoResults" :finished-film="finishedFilm" :queued-shot-ids="shotGeneration.queuedShotIds.value" :compose-ready="document.shots.length > 0 && document.shots.every(shot=>!!shotVideos[shot.id]?.candidateId || !!shot.videoAssetId)" :film-busy="film.running.value" @compose="film.composeOnly()" :original-workflow-only="true" :key="`${ownerId}:${projectId}:storyboard`" :shots="document.shots" :native-patch="document.originalStoryboard?nativeShotPatch:undefined" :native-resize="document.originalStoryboard?nativeShotResize:undefined" :native-duration-limit="document.originalStoryboard?.provenance==='VIMIX_COMPAT'?Math.min(30,maxShotDurationSeconds??30):undefined" :native-move="document.originalStoryboard?nativeShotMove:undefined" :native-split="document.originalStoryboard?nativeShotSplit:undefined" :native-delete="document.originalStoryboard?nativeShotDelete:undefined" :assets="document.assets" :max-shot-duration-seconds="maxShotDurationSeconds" :generated-images="shotImages" :generated-videos="shotVideos" :settings="document.settings" :queue-busy="shotGeneration.running.value" :queue-current-shot-id="shotGeneration.currentShotId.value" :queue-failed-ids="shotGeneration.failedShotIds.value" :queue-status="shotGeneration.status.value" :queue-pending="shotGeneration.pending.value" :queue-stage="shotGeneration.queueStage.value" :has-backup="!!document.storyboardBackup" :calibration-count="document.calibrationRecords?.length || 0" :visual-style="document.settings.visualStyle" :duration-seconds="document.settings.durationSeconds" :aspect-ratio="document.settings.aspectRatio" :valid="validation.valid" :validation-errors="validation.errors" :busy="busy || generation.busy.value || assetPipeline.running.value || setupFlow.running.value || studioAi.locked.value" :stale="stale" :script-stale="scriptStale || !document.beats.length" :script="document.script" :ai-enabled="true" :per-shot-generation-enabled="true" @ai-build="showAi('STORYBOARD')" @ai-split="showAi('STORYBOARD_SPLIT')" @ai-detail="showAi('STORYBOARD_DETAIL')" @ai-regenerate="showAi('STORYBOARD_REGENERATE')" @ai-refine="showAi('STORYBOARD_REFINE',$event)" @update:settings="document.settings={...document.settings,...$event}" @generate-range="$event.retryFailed ? shotGeneration.retryFailed() : shotGeneration.start($event)" @stop-queue="shotGeneration.stop" @resume-queue="shotGeneration.resume" @calibrate-film="calibrateFilm" @export-calibration="exportCalibration" @export-native-json="exportNativeStoryboard" @repair="repairBoard" @restore-backup="restoreBoard" @restore-structure-prompt="restoreShotPrompt" @upload-first-frame="uploadShotFrame" @pick-first-frame="firstFramePicker=$event" @clear-first-frame="clearShotFrame" @request-assets="selectTab('cast')" @generate-shot="generateShot" @update:shots="updateStoryShots" @update:duration-seconds="document.settings.durationSeconds=$event" @update:aspect-ratio="document.settings.aspectRatio=$event" @build="build" @publish="generateFilmVideos" @back="selectTab('script')" />
+      <ScriptCreatorStudio v-else-if="tab==='write'" :recommended="!!document.scriptRecommendationIdea && document.scriptRecommendationIdea===document.scriptBrief?.idea.trim()" :recommending="setupFlow.running.value && studioAi.operation.value==='SCRIPT_RECOMMEND'" @recommend="createScreenplay($event,true)" :key="`${ownerId}:${projectId}:write`" :model-value="document.scriptDraft??''" :brief="document.scriptBrief??defaultScriptCreationBrief()" :warnings="scriptDraftWarnings" :busy="setupFlow.running.value || studioAi.locked.value" :disabled="busy || creating || generation.busy.value || shotGeneration.running.value" :status="setupFlow.status.value" :error="error" @update:model-value="document.scriptDraft=$event" @update:brief="document.scriptBrief=$event" @create="createScreenplay" @next="useCreatedScript" @use-existing="selectTab('script')" />
+      <ScriptStudio v-else-if="tab==='script'" :key="`${ownerId}:${projectId}:script`" v-model:script="document.script" v-model:visual-style="document.settings.visualStyle" :beat-count="document.beats.length" :character-count="characterCount" :scene-count="sceneCount" :warnings="warnings" :stale="scriptStale" :ai-enabled="true" :ai-busy="studioAi.starting.value" :setup-running="setupFlow.running.value || busy" :setup-pending="setupFlow.pending.value" :setup-status="setupFlow.status.value" :target-duration-seconds="studioTargetDurationSeconds(document)" :timing-locked="timingLocked" @save-target-duration="saveTargetDuration" @setup="startSetup" @setup-resume="setupFlow.resume" @setup-stop="setupFlow.stop" @ai-analyse="showAi('ASSETS')" @analyse="analyse" @sample="setSample" @next="analyse" />
+      <CastStudio v-else-if="tab==='cast'" :key="`${ownerId}:${projectId}:cast`" v-model="document.assets" :visual-style="document.settings.visualStyle" :identification-enabled="true" :identifying="studioAi.starting.value || setupFlow.running.value && !assetPipeline.running.value" :auto-fill="true" :pipeline-running="assetPipeline.running.value || setupFlow.running.value" :pipeline-pending="showAssetQueue && (assetPipeline.hasPending.value || setupFlow.pending.value)" :pipeline-resume-label="setupFlow.resumeLabel.value" :pipeline-status="showAssetQueue ? (assetPipeline.running.value || assetPipeline.hasPending.value ? assetPipeline.status.value : setupFlow.status.value || assetPipeline.status.value) : undefined" @make="makeSettings" @generate-missing="makeSettings" @pipeline-resume="resumeSettings" @pipeline-stop="setupFlow.stop" @pipeline-discard="assetPipeline.discard" @ai-audit="showAi('ASSET_AUDIT')" :adopting-ids="generation.adoptingIds.value" @adopt-result="adoptGeneratedAsset" :generating-ids="generation.generatingIds.value" :generated-images="generation.generatedImages.value" @identify="showAi('ASSETS')" @optimize-description="optimizeDescription" @generate-many="generateAssets" @generate="generateAsset" @next="nextStoryboard" />
+      <StoryboardStudio v-else @ai-one-click="oneClickStoryboard" :queue-recoverable="shotGeneration.recoverable.value" :queue-recovering="shotGeneration.recovering.value" @recover-queue="recoverVideoResults" :finished-film="finishedFilm" :queued-shot-ids="shotGeneration.queuedShotIds.value" :compose-ready="document.shots.length > 0 && document.shots.every(shot=>!!shotVideos[shot.id]?.candidateId || !!shot.videoAssetId)" :film-busy="film.running.value" @compose="film.composeOnly()" :original-workflow-only="true" :key="`${ownerId}:${projectId}:storyboard`" :shots="document.shots" :native-patch="document.originalStoryboard?nativeShotPatch:undefined" :native-resize="document.originalStoryboard?nativeShotResize:undefined" :native-duration-limit="document.originalStoryboard?.provenance==='VIMIX_COMPAT'?Math.min(30,maxShotDurationSeconds??30):undefined" :native-move="document.originalStoryboard?nativeShotMove:undefined" :native-split="document.originalStoryboard?nativeShotSplit:undefined" :native-delete="document.originalStoryboard?nativeShotDelete:undefined" :assets="document.assets" :max-shot-duration-seconds="maxShotDurationSeconds" :generated-images="shotImages" :generated-videos="shotVideos" :settings="document.settings" :queue-busy="shotGeneration.running.value" :queue-current-shot-id="shotGeneration.currentShotId.value" :queue-failed-ids="shotGeneration.failedShotIds.value" :queue-failure="shotGeneration.queueFailure.value" :queue-status="shotGeneration.status.value" :queue-pending="shotGeneration.pending.value" :queue-stage="shotGeneration.queueStage.value" :has-backup="!!document.storyboardBackup" :calibration-count="document.calibrationRecords?.length || 0" :visual-style="document.settings.visualStyle" :duration-seconds="document.settings.durationSeconds" :target-duration-seconds="studioTargetDurationSeconds(document)" :video-prompts="submittedVideoPrompts.prompts" :video-prompt-errors="submittedVideoPrompts.errors" :video-prompt-origins="submittedVideoPrompts.origins" :first-frame-modes="firstFrameModes" :aspect-ratio="document.settings.aspectRatio" :valid="validation.valid" :validation-errors="validation.errors" :busy="busy || generation.busy.value || assetPipeline.running.value || setupFlow.running.value || studioAi.locked.value || videoPromptFlow.running.value" :stale="stale" :script-stale="scriptStale || !document.beats.length" :script="document.script" :ai-enabled="true" :per-shot-generation-enabled="true" @ai-build="showAi('STORYBOARD')" @ai-split="showAi('STORYBOARD_SPLIT')" @ai-detail="showAi('STORYBOARD_DETAIL')" @ai-regenerate="showAi('STORYBOARD_REGENERATE')" @ai-refine="showAi('STORYBOARD_REFINE',$event)" @ai-video-prompt="optimizeVideoPrompts" @update:settings="document.settings={...document.settings,...$event}" @generate-range="generateShotRange" @stop-queue="shotGeneration.stop" @resume-queue="shotGeneration.resume" @calibrate-film="calibrateFilm" @export-calibration="exportCalibration" @export-native-json="exportNativeStoryboard" @repair="repairBoard" @restore-backup="restoreBoard" @restore-structure-prompt="restoreShotPrompt" @upload-first-frame="uploadShotFrame" @pick-first-frame="firstFramePicker=$event" @clear-first-frame="clearShotFrame" @request-assets="selectTab('cast')" @generate-shot="generateShot" @update:shots="updateStoryShots" @update:duration-seconds="document.settings.durationSeconds=$event" @update:aspect-ratio="document.settings.aspectRatio=$event" @build="build" @publish="generateFilmVideos" @back="selectTab('script')" />
     </div>
     </ContentTransition>
     <footer v-if="!workspaceMismatch && section==='creative' && (tab==='script'||tab==='cast')" class="workflow-footer"><div class="story-steps"><button @click="selectTab('write')"><b>1</b>创作剧本</button><i /><button :class="{current:tab==='script',done:document.beats.length>0}" @click="selectTab('script')"><b>2</b>剧本</button><i /><button :class="{current:tab==='cast',done:document.assets.length>0}" @click="selectTab('cast')"><b>3</b>角色与场景</button><i /><button @click="selectTab('storyboard')"><b>4</b>分镜</button></div><div v-if="tab==='cast'" class="storyboard-next"><span v-if="missingSettings.length" class="missing-settings" :title="missingSettingNames">待制作：{{ missingSettingNames }}</span><button class="btn primary sm" :disabled="!document.beats.length||scriptStale||preparingStoryboard||busy||generation.busy.value||setupFlow.running.value||assetPipeline.running.value||shotGeneration.running.value||studioAi.locked.value||shotGeneration.pending.value||!!boardSubmission||boardStorageBlocked" @click="nextStoryboard">{{ preparingStoryboard ? '正在核实设定图…' : storyboardActionLabel }}<VIcon name="arrow-right" :size="15" /></button></div><button v-else class="btn ghost sm" @click="studio.save">保存草稿</button></footer>

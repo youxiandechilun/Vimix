@@ -10,6 +10,9 @@ import org.apache.ibatis.annotations.Select;
 
 @Mapper
 public interface CreationStudioTailFrameMapper {
+    String CACHED_ASSET = "SELECT asset_id FROM project_studio_tail_frame WHERE user_id=#{userId} AND project_id=#{projectId}"
+            + " AND candidate_id=#{candidateId} AND aspect_ratio=#{aspectRatio} AND visible_end_ms=#{visibleEndMs}";
+
     @Select("SELECT "+TaskMapper.CANDIDATE_COLUMNS+" FROM candidate WHERE id=#{candidateId}"
             + " AND user_id=#{userId} AND project_id=#{projectId} FOR UPDATE")
     Optional<CandidateRow> lockCandidate(@Param("userId") long userId,@Param("projectId") long projectId,@Param("candidateId") long candidateId);
@@ -24,9 +27,12 @@ public interface CreationStudioTailFrameMapper {
             + " AND r.user_id=c.user_id AND r.candidate_id=c.id AND r.state='RECOVERED' AND r.retrieved_at IS NOT NULL)))")
     Optional<Integer> visibleDuration(@Param("userId") long userId,@Param("projectId") long projectId,@Param("candidateId") long candidateId);
 
-    @Select("SELECT asset_id FROM project_studio_tail_frame WHERE user_id=#{userId} AND project_id=#{projectId}"
-            + " AND candidate_id=#{candidateId} AND aspect_ratio=#{aspectRatio} AND visible_end_ms=#{visibleEndMs} FOR UPDATE")
+    @Select(CACHED_ASSET + " FOR UPDATE")
     Optional<Long> cachedAsset(@Param("userId") long userId,@Param("projectId") long projectId,
+            @Param("candidateId") long candidateId,@Param("aspectRatio") String aspectRatio,@Param("visibleEndMs") long visibleEndMs);
+
+    @Select(CACHED_ASSET)
+    Optional<Long> findCachedAsset(@Param("userId") long userId,@Param("projectId") long projectId,
             @Param("candidateId") long candidateId,@Param("aspectRatio") String aspectRatio,@Param("visibleEndMs") long visibleEndMs);
 
     @Insert("INSERT INTO project_studio_tail_frame(user_id,project_id,candidate_id,aspect_ratio,visible_end_ms,asset_id,created_at,updated_at)"

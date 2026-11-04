@@ -17,10 +17,10 @@ class CreationStudioOutputSchemaTest {
     private static final TypeReference<Map<String,Object>> MAP=new TypeReference<>() { };
 
     @Test void everyNativeOperationHasAnExplicitClosedObjectContractAndSubmissionInstructions() {
-        var expected=Map.of("SCRIPT_CREATE","screenplay","SCRIPT_RECOMMEND","scriptRecommendation",
+        var expected=new LinkedHashMap<>(Map.of("SCRIPT_CREATE","screenplay","SCRIPT_RECOMMEND","scriptRecommendation",
                 "ASSETS","assets","ASSET_AUDIT","coverage","ASSET_DESCRIPTION","description",
                 "STORYBOARD","shots","STORYBOARD_SPLIT","shots","STORYBOARD_DETAIL","shots",
-                "STORYBOARD_REFINE","shots","STORYBOARD_REGENERATE","shots");
+                "STORYBOARD_REFINE","shots","STORYBOARD_REGENERATE","shots"));expected.put("VIDEO_PROMPT","shots");
         expected.forEach((operation,field)->{
             var schema=CreationStudioOutputSchema.forOperation(operation);
             assertNotNull(schema,operation);assertEquals("object",schema.get("type"));assertEquals(false,schema.get("additionalProperties"));
@@ -42,6 +42,11 @@ class CreationStudioOutputSchemaTest {
             assertEquals(CreationStudioAiService.refinement(operation),required.contains("id"));
             assertEquals("integer",((Map<?,?>)fields.get("durationSeconds")).get("type"));
             assertEquals(2000,((Map<?,?>)fields.get("firstFramePrompt")).get("maxLength"));
+            assertFalse(fields.containsKey("videoPrompt"));
+            assertFalse(required.contains("videoPrompt"),"New storyboarding only writes structure; the writer is a separate operation");
+            var old=(Map<?,?>)((Map<?,?>)((Map<?,?>)CreationStudioOutputSchema.forOperation(operation,true).get("properties")).get("shots")).get("items");
+            assertEquals(!"STORYBOARD_SPLIT".equals(operation),((List<?>)old.get("required")).contains("videoPrompt"));
+            assertEquals(16000,((Map<?,?>)((Map<?,?>)old.get("properties")).get("videoPrompt")).get("maxLength"));
             assertFalse(required.contains("firstFramePrompt"),"Historical results may omit the separate static frame field");
             var source=(Map<?,?>)((Map<?,?>)fields.get("sources")).get("items");
             assertEquals(List.of("beatId","start","end","startSeconds","endSeconds"),source.get("required"));
@@ -61,6 +66,14 @@ class CreationStudioOutputSchemaTest {
         var description=CreationStudioOutputSchema.forOperation("ASSET_DESCRIPTION");
         assertEquals(List.of("description"),description.get("required"));
         assertEquals(java.util.Set.of("description"),((Map<?,?>)description.get("properties")).keySet());
+        var writer=(Map<?,?>)((Map<?,?>)CreationStudioOutputSchema.forOperation("VIDEO_PROMPT").get("properties")).get("shots");
+        var item=(Map<?,?>)writer.get("items");var fields=(Map<?,?>)item.get("properties");
+        assertEquals(java.util.Set.of("id","videoPrompt","firstFrameDecision"),fields.keySet());
+        assertEquals(List.of("id","videoPrompt","firstFrameDecision"),item.get("required"));assertEquals(false,item.get("additionalProperties"));
+        var decision=(Map<?,?>)fields.get("firstFrameDecision");var decisionFields=(Map<?,?>)decision.get("properties");
+        assertEquals(List.of("mode","reason"),decision.get("required"));assertEquals(false,decision.get("additionalProperties"));
+        assertEquals(List.of("GENERATE","PREVIOUS_TAIL"),((Map<?,?>)decisionFields.get("mode")).get("enum"));
+        assertEquals(300,((Map<?,?>)decisionFields.get("reason")).get("maxLength"));
     }
 
     @Test void originalWireOperationsDoNotGetANativeSchema() {

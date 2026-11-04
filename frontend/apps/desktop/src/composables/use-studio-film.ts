@@ -4,8 +4,13 @@ import { workbenchApi } from "@/api/modules";
 import type { StudioDocument } from "@/creation/studio-document";
 import type { CanvasCandidate } from "@/types/creative";
 import type { CandidateView, MessageView, TaskRow } from "@/types/content";
-import { videoSettings } from "@/creation/laoma-video-settings";
+import { canCarryPreviousTail } from "@/creation/algorithms";
+import { canUseOriginalTail, videoSettings } from "@/creation/laoma-video-settings";
+import { originalProjectionCurrent, originalShot } from "@/creation/original-storyboard-state";
+import { canUseStudioPreviousTail } from "@/creation/studio-first-frame-decision";
+import { hasManualStudioFirstFrame } from "@/creation/studio-video-input";
 import { studioUsesPreviousTail } from "./use-studio-shot-generation";
+import { assertStudioTargetDuration } from "@/creation/studio-target-duration";
 
 interface ComposeRequest { expectedRevision:number; idempotencyKey:string; items:{shotId:string;candidateId?:number;assetId?:number}[] }
 interface Journal { version:1; source:string; stage:"GENERATING"|"COMPOSING"|"DONE"|"FAILED"; request?:ComposeRequest; taskId?:number; candidate?:CandidateView }
@@ -19,22 +24,43 @@ export interface StudioFilmOptions {
 }
 const cleanShot=(value:StudioDocument["shots"][number])=>{
   const {title,imageUrl,videoUrl,imageAssetId,videoAssetId,imageCandidateId,videoCandidateId,firstFrameAssetId,firstFrameUrl,firstFrameSignature,
-    firstFrameSignatureVersion,firstFrameSource,firstFrameSourceCandidateId,...shot}=value;return shot;
+    firstFrameSignatureVersion,firstFrameSource,firstFrameSourceCandidateId,firstFrameDecision,...shot}=value;return shot;
 };
 const canonical=(value:unknown):string=>JSON.stringify(value,(_key,item:unknown)=>item&&typeof item==="object"&&!Array.isArray(item)
   ?Object.fromEntries(Object.entries(item).sort(([left],[right])=>left.localeCompare(right))):item);
 function normalizedSource(source:string):string {
   try{return canonical(JSON.parse(source));}catch{return source;}
 }
-/** Automatic tail-frame binding and preview updates do not change authorship. */
-export function studioFilmSource(document:StudioDocument):string {
+/** Preserve the source comparison for compose receipts frozen before mandatory first frames. */
+function legacyTailBinding(document:StudioDocument,shot:StudioDocument["shots"][number],index:number):boolean{
+  const previous=document.shots[index-1];
+  if(!previous||hasManualStudioFirstFrame(shot))return false;
+  const video=videoSettings(document.settings.video);
+  if(shot.firstFrameDecision&&!shot.promptOverride)
+    return shot.firstFrameDecision.mode==="PREVIOUS_TAIL"&&canUseStudioPreviousTail(previous,shot);
+  if(!video.carryTail)return false;
+  if(originalProjectionCurrent(document)){
+    const raw=originalShot(document.originalStoryboard,shot.id);
+    return !!raw&&canUseOriginalTail(originalShot(document.originalStoryboard,previous.id),raw);
+  }
+  return canCarryPreviousTail(previous,{...shot,transition:"continue"});
+}
+function filmSource(document:StudioDocument,legacy:boolean):string {
   const video=videoSettings(document.settings.video);
   return canonical({script:document.script,source:document.storyboardSourceScript,shots:document.shots.map(cleanShot),
     ratio:document.settings.aspectRatio,style:document.settings.visualStyle,video,
-    firstFrames:document.shots.map(shot=>video.referenceMode==="text"||studioUsesPreviousTail(document,shot.id)?null:shot.firstFrameAssetId??null),
+    ...(legacy?{}:{firstFramePolicy:2}),
+    firstFrames:document.shots.map((shot,index)=>{
+      if(legacy)return video.referenceMode==="text"||legacyTailBinding(document,shot,index)?null:shot.firstFrameAssetId??null;
+      return hasManualStudioFirstFrame(shot)&&!studioUsesPreviousTail(document,shot.id)?shot.firstFrameAssetId:null;
+    }),
     videoAssets:document.shots.map(shot=>shot.videoAssetId??null),
     assets:document.assets.map(({id,kind,name,description,assetId,identityId,voiceDescription})=>({id,kind,name,description,assetId,identityId,voiceDescription}))});
 }
+/** Automatic first-frame binding and preview updates do not change authorship. */
+export const studioFilmSource=(document:StudioDocument)=>filmSource(document,false);
+const matchesFilmSource=(source:string|undefined,document:StudioDocument)=>source!==undefined
+  &&(source===studioFilmSource(document)||source===filmSource(document,true));
 const active=(task:TaskRow)=>["RUNNING","QUEUED","UNKNOWN","CANCEL_REQUESTED"].includes(task.status);
 const snapshot=<T>(value:T):T=>JSON.parse(JSON.stringify(value)) as T;
 /** One full-film action drives media first, then an exact ordered Studio compose.
@@ -44,7 +70,7 @@ export function useStudioFilm(options:StudioFilmOptions){
     task:(id:number)=>http.get<TaskRow>(`/api/v1/tasks/${id}`),messages:(id:number)=>workbenchApi.studioMessages(id)};
   const journal=ref<Journal|null>(null),running=ref(false),error=ref(""),status=ref(""),storageBlocked=ref(false);
   const verifiedCandidateId=ref<number|null>(null);
-  const result=computed(()=>journal.value?.source===studioFilmSource(options.document.value)&&verifiedCandidateId.value===journal.value?.candidate?.id?journal.value?.candidate:null);
+  const result=computed(()=>matchesFilmSource(journal.value?.source,options.document.value)&&verifiedCandidateId.value===journal.value?.candidate?.id?journal.value?.candidate:null);
   const key=computed(()=>options.ownerId.value&&options.projectId.value?`vimix.studio.film.v1:${options.ownerId.value}:${options.projectId.value}`:null);
   let scopeVersion=0,disposed=false,timer:ReturnType<typeof setTimeout>|undefined;
   const current=()=>{const version=scopeVersion,owner=options.ownerId.value,id=options.projectId.value,token=getToken();return()=>!disposed&&version===scopeVersion&&owner===options.ownerId.value&&id===options.projectId.value&&token===getToken();};
@@ -79,17 +105,19 @@ export function useStudioFilm(options:StudioFilmOptions){
   async function resumeCompose():Promise<boolean>{
     if(running.value||storageBlocked.value||!options.ready.value||!journal.value||!options.projectId.value||!["COMPOSING","FAILED"].includes(journal.value.stage)||!journal.value.request)return false;
     const check=current(),saved=journal.value,request=journal.value.request;running.value=true;error.value="";
-    try{const task=saved.taskId?await api.task(saved.taskId):await api.compose(options.projectId.value,snapshot(request));return await inspect(task,check);}
+    try{if(!saved.taskId)assertStudioTargetDuration(options.document.value);const task=saved.taskId?await api.task(saved.taskId):await api.compose(options.projectId.value,snapshot(request));return await inspect(task,check);}
     catch(cause){if(check()){report(errorMessage(cause));status.value="合成结果待核实，原分镜视频保留";}return false;}
     finally{if(check())running.value=false;}
   }
   async function composeCurrent(check:()=>boolean):Promise<boolean>{
+    assertStudioTargetDuration(options.document.value);
     const saved=journal.value;if(!saved||saved.source!==studioFilmSource(options.document.value))throw Error("分镜内容已更新，已生成视频保留，请按当前内容继续生成");
     await options.refresh();if(!check()||journal.value!==saved)return false;
     const items=options.document.value.shots.map(clipSource);
     if(!items.length||items.some(item=>!item)){status.value="正在等待全部分镜视频交付";return false;}
     if(!await options.save())throw Error("请先完成当前分镜同步");if(!check()||journal.value!==saved)return false;
     if(saved.source!==studioFilmSource(options.document.value))throw Error("同步期间分镜已更新，已生成视频保留");
+    assertStudioTargetDuration(options.document.value);
     saved.stage="COMPOSING";saved.request={expectedRevision:options.revision.value,idempotencyKey:newKey(),items:items as ComposeRequest["items"]};
     if(!persist())return false;status.value="全部分镜已交付，正在合成视频";
     return inspect(await api.compose(options.projectId.value!,snapshot(saved.request)),check);
@@ -97,9 +125,10 @@ export function useStudioFilm(options:StudioFilmOptions){
   async function start(composeOnly=false):Promise<boolean>{
     if(running.value||storageBlocked.value||!options.ready.value||!key.value||!options.document.value.shots.length)return false;
     if(journal.value?.request&&journal.value.stage==="COMPOSING")return resumeCompose();
-    if(journal.value?.source===studioFilmSource(options.document.value)&&journal.value.stage==="DONE")return refreshDone();
+    if(journal.value?.stage==="DONE"&&matchesFilmSource(journal.value.source,options.document.value))return refreshDone();
     const check=current();running.value=true;error.value="";status.value="正在生成全部分镜";
     try{
+      assertStudioTargetDuration(options.document.value);
       const source=studioFilmSource(options.document.value);
       journal.value={version:1,source,stage:"GENERATING"};if(!persist())return false;
       await options.refresh();if(!check())return false;

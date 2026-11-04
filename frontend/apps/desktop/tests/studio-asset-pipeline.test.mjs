@@ -31,9 +31,9 @@ async function setup(context, overrides = {}) {
   const ownerId = ref(1), projectId = ref(8), ready = ref(overrides.ready ?? true), document = ref({ ...emptyStudio(), script: "林夏拿起信。", assets: overrides.assets ?? assets() });
   overrides.configureDocument?.(document.value);
   const availableResults = ref({}), generatingIds = ref([]), verifyingIds = ref([]), finishedWithoutResultIds = ref([]), hasPendingSubmission = ref(false), busy = ref(false), error = ref("");
-  const recoverable=ref(false),recoveryBlocked=ref(false);
+  const recoverable=ref(false),recoveryBlocked=ref(false),latestFailures=ref({});
   const calls = { prepare: [], adopt: [], refresh: 0, retry: 0, recover: [], save: 0, complete: 0, errors: [] };
-  const generation = { availableResults, verifiedResults: availableResults, generatingIds, verifyingIds, finishedWithoutResultIds, hasPendingSubmission, busy, error,recoverable,recoveryBlocked,
+  const generation = { availableResults, verifiedResults: availableResults, generatingIds, verifyingIds, finishedWithoutResultIds, hasPendingSubmission, busy, error,recoverable,recoveryBlocked,latestFailures,
     async prepare(selected) { calls.prepare.push(JSON.parse(JSON.stringify(selected)));
       assert.ok(JSON.parse(storage.get("vimix.studio.asset-pipeline.v1:1:8")).currentWave?.length);
       if (overrides.prepare) await overrides.prepare(selected, generation);
@@ -129,6 +129,22 @@ test("生成失败保留完成项，用户继续仅重试未完成项；损坏�
   assert.equal(corrupt.storage.get("vimix.studio.asset-pipeline.v1:1:8"), "corrupt");
   const full = await setup(context, { failStorage: true });
   assert.equal(await full.pipeline.start(), false); assert.equal(full.calls.prepare.length, 0);
+});
+
+test("已完成设定保持DONE，未完成项展示当前任务失败原因，核实状态不冒称未受理",async context=>{
+ const state=await setup(context,{assets:[assets()[1],assets()[2]]});await state.pipeline.start();
+ state.deliver(['main']);await waitFor(()=>state.calls.adopt.includes('main'));
+ state.generation.verifyingIds.value=['scene'];
+ assert.match(state.pipeline.activity.value.find(item=>item.id==='scene').detail,/处理结果尚未确认/);
+ assert.equal(state.pipeline.activity.value.find(item=>item.id==='main').state,'DONE');
+ state.generation.latestFailures.value={scene:{taskId:181,errorCode:'MEDIA_UPSTREAM_UNAVAILABLE',reason:'上游没有可用生成账号，有限重试后仍未受理'}};
+ state.generation.verifyingIds.value=[];state.generation.generatingIds.value=[];state.generation.finishedWithoutResultIds.value=['scene'];
+ await waitFor(()=>!state.pipeline.running.value);
+ assert.equal(state.pipeline.activity.value.find(item=>item.id==='main').detail,undefined);
+ assert.equal(state.pipeline.activity.value.find(item=>item.id==='scene').detail,'上游没有可用生成账号，有限重试后仍未受理');
+ state.generation.recoverable.value=true;state.generation.recoveryBlocked.value=true;
+ assert.equal(state.pipeline.activity.value.find(item=>item.id==='scene').state,'FAILED','其他原请求可免费找回，不把已明确失败的项都改成核实状态');
+ assert.equal(state.calls.prepare.length,1);
 });
 
 test("恢复运行中队列只提示核实，不在打开页面时自动提交", async context => {

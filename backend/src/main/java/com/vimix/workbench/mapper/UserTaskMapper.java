@@ -18,6 +18,7 @@ public interface UserTaskMapper {
     String STUDIO_OPERATION = "CASE sa.operation WHEN 'SCRIPT_CREATE' THEN '创作剧本' WHEN 'SCRIPT_RECOMMEND' THEN '推荐剧本设定' WHEN 'ORIGINAL_ASSET_DESCRIPTION' THEN '优化描述' WHEN 'ASSET_DESCRIPTION' THEN '优化描述'"
             + " WHEN 'ORIGINAL_ASSETS' THEN '识别角色、场景与物品' WHEN 'ASSETS' THEN '识别角色、场景与物品'"
             + " WHEN 'ORIGINAL_ASSET_COVERAGE' THEN '核对素材完整性' WHEN 'ASSET_AUDIT' THEN '补全设定'"
+            + " WHEN 'VIDEO_PROMPT' THEN '编写视频正文'"
             + " WHEN 'ORIGINAL_STORYBOARD_CALIBRATION' THEN '校准全片素材与场景'"
             + " WHEN 'ORIGINAL_STORYBOARD_REORDER' THEN '重排问题镜头' ELSE '编排分镜' END";
     String STUDIO_TARGET = "NULLIF(JSON_UNQUOTE(JSON_EXTRACT(sa.source_document,'$.targetAsset.name')),'')";

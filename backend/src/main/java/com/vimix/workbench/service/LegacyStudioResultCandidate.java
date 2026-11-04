@@ -22,7 +22,8 @@ final class LegacyStudioResultCandidate {
         String candidate=singleObject(raw);if(candidate==null)return Optional.empty();
         try {
             var object=STRICT_JSON.readValue(candidate,MAP);
-            if(!matches(CreationStudioOutputSchema.forOperation(operation),object))return Optional.empty();
+            boolean currentVideoPrompt=StudioVideoPrompt.enabled(STRICT_JSON.readValue(source,MAP));
+            if(!matches(CreationStudioOutputSchema.forOperation(operation,currentVideoPrompt),object))return Optional.empty();
             return Optional.of(CreationStudioAiResult.validate(STRICT_JSON,operation,source,candidate));
         } catch(RuntimeException invalid) { return Optional.empty(); }
     }

@@ -181,16 +181,16 @@ function refinementFixture(operation = "STORYBOARD_REFINE", all = false) {
   target.firstFrameAssetId = 9001; target.firstFrameUrl = "/old-frame.png"; target.firstFrameSignature = "a".repeat(64);
   const targets = structuredClone(all ? document.shots : [target]);
   const incoming = shotResult(targets).map((shot, index) => ({ ...shot, id: targets[index].id, visual: "优化后的摄影与动作", shotSize: "近景", camera: "缓慢推进", cameraPosition: "平视",
-    durationSeconds: shot.durationSeconds * .8, sources: shot.sources.map(piece => ({ ...piece, startSeconds: piece.startSeconds * .8, endSeconds: piece.endSeconds * .8 })) }));
+    durationSeconds: shot.durationSeconds, sources: shot.sources.map(piece => ({ ...piece })) }));
   return { document, task: { ...job(operation, { shots: incoming, warnings: [] }), targetShots: targets } };
 }
 
-test("单镜优化保持镜头id、原文和区间，允许合法镜长及时间调整并保留手写提示词与引用", () => {
+test("单镜优化保持镜头id、原文区间与原局部总长，保留手写提示词与引用", () => {
   const { document, task } = refinementFixture(), before = structuredClone(document), target = document.shots[0];
   const prepared = prepareStudioAiApplication(task, document), updated = prepared.shots[0];
   assert.equal(updated.id, target.id); assert.equal(updated.order, target.order); assert.equal(updated.prompt, target.prompt);
   assert.deepEqual(updated.linkedAssetIds, target.linkedAssetIds); assert.deepEqual(updated.excludedAssetIds, target.excludedAssetIds);
-  assert.equal(updated.durationSeconds, target.durationSeconds * .8); assert.equal(updated.shotSize, "近景"); assert.equal(updated.camera, "缓慢推进");
+  assert.equal(updated.durationSeconds, target.durationSeconds); assert.equal(updated.shotSize, "近景"); assert.equal(updated.camera, "缓慢推进");
   assert.equal(updated.dialogue, target.dialogue); assert.deepEqual(updated.sourceBeatIds, target.sourceBeatIds);
   assert.deepEqual(updated.timeline.map(({ startSeconds, endSeconds, ...text }) => text), target.timeline.map(({ startSeconds, endSeconds, ...text }) => text));
   assert.equal(updated.imageUrl, undefined); assert.equal(updated.videoUrl, undefined); assert.equal(updated.firstFrameAssetId, undefined);
@@ -198,7 +198,7 @@ test("单镜优化保持镜头id、原文和区间，允许合法镜长及时间
   assert.equal(prepared.shots[1].id, document.shots[1].id); assert.equal(prepared.shots[1].visual, document.shots[1].visual);
 });
 
-test("全部逐镜细化保持全部原镜头编号与逐字原文，合法时长调整后可持久保存", () => {
+test("全部逐镜细化保持全部原镜头编号、逐字原文与原局部总长后可持久保存", () => {
   const { document, task } = refinementFixture("STORYBOARD_DETAIL", true), prepared = prepareStudioAiApplication(task, document);
   assert.deepEqual(prepared.shots.map(shot => shot.id), document.shots.map(shot => shot.id));
   assert.equal(validateDialogueCoverage(prepared.beats, prepared.shots).valid, true);

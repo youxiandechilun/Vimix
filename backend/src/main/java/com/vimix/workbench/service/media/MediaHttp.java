@@ -40,6 +40,8 @@ final class MediaHttp {
 
     private static final Logger log = LoggerFactory.getLogger(MediaHttp.class);
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(180);
+    private static final int IMAGE_ADMISSION_ATTEMPTS = 3;
+    private static final Duration IMAGE_ADMISSION_RETRY_WINDOW = Duration.ofMinutes(1);
 
     /** 查询结果：status 为 HTTP 状态码，-1 表示网络异常（调用方按暂时性错误继续查询）。 */
     record Reply(int status, JsonNode body) {
@@ -88,7 +90,7 @@ final class MediaHttp {
         }
     }
 
-    /** 提交：参数/额度/审核明确拒绝不自动重交；未证明受理状态的429、网络中断与5xx保留待核实。 */
+    /** 参数/额度/审核拒绝不重交；仅明确未受理的图片账号容量503有限重试，其余429、网络中断与未知5xx保留待核实。 */
     JsonNode post(ModelRow model, String path, Object body) {
         HttpRequest request;
         try {
@@ -97,21 +99,30 @@ final class MediaHttp {
         } catch (RuntimeException ex) {
             throw new IllegalStateException("请求构造失败：" + ex.getMessage());
         }
-        return submit(request, model.protocol());
+        return submit(request, model.protocol(), -1);
     }
 
     /** multipart 按列表顺序流式读取受控文件，支持同名 image[]；临时压缩图保留至提交结束。 */
     JsonNode postMultipart(ModelRow model, String path, Map<String, String> fields, List<Map.Entry<String, Path>> files) {
+        return postMultipart(model, path, fields, files, true);
+    }
+
+    JsonNode postMultipart(ModelRow model, String path, Map<String, String> fields, List<Map.Entry<String, Path>> files,
+            boolean compactImages) {
         String boundary = "vimix" + UUID.randomUUID().toString().replace("-", "");
         var parts = new ArrayList<HttpRequest.BodyPublisher>();
         var temporary = new ArrayList<Path>();
         try {
+            boolean promptLast = http instanceof DirectCurlClient && "openai-image".equals(model.protocol())
+                    && "/images/edits".equals(path) && !files.isEmpty() && fields.get("prompt") != null
+                    && !fields.get("prompt").isBlank();
             for (Map.Entry<String, String> e : fields.entrySet()) {
-                parts.add(HttpRequest.BodyPublishers.ofString("--" + boundary + "\r\nContent-Disposition: form-data; name=\""
-                        + e.getKey() + "\"\r\n\r\n" + e.getValue() + "\r\n", StandardCharsets.UTF_8));
+                if (!promptLast || !"prompt".equals(e.getKey()))
+                    parts.add(HttpRequest.BodyPublishers.ofString(multipartFieldHeader(boundary, e.getKey())
+                            + e.getValue() + "\r\n", StandardCharsets.UTF_8));
             }
             for (Map.Entry<String, Path> e : files) {
-                Path original=e.getValue(),file=MediaUploadImage.compact(original);
+                Path original=e.getValue(),file=compactImages ? MediaUploadImage.compact(original) : original;
                 if (!file.equals(original)) temporary.add(file);
                 parts.add(HttpRequest.BodyPublishers.ofString("--" + boundary + "\r\nContent-Disposition: form-data; name=\""
                         + e.getKey() + "\"; filename=\"" + file.getFileName() + "\"\r\nContent-Type: " + mime(file) + "\r\n\r\n",
@@ -119,10 +130,18 @@ final class MediaHttp {
                 parts.add(HttpRequest.BodyPublishers.ofFile(file));
                 parts.add(HttpRequest.BodyPublishers.ofString("\r\n", StandardCharsets.UTF_8));
             }
+            long requiredPromptStart = -1;
+            if (promptLast) {
+                // A native transport can prove the required edit prompt never reached the gateway.
+                String header = multipartFieldHeader(boundary, "prompt");
+                requiredPromptStart = parts.stream().mapToLong(HttpRequest.BodyPublisher::contentLength).sum()
+                        + header.getBytes(StandardCharsets.UTF_8).length;
+                parts.add(HttpRequest.BodyPublishers.ofString(header + fields.get("prompt") + "\r\n", StandardCharsets.UTF_8));
+            }
             parts.add(HttpRequest.BodyPublishers.ofString("--" + boundary + "--\r\n", StandardCharsets.UTF_8));
             HttpRequest request = request(model, path).header("Content-Type", "multipart/form-data; boundary=" + boundary)
                     .POST(HttpRequest.BodyPublishers.concat(parts.toArray(HttpRequest.BodyPublisher[]::new))).build();
-            return submit(request, model.protocol());
+            return submit(request, model.protocol(), requiredPromptStart);
         } catch (IOException ex) {
             throw new IllegalStateException("读取输入素材失败");
         } finally {
@@ -131,6 +150,10 @@ final class MediaHttp {
                 catch (IOException ex) { log.warn("输入素材临时副本清理失败 type={}", ex.getClass().getSimpleName()); }
             }
         }
+    }
+
+    private static String multipartFieldHeader(String boundary, String name) {
+        return "--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + name + "\"\r\n\r\n";
     }
 
     Reply get(ModelRow model, String path) throws InterruptedException {
@@ -145,10 +168,37 @@ final class MediaHttp {
         }
     }
 
-    private JsonNode submit(HttpRequest request, String protocol) {
+    private JsonNode submit(HttpRequest request, String protocol, long requiredPromptStart) {
+        long retryDeadline = System.nanoTime() + IMAGE_ADMISSION_RETRY_WINDOW.toNanos();
+        for (int attempt = 1; ; attempt++) {
+            try { return submitOnce(request, protocol, requiredPromptStart); }
+            catch (MediaAdapter.RejectedException rejected) {
+                if (!MediaResponses.IMAGE_ADMISSION_UNAVAILABLE.equals(rejected.errorCode()) || !rejected.retryable()) throw rejected;
+                long pauseMillis = attempt * 1000L;
+                if (attempt >= IMAGE_ADMISSION_ATTEMPTS || System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(pauseMillis) >= retryDeadline)
+                    throw imageAdmissionStopped(rejected, "上游暂时没有可用生成账号，有限重试后仍未受理；本单位未交付、未扣生成积分");
+                log.info("图片上游明确未受理，按原生成单位有限重试 protocol={} nextAttempt={} maxAttempts={}",
+                        protocol, attempt + 1, IMAGE_ADMISSION_ATTEMPTS);
+                try { Thread.sleep(pauseMillis); }
+                catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw imageAdmissionStopped(rejected, "已停止等待重试，此前图片请求明确未受理；本单位未交付、未扣生成积分");
+                }
+            }
+        }
+    }
+
+    private static MediaAdapter.RejectedException imageAdmissionStopped(MediaAdapter.RejectedException source, String message) {
+        return new MediaAdapter.RejectedException(MediaResponses.IMAGE_ADMISSION_UNAVAILABLE, message, false, source.submissionEvidence());
+    }
+
+    /** Retries are confined to submit() and cannot create another task, unit, or billing authorization. */
+    private JsonNode submitOnce(HttpRequest request, String protocol, long requiredPromptStart) {
         HttpResponse<String> response;
         try {
-            response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            var handler = HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8);
+            response = requiredPromptStart > 0 && http instanceof DirectCurlClient direct
+                    ? direct.sendImageEdit(request, handler, requiredPromptStart) : http.send(request, handler);
         } catch (IOException ex) {
             throw new UnknownResultException("提交时网络中断，无法确认供应商是否已受理：" + ex.getMessage(), null);
         } catch (InterruptedException ex) {
@@ -228,12 +278,24 @@ final class MediaHttp {
         Path encoded=image;
         try {
             encoded=MediaUploadImage.compact(image,256*1024);
-            return "data:" + mime(encoded) + ";base64," + Base64.getEncoder().encodeToString(Files.readAllBytes(encoded));
+            return encodeDataUri(encoded);
         } catch (IOException ex) {
             throw new IllegalStateException("读取输入图片失败");
         } finally {
             if(!encoded.equals(image))try{Files.deleteIfExists(encoded);}catch(IOException ignored){}
         }
+    }
+
+    static String originalDataUri(Path image) {
+        try {
+            return encodeDataUri(image);
+        } catch (IOException ex) {
+            throw new IllegalStateException("读取输入图片失败", ex);
+        }
+    }
+
+    private static String encodeDataUri(Path image) throws IOException {
+        return "data:" + mime(image) + ";base64," + Base64.getEncoder().encodeToString(Files.readAllBytes(image));
     }
 
     static String mime(Path file) {

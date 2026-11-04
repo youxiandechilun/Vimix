@@ -37,6 +37,18 @@ test("制作进度逐项显示三类对象及排队处理中完成状态，详�
  for(const value of ["角色 · 苏宁","场景 · 实验室","物品 · 样本盒","已回填并固定","已提交，处理中","等待制作"])assert.ok(text.includes(value),value);
  await click(button(host,"任务设置与历史"));assert.equal(calls.reveal,1);
 });
+
+test("失败明细显示具体原因，核实仅说明结果未确认，已完成项不附旧错误",async context=>{
+ const{ai}=aiFixture();
+ const activity=[{id:'done',kind:'character',name:'小满',description:'已生成的人物',state:'DONE'},
+  {id:'failed',kind:'scene',name:'舞台',description:'舞台设定',state:'FAILED',detail:'上游没有可用生成账号，有限重试后仍未受理'},
+  {id:'waiting',kind:'prop',name:'工作证',description:'工作证设定',state:'VERIFYING',detail:'上游处理结果尚未确认，正在核实原请求'}];
+ const host=await mountComponent(context,Progress,{ai,activity,pipelineRunning:false,pipelinePending:true,pipelineStatus:'1 / 3',flowStatus:''});
+ await click(button(host,'查看明细'));
+ assert.match(textOf(host.host),/上游没有可用生成账号，有限重试后仍未受理/);
+ assert.match(textOf(host.host),/上游处理结果尚未确认/);
+ assert.doesNotMatch(textOf(host.nodes().find(node=>node.props['data-state']==='DONE')),/上游|未受理|未确认/);
+});
 test("优化描述结果在页面内显示精确目标并可编辑应用，来源变化后只读",async context=>{
  const {ai,calls}=aiFixture();
  ai.activeJob.value={taskId:78,operation:"ORIGINAL_ASSET_DESCRIPTION",status:"SUCCEEDED",
@@ -180,4 +192,28 @@ test("终态网络中断中性显示、原因按需查看，不改变失败状�
     ai.activeJob.value={...ai.activeJob.value,errorCode,errorMessage:"需要修正配置或当前版本"};ai.error.value="需要修正配置或当前版本";await settle();
     assert.equal(host.nodes().some(n=>n.props.role==="alert"),true,errorCode);assert.doesNotMatch(textOf(host.host),/本次生成暂时中断/);
   }
+});
+
+
+test('分镜失败页内原因展示具体镜号及模型时长提示，不展示原始JSON或重复结算模板',async context=>{
+ const{ai,calls}=aiFixture(),generic='模型结果未通过结构或原文校验，原草稿未修改；本轮已产生的文字用量按实际结算';
+ ai.activeJob.value={taskId:186,operation:'STORYBOARD',status:'FAILED',errorCode:'STUDIO_RESULT_INVALID',errorMessage:generic,sourceScript:'当前剧本',createdAt:'2026-11-04T08:00:00Z',updatedAt:'2026-11-04T08:01:00Z',
+  result:{diagnostics:[{severity:'error',code:'COMPATIBLE_STORYBOARD_INVALID',shot:5,message:'原文结束位置26超过第3段的24个字符'},
+   {severity:'warning',code:'MODEL_TIMING_WARNING',message:'目标12秒与完整对白预算冲突 <button>重新生成</button>'}],warnings:['目标12秒与完整对白预算冲突 <button>重新生成</button>'],
+   modelResponse:'{"shots":["RAW_PRIVATE_RESPONSE"]}',modelResponseTruncated:true}};
+ ai.error.value=generic;ai.resultError.value='原文结束位置26超过第3段的24个字符，原草稿未修改；本轮已产生的文字用量按实际结算';
+ const host=await mountComponent(context,Progress,{ai,activity:[],pipelineRunning:false,pipelineStatus:'',flowStatus:''});
+ assert.doesNotMatch(textOf(host.host),/结束位置26|预算冲突|RAW_PRIVATE_RESPONSE/);await click(button(host,'查看原因'));
+ const details=host.nodes().find(node=>node.props['aria-label']==='任务未完成原因'),messages=details.children.filter(node=>node.tag==='p').map(textOf);
+ assert.deepEqual(messages,['第5镜：原文结束位置26超过第3段的24个字符','模型提示：目标12秒与完整对白预算冲突 <button>重新生成</button>','原模型回复只保留了部分内容，无法据此还原完整回复。']);
+ assert.doesNotMatch(textOf(details),/费用|结算|RAW_PRIVATE_RESPONSE/);assert.equal(details.children.some(node=>node.tag==='button'||node.tag==='script'),false);
+ assert.equal(host.nodes().some(node=>node.props.role==='dialog'||node.props['aria-modal']),false);assert.equal(calls.apply,0);assert.equal(calls.reveal,0);
+});
+
+test('切换失败任务收起旧原因，打开后只显示新任务诊断且不提供无凭据的原结果应用',async context=>{
+ const{ai,calls}=aiFixture();ai.activeJob.value={taskId:185,operation:'STORYBOARD',status:'FAILED',errorCode:'STUDIO_RESULT_INVALID',result:{diagnostics:[{severity:'error',shot:2,message:'旧任务对白区间失败'}]}};
+ const host=await mountComponent(context,Progress,{ai,activity:[],pipelineRunning:false,pipelineStatus:'',flowStatus:''});await click(button(host,'查看原因'));assert.match(textOf(host.host),/旧任务对白区间失败/);
+ ai.activeJob.value={taskId:186,operation:'STORYBOARD',status:'FAILED',errorCode:'STUDIO_RESULT_INVALID',result:{diagnostics:[{severity:'error',shot:6,message:'新任务原文范围失败'}]}};await settle();
+ assert.doesNotMatch(textOf(host.host),/旧任务对白区间失败|新任务原文范围失败/);await click(button(host,'查看原因'));assert.match(textOf(host.host),/第6镜：新任务原文范围失败/);
+ assert.equal(button(host,'查看原结果'),undefined);assert.equal(button(host,'应用找回结果'),undefined);assert.equal(calls.apply,0);
 });

@@ -9,6 +9,10 @@ final class CreationStudioOutputSchema {
     private CreationStudioOutputSchema() { }
 
     static Map<String,Object> forOperation(String operation) {
+        return forOperation(operation,false);
+    }
+    /** Historical recovery uses the output contract frozen before AI video bodies were introduced. */
+    static Map<String,Object> forOperation(String operation,boolean requireVideoPrompt) {
         Map<String,Object> fields=new LinkedHashMap<>();
         switch(operation) {
             case "SCRIPT_CREATE" -> fields.put("screenplay",text(50000));
@@ -18,6 +22,12 @@ final class CreationStudioOutputSchema {
                     "scenes",text(2000),"props",text(2000),"dialogueStyle",text(2000)),
                     List.of("idea","characterCount","sceneCount","durationSeconds","genre","characters","scenes","props","dialogueStyle")));
             case "ASSET_DESCRIPTION" -> { return object(Map.of("description",text(2000)),List.of("description")); }
+            case "VIDEO_PROMPT" -> {
+                var decision=object(Map.of("mode",enumeration(StudioFirstFrameDecision.MODES.toArray(String[]::new)),
+                        "reason",text(StudioFirstFrameDecision.REASON_LIMIT)),List.of("mode","reason"));
+                fields.put("shots",array(object(Map.of("id",text(100),"videoPrompt",text(StudioVideoPrompt.MAX_LENGTH),
+                        "firstFrameDecision",decision),List.of("id","videoPrompt","firstFrameDecision")),300));
+            }
             case "ASSETS" -> fields.put("assets",array(asset("sourceText",true),300));
             case "ASSET_AUDIT" -> {
                 fields.put("additions",array(asset("sourceQuote",true),100));
@@ -32,6 +42,7 @@ final class CreationStudioOutputSchema {
                 var shot=new LinkedHashMap<String,Object>();
                 for(String key:List.of("id","title","scene"))shot.put(key,text(100));
                 shot.put("visual",text(1000));shot.put("firstFramePrompt",text(2000));shot.put("durationSeconds",integer(1,30));
+                if(requireVideoPrompt)shot.put("videoPrompt",text(StudioVideoPrompt.MAX_LENGTH));
                 shot.put("characters",array(text(100),100));shot.put("props",array(text(100),100));
                 shot.put("characterLooks",Map.of("type","object","additionalProperties",text(100)));
                 for(String key:List.of("shotSize","camera","cameraPosition"))shot.put(key,text(160));
@@ -40,6 +51,7 @@ final class CreationStudioOutputSchema {
                         "startSeconds",number(0,30),"endSeconds",number(0,30)),List.of("beatId","start","end","startSeconds","endSeconds")),1000));
                 var required=new java.util.ArrayList<>(shot.keySet());
                 required.remove("firstFramePrompt"); // Legacy saved/model results remain valid without the new channel.
+                if(!requireVideoPrompt||"STORYBOARD_SPLIT".equals(operation))required.remove("videoPrompt");
                 if(!CreationStudioAiService.refinement(operation))required.remove("id");
                 fields.put("shots",array(object(shot,required),300));
             }

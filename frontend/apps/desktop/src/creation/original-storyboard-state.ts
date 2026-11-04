@@ -60,14 +60,24 @@ export function validateOriginalStoryboardState(value: unknown): asserts value i
 export function originalEditorFingerprint(shots: CreationShot[]): string {
   return canonical(shots.map(({ imageUrl: _image, videoUrl: _video, imageAssetId: _ia, videoAssetId: _va, imageCandidateId: _ic, videoCandidateId: _vc,
     firstFrameAssetId: _frame, firstFrameUrl: _fu, firstFrameSignature: _fs, firstFrameSignatureVersion: _fv, firstFrameSource: _source,
-    firstFrameSourceCandidateId: _sc, ...editor }) => editor));
+    firstFrameSourceCandidateId: _sc, videoPrompt: _videoPrompt, videoPromptSourceKey: _videoPromptSource, firstFrameDecision: _decision, ...editor }) => editor));
 }
 export function originalProjectionCurrent(document: { script: string; shots: CreationShot[]; originalStoryboard?: OriginalStoryboardState }) {
   const state = document.originalStoryboard;
   let fingerprint: string | undefined;
   // Earlier drafts stored equivalent JSON without sorted object keys. JSON
   // storage/transports may reorder those keys while retaining the exact data.
-  try { fingerprint = state ? canonical(JSON.parse(state.editorFingerprint)) : undefined; } catch { return false; }
+  try {
+    if(state){
+      const previous:unknown=JSON.parse(state.editorFingerprint);
+      if(!Array.isArray(previous)||previous.some(item=>!object(item)))return false;
+      // Video direction is an independent accepted AI output, not a native
+      // authoring edit. Older snapshots may have included these sidecar fields.
+      fingerprint=canonical(previous.map(item=>{
+        const {videoPrompt:_body,videoPromptSourceKey:_source,firstFrameDecision:_decision,...native}=item as Record<string,unknown>;return native;
+      }));
+    }
+  } catch { return false; }
   return !!state && state.sourceScript === document.script && fingerprint === originalEditorFingerprint(document.shots)
     && state.shotIds.length === document.shots.length && state.shotIds.every((id, index) => id === document.shots[index]?.id);
 }

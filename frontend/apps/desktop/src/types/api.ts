@@ -258,6 +258,7 @@ export interface ModelOption {
   rateCacheWrite: number | null;
   unitPriceMicro: MicroString | null;
   priceReady: boolean;
+  maxImageInputImages?: number;
   videoInputCapabilities?: {
     firstFrame: boolean;
     maxReferenceImages: number;

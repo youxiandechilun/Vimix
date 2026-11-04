@@ -101,7 +101,9 @@ public class GenerationInputService {
             if ("IMAGE".equals(row.inputKind())) {
                 image = storage.path(object);
                 if (kind==Kind.VIDEO && row.sourceStepId()==null && frames!=null) {
-                    image=frames.image(image,workDir,"input-"+row.stepId(),row.aspectRatio());
+                    image=mapper.studioVideoShot(row.stepId())
+                            ? frames.videoImage(image,workDir,"input-"+row.stepId(),row.aspectRatio())
+                            : frames.image(image,workDir,"input-"+row.stepId(),row.aspectRatio());
                 }
             }
             else if ("VIDEO".equals(row.inputKind())) video = storage.path(object);

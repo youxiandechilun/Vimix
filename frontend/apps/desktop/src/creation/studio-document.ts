@@ -6,8 +6,12 @@ import type { LaomaVideoSettings } from "./laoma-video-settings";
 import { LAOMA_DIRECTOR_TEMPLATES } from "./laoma-inference-settings";
 import { originalProjectionCurrent, validateOriginalStoryboardState, type OriginalStoryboardState } from "./original-storyboard-state";
 import { readScriptCreationBrief, type ScriptCreationBrief } from "./script-creation";
+import { isStudioFirstFrameDecision } from "./studio-first-frame-decision";
 
 export interface StoryboardSettings {
+  targetDurationSeconds?: number | null;
+  /** Exact script for which the film target was explicitly adopted. */
+  targetDurationSourceScript?: string;
   inference?: LaomaInferenceSettings;
   video?: Partial<LaomaVideoSettings>;
   storyboardTemplate?: "SMART" | "FIXED_15" | "FIXED_30";
@@ -70,6 +74,10 @@ export function readStudio(value: unknown): StudioDocument {
     || v.analysedScript.length > 50000 || !Array.isArray(v.beats) || !Array.isArray(v.assets) || !Array.isArray(v.shots)
     || !v.settings || typeof v.settings !== "object" || Array.isArray(v.settings)) throw Error("创作项目格式或版本不受支持，原草稿已保留");
   const d = v as unknown as StudioDocument;
+  if(d.settings.targetDurationSeconds!=null&&(typeof d.settings.targetDurationSeconds!=="number"||!Number.isFinite(d.settings.targetDurationSeconds)
+    ||d.settings.targetDurationSeconds<1||d.settings.targetDurationSeconds>3600)
+    ||d.settings.targetDurationSourceScript!==undefined&&(typeof d.settings.targetDurationSourceScript!=="string"||d.settings.targetDurationSourceScript.length>50000))
+    throw Error("全片目标时长或剧本来源无效，原草稿保留");
   if(d.scriptDraft!==undefined&&(typeof d.scriptDraft!=="string"||d.scriptDraft.length>50000))throw Error("剧本创作草稿无效，原草稿保留");
   if(d.scriptBackup!==undefined&&(!d.scriptBackup||typeof d.scriptBackup.script!=="string"||d.scriptBackup.script.length>50000
     ||typeof d.scriptBackup.createdAt!=="string"||d.scriptBackup.createdAt.length>100))throw Error("剧本备份无效，原草稿保留");
@@ -122,6 +130,9 @@ export function readStudio(value: unknown): StudioDocument {
       || !stringList(s.characters, 100) || !stringList(s.sourceBeatIds, 10000) || !stringMap(s.characterLooks)
       || typeof s.title !== "string" || typeof s.sceneName !== "string" || typeof s.visual !== "string" || typeof s.dialogue !== "string"
       || s.firstFramePrompt !== undefined && (typeof s.firstFramePrompt !== "string" || s.firstFramePrompt.length > 2000)
+      || s.videoPrompt !== undefined && (typeof s.videoPrompt!=="string"||!s.videoPrompt.trim()||s.videoPrompt.length>16000)
+      || s.videoPromptSourceKey !== undefined && (typeof s.videoPromptSourceKey!=="string"||!/^svps1:[0-9a-z]{1,11}$/.test(s.videoPromptSourceKey)||s.videoPrompt===undefined)
+      || s.firstFrameDecision !== undefined && (!isStudioFirstFrameDecision(s.firstFrameDecision) || s.videoPromptSourceKey === undefined)
       || typeof s.startState !== "string" || typeof s.endState !== "string" || !["rebuild", "continue"].includes(s.transition)
       || !Number.isSafeInteger(s.order) || s.order < 1 || !Number.isFinite(s.durationSeconds) || s.durationSeconds < 1 || s.durationSeconds > 300
       || !direction(s.shotSize) || !direction(s.camera) || !direction(s.cameraPosition)
@@ -129,7 +140,7 @@ export function readStudio(value: unknown): StudioDocument {
       || !candidateId(s.imageCandidateId) || !candidateId(s.videoCandidateId) || !candidateId(s.imageAssetId) || !candidateId(s.videoAssetId)
       || !candidateId(s.firstFrameAssetId) || s.firstFrameUrl !== undefined && (typeof s.firstFrameUrl !== "string" || !s.firstFrameUrl.trim() || s.firstFrameUrl.length > 2000)
       || s.firstFrameSignature !== undefined && (typeof s.firstFrameSignature !== "string" || !/^[a-f0-9]{64}$/.test(s.firstFrameSignature))
-      || s.firstFrameSignatureVersion !== undefined && (s.firstFrameSignatureVersion !== 2 || s.firstFrameSignature === undefined)
+      || s.firstFrameSignatureVersion !== undefined && (![2,3].includes(s.firstFrameSignatureVersion) || s.firstFrameSignature === undefined)
       || [s.firstFrameAssetId, s.firstFrameUrl, s.firstFrameSignature].some(item => item !== undefined)
         && [s.firstFrameAssetId, s.firstFrameUrl, s.firstFrameSignature].some(item => item === undefined)
       || s.firstFrameSource !== undefined && (!["MANUAL", "GENERATED", "PREVIOUS_TAIL"].includes(s.firstFrameSource) || s.firstFrameAssetId === undefined)

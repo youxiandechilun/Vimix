@@ -81,6 +81,149 @@ class CompatibleStoryboardPolicyTest {
             assertEquals(shot().get("sources"),first(result).get("sources"));
         }
     }
+    @Test void twelveSecondTargetRejectsFortySixSecondsWithoutTrimmingOriginalActionsOrChangingTheDraft() {
+        for(String operation:List.of("STORYBOARD","STORYBOARD_SPLIT","STORYBOARD_REGENERATE")) {
+            var source=source();source.put("settings",Map.of("durationSeconds",15,"storyboardTemplate","FIXED_15","targetDurationSeconds",12));
+            var shots=new ArrayList<Map<String,Object>>();shots.add(shot());
+            for(int index=1;index<8;index++) {
+                var continued=shot();int seconds=index==5?4:6;continued.put("durationSeconds",seconds);
+                continued.put("sources",List.of(piece("beat-3",5,5,0,seconds)));shots.add(continued);
+            }
+            var before=JSON.writeValueAsString(shots);var script=source.get("script");
+            var invalid=assertThrows(BusinessException.class,()->validate(operation,source,shots,6));
+            assertTrue(invalid.getMessage().contains("46秒"));assertTrue(invalid.getMessage().contains("12秒"));
+            assertEquals(before,JSON.writeValueAsString(shots));assertEquals(script,source.get("script"));
+            assertEquals(12.0,((Map<?,?>)source.get("compatibleStoryboardContext")).get("targetDurationSeconds"));
+        }
+    }
+    @Test void oneSecondOvershootCanUseProvenDialogueSlackWhileKeepingEveryActionWindow() {
+        var source=source();source.put("settings",Map.of("targetDurationSeconds",11));
+        var first=shot();first.put("sources",List.of(piece("beat-2",0,11,0,4.2),piece("beat-3",0,5,4.2,6)));
+        var second=shot();second.put("sources",List.of(piece("beat-3",5,5,0,6)));
+        var result=validate("STORYBOARD",source,List.of(first,second),6);
+        assertEquals(5.0,first(result).get("durationSeconds"));
+        assertEquals(List.of(piece("beat-2",0,11,0,3.2),piece("beat-3",0,5,3.2,5)),first(result).get("sources"));
+        var normalized=(List<?>)result.get("shots");
+        assertEquals(second.get("sources"),((Map<?,?>)normalized.getLast()).get("sources"));
+        assertEquals(List.of(piece("beat-2",0,11,0,4.2),piece("beat-3",0,5,4.2,6)),first.get("sources"));
+        assertTrue(((List<?>)result.get("diagnostics")).stream().anyMatch(item->
+                "STORYBOARD_DURATION_BALANCED".equals(((Map<?,?>)item).get("code"))));
+
+        String raw=JSON.writeValueAsString(Map.of("shots",List.of(first,second),"warnings",List.of()));
+        var retained=Map.<String,Object>of("modelResponse",raw,"modelResponseTruncated",false);
+        assertEquals(normalized,LegacyStudioResultCandidate.recover("STORYBOARD",JSON.writeValueAsString(source),retained).orElseThrow().get("shots"));
+        assertEquals(raw,retained.get("modelResponse"));
+    }
+    @Test void oneSecondOvershootCannotConsumeRequiredSpeechOrChangeExplicitTiming() {
+        for(double dialogueEnd:List.of(3.0,3.9,4.2)) {
+            var source=source();source.put("settings",Map.of("targetDurationSeconds",11));
+            var proposed=shot();double actionEnd=dialogueEnd+1;
+            proposed.put("sources",List.of(piece("beat-2",0,11,0,dialogueEnd),piece("beat-3",0,5,dialogueEnd,actionEnd),piece("beat-3",5,5,actionEnd,6)));
+            if(dialogueEnd==4.2)proposed.put("visual","前4.2秒说完这句话，再拿信");
+            var continuation=shot();continuation.put("sources",List.of(piece("beat-3",5,5,0,6)));
+            var invalid=assertThrows(BusinessException.class,()->validate("STORYBOARD",source,List.of(proposed,continuation),6));
+            assertTrue(invalid.getMessage().contains("总时长为12秒"));
+        }
+    }
+    @Test void smallActionAdjustmentUsesInteriorShotAndKeepsOffsetsAndOrderInBothDirections() {
+        for(int target:List.of(11,13)) {
+            var source=actionSource(3,target,false);
+            var proposed=actionShots(4,4,4);
+            proposed.get(2).put("startState",proposed.get(1).get("endState"));
+            var result=validate("STORYBOARD",source,proposed,5);
+            assertEquals(List.of(4.0,target-8.0,4.0),durations(result));
+            var corrected=(Map<?,?>)((List<?>)result.get("shots")).get(1);
+            assertEquals(List.of(piece("beat-3",0,5,0,target-8)),corrected.get("sources"));
+            assertTrue(String.valueOf(corrected.get("visual")).startsWith(String.valueOf(proposed.get(1).get("visual"))));
+            assertEquals(target==13,String.valueOf(corrected.get("visual")).contains("最后1秒保持既定镜尾状态"));
+            assertEquals(proposed.get(1).get("endState"),corrected.get("endState"));
+            assertEquals(((Map<?,?>)((List<?>)result.get("shots")).getLast()).get("startState"),corrected.get("endState"));
+            assertTrue(((List<?>)result.get("warnings")).getFirst().toString().contains("第2镜"));
+        }
+    }
+    @Test void threeSecondDifferenceIsDistributedAndInsufficientSafeWindowsRejectAtomically() {
+        for(int target:List.of(30,36)) {
+            var source=actionSource(6,target,false);
+            var proposed=actionShots(6,6,6,5,5,5);
+            var result=validate("STORYBOARD",source,proposed,7);
+            var actual=durations(result);
+            assertEquals((double)target,actual.stream().mapToDouble(Double::doubleValue).sum());
+            assertEquals(3,java.util.stream.IntStream.range(0,6).filter(index->
+                    Math.abs(actual.get(index)-((Number)proposed.get(index).get("durationSeconds")).doubleValue())==1).count());
+            proposed.subList(2,6).forEach(shot->shot.put("visual","前2秒保持构图"));
+            var saved=JSON.writeValueAsString(proposed);
+            assertThrows(BusinessException.class,()->validate("STORYBOARD",source,proposed,7));
+            assertEquals(saved,JSON.writeValueAsString(proposed));
+        }
+    }
+    @Test void authoredSceneClockAndVideoModelMaximumAreRespected() {
+        var clock=assertThrows(BusinessException.class,()->validate("STORYBOARD",actionSource(3,11,true),actionShots(4,4,4),5));
+        assertTrue(clock.getMessage().contains("总时长为12秒"));
+        var cap=assertThrows(BusinessException.class,()->validate("STORYBOARD",actionSource(3,13,false),actionShots(4,4,4),4));
+        assertTrue(cap.getMessage().contains("总时长为12秒"));
+    }
+    @Test void staticFrameZeroAndGeneratedVideoBodyDoNotOverrideTheTarget() {
+        var source=actionSource(3,11,false);
+        source.put("shots",List.of(Map.of("videoPrompt","[0–4秒] 甲拿信","videoPromptSourceKey","svps1:abc",
+                "visual","甲拿信（动作与对白完成后，最后1秒保持既定镜尾状态）")));
+        var proposed=actionShots(4,4,4);
+        proposed.forEach(shot->shot.put("firstFramePrompt","0秒时，甲站在桌边"));
+        assertEquals(List.of(4.0,3.0,4.0),durations(validate("STORYBOARD",source,proposed,5)));
+
+        source.put("shots",List.of(Map.of("videoPrompt","[0–4秒] 作者要求甲拿信")));
+        assertThrows(BusinessException.class,()->validate("STORYBOARD",source,proposed,5));
+        source.put("shots",List.of(Map.of("videoPrompt","[0–4秒] 甲拿信","videoPromptSourceKey","svps1:abc","promptOverride","停留3秒")));
+        assertThrows(BusinessException.class,()->validate("STORYBOARD",source,proposed,5));
+    }
+    @Test void visibleTimingWarningFitsWithinExistingWarningLimit() {
+        var source=actionSource(3,11,false);
+        source.put("compatibleStoryboardContext",CompatibleStoryboardPolicy.freeze("STORYBOARD",source,5));
+        var result=CreationStudioAiResult.validate(JSON,"STORYBOARD",JSON.writeValueAsString(source),
+                JSON.writeValueAsString(Map.of("shots",actionShots(4,4,4),"warnings",java.util.Collections.nCopies(50,"模型提示"))));
+        var warnings=(List<?>)result.get("warnings");
+        assertEquals(50,warnings.size());
+        assertTrue(warnings.getFirst().toString().contains("由12秒调整为11秒"));
+    }
+
+    private static Map<String,Object> actionSource(int count,int target,boolean clock) {
+        String script=(clock?"【场景：客厅 0—12秒】\n":"【场景：客厅】\n")+String.join("\n",java.util.Collections.nCopies(count,"甲拿起信。"));
+        var source=source();source.put("script",script);source.put("analysedScript",script);
+        source.put("beats",CompatibleStoryboardPolicy.canonicalBeats(script));source.put("settings",Map.of("targetDurationSeconds",target));
+        return source;
+    }
+    private static List<Map<String,Object>> actionShots(int... durations) {
+        var output=new ArrayList<Map<String,Object>>();
+        for(int index=0;index<durations.length;index++) {
+            var item=shot();item.put("durationSeconds",durations[index]);item.put("visual","甲拿起信");
+            item.put("sources",List.of(piece("beat-"+(index+2),0,5,0,durations[index])));
+            output.add(item);
+        }
+        return output;
+    }
+    private static List<Double> durations(Map<String,Object> result) {
+        return ((List<?>)result.get("shots")).stream().map(item->((Number)((Map<?,?>)item).get("durationSeconds")).doubleValue()).toList();
+    }
+    @Test void inferredScreenplayTargetIsFrozenInResultScopeSoChangingTheBriefCannotApplyAnOldCandidate() {
+        var source=source();source.put("scriptDraft",source.get("script"));
+        source.put("scriptBrief",Map.of("idea","拿起信","characterCount",1,"sceneCount",1,"durationSeconds",12,
+                "genre","","characters","","scenes","","props","","dialogueStyle",""));
+        var continued=shot();continued.put("sources",List.of(piece("beat-3",5,5,0,6)));
+        var result=validate("STORYBOARD",source,List.of(shot(),continued),6);
+        var context=(Map<?,?>)result.get("compatibility");var scope=(Map<?,?>)context.get("sourceScope");
+        assertEquals(12.0,context.get("targetDurationSeconds"));assertEquals(12.0,scope.get("targetDurationSeconds"));
+        var changed=new LinkedHashMap<>((Map<String,Object>)source.get("scriptBrief"));changed.put("durationSeconds",18);source.put("scriptBrief",changed);
+        assertEquals(18.0,StudioTargetDuration.resolve(source));assertEquals(12.0,scope.get("targetDurationSeconds"));
+    }
+    @Test void selectedRefinementValidatesOnlyItsFrozenLengthWhileKeepingTheFullFilmTargetInProvenance() {
+        var source=source();source.put("settings",Map.of("durationSeconds",15,"targetDurationSeconds",12));
+        var target=authored(shot(),"one");source.put("shots",List.of(target));source.put("targetShots",List.of(target));
+        var proposal=shot();proposal.put("id","one");
+        var result=validate("STORYBOARD_REFINE",source,List.of(proposal),6);var context=(Map<?,?>)result.get("compatibility");
+        assertEquals(12.0,context.get("targetDurationSeconds"));assertEquals(6.0,context.get("scopeDurationSeconds"));
+        proposal.put("durationSeconds",5);proposal.put("sources",List.of(piece("beat-2",0,11,0,3),piece("beat-3",0,5,3,5)));
+        var invalid=assertThrows(BusinessException.class,()->validate("STORYBOARD_REFINE",source,List.of(proposal),6));
+        assertTrue(invalid.getMessage().contains("冻结总时长6秒"));
+    }
     @Test void knownPropsSceneAndSameIdentityLookDeriveOnlyRealAssetIdsAndRejectAnUnrelatedLook() {
         var proposal=shot();proposal.put("linkedAssetIds",List.of("model-invented-id"));var result=first(validate("STORYBOARD",source(),List.of(proposal),6));
         assertEquals(List.of("信"),result.get("props"));assertEquals(Map.of("甲","甲雨衣"),result.get("characterLooks"));assertEquals(List.of("room","letter","look"),result.get("linkedAssetIds"));
@@ -109,6 +252,34 @@ class CompatibleStoryboardPolicyTest {
         source.put("shots",List.of(target));source.put("targetShots",List.of(target));var proposal=shot();proposal.put("id","one");proposal.put("title","AI改名");proposal.put("scene","外星");proposal.put("visual","AI重写");proposal.put("characterLooks",Map.of("甲","乙"));proposal.put("prompt","模型不能替换");
         var output=first(validate("STORYBOARD_DETAIL",source,List.of(proposal),6));assertEquals("作者标题",output.get("title"));assertEquals("作者画面",output.get("visual"));assertEquals("客厅",output.get("scene"));assertEquals(Map.of("甲","甲雨衣"),output.get("characterLooks"));
         assertFalse(output.containsKey("prompt"));assertEquals(List.of("letter","look"),output.get("linkedAssetIds"));
+    }
+    @Test void adjacentDialogueStartsFromPreviousVisualStateAndKeepsTheOriginalTiming() {
+        String script="【场景：客厅】\n甲：你等我吗？\n乙：嗯。\n甲拿起信。";
+        var source=source();source.put("script",script);source.put("analysedScript",script);
+        source.put("beats",CompatibleStoryboardPolicy.canonicalBeats(script));
+        var before=shot();var after=shot();
+        before.put("characters",List.of("甲","乙"));after.put("characters",List.of("甲","乙"));
+        before.put("endState","甲手上空着，信留在桌上，乙看向甲");
+        before.put("sources",List.of(piece("beat-2",0,5,0,6)));
+        after.put("startState","甲已拿起信");after.put("cameraPosition","侧方俯拍");after.put("shotSize","特写");
+        after.put("sources",List.of(piece("beat-3",0,2,0,2),piece("beat-4",0,5,2,6)));
+        var result=validate("STORYBOARD",source,List.of(before,after),6);
+        var next=(Map<?,?>)((List<?>)result.get("shots")).getLast();
+        assertEquals("continue",next.get("transition"));
+        assertEquals(before.get("endState"),next.get("startState"));
+        assertEquals(before.get("cameraPosition"),next.get("cameraPosition"));
+        assertEquals(before.get("shotSize"),next.get("shotSize"));
+        assertEquals(after.get("visual"),next.get("visual"));
+        assertEquals(JSON.readTree(JSON.writeValueAsString(after.get("sources"))),JSON.readTree(JSON.writeValueAsString(next.get("sources"))));
+        assertTrue(((String)next.get("firstFramePrompt")).contains("信留在桌上"));
+
+        String cut="【场景：客厅】\n甲：你等我吗？\n镜头：切至乙的背影。\n乙：嗯。\n甲拿起信。";
+        source.put("script",cut);source.put("analysedScript",cut);source.put("beats",CompatibleStoryboardPolicy.canonicalBeats(cut));
+        before.put("sources",List.of(piece("beat-2",0,5,0,5),piece("beat-3",0,7,5,6)));
+        after.put("sources",List.of(piece("beat-4",0,2,0,2),piece("beat-5",0,5,2,6)));
+        var explicit=(Map<?,?>)((List<?>)validate("STORYBOARD",source,List.of(before,after),6).get("shots")).getLast();
+        assertEquals("rebuild",explicit.get("transition"));
+        assertEquals("侧方俯拍",explicit.get("cameraPosition"));
     }
     @Test void detailKeepsAuthoredStaticFrameAndProviderProjectionCarriesItWithoutPrivateMedia() {
         var source=source();var target=authored(shot(),"one");
@@ -142,5 +313,29 @@ class CompatibleStoryboardPolicyTest {
         source.put("compatibleStoryboardContext",CompatibleStoryboardPolicy.freeze("STORYBOARD",source,6));String raw=" invalid raw \n";
         var failure=CompatibleStoryboardPolicy.failure(source,raw,"原文缺失");assertEquals(raw,failure.get("modelResponse"));assertEquals(false,failure.get("modelResponseTruncated"));assertEquals("VIMIX_COMPAT",((Map<?,?>)failure.get("compatibility")).get("origin"));
         assertEquals("error",((Map<?,?>)((List<?>)failure.get("diagnostics")).getFirst()).get("severity"));
+    }
+    @Test void providerSuppliesExactUtf16LengthsAndProductionDialogueBudgetsWithoutMutatingOriginalBeats() {
+        String text="一二😀……，三。";
+        var beat=new LinkedHashMap<String,Object>();beat.put("id","b");beat.put("kind","dialogue");beat.put("text",text);
+        beat.put("sourceLengthUtf16",999);beat.put("minimumDialogueSeconds",0);beat.put("spokenCharacterCount",999);
+        var sent=CompatibleStoryboardPolicy.providerBeats(List.of(beat)).getFirst();
+        assertEquals(text.length(),sent.get("sourceLengthUtf16"));
+        assertEquals(3L,sent.get("spokenCharacterCount"));
+        assertEquals(CompatibleStoryboardPolicy.speechTicks(text)/10.0,sent.get("minimumDialogueSeconds"));
+        assertEquals(999,beat.get("sourceLengthUtf16"));assertEquals(999,beat.get("spokenCharacterCount"));
+    }
+    @Test void invalidWholeActionRangesAndDialogueCapacityExposeOnlyControlledCoordinates() {
+        var source=source();var wrong=shot();wrong.put("sources",List.of(piece("beat-2",0,53,0,3),piece("beat-3",0,5,3,6)));
+        var range=assertThrows(BusinessException.class,()->validate("STORYBOARD",source,List.of(wrong),6));
+        assertTrue(range.getMessage().contains("第1镜beat-2"));assertTrue(range.getMessage().contains("[0,53)"));assertTrue(range.getMessage().contains("长度为11"));
+        var rushed=shot();rushed.put("sources",List.of(piece("beat-2",0,11,0,1),piece("beat-3",0,5,1,6)));
+        var capacity=assertThrows(BusinessException.class,()->validate("STORYBOARD",source(),List.of(rushed),6));
+        assertTrue(capacity.getMessage().contains("最低需要2.7秒"));assertTrue(capacity.getMessage().contains("当前时码[0,1]"));
+        var retained=CompatibleStoryboardPolicy.failure(source,"{\"shots\":[],\"warnings\":[\"时长冲突：12秒无法自然演完\",\"Bearer private-secret\",\"https://private.invalid\"]}",capacity);
+        assertEquals(List.of("时长冲突：12秒无法自然演完"),retained.get("warnings"));
+        assertTrue(CompatibleStoryboardPolicy.diagnosticMessage(retained).contains("第1镜"));
+        assertFalse(((List<?>)retained.get("diagnostics")).toString().contains("private"));
+        var unexpected=CompatibleStoryboardPolicy.failure(source,"",new IllegalStateException("private token https://secret.invalid"));
+        assertFalse(CompatibleStoryboardPolicy.diagnosticMessage(unexpected).contains("private"));
     }
 }

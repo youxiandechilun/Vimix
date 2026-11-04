@@ -4,6 +4,7 @@ import { interruptedTask } from "@/utils/task-interruption";
 export const STUDIO_TASK_LABELS: Record<string, string> = {
   SCRIPT_RECOMMEND: "推荐剧本设定",
   SCRIPT_CREATE: "创作剧本",
+  VIDEO_PROMPT: "生成视频提示词",
   ASSETS: "识别角色、场景与物品", ORIGINAL_ASSETS: "识别角色、场景与物品",
   ASSET_AUDIT: "补全设定", ORIGINAL_ASSET_COVERAGE: "核对素材完整性",
   ASSET_DESCRIPTION: "优化描述", ORIGINAL_ASSET_DESCRIPTION: "优化描述",

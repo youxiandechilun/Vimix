@@ -1,5 +1,6 @@
 package com.vimix.modelcfg.service;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.vimix.common.config.VimixProperties;
 import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
@@ -8,6 +9,7 @@ import com.vimix.modelcfg.model.ModelRows.Kind;
 import com.vimix.modelcfg.model.ModelRows.ModelRow;
 import com.vimix.modelcfg.model.ModelRows.PreferenceRow;
 import com.vimix.modelcfg.model.ModelRows.PriceRow;
+import com.vimix.workbench.service.media.MediaReferencePolicy;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.time.Clock;
@@ -33,7 +35,8 @@ public class ModelCatalogService {
             Integer maxDurationSeconds, boolean supportsCancel, boolean isDev, Long priceVersionId,
             BigDecimal rateUncachedInput, BigDecimal rateOutput, BigDecimal rateCacheRead, BigDecimal rateCacheWrite,
             Long unitPriceMicro, boolean priceReady,
-            com.vimix.workbench.service.media.MediaReferencePolicy.VideoInputCapabilities videoInputCapabilities) {
+            MediaReferencePolicy.VideoInputCapabilities videoInputCapabilities,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Integer maxImageInputImages) {
         public ModelOption(long id,String code,String displayName,String kind,boolean acceptsImages,
                 List<String> reasoningEfforts,Integer contextWindow,Integer maxOutputTokens,List<String> inputTypes,
                 Integer maxDurationSeconds,boolean supportsCancel,boolean isDev,Long priceVersionId,
@@ -41,7 +44,7 @@ public class ModelCatalogService {
                 Long unitPriceMicro,boolean priceReady) {
             this(id,code,displayName,kind,acceptsImages,reasoningEfforts,contextWindow,maxOutputTokens,inputTypes,
                     maxDurationSeconds,supportsCancel,isDev,priceVersionId,rateUncachedInput,rateOutput,rateCacheRead,
-                    rateCacheWrite,unitPriceMicro,priceReady,null);
+                    rateCacheWrite,unitPriceMicro,priceReady,null,null);
         }
     }
 
@@ -140,14 +143,19 @@ public class ModelCatalogService {
     public ModelOption toOption(ModelRow model) {
         Optional<PriceRow> price = mapper.currentPrice(model.id(), clock.instant());
         boolean ready = price.map(p -> "TEXT".equals(model.kind()) ? p.textReady() : p.mediaReady() || isFreeLocalSpeech(model, p)).orElse(false);
+        List<String> inputs = model.inputs();
+        Integer maxImageInputImages = null;
+        if ("IMAGE".equals(model.kind())) {
+            maxImageInputImages = inputs.contains("image") ? MediaReferencePolicy.imageInputs(model.protocol()) : 0;
+        }
         return new ModelOption(model.id(), model.code(), model.displayName(), model.kind(), model.acceptsImages(),
-                model.efforts(), model.contextWindow(), model.maxOutputTokens(), model.inputs(),
+                model.efforts(), model.contextWindow(), model.maxOutputTokens(), inputs,
                 model.maxDurationSeconds(), model.supportsCancel(), model.isDev(),
                 price.map(PriceRow::id).orElse(null),
                 price.map(PriceRow::rateUncachedInput).orElse(null), price.map(PriceRow::rateOutput).orElse(null),
                 price.map(PriceRow::rateCacheRead).orElse(null), price.map(PriceRow::rateCacheWrite).orElse(null),
                 price.map(PriceRow::unitPriceMicro).orElse(null), ready,
-                com.vimix.workbench.service.media.MediaReferencePolicy.videoInputs(model));
+                MediaReferencePolicy.videoInputs(model), maxImageInputImages);
     }
 
     /** 开发模拟模型只在 local 环境可见。 */

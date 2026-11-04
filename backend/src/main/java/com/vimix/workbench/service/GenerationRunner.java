@@ -324,7 +324,7 @@ public class GenerationRunner {
         try {
             Input input = inputs.input(task.userId(), unit, model, Kind.valueOf(step.stepType()), workDir);
             requestStarted = true;
-            MediaAdapter.Submission submission = adapter.submit(input);
+            MediaAdapter.Submission submission = submit(task,step,adapter,input);
             providerTaskId = submission.providerTaskId();
             if (!completion.submitted(task.id(),step.id(),providerTaskId)) return "CANCELLED";
             accepted.accept(true);
@@ -344,7 +344,7 @@ public class GenerationRunner {
                 }
                 result = poll.resultFile();
             }
-            return deliver(task,step,unit.shotNo(),model,result) ? "SUCCEEDED" : "CANCELLED";
+            return deliver(task,step,unit.shotNo(),model,result,input.inputImage()) ? "SUCCEEDED" : "CANCELLED";
         } catch (MediaAdapter.UnknownResultException ex) {
             log.warn("生成单位结果未知 task={} step={}：{}", task.id(), step.stepNo(), ex.getMessage());
             completion.finish(task.id(),step.id(),"UNKNOWN",ex.providerTaskId()==null ? providerTaskId : ex.providerTaskId(),
@@ -363,6 +363,25 @@ public class GenerationRunner {
         }
     }
 
+    private MediaAdapter.Submission submit(TaskRow task, StepRow step, MediaAdapter adapter, Input input) {
+        try {
+            return adapter.submit(input);
+        } catch (MediaAdapter.RejectedException first) {
+            if (!first.retryable() || !"MEDIA_NOT_SUBMITTED".equals(first.errorCode())
+                    || input.kind()==Kind.SPEECH || Thread.currentThread().isInterrupted()) throw first;
+            try {
+                Thread.sleep(Duration.ofSeconds(1));
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw first;
+            }
+            if (interruptedRuns.contains(task.id()) || !completion.claimUnsubmittedRetry(task.id(),step.id())
+                    || Thread.currentThread().isInterrupted()) throw first;
+            log.info("媒体单位确认未受理，按原单位重试 task={} step={}",task.id(),step.stepNo());
+            return adapter.submit(input);
+        }
+    }
+
     public void stopStudioVideoSubmissions(long userId,long projectId,long taskId) {
         var task=tasks.find(taskId).filter(row->row.userId()==userId && row.projectId()!=null && row.projectId()==projectId)
                 .orElseThrow(com.vimix.common.web.BusinessException::notFound);
@@ -374,11 +393,13 @@ public class GenerationRunner {
     }
 
     /** 结果入库为 24 小时候选，并按成功单位结算。 */
-    private boolean deliver(TaskRow task, StepRow step, int shotNo, ModelRow model, Path result) {
+    private boolean deliver(TaskRow task, StepRow step, int shotNo, ModelRow model, Path result, Path inputImage) {
         log.info("媒体结果文件已取得 task={} step={}，开始统一规格和保存",task.id(),step.stepNo());
         String aspectRatio=inputMapper.find(step.id()).map(InputRow::aspectRatio).orElse("9:16");
         if (frames!=null && !"SPEECH".equals(step.stepType())) result="VIDEO".equals(step.stepType())
-                ? frames.video(result,result.getParent(),"delivery-"+step.id(),aspectRatio)
+                ? inputImage!=null && inputMapper.studioVideoShot(step.id())
+                    ? frames.studioVideo(result,inputImage,result.getParent(),"delivery-"+step.id(),aspectRatio)
+                    : frames.video(result,result.getParent(),"delivery-"+step.id(),aspectRatio)
                 : frames.image(result,result.getParent(),"delivery-"+step.id(),
                         inputMapper.designAspectRatio(step.id()).isEmpty() && Set.of("9:16","16:9").contains(aspectRatio),aspectRatio);
         ObjectRow object = persistCandidate(task.userId(), result, Kind.valueOf(step.stepType()));
@@ -465,7 +486,7 @@ public class GenerationRunner {
                     if (poll.resultFile() == null) {
                         return;
                     }
-                    if (deliver(task,step,frozen==null ? shot.shotNo() : frozen.shotNo(),model,poll.resultFile())) {
+                    if (deliver(task,step,frozen==null ? shot.shotNo() : frozen.shotNo(),model,poll.resultFile(),input.inputImage())) {
                         log.info("未知结果已确认交付 task={} step={}", task.id(), step.stepNo());
                     }
                 }

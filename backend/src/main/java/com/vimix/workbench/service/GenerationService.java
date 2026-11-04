@@ -67,6 +67,10 @@ public class GenerationService {
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     @org.springframework.context.annotation.Lazy
     private AutomaticRepairService automaticRepairs;
+    @org.springframework.beans.factory.annotation.Autowired
+    private StudioVideoBindingService studioVideoBindings;
+    @org.springframework.beans.factory.annotation.Autowired
+    private CreationStudioService studioAssetPlans;
 
     public GenerationService(PlanService plans, GenerationPlanner planner, BillingService billing, TaskMapper tasks,
             ProjectMapper projectMapper, GenerationRunner runner, TransactionTemplate transactions, JsonMapper json,
@@ -191,6 +195,13 @@ public class GenerationService {
             throw new BusinessException(ErrorCode.AUTHORIZATION_CHANGED,"内容验收模型或授权上限已变化，请重新确认",quote);
         if (quote.lines().stream().filter(l->"SPEECH".equals(l.kind())).anyMatch(l->!Long.valueOf(l.modelId()).equals(req.speechModelId())))
             throw new BusinessException(ErrorCode.AUTHORIZATION_CHANGED,"口播配音模型已变化，请重新确认",quote);
+        try {
+            validateStudioAdmission(userId,plan,quote,false);
+        } catch (BusinessException rejected) {
+            var acknowledged=tasks.findByKey(userId,taskKey);
+            if(acknowledged.isPresent())return acknowledged.get();
+            throw rejected;
+        }
         if(automaticRepairs!=null)automaticRepairs.guardRework(userId,plan,quote);
         List<AuthorizationRow> auths = new ArrayList<>();
         java.util.Map<Integer,AuthorizationRow> reviewAuths=new java.util.LinkedHashMap<>();
@@ -230,6 +241,7 @@ public class GenerationService {
                 TaskRow duplicate = tasks.findByKey(userId, taskKey).orElse(null);
                 if (duplicate != null) return duplicate;
                 if ("GENERATE".equals(taskType)) guardActiveGeneration(userId,plan.projectId());
+                validateStudioAdmission(userId,plan,quote,true);
                 boolean auto = GenerationPlanner.automatic(quote.stage());
                 if ("GENERATE".equals(taskType) && (inputMapper.stageSubmitted(plan.id(), "DIRECT_VIDEO".equals(quote.stage()) ? "VIDEOS" : quote.stage())
                         || automatic != null && automatic.forPlan(plan.id()).isPresent()
@@ -297,6 +309,12 @@ public class GenerationService {
     private static String lineModel(Quote quote, String kind) {
         return quote.lines().stream().filter(l -> l.kind().equals(kind)).map(l -> "model:" + l.modelId()).findFirst()
                 .orElse(null);
+    }
+
+    private void validateStudioAdmission(long userId,PlanRow plan,Quote quote,boolean locked) {
+        if(studioVideoBindings!=null)studioVideoBindings.validateFirstFrameConfirmation(userId,plan.projectId(),plan.id(),quote.units(),locked);
+        if(studioAssetPlans!=null&&"IMAGE".equals(plan.outputKind()))
+            studioAssetPlans.validateAssetPlanConfirmation(plan.projectId(),plan.id(),quote.units(),locked);
     }
 
     private void guardActiveGeneration(long userId,long projectId) {

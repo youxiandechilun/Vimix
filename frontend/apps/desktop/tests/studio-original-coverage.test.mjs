@@ -14,6 +14,7 @@ const {parseScreenplay,buildStoryboards}=await server.ssrLoadModule("/src/creati
 const {SCRIPT_STYLE_PRESETS}=await server.ssrLoadModule("/src/creation/visual-presets.ts");
 const {useStudioAi}=await server.ssrLoadModule("/src/composables/use-studio-ai.ts");
 const {useStudioSetupFlow}=await server.ssrLoadModule("/src/composables/use-studio-setup-flow.ts");
+const {studioVideoPromptIsCurrent}=await server.ssrLoadModule("/src/creation/studio-video-prompt-source.ts");
 const {modelApi}=await server.ssrLoadModule("/src/api/modules.ts");
 const {ApiError}=await server.ssrLoadModule("/src/api/http.ts");
 const plain=value=>JSON.parse(JSON.stringify(value));
@@ -41,7 +42,11 @@ async function setup(context,overrides={}){
     run:async(id,input,signal)=>{calls.run.push({id,input:plain(input),signal});latest=overrides.run?await overrides.run(input,calls,signal):job(input);return latest;},
     get:async(id,taskId,signal)=>{calls.get.push({id,taskId,signal});return overrides.get?overrides.get(latest,calls,signal):latest;},recent:async(id,signal)=>{calls.recent.push({id,signal});return overrides.recent?overrides.recent(latest,calls):latest?[latest]:[];}};
   const host=mountComposableHost(context,()=>{const ai=useStudioAi({ownerId,projectId,revision,document,transport,preferOriginalAssets:true,pollIntervalMs:0,
-    save:async()=>{calls.save++;revision.value++;return true;},apply:async(application,task)=>{calls.apply.push({application:plain(application),task:plain(task)});if(overrides.applyToDocument)document.value=readStudio({...document.value,assets:application.assets,beats:application.beats,analysedScript:application.sourceScript});}});
+    save:async()=>{calls.save++;revision.value++;return true;},apply:async(application,task)=>{calls.apply.push({application:plain(application),task:plain(task)});if(overrides.applyToDocument){
+      const prompts=new Map((application.videoPrompts??[]).map(item=>[item.id,item]));
+      document.value=readStudio({...document.value,assets:application.assets,beats:application.beats,analysedScript:application.sourceScript,
+        shots:application.shots??document.value.shots.map(shot=>prompts.has(shot.id)?{...shot,...prompts.get(shot.id)}:shot)});
+    }}});
     const images={running:ref(false),hasPending:ref(false),error:ref(""),start:async()=>{calls.images.push("start");return true;},resume:async()=>{calls.images.push("resume");return true;},stop:()=>calls.images.push("stop")};
     const flow=useStudioSetupFlow({ownerId,projectId,document,ready:ref(true),ai,images,onReady:()=>{calls.ready++;}});return{ai,flow};});
   return{...host.state,host,ownerId,projectId,revision,document,calls,storage,async start(){await host.state.ai.show("ASSET_AUDIT");assert.equal(host.state.ai.operation.value,"ORIGINAL_ASSET_COVERAGE");await host.state.ai.start();await flush();}};
@@ -118,7 +123,24 @@ test("完整性轮询迟到后切项目或账号，旧回复不能进入新任�
   for(const change of[s=>{s.projectId.value=9;},s=>{s.ownerId.value=202;}]){const gate=deferred(),s=await setup(context,{run:input=>job(input,{status:"RUNNING",result:null}),get:()=>gate.promise});await s.start();const previous=s.ai.activeJob.value,reading=s.ai.resume(301);await flush();change(s);await flush();gate.resolve({...previous,status:"SUCCEEDED",result:{originalResponse:raw()}});await reading;await flush();assert.equal(s.ai.activeJob.value,null);assert.equal(s.ai.canApply.value,false);assert.equal(s.calls.apply.length,0);assert.equal(s.calls.run.length,1);s.host.unmount();}
 });
 
-test("全片校准setupFlow实际走独立ORIGINAL_ASSET_COVERAGE并应用，完成不附加重排或图片任务",async context=>{
-  const s=await setup(context,{applyToDocument:true});s.document.value.analysedScript=s.document.value.script;s.document.value.storyboardSourceScript=s.document.value.script;s.document.value.beats=parseScreenplay(s.document.value.script).beats;s.document.value.shots=buildStoryboards(s.document.value.beats,{targetDurationSeconds:5});const originalShots=plain(s.document.value.shots);await s.flow.startCalibration();await until(()=>s.calls.ready===1||!!s.flow.error.value,s.flow.error.value);
-  assert.equal(s.flow.error.value,"");assert.equal(s.calls.ready,1);assert.equal(s.calls.run.length,1);assert.equal(s.calls.run[0].input.operation,"ORIGINAL_ASSET_COVERAGE");assert.equal(s.calls.apply.length,1);assert.deepEqual(s.calls.images,[]);assert.deepEqual(s.document.value.shots,originalShots);assert.equal(s.flow.pending.value,false);
+test("全片校准先应用原完整性校对，再独立生成视频正文，完成不附加重排或图片任务",async context=>{
+  let s;
+  s=await setup(context,{applyToDocument:true,run:input=>{
+    if(input.operation==="ORIGINAL_ASSET_COVERAGE")return job(input);
+    assert.equal(input.operation,"VIDEO_PROMPT");assert.equal(s.calls.apply.length,1,"正文请求必须等待完整性结果应用");
+    const source=plain(s.document.value),targetShots=source.shots.filter(shot=>input.targetShotIds.includes(shot.id));
+    return{taskId:302,projectId:8,operation:"VIDEO_PROMPT",clientRequestId:input.clientRequestId,sourceRevision:input.expectedRevision,
+      sourceScript:source.script,status:"SUCCEEDED",textModelId:input.textModelId,priceVersionId:input.priceVersionId,isDev:false,targetShots,
+      result:{shots:targetShots.map(shot=>({id:shot.id,videoPrompt:shot.timeline.map(piece=>`[${piece.startSeconds}–${piece.endSeconds}秒] ${piece.action||piece.dialogue}`).join("\n")})),warnings:[],
+        compatibility:{version:1,origin:"VIMIX_COMPAT",operation:"VIDEO_PROMPT",stage:"VIDEO_PROMPT",videoPromptVersion:1,planningDurationSeconds:15,maxShotDurationSeconds:30,videoCapabilityKnown:false,
+          sourceScope:{assets:source.assets,settings:source.settings,shots:source.shots}}},
+      errorCode:null,errorMessage:null,createdAt:"2026-10-27T12:00:00Z",updatedAt:"2026-10-27T12:01:00Z"};
+  }});
+  s.document.value.analysedScript=s.document.value.script;s.document.value.storyboardSourceScript=s.document.value.script;
+  s.document.value.beats=parseScreenplay(s.document.value.script).beats;s.document.value.shots=buildStoryboards(s.document.value.beats,{targetDurationSeconds:5});
+  const originalShots=plain(s.document.value.shots);await s.flow.startCalibration();await until(()=>s.calls.ready===1||!!s.flow.error.value,s.flow.error.value);
+  assert.equal(s.flow.error.value,"");assert.equal(s.calls.ready,1);assert.deepEqual(s.calls.run.map(call=>call.input.operation),["ORIGINAL_ASSET_COVERAGE","VIDEO_PROMPT"]);
+  assert.deepEqual(s.calls.run[1].input.targetShotIds,originalShots.map(shot=>shot.id));assert.equal(s.calls.apply.length,2);assert.deepEqual(s.calls.images,[]);
+  assert.deepEqual(plain(s.document.value.shots.map(({videoPrompt,videoPromptSourceKey,...shot})=>shot)),originalShots);
+  assert.ok(s.document.value.shots.every(shot=>studioVideoPromptIsCurrent(s.document.value,shot)));assert.equal(s.flow.pending.value,false);
 });

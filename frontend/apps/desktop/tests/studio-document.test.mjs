@@ -26,8 +26,8 @@ const key = (owner, project = 'new') => `vimix.studio.v1:${owner}:${project}`;
 const draft = script => ({ ...emptyStudio(), script });
 const record = (projectId, revision, document = emptyStudio()) => ({ projectId, revision, document, updatedAt: null });
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
-function setup(context, project = ref(null), owner = ref(1)) {
-  const host = mountComposableHost(context, () => useStudioDocument(project, owner));
+function setup(context, project = ref(null), owner = ref(1), draftStore) {
+  const host = mountComposableHost(context, () => useStudioDocument(project, owner, draftStore));
   return { ...host.state, host, project, owner };
 }
 
@@ -223,4 +223,164 @@ test('提交参考ID与提示词来自同一绑定，补充要求不能替代当
   assert.match(plan.shots[0].execution.firstFramePrompt, /主身份 林夏：短发，清晰的面部特征/u);
   assert.match(plan.shots[0].execution.firstFramePrompt, /黄色雨衣/u);
   assert.doesNotMatch(plan.shots[0].execution.firstFramePrompt, /你终于来了|抱歉，让你久等了/u);
+});
+
+
+function asynchronousDraftStore(options={}) {
+  const data=new Map(options.initial??[]),archives=new Map(),writes=[],reads=[],flushes=[],pending=new Set();
+  const store={
+    read(name){reads.push(name);return options.read?options.read(name,data):Promise.resolve(data.get(name)??null);},
+    write(name,raw,archive){
+      const item={name,raw,archive:archive?{...archive}:undefined};writes.push(item);
+      const operation=Promise.resolve().then(()=>options.write?.(item)).then(()=>{if(archive)archives.set(archive.key,archive.raw);data.set(name,raw);});
+      pending.add(operation);void operation.finally(()=>pending.delete(operation)).catch(()=>{});return operation;
+    },
+    async flush(name){flushes.push(name);await Promise.all([...pending]);},
+  };
+  return{store,data,archives,writes,reads,flushes};
+}
+
+test('异步本机读取期间新输入不被迟到草稿覆盖，替换前精确保留旧字节',async context=>{
+  const gate=deferred(),raw=JSON.stringify({baseRevision:5,dirty:true,document:draft('尚未同步的旧本机稿')});
+  const disk=asynchronousDraftStore({initial:[[key(1),raw]],read:()=>gate.promise});
+  const state=setup(context,ref(null),ref(1),disk.store);
+  assert.equal(state.ready.value,false);state.document.value.script='等待期间刚输入的新稿';
+  assert.equal(disk.writes.length,0);assert.equal(state.status.value,'正在读取');
+  gate.resolve(raw);await settle();
+  assert.equal(state.document.value.script,'等待期间刚输入的新稿');assert.equal(state.revision.value,5);assert.equal(state.ready.value,true);
+  assert.equal([...disk.archives.values()][0],raw);assert.equal(JSON.parse(disk.data.get(key(1))).document.script,'等待期间刚输入的新稿');assert.equal(JSON.parse(disk.data.get(key(1))).baseRevision,5);
+  assert.equal(state.localSaving.value,false);assert.equal(state.status.value,'本机已保存');
+});
+
+test('异步快照提交完成前不发PUT，等待期间后续编辑必须先落盘再用当前revision发送',async context=>{
+  const gate=deferred();let blocked=false,held=false;const puts=[];
+  const disk=asynchronousDraftStore({write:async()=>{if(blocked&&!held){held=true;await gate.promise;}}});
+  context.mock.method(http,'get',async()=>record(10,1));
+  context.mock.method(http,'put',async(_path,body)=>{puts.push(structuredClone(body));return record(10,2,body.document);});
+  const state=setup(context,ref(10),ref(1),disk.store);await settle();blocked=true;
+  state.document.value.script='第一版';const saving=state.save();await settle();
+  assert.equal(state.localSaving.value,true);assert.equal(state.status.value,'本机保存中');assert.equal(puts.length,0);
+  state.document.value.script='等待落盘期间的第二版';gate.resolve();assert.equal(await saving,true);
+  assert.equal(puts.length,1);assert.equal(puts[0].expectedRevision,1);assert.equal(puts[0].document.script,'等待落盘期间的第二版');
+  const saved=JSON.parse(disk.data.get(key(1,10)));assert.equal(saved.baseRevision,2);assert.equal(saved.dirty,false);assert.equal(saved.document.script,'等待落盘期间的第二版');
+});
+
+for(const [name,label]of [['QuotaExceededError','配额不足'],['SecurityError','访问被拒绝']])test(`异步${name}明确保留内存稿并阻止PUT，恢复存储后可保存`,async context=>{
+  let fail=false,puts=0;const disk=asynchronousDraftStore({write:async()=>{if(fail)throw new DOMException('isolated storage error',name);}});
+  context.mock.method(http,'get',async()=>record(10,1));context.mock.method(http,'put',async(_path,body)=>{puts++;return record(10,2,body.document);});
+  const state=setup(context,ref(10),ref(1),disk.store);await settle();fail=true;state.document.value.script='存储失败期间保留的作者输入';
+  assert.equal(await state.save(),false);assert.equal(puts,0);assert.ok(state.error.value.includes(label));assert.doesNotMatch(state.error.value,/磁盘已满|磁盘空间/);
+  assert.equal(state.document.value.script,'存储失败期间保留的作者输入');assert.equal(state.dirty.value,true);
+  fail=false;assert.equal(await state.save(),true);assert.equal(puts,1);assert.equal(state.error.value,'');
+});
+
+test('服务端ACK之后本机checkpoint失败不得返回保存成功，重试只补落盘不重复PUT',async context=>{
+  let failAck=true,puts=0;const disk=asynchronousDraftStore({write:async({raw})=>{const value=JSON.parse(raw);if(failAck&&value.baseRevision===2&&!value.dirty)throw new DOMException('quota','QuotaExceededError');}});
+  context.mock.method(http,'get',async()=>record(10,1));context.mock.method(http,'put',async(_path,body)=>{puts++;return record(10,2,body.document);});
+  const state=setup(context,ref(10),ref(1),disk.store);await settle();state.document.value.script='云端已ACK的正文';
+  assert.equal(await state.save(),false);assert.equal(puts,1);assert.equal(state.revision.value,2);assert.equal(state.dirty.value,false);assert.match(state.error.value,/配额不足/);
+  assert.equal(JSON.parse(disk.data.get(key(1,10))).dirty,true);
+  failAck=false;assert.equal(await state.save(),true);assert.equal(puts,1);assert.equal(JSON.parse(disk.data.get(key(1,10))).baseRevision,2);assert.equal(state.error.value,'');
+});
+
+test('旧项目异步存储失败晚到不会覆盖新项目存储错误或清除其保存状态',async context=>{
+  const gate=deferred();let holdOld=false,first=true,failNew=true;
+  const disk=asynchronousDraftStore({write:async({name})=>{
+    if(name===key(1,10)&&holdOld){if(first){first=false;await gate.promise;}throw new DOMException('old quota','QuotaExceededError');}
+    if(name===key(1,20)&&failNew)throw new DOMException('current permission','SecurityError');
+  }});
+  context.mock.method(http,'get',async path=>record(Number(path.match(/projects\/(\d+)/)[1]),1));
+  context.mock.method(http,'put',async(path,body)=>record(Number(path.match(/projects\/(\d+)/)[1]),2,body.document));
+  const state=setup(context,ref(10),ref(1),disk.store);await settle();holdOld=true;state.document.value.script='旧项目尚未落盘';
+  state.project.value=20;await settle();assert.match(state.error.value,/访问被拒绝/);
+  gate.resolve();await settle();assert.equal(state.project.value,20);assert.match(state.error.value,/访问被拒绝/);assert.doesNotMatch(state.error.value,/配额不足/);
+  failNew=false;state.document.value.script='新项目自己的输入';assert.equal(await state.save(),true);assert.equal(state.error.value,'');
+});
+
+test('异步坏原文archive与replace中止时原字节不变，后续成功才同时提交备份和新稿',async context=>{
+  const raw='{exact corrupt original',disk=asynchronousDraftStore({initial:[[key(1),raw]],write:async()=>{if(fail)throw new DOMException('transaction aborted','AbortError');}});let fail=true;
+  const state=setup(context,ref(null),ref(1),disk.store);await settle();state.document.value.script='新编辑';
+  assert.equal(await state.save(),false);assert.equal(disk.data.get(key(1)),raw);assert.equal(disk.archives.size,0);
+  fail=false;assert.equal(await state.save(),true);assert.equal([...disk.archives.values()][0],raw);assert.equal(JSON.parse(disk.data.get(key(1))).document.script,'新编辑');
+});
+
+test('退出订阅等待本机异步落盘及flush，未提交完成不提前允许退出',async context=>{
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'window'),callbacks=new Set(),gate=deferred();let held=false;
+  Object.defineProperty(globalThis,'window',{configurable:true,value:{vimixDesktop:{onBeforeLocalProjectQuit:callback=>{callbacks.add(callback);return()=>callbacks.delete(callback);}}}});
+  context.after(()=>{if(previous)Object.defineProperty(globalThis,'window',previous);else delete globalThis.window;});
+  const disk=asynchronousDraftStore({write:async()=>{if(!held){held=true;await gate.promise;}}});
+  const state=setup(context,ref(null),ref(1),disk.store);await settle();state.document.value.script='退出前必须保存的最后输入';
+  let completed=false;const closing=[...callbacks][0]().then(()=>{completed=true;});await settle();assert.equal(completed,false);
+  gate.resolve();await closing;assert.equal(completed,true);assert.equal(JSON.parse(disk.data.get(key(1))).document.script,'退出前必须保存的最后输入');assert.ok(disk.flushes.includes(key(1)));
+  state.host.unmount();await settle();assert.equal(callbacks.size,0);
+});
+
+
+test('同项目组件快速卸载重挂载等待此前全部作者快照，不读取尚未入store队列的旧版',async context=>{
+  const gate=deferred();let block=false,held=false;const disk=asynchronousDraftStore({write:async()=>{if(block&&!held){held=true;await gate.promise;}}});
+  const first=setup(context,ref(null),ref(1),disk.store);await settle();block=true;
+  first.document.value.script='尚在提交第一版';await settle();first.document.value.script='真正最后一版';first.host.unmount();
+  const reopened=setup(context,ref(null),ref(1),disk.store);await settle();assert.equal(reopened.ready.value,false);
+  gate.resolve();await settle();assert.equal(reopened.document.value.script,'真正最后一版');assert.equal(reopened.dirty.value,true);assert.equal(reopened.ready.value,true);
+});
+
+test('文档验证错误和数据库版本错误保留具体原因，不误报成存储容量故障',async context=>{
+  const disk=asynchronousDraftStore(),state=setup(context,ref(null),ref(1),disk.store);await settle();
+  state.document.value.calibrationRecords=[{taskId:1}];assert.equal(await state.save(),false);assert.match(state.error.value,/全片校准记录/);assert.doesNotMatch(state.error.value,/配额|存储不可用/);
+  const version=asynchronousDraftStore({read:async()=>{throw new DOMException('创作草稿数据库正在升级，请关闭旧版本窗口后重试','VersionError');}});
+  const other=setup(context,ref(null),ref(2),version.store);await settle();assert.match(other.error.value,/正在升级.*关闭旧版本窗口/);
+});
+
+
+test('未编辑时异步读取尚未完成就切项目，不把空占位稿写回旧项目',async context=>{
+  const gate=deferred(),raw=JSON.stringify({baseRevision:7,dirty:true,document:draft('旧项目唯一的未同步本机稿')});
+  const disk=asynchronousDraftStore({initial:[[key(1,10),raw]],read:(name,data)=>name===key(1,10)?gate.promise:Promise.resolve(data.get(name)??null)});
+  context.mock.method(http,'get',async path=>record(Number(path.match(/projects\/(\d+)/)[1]),3,draft('新项目云端稿')));
+  const state=setup(context,ref(10),ref(1),disk.store);assert.equal(state.document.value.script,'');
+  state.project.value=20;await settle();gate.resolve(raw);await settle();
+  assert.equal(state.document.value.script,'新项目云端稿');assert.equal(disk.data.get(key(1,10)),raw);
+  assert.equal(disk.writes.some(item=>item.name===key(1,10)),false);assert.equal(disk.archives.size,0);
+});
+
+test('未编辑时异步读取尚未完成就卸载，不写空占位也不备份替换旧原文',async context=>{
+  const gate=deferred(),raw=JSON.stringify({baseRevision:4,dirty:true,document:draft('关闭页面前尚未读出的本机正文')});
+  const disk=asynchronousDraftStore({initial:[[key(1),raw]],read:()=>gate.promise});
+  const state=setup(context,ref(null),ref(1),disk.store);state.host.unmount();gate.resolve(raw);await settle();
+  assert.equal(disk.data.get(key(1)),raw);assert.equal(disk.writes.length,0);assert.equal(disk.archives.size,0);
+});
+
+test('无输入的退出flush等待读取且不写占位，读取失败同样保留原raw并拒绝成功',async context=>{
+  for(const fails of [false,true]){
+    const gate=deferred(),raw=JSON.stringify({baseRevision:6,dirty:true,document:draft('必须逐字保留的原本机正文')});
+    const disk=asynchronousDraftStore({initial:[[key(1),raw]],read:()=>gate.promise}),state=setup(context,ref(null),ref(1),disk.store);
+    let completed=false;const flushing=state.flushLocal().then(result=>{completed=true;return result;});await settle();assert.equal(completed,false);state.host.unmount();
+    if(fails)gate.reject(new DOMException('read access denied','SecurityError'));else gate.resolve(raw);
+    assert.equal(await flushing,!fails);await settle();
+    assert.equal(disk.data.get(key(1)),raw);assert.equal(disk.writes.length,0);assert.equal(disk.archives.size,0);
+  }
+});
+
+
+test('离开创作页后旧退出回调继续等待待写稿，全部提交后才解除订阅且不再journal',async context=>{
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'window'),callbacks=new Set(),gate=deferred();let held=false;
+  Object.defineProperty(globalThis,'window',{configurable:true,value:{vimixDesktop:{onBeforeLocalProjectQuit:callback=>{callbacks.add(callback);return()=>callbacks.delete(callback);}}}});
+  context.after(()=>{if(previous)Object.defineProperty(globalThis,'window',previous);else delete globalThis.window;});
+  const disk=asynchronousDraftStore({write:async()=>{if(!held){held=true;await gate.promise;}}});
+  const state=setup(context,ref(null),ref(1),disk.store);await settle();state.document.value.script='离页后仍必须保存的最后输入';await settle();state.host.unmount();
+  assert.equal(callbacks.size,1);let completed=false;const quitting=[...callbacks][0]().then(()=>{completed=true;});await settle();assert.equal(completed,false);
+  gate.resolve();await quitting;await settle();
+  assert.equal(JSON.parse(disk.data.get(key(1))).document.script,'离页后仍必须保存的最后输入');assert.equal(disk.writes.length,2);assert.equal(callbacks.size,0);
+});
+
+test('离页后的落盘失败持续拒绝退出，同稿重新挂载显式保存成功才解除旧失败回调',async context=>{
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'window'),callbacks=new Set(),gate=deferred();let held=false,fail=true;
+  Object.defineProperty(globalThis,'window',{configurable:true,value:{vimixDesktop:{onBeforeLocalProjectQuit:callback=>{callbacks.add(callback);return()=>callbacks.delete(callback);}}}});
+  context.after(()=>{if(previous)Object.defineProperty(globalThis,'window',previous);else delete globalThis.window;});
+  const disk=asynchronousDraftStore({write:async()=>{if(!held){held=true;await gate.promise;}if(fail)throw new DOMException('write failed','QuotaExceededError');}});
+  const state=setup(context,ref(null),ref(1),disk.store);await settle();state.document.value.script='需要重试保存的作者输入';await settle();state.host.unmount();
+  assert.equal(callbacks.size,1);const retired=[...callbacks][0],quitting=retired();gate.resolve();await assert.rejects(quitting,/本机草稿未能保存/);
+  assert.equal(callbacks.has(retired),true);await assert.rejects(retired(),/本机草稿未能保存/);
+  fail=false;const reopened=setup(context,ref(null),ref(1),disk.store);await settle();assert.equal(callbacks.has(retired),true);reopened.document.value.script='需要重试保存的作者输入';assert.equal(await reopened.save(),true);await settle();
+  assert.equal(callbacks.has(retired),false);assert.equal(callbacks.size,1);assert.equal(JSON.parse(disk.data.get(key(1))).document.script,'需要重试保存的作者输入');
+  reopened.host.unmount();await settle();assert.equal(callbacks.size,0);
 });

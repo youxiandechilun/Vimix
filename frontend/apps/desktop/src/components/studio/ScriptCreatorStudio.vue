@@ -12,6 +12,7 @@ const props = withDefaults(defineProps<{
   disabled?: boolean;
   status?: string;
   error?: string;
+  warnings?: string[];
 }>(), { brief: () => defaultScriptCreationBrief(), busy: false, recommending: false, recommended: false, disabled: false, status: "", error: "" });
 const emit = defineEmits<{
   "update:modelValue": [value: string];
@@ -82,6 +83,10 @@ function recommend() {
 
       <section class="screenplay-panel" aria-label="创作剧本编辑区">
         <header class="screenplay-heading"><div><h3>剧本</h3><span>{{ modelValue.trim() ? '可以直接修改，满意后进入下一步' : '生成后在这里查看和编辑' }}</span></div><span class="script-length">{{ scriptLength }} / 50,000</span></header>
+        <details v-if="warnings?.length" class="screenplay-warnings" :open="warnings.length===1">
+          <summary>剧本创作提示（{{ warnings.length }}）</summary>
+          <ul><li v-for="(warning,index) in warnings" :key="index">{{ warning }}</li></ul>
+        </details>
         <textarea class="screenplay-input" :value="modelValue" :disabled="formLocked" maxlength="50000" aria-label="创作剧本文本" placeholder="剧本会包含场景、人物动作与角色对白。&#10;&#10;你也可以直接在这里写下或粘贴自己的剧本。" @input="editScript" />
         <footer class="screenplay-actions"><span>下一步继续完善角色、场景和物品设定</span><button type="button" class="btn primary" :disabled="formLocked || !modelValue.trim()" @click="emit('next')">使用剧本并继续<VIcon name="arrow-right" :size="16" /></button></footer>
       </section>
@@ -97,6 +102,9 @@ function recommend() {
 .creator-heading>.btn { flex:none; }
 .creator-workspace { flex:1; min-height:0; display:grid; grid-template-columns:minmax(310px, 39%) minmax(0, 1fr); gap:20px; }
 .brief-panel, .screenplay-panel { min-height:0; min-width:0; display:flex; flex-direction:column; border:1px solid var(--border); border-radius:12px; background:var(--surface); overflow:hidden; }
+.screenplay-warnings { flex:none; max-height:25%; overflow:auto; padding:8px 20px; font-size:12px; line-height:1.6; color:var(--muted); border-bottom:1px solid var(--border); }
+.screenplay-warnings summary { cursor:pointer; color:var(--text); }
+.screenplay-warnings ul { margin:6px 0 2px; padding-left:20px; }
 .brief-scroll { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; padding:20px; display:flex; flex-direction:column; gap:17px; scrollbar-width:none; }
 .brief-scroll::-webkit-scrollbar { display:none; }
 .brief-field { display:flex; flex-direction:column; gap:7px; min-width:0; font-size:12px; color:var(--text-2); }

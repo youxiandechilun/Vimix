@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, ref, watch, type Ref } from "vue";
 import { getToken, errorMessage } from "@/api/http";
-import { missingAssetGenerationOrder, assetWorkflowSignature, assetWorkflowSignatureMatches, assetWorkflowGeneratedResultMatches,hasAssetImage, hasFinishedAssetImage, assetIsLocked } from "@/creation/asset-workflow";
+import { assetImageInputIssue, missingAssetGenerationOrder, assetWorkflowSignature, assetWorkflowSignatureMatches, assetWorkflowGeneratedResultMatches,hasAssetImage, hasFinishedAssetImage, assetIsLocked } from "@/creation/asset-workflow";
 import type { CreationAsset } from "@/creation/types";
 import type { StudioDocument } from "@/creation/studio-document";
 import type { Asset } from "@/types/content";
@@ -21,6 +21,7 @@ interface Generation {
   verifyingIds?: Readonly<Ref<string[]>>;
   recoverable?: Readonly<Ref<boolean>>;
   recoveryBlocked?: Readonly<Ref<boolean>>;
+  latestFailures?: Readonly<Ref<Record<string,{errorCode:string|null;reason:string;taskId:number}>>>;
   recoverMissingResults?(automatic?:boolean):Promise<boolean>;
 }
 export interface StudioAssetPipelineOptions {
@@ -108,6 +109,8 @@ export function useStudioAssetPipeline(options: StudioAssetPipelineOptions) {
     for (const item of value.items) {
       const asset = options.document.value.assets.find(asset => asset.id === item.id);
       if (!asset || !assetWorkflowSignatureMatches(asset,item.signature)) throw Error("队列中的设定已变化，原生成结果已保留，请先核实。");
+      const issue = item.state !== "DONE" && assetImageInputIssue(asset);
+      if (issue) throw Error(issue);
     }
   }
   function schedule() {
@@ -204,7 +207,7 @@ export function useStudioAssetPipeline(options: StudioAssetPipelineOptions) {
       for (const id of Object.keys(results.value)) {
         const asset=options.document.value.assets.find(asset=>asset.id===id);
         const candidate=results.value[id];
-        if (!asset || !candidate || assetIsLocked(asset) || hasFinishedAssetImage(asset)&&asset.imageSource!=="GENERATED" || asset.imageCandidateId===candidate.candidateId) continue;
+        if (!asset || !candidate || assetImageInputIssue(asset) || assetIsLocked(asset) || hasFinishedAssetImage(asset)&&asset.imageSource!=="GENERATED" || asset.imageCandidateId===candidate.candidateId) continue;
         const signature=assetWorkflowSignature(asset),result=await options.generation.adoptResult(asset);
         if (!check()) return;
         const now=options.document.value.assets.find(asset=>asset.id===id);
@@ -268,10 +271,12 @@ export function useStudioAssetPipeline(options: StudioAssetPipelineOptions) {
   const activity = computed(() => (journal.value?.items ?? []).flatMap(item => {
     const asset = options.document.value.assets.find(asset => asset.id === item.id);
     if (!asset) return [];
-    const state = item.state === "DONE" ? "DONE" : options.generation.verifyingIds?.value.includes(item.id)||options.generation.recoverable?.value&&options.generation.recoveryBlocked?.value ? "VERIFYING" : options.generation.finishedWithoutResultIds.value.includes(item.id) ? "FAILED"
+    const state = item.state === "DONE" ? "DONE" : options.generation.verifyingIds?.value.includes(item.id) ? "VERIFYING" : options.generation.finishedWithoutResultIds.value.includes(item.id) ? "FAILED"
       : results.value[item.id] ? "FILLING" : options.generation.generatingIds.value.includes(item.id) ? "RUNNING"
       : item.state === "QUEUED" ? "QUEUED" : running.value ? "VERIFYING" : "PAUSED";
-    return [{ id: asset.id, kind: asset.kind, name: asset.name, description: asset.description, state }];
+    const failure=state==="FAILED"?options.generation.latestFailures?.value[item.id]:undefined;
+    const detail=failure?.reason??(state==="VERIFYING"?"上游处理结果尚未确认，正在核实原请求；确认前不会重复生成。":undefined);
+    return [{ id: asset.id, kind: asset.kind, name: asset.name, description: asset.description, state,...(detail?{detail}:{}) }];
   }));
   async function resume(): Promise<boolean> {
     if (running.value || driving || !hasPending.value || storageBlocked.value) return false;
@@ -336,7 +341,7 @@ export function useStudioAssetPipeline(options: StudioAssetPipelineOptions) {
     if(journal.value)reconcileCompleted(journal.value);
   }, { immediate: true, flush: "sync" });
   watch([options.generation.availableResults, options.generation.generatingIds, options.generation.finishedWithoutResultIds, options.generation.busy,
-    ()=>options.generation.verifyingIds?.value??[],()=>options.generation.recoverable?.value??false,()=>options.generation.recoveryBlocked?.value??false],
+    ()=>options.generation.verifyingIds?.value??[],()=>options.generation.latestFailures?.value??{},()=>options.generation.recoverable?.value??false,()=>options.generation.recoveryBlocked?.value??false],
     () => { queueMicrotask(() => {if(!driving&&journal.value)reconcileCompleted(journal.value); if(running.value)void drive();else if(options.autoFill)void fillCompleted(); }); }, { deep: true });
   watch(options.document, () => { queueMicrotask(() => {if(!driving&&journal.value)reconcileCompleted(journal.value); if(running.value)void drive();else if(options.autoFill)void fillCompleted(); }); }, { deep: true });
   watch(()=>options.ready?.value,()=>{if(!driving&&journal.value)reconcileCompleted(journal.value);});

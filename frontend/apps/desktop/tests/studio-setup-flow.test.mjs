@@ -9,7 +9,9 @@ after(() => server.close());
 const { useStudioSetupFlow } = await server.ssrLoadModule("/src/composables/use-studio-setup-flow.ts");
 const { emptyStudio } = await server.ssrLoadModule("/src/creation/studio-document.ts");
 const { parseScreenplay, buildStoryboards } = await server.ssrLoadModule("/src/creation/algorithms.ts");
+const { attachCompatibleStoryboardState } = await server.ssrLoadModule("/src/creation/compatible-storyboard.ts");
 const { assetWorkflowSignature } = await server.ssrLoadModule("/src/creation/asset-workflow.ts");
+const { bindStudioVideoPrompts,studioVideoPromptIsCurrent } = await server.ssrLoadModule("/src/creation/studio-video-prompt-source.ts");
 const flush = async () => { for (let index = 0; index < 8; index++) await settle(); };
 const waitFor = async predicate => { for (let index = 0; index < 100 && !predicate(); index++) await flush(); assert.equal(!!predicate(), true); };
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
@@ -23,16 +25,17 @@ async function setup(context, overrides = {}) {
   } });
   context.after(() => { if (previous) Object.defineProperty(globalThis, "localStorage", previous); else delete globalThis.localStorage; });
   const ownerId = ref(1), projectId = ref(8), ready = ref(true), document = ref({ ...emptyStudio(), script: "林夏打开信封，走出咖啡店。", ...(overrides.document ?? {}) });
-  const calls = { show: [], showPresentations:[], start: [], apply: [], resume: [], recover: 0, close: 0, newRequest: 0, imageStart: 0, imageResume: 0, imageStop: 0, ready: 0, errors: [],clearedErrors:[] };
-  const jobs = new Map(overrides.jobs ?? []); let selectedOperation = "ASSETS", taskSequence = 100;
+  const calls = { show: [], showTargets:[], showPresentations:[], start: [], apply: [], resume: [], recover: 0, close: 0, newRequest: 0, imageStart: 0, imageResume: 0, imageStop: 0, ready: 0, errors: [],clearedErrors:[] };
+  const jobs = new Map(overrides.jobs ?? []); let selectedOperation = "ASSETS", selectedTargets=[],taskSequence = 100;
   const ai = {
     activeJob: ref(null), applying: ref(false), starting:ref(false),launching:ref(false),locked:ref(false),receiptBlocked:ref(false),currentAppliedStoryboard:ref(null),recentJobs:ref([]),preparingResult: ref(false), canApply: ref(true), uncertain: ref(false), error: ref(""), resultError: ref(""), canStart: ref(overrides.canStart ?? true), appliedTaskIds: ref(new Set(overrides.appliedIds??[])),
-    async show(operation,_target,presentation) { calls.show.push(operation);calls.showPresentations.push(presentation); selectedOperation = operation; ai.activeJob.value = null;
+    async show(operation,_target,presentation) { calls.show.push(operation);calls.showTargets.push(_target);calls.showPresentations.push(presentation); selectedOperation = operation;selectedTargets=Array.isArray(_target)?[..._target]:[]; ai.activeJob.value = null;
       if (overrides.show) await overrides.show(operation, ai); },
     async start() { calls.start.push(selectedOperation);
       assert.ok(storage.has(journalKey), "the flow must be durable before starting AI");
       if (overrides.start) return overrides.start(selectedOperation, ai, jobs);
-      const job = { taskId: ++taskSequence, projectId: projectId.value, operation: selectedOperation, sourceScript: document.value.script, status: "RUNNING" };
+      const job = { taskId: ++taskSequence, projectId: projectId.value, operation: selectedOperation, sourceScript: document.value.script, status: "RUNNING",
+        ...(selectedOperation==="VIDEO_PROMPT"?{targetShots:JSON.parse(JSON.stringify(document.value.shots.filter(shot=>selectedTargets.includes(shot.id))))}:{}) };
       jobs.set(job.taskId, job); ai.activeJob.value = job; },
     async resume(taskId) { calls.resume.push(taskId); if (overrides.resume) return overrides.resume(taskId, ai, jobs); ai.activeJob.value = jobs.get(taskId) ?? null; },
     async recover() { calls.recover++; if (overrides.recover) return overrides.recover(ai, jobs); },
@@ -205,7 +208,7 @@ function makeCalibratable(state) {
   state.document.value.shots = buildStoryboards(parsed.beats, { targetDurationSeconds: 5 });
 }
 
-test("全片校准按AUDIT应用再DETAIL应用后READY，始终不识别ASSETS或启动图片生成", async context => {
+test("全片校准按AUDIT、DETAIL、独立视频提示词顺序应用后READY，始终不识别ASSETS或启动图片生成", async context => {
   const state = await setup(context); makeCalibratable(state);
   await state.flow.startCalibration(); await state.flow.startCalibration();
   assert.deepEqual(state.calls.start, ["ASSET_AUDIT"]); assert.equal(state.calls.ready, 0); assert.equal(state.calls.imageStart, 0);
@@ -213,12 +216,15 @@ test("全片校准按AUDIT应用再DETAIL应用后READY，始终不识别ASSETS�
   state.completeAi(); await waitFor(() => state.ai.activeJob.value?.operation === "STORYBOARD_DETAIL");
   assert.deepEqual(state.calls.apply, [["ASSET_AUDIT", 101]]); assert.deepEqual(state.calls.start, ["ASSET_AUDIT", "STORYBOARD_DETAIL"]);
   assert.equal(JSON.parse(state.storage.get(journalKey)).stage, "DETAIL"); assert.equal(state.calls.ready, 0);
+  state.completeAi();await waitFor(()=>state.ai.activeJob.value?.operation==="VIDEO_PROMPT");
+  assert.equal(state.calls.ready,0);assert.equal(JSON.parse(state.storage.get(journalKey)).stage,"PROMPTS");
+  assert.deepEqual(state.calls.showTargets.at(-1),state.document.value.shots.map(shot=>shot.id));
   state.completeAi(); await waitFor(() => state.calls.ready === 1);
-  assert.deepEqual(state.calls.apply, [["ASSET_AUDIT", 101], ["STORYBOARD_DETAIL", 102]]);
+  assert.deepEqual(state.calls.apply, [["ASSET_AUDIT", 101], ["STORYBOARD_DETAIL", 102],["VIDEO_PROMPT",103]]);
   assert.equal(state.flow.running.value, false); assert.equal(state.flow.pending.value, false);
   assert.equal(JSON.parse(state.storage.get(journalKey)).stage, "READY"); assert.match(state.flow.status.value, /全片校准已完成/);
   assert.equal(state.calls.imageStart, 0); assert.equal(state.calls.imageResume, 0); assert.equal(state.calls.start.includes("ASSETS"), false);
-  await flush(); assert.equal(state.calls.ready, 1); assert.equal(state.calls.start.length, 2);
+  await flush(); assert.equal(state.calls.ready, 1); assert.equal(state.calls.start.length, 3);
 });
 
 test("恢复校准中的UNKNOWN校对任务只读取原taskId，成功后才启动一次DETAIL", async context => {
@@ -272,27 +278,113 @@ function storyboardSource(state, withShots = false) {
  state.document.value={...state.document.value,analysedScript:state.document.value.script,beats:[{id:"b",kind:"dialogue",text:"你好",sceneName:"咖啡店",sourceOrder:0}],
   assets:[{id:"lin",kind:"character",name:"林夏",description:"用户人物",assetId:9,imageUrl:"/owned.png",imageSource:"LIBRARY"},
    {id:"cafe",kind:"scene",name:"咖啡店",description:"用户场景"},{id:"letter",kind:"prop",name:"信",description:"用户信件"}],
-  shots:withShots?[{id:"old",title:"原分镜必须保留"}]:[]};
+  shots:withShots?[{id:"old",title:"原分镜必须保留"}]:[],
+  storyboardSourceScript:withShots?state.document.value.script:""};
 }
 function finishSettingImages(state) {
  state.document.value={...state.document.value,assets:state.document.value.assets.map((asset,index)=>asset.assetId?asset:{...asset,assetId:20+index,imageUrl:`/actual-${index}.png`,imageSource:"GENERATED"})};
  state.images.running.value=false;state.images.hasPending.value=false;
 }
 
-test("AI一键重新生成已有分镜会进入BOARD，校验通过后自动应用并保留文字流程",async context=>{
+const clone=value=>JSON.parse(JSON.stringify(value));
+const shotStructure=shots=>shots.map(({videoPrompt:_body,videoPromptSourceKey:_source,...shot})=>shot);
+function acceptedShot(document,id,order=1){
+ return clone({...buildStoryboards(document.beats,{targetDurationSeconds:6})[0],id,order,title:`AI镜头${order}`,
+  sceneName:"咖啡店",characters:["林夏"],characterLooks:{},camera:"固定机位"});
+}
+function applyVideoPrompt(job,document){
+ const ids=new Set(job.targetShots.map(shot=>shot.id));
+ const next=document.value.shots.map(shot=>ids.has(shot.id)?{...shot,videoPrompt:`[0–${shot.durationSeconds}秒] 林夏在咖啡店完成本镜动作。`}:shot);
+ const bound=new Map(bindStudioVideoPrompts({...document.value,shots:next},next.filter(shot=>ids.has(shot.id))).map(shot=>[shot.id,shot]));
+ document.value={...document.value,shots:next.map(shot=>bound.get(shot.id)??shot)};
+}
+
+test("分镜应用完成后才冻结缺失或过时正文的镜头，独立提示词成功再READY",async context=>{
+ const boardGate=deferred();
  const state=await setup(context,{apply:async(job,document)=>{
-  assert.equal(job.operation,"STORYBOARD");
-  document.value={...document.value,shots:[{id:"new",title:"AI新分镜"}]};return true;
+  if(job.operation==="STORYBOARD"){
+   await boardGate.promise;
+   const shots=[acceptedShot(document.value,"new",1),{...acceptedShot(document.value,"manual",2),promptOverride:true,prompt:"用户手写全文"},
+    {...acceptedShot(document.value,"current",3),videoPrompt:"已经有效的AI正文"},{...acceptedShot(document.value,"stale",4),videoPrompt:"已过时的AI正文"}];
+   const source={...document.value,shots};source.shots=bindStudioVideoPrompts(source,shots);
+   source.shots[3]={...source.shots[3],camera:"从新的机位固定观察"};document.value=source;
+  }else applyVideoPrompt(job,document);
+  return true;
+ }});
+ storyboardSource(state,true);finishSettingImages(state);
+ await state.flow.startStoryboard({regenerate:true,planOnly:true});
+ assert.deepEqual(state.calls.start,["STORYBOARD"]);assert.equal(JSON.parse(state.storage.get(journalKey)).videoPromptStage,true);
+ state.completeAi();await flush();assert.equal(state.ai.applying.value,true);
+ assert.deepEqual(state.calls.start,["STORYBOARD"],"模型成功但分镜尚未应用时不得启动提示词阶段");assert.equal(state.calls.ready,0);
+ boardGate.resolve();await waitFor(()=>state.ai.activeJob.value?.operation==="VIDEO_PROMPT");
+ assert.deepEqual(state.calls.start,["STORYBOARD","VIDEO_PROMPT"]);assert.deepEqual(state.calls.showTargets.at(-1),["new","stale"]);
+ assert.deepEqual(state.ai.activeJob.value.targetShots.map(shot=>shot.id),["new","stale"]);
+ assert.equal(state.ai.activeJob.value.targetShots[1].camera,"从新的机位固定观察");
+ assert.equal(state.calls.ready,0);assert.match(state.flow.status.value,/根据分镜生成视频提示词/);
+ const before=clone(shotStructure(state.document.value.shots));state.completeAi();await waitFor(()=>state.calls.ready===1);
+ assert.deepEqual(shotStructure(state.document.value.shots),before,"独立提示词阶段不能重写镜头结构");
+ assert.ok(state.document.value.shots.filter(shot=>!shot.promptOverride).every(shot=>studioVideoPromptIsCurrent(state.document.value,shot)));
+ assert.equal(state.document.value.shots[1].prompt,"用户手写全文");assert.equal(state.document.value.shots[2].videoPrompt,"已经有效的AI正文");
+ assert.deepEqual(state.calls.apply,[["STORYBOARD",101],["VIDEO_PROMPT",102]]);assert.equal(state.calls.imageStart,0);
+ assert.equal(state.flow.pending.value,false);assert.match(state.flow.status.value,/分镜与视频提示词已完成/);
+});
+
+test("独立提示词进行中暂停，迟到成功只保留，继续核实原task后只应用一次",async context=>{
+ const state=await setup(context,{apply:async(job,document)=>{
+  if(job.operation==="STORYBOARD")document.value={...document.value,shots:[acceptedShot(document.value,"new")]};else applyVideoPrompt(job,document);
+  return true;
+ }});
+ storyboardSource(state);await state.flow.startStoryboard({planOnly:true,regenerate:true});state.completeAi();
+ await waitFor(()=>state.ai.activeJob.value?.operation==="VIDEO_PROMPT");const original=clone(state.ai.activeJob.value),before=clone(state.document.value.shots);
+ state.flow.stop();state.completeAi();await flush();
+ assert.equal(state.calls.ready,0);assert.deepEqual(state.calls.apply,[["STORYBOARD",101]]);assert.deepEqual(state.document.value.shots,before);
+ assert.equal(JSON.parse(state.storage.get(journalKey)).taskId,original.taskId);
+ await state.flow.resume();await waitFor(()=>state.calls.ready===1);
+ assert.deepEqual(state.calls.start,["STORYBOARD","VIDEO_PROMPT"]);assert.ok(state.calls.resume.every(id=>id===original.taskId));
+ assert.deepEqual(state.calls.apply,[["STORYBOARD",101],["VIDEO_PROMPT",original.taskId]]);
+ assert.ok(studioVideoPromptIsCurrent(state.document.value,state.document.value.shots[0]));
+ await flush();assert.equal(state.calls.ready,1);assert.equal(state.calls.apply.length,2);
+});
+
+test("视频提示词失败保留已应用分镜，恢复只读取同一任务而不重新分镜或重复收费",async context=>{
+ const state=await setup(context,{apply:async(job,document)=>{
+  if(job.operation==="STORYBOARD")document.value={...document.value,shots:[acceptedShot(document.value,"new")]};return true;
+ }});
+ storyboardSource(state);await state.flow.startStoryboard({planOnly:true,regenerate:true});state.completeAi();
+ await waitFor(()=>state.ai.activeJob.value?.operation==="VIDEO_PROMPT");const promptId=state.ai.activeJob.value.taskId,before=clone(state.document.value.shots);
+ state.ai.activeJob.value={...state.ai.activeJob.value,errorMessage:"视频提示词未通过原句覆盖校验"};state.completeAi("FAILED");
+ await waitFor(()=>!state.flow.running.value);assert.match(state.flow.error.value,/原句覆盖校验/);
+ assert.equal(JSON.parse(state.storage.get(journalKey)).stage,"PROMPTS");assert.equal(state.calls.ready,0);
+ await state.flow.resume();await waitFor(()=>!state.flow.running.value);
+ assert.deepEqual(state.calls.resume,[promptId]);assert.deepEqual(state.calls.start,["STORYBOARD","VIDEO_PROMPT"]);
+ assert.deepEqual(state.calls.apply,[["STORYBOARD",101]]);assert.deepEqual(state.document.value.shots,before);assert.equal(state.calls.ready,0);
+});
+
+test("旧无提示词阶段标志的分镜恢复仍按旧授权收尾，不新增VIDEO_PROMPT任务",async context=>{
+ const sourceScript="林夏打开信封，走出咖啡店。",prior={taskId:77,projectId:8,operation:"STORYBOARD",sourceScript,status:"SUCCEEDED"};
+ const state=await setup(context,{initialStorage:[[journalKey,JSON.stringify({version:1,flow:"STORYBOARD",stage:"BOARD",sourceScript,taskId:77,state:"RUNNING",waitingForStart:false})]],jobs:[[77,prior]],
+  apply:async(job,document)=>{document.value={...document.value,shots:[acceptedShot(document.value,"legacy")]};return true;}});
+ storyboardSource(state);await state.flow.restorePending();await flush();
+ assert.deepEqual(state.calls.resume,[77]);assert.deepEqual(state.calls.start,[]);assert.deepEqual(state.calls.apply,[["STORYBOARD",77]]);
+ assert.equal(state.flow.pending.value,false);assert.match(state.flow.status.value,/分镜已完成/);assert.doesNotMatch(state.flow.status.value,/视频提示词已完成/);
+ assert.equal(state.document.value.shots[0].videoPrompt,undefined);assert.equal(state.calls.ready,1);
+});
+
+test("AI一键重做先应用新分镜，再为新镜头单独生成视频提示词",async context=>{
+ const state=await setup(context,{apply:async(job,document)=>{
+  if(job.operation==="STORYBOARD")document.value={...document.value,shots:[{id:"new",title:"AI新分镜"}]};return true;
  }});
  storyboardSource(state,true);finishSettingImages(state);
  await state.flow.startStoryboard({regenerate:true});
  assert.equal(JSON.parse(state.storage.get(journalKey)).stage,"BOARD");
  assert.deepEqual(state.calls.show,["STORYBOARD"]);assert.deepEqual(state.calls.start,["STORYBOARD"]);
  assert.equal(state.calls.ready,0);assert.equal(state.document.value.shots[0].id,"old","未完成前保留原分镜");
+ state.completeAi();await waitFor(()=>state.ai.activeJob.value?.operation==="VIDEO_PROMPT");
+ assert.equal(state.calls.ready,0);assert.deepEqual(state.calls.showTargets.at(-1),["new"]);
  state.completeAi();await waitFor(()=>state.calls.ready===1);
- assert.deepEqual(state.calls.apply,[["STORYBOARD",101]]);assert.equal(state.document.value.shots[0].id,"new");
+ assert.deepEqual(state.calls.apply,[["STORYBOARD",101],["VIDEO_PROMPT",102]]);assert.equal(state.document.value.shots[0].id,"new");
  assert.equal(state.calls.imageStart,0);assert.equal(state.calls.imageResume,0);assert.equal(state.flow.pending.value,false);
- await flush();assert.equal(state.calls.apply.length,1);assert.equal(state.calls.ready,1);
+ await flush();assert.equal(state.calls.apply.length,2);assert.equal(state.calls.ready,1);
 });
 
 test("纯文字一键分镜不要求设定图齐全，也不启动图片队列",async context=>{
@@ -301,8 +393,9 @@ test("纯文字一键分镜不要求设定图齐全，也不启动图片队列",
  await state.flow.startStoryboard({regenerate:true,planOnly:true});
  assert.equal(JSON.parse(state.storage.get(journalKey)).stage,"BOARD");
  assert.deepEqual(state.calls.start,["STORYBOARD"]);assert.equal(state.calls.imageStart,0);
- state.completeAi();await waitFor(()=>state.calls.ready===1);
- assert.deepEqual(state.calls.apply,[["STORYBOARD",101]]);assert.equal(state.calls.imageStart,0);assert.equal(state.calls.imageResume,0);
+ state.completeAi();await waitFor(()=>state.ai.activeJob.value?.operation==="VIDEO_PROMPT");
+ assert.deepEqual(state.calls.start,["STORYBOARD","VIDEO_PROMPT"]);state.completeAi();await waitFor(()=>state.calls.ready===1);
+ assert.deepEqual(state.calls.apply,[["STORYBOARD",101],["VIDEO_PROMPT",102]]);assert.equal(state.calls.imageStart,0);assert.equal(state.calls.imageResume,0);
  assert.equal(state.flow.destination.value,"storyboard");assert.equal(state.flow.pending.value,false);
 });
 
@@ -316,12 +409,23 @@ test("第三步明确补图只启动图片队列，真实回填后自动编排�
  state.completeAi();await waitFor(()=>state.calls.ready===1);assert.equal(state.flow.pending.value,false);
 });
 
-test("已有分镜先补缺图再进入，原镜头不重排也不发文字任务",async context=>{
+test("已有分镜先补缺图再仅生成视频提示词，原镜头不重排",async context=>{
  const state=await setup(context);storyboardSource(state,true);const shots=JSON.stringify(state.document.value.shots);
  await state.flow.startStoryboard({generateMissingImages:true});assert.equal(JSON.parse(state.storage.get(journalKey)).imagesThen,"READY");
- finishSettingImages(state);await waitFor(()=>state.calls.ready===1);
- assert.deepEqual(state.calls.start,[]);assert.deepEqual(state.calls.show,[]);assert.equal(JSON.stringify(state.document.value.shots),shots);
+ finishSettingImages(state);await waitFor(()=>state.ai.activeJob.value?.operation==="VIDEO_PROMPT");
+ assert.equal(state.calls.ready,0);assert.deepEqual(state.calls.showTargets.at(-1),["old"]);
+ state.completeAi();await waitFor(()=>state.calls.ready===1);
+ assert.deepEqual(state.calls.start,["VIDEO_PROMPT"]);assert.deepEqual(state.calls.show,["VIDEO_PROMPT"]);assert.equal(JSON.stringify(state.document.value.shots),shots);
  assert.equal(state.flow.destination.value,"storyboard");assert.equal(state.calls.imageStart,1);
+});
+
+test("过期分镜不能作为当前剧本的分镜沿用",async context=>{
+ const state=await setup(context);storyboardSource(state,true);
+ state.document.value.storyboardSourceScript="上一部剧本";
+ finishSettingImages(state);
+ await state.flow.startStoryboard();
+ assert.deepEqual(state.calls.start,["STORYBOARD"]);
+ assert.equal(state.calls.ready,0);
 });
 
 test("补图接分镜跨刷新只恢复PAUSED，用户继续原队列后按原意图进入",async context=>{
@@ -416,6 +520,42 @@ test("未配置文字模型时显示等待选择，用户启动前不自动提�
  assert.equal(state.flow.status.value,"等待选择文字模型");assert.deepEqual(state.calls.start,[]);
  state.ai.canStart.value=true;await state.ai.start();await flush();
  assert.equal(state.calls.start.length,1);assert.equal(state.flow.running.value,true);
+});
+test("分镜报价明确拒绝时暂停并显示原因，修订剧本后只有再次操作才可提交",async context=>{
+ const reason="原句对白最低需要 13 秒，超过目标 12 秒";
+ let state;
+ state=await setup(context,{start:(operation,ai,jobs)=>{
+  if(state.calls.start.length===1){ai.error.value=reason;return;}
+  const job={taskId:201,projectId:8,operation,sourceScript:state.document.value.script,status:"RUNNING"};
+  jobs.set(job.taskId,job);ai.activeJob.value=job;
+ }});
+ storyboardSource(state);
+ await state.flow.startStoryboard({regenerate:true,planOnly:true});await flush();
+ const failed=JSON.parse(state.storage.get(journalKey));
+ assert.equal(failed.stage,"BOARD");assert.equal(failed.state,"PAUSED");
+ assert.equal(failed.taskId,null);assert.equal(failed.waitingForStart,false);
+ assert.equal(state.flow.running.value,false);assert.equal(state.flow.pending.value,true);
+ assert.equal(state.flow.error.value,reason);assert.deepEqual(state.calls.start,["STORYBOARD"]);
+ state.document.value.script="林夏走出咖啡店。";storyboardSource(state);await flush();
+ assert.deepEqual(state.calls.start,["STORYBOARD"]);
+ await state.flow.startStoryboard({regenerate:true,planOnly:true});
+ assert.equal(state.ai.activeJob.value.taskId,201);assert.equal(state.ai.activeJob.value.sourceScript,state.document.value.script);
+ assert.deepEqual(state.calls.start,["STORYBOARD","STORYBOARD"]);
+});
+for(const result of ["rejected","uncertain"])test(`从页内设置启动分镜后区分明确拒绝和未明回执（${result}）`,async context=>{
+ const gate=deferred(), reason="无法确认分镜请求";
+ const state=await setup(context,{canStart:false,start:async(_operation,ai)=>{
+  ai.launching.value=true;await gate.promise;
+  ai.error.value=reason;ai.uncertain.value=result==="uncertain";ai.launching.value=false;
+ }});
+ storyboardSource(state);await state.flow.startStoryboard({regenerate:true,planOnly:true});
+ assert.equal(state.flow.status.value,"等待选择文字模型");assert.deepEqual(state.calls.start,[]);
+ state.ai.canStart.value=true;const launch=state.ai.start();await flush();
+ gate.resolve();await launch;await flush();
+ const saved=JSON.parse(state.storage.get(journalKey)), uncertain=result==="uncertain";
+ assert.equal(saved.state,uncertain?"RUNNING":"PAUSED");assert.equal(saved.waitingForStart,uncertain);
+ assert.equal(saved.taskId,null);assert.equal(state.flow.running.value,uncertain);
+ assert.equal(state.flow.error.value,uncertain?"":reason);assert.deepEqual(state.calls.start,["STORYBOARD"]);
 });
 test("空主剧本可按要求创作并自动保存草稿，不进入识别和图片阶段",async context=>{
  const state=await setup(context,{apply:async(job,document)=>{document.value.scriptDraft="【场景：楼道】\n邻居：这是你的钥匙。";return true;}});
@@ -583,6 +723,27 @@ function appliedReplacementCase(overrides={}){
   document:{script:sourceScript,storyboardSourceScript:sourceScript,shots:[{id:"saved-new-shot"}],calibrationRecords:[record]},jobs:[[283,previous],[284,next]],appliedIds:[284],...overrides}};
 }
 
+test("已校验的本地时长修复解除旧失败分镜，等待明确继续后仅生成视频提示词",async context=>{
+ const sourceScript="【场景：咖啡店】\n林夏：你还好吗？\n林夏放下信封。";
+ const parsed=parseScreenplay(sourceScript),shots=buildStoryboards(parsed.beats,{targetDurationSeconds:5});
+ const source={...emptyStudio(),script:sourceScript,analysedScript:sourceScript,storyboardSourceScript:sourceScript,beats:parsed.beats,assets:parsed.assets};
+ source.settings={...source.settings,targetDurationSeconds:shots.reduce((n,shot)=>n+shot.durationSeconds,0),targetDurationSourceScript:sourceScript};
+ const previous={taskId:207,projectId:8,operation:"STORYBOARD",sourceScript,sourceRevision:4,isDev:false,status:"FAILED",errorCode:"STUDIO_RESULT_INVALID"};
+ const native=attachCompatibleStoryboardState(source,shots,{sourceRevision:4,taskId:207,operation:"LOCAL_REPAIR",responseText:"{}"});
+ const document={...source,shots:native.shots,beats:native.beats,originalStoryboard:native.originalStoryboard,storyboardGroups:native.storyboardGroups,
+  calibrationRecords:[{taskId:207,operation:"LOCAL_REPAIR",sourceScript,createdAt:"2026-11-04T05:00:00Z",warnings:[]}]};
+ const previousJournal={version:1,flow:"STORYBOARD",stage:"BOARD",sourceScript,taskId:207,state:"PAUSED",waitingForStart:false,videoPromptStage:true};
+ const state=await setup(context,{document,initialStorage:[[journalKey,JSON.stringify(previousJournal)]],jobs:[[207,previous]]});
+ state.ai.inspectJob=async id=>state.jobs.get(id);
+ await state.flow.restorePending();await flush();
+ assert.equal(state.flow.awaitingPrompts.value,true);
+ assert.equal(JSON.parse(state.storage.get(journalKey)).stage,"PROMPTS");
+ assert.deepEqual(state.calls.start,[]);assert.deepEqual(state.calls.apply,[]);
+ await state.flow.resume();await flush();
+ assert.deepEqual(state.calls.start,["VIDEO_PROMPT"]);
+ assert.equal(state.jobs.get(207).status,"FAILED");
+});
+
 test("原本机失败流程被当前文档更晚已应用同阶段结果完成，只读切换当前任务并保留历史",async context=>{
  const fixture=appliedReplacementCase(),state=await setup(context,fixture.config),before=JSON.stringify(state.document.value);
  await state.flow.restorePending();await flush();assert.deepEqual(state.calls.resume,[283,284]);
@@ -680,4 +841,33 @@ for(const change of["preview-url","authored-shot"])test(`有task旧BOARD核实�
  if(change==="preview-url")state.document.value.shots[0].videoUrl="/new-signed-url";else state.document.value.shots[0].title="用户改写的镜头";
  gate.resolve({job:fixture.next,matches:true});await restoring;await flush();assert.equal(state.flow.pending.value,change!=="preview-url");
  assert.equal(state.ai.activeJob.value.taskId,283);assert.deepEqual(state.calls.apply,[]);assert.deepEqual(state.calls.start,[]);assert.equal(state.calls.ready,0);
+});
+
+test("新三阶段流程只读证明分镜已应用时停在PROMPTS，用户继续后才启动提示词任务",async context=>{
+ const fixture=appliedReplacementCase(),saved=JSON.parse(fixture.config.initialStorage[0][1]);saved.videoPromptStage=true;
+ fixture.config.initialStorage=[[journalKey,JSON.stringify(saved)]];
+ const state=await setup(context,fixture.config),before=JSON.stringify(state.document.value),inspected=[];
+ state.ai.activeJob.value=fixture.previous;state.ai.inspectJob=async id=>state.jobs.get(id);
+ state.ai.inspectAppliedStoryboard=async id=>{inspected.push(id);return{job:fixture.next,matches:true};};
+ await state.flow.restorePending();await flush();
+ const next=JSON.parse(state.storage.get(journalKey));assert.equal(next.stage,"PROMPTS");assert.equal(next.taskId,null);assert.equal(next.state,"PAUSED");
+ assert.equal(state.flow.pending.value,true);assert.equal(state.flow.running.value,false);assert.equal(state.calls.ready,0);
+ assert.deepEqual(inspected,[284]);assert.deepEqual(state.calls.start,[]);assert.deepEqual(state.calls.apply,[]);assert.deepEqual(state.calls.resume,[]);
+ assert.equal(state.ai.activeJob.value.taskId,283);assert.equal(JSON.stringify(state.document.value),before);
+ await state.flow.resume();await waitFor(()=>state.ai.activeJob.value?.operation==="VIDEO_PROMPT");
+ assert.deepEqual(state.calls.start,["VIDEO_PROMPT"]);assert.deepEqual(state.calls.showTargets.at(-1),["saved-new-shot"]);
+ assert.equal(state.calls.ready,0);assert.equal(state.calls.apply.length,0);
+});
+
+test("新三阶段null-task分镜证明只推进到暂停的提示词阶段，不因GET证明自动收费",async context=>{
+ const fixture=unsubmittedBoardCase(),saved=JSON.parse(fixture.config.initialStorage[0][1]);saved.videoPromptStage=true;
+ fixture.config.initialStorage=[[journalKey,JSON.stringify(saved)]];
+ const state=await setup(context,fixture.config),before=JSON.stringify(state.document.value);
+ state.ai.activeJob.value=fixture.previous;state.ai.currentAppliedStoryboard.value=fixture.next;await flush();
+ const next=JSON.parse(state.storage.get(journalKey));assert.equal(next.stage,"PROMPTS");assert.equal(next.taskId,null);assert.equal(next.state,"PAUSED");
+ assert.equal(state.flow.pending.value,true);assert.equal(state.flow.running.value,false);
+ assert.deepEqual(state.calls.start,[]);assert.deepEqual(state.calls.apply,[]);assert.deepEqual(state.calls.resume,[]);assert.equal(state.calls.ready,0);
+ assert.equal(state.ai.activeJob.value.taskId,283);assert.equal(JSON.stringify(state.document.value),before);
+ await state.flow.resume();await waitFor(()=>state.ai.activeJob.value?.operation==="VIDEO_PROMPT");
+ assert.deepEqual(state.calls.start,["VIDEO_PROMPT"]);assert.deepEqual(state.calls.showTargets.at(-1),["saved-new-shot"]);assert.equal(state.calls.ready,0);
 });

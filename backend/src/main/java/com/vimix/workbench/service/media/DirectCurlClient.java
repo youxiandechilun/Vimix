@@ -50,9 +50,12 @@ final class DirectCurlClient extends HttpClient {
     }
     private static String quoted(String s) { return "\""+s.replace("\\","\\\\").replace("\"","\\\"").replace("\r","").replace("\n","")+"\""; }
     @Override public <T> HttpResponse<T> send(HttpRequest request,HttpResponse.BodyHandler<T> handler)throws IOException,InterruptedException {
-        var process=new AtomicReference<Process>();return exchange(request,handler,process);
+        return exchange(request,handler,new AtomicReference<Process>(),-1);
     }
-    private <T> HttpResponse<T> exchange(HttpRequest request,HttpResponse.BodyHandler<T> handler,AtomicReference<Process> process)throws IOException,InterruptedException {
+    <T> HttpResponse<T> sendImageEdit(HttpRequest request,HttpResponse.BodyHandler<T> handler,long requiredPromptStart)throws IOException,InterruptedException {
+        return exchange(request,handler,new AtomicReference<Process>(),requiredPromptStart);
+    }
+    private <T> HttpResponse<T> exchange(HttpRequest request,HttpResponse.BodyHandler<T> handler,AtomicReference<Process> process,long requiredPromptStart)throws IOException,InterruptedException {
         Path dir=Files.createTempDirectory("vimix-direct-");Process child=null;
         try {
             Path payload=dir.resolve("request.bin"),headers=dir.resolve("headers"),result=dir.resolve("response.bin"),errors=dir.resolve("error"),stats=dir.resolve("stats");
@@ -80,6 +83,9 @@ final class DirectCurlClient extends HttpClient {
             String nativeScript=env.get("VIMIX_MEDIA_NATIVE_SCRIPT");
             boolean range=request.method().equals("GET") && !request.headers().firstValue("Accept").orElse("").contains("application/json");
             String script=range && rangeScript!=null ? rangeScript : nativeScript;
+            long declaredBodyBytes=request.bodyPublisher().map(HttpRequest.BodyPublisher::contentLength).orElse(-1L);
+            boolean imagePromptProof=script!=null && requiredPromptStart>0 && requiredPromptStart<declaredBodyBytes
+                    && Files.exists(payload) && Files.size(payload)==declaredBodyBytes;
             if(script!=null) {
                 cmd=List.of(env.getOrDefault("VIMIX_PYTHON","python"),"-I",script);
                 var spec=new LinkedHashMap<String,Object>();spec.put("url",uri.toString());spec.put("requestHeaders",request.headers().map());
@@ -87,6 +93,7 @@ final class DirectCurlClient extends HttpClient {
                 spec.put("output",result.toString());spec.put("headers",headers.toString());spec.put("timeoutSec",request.timeout().orElse(Duration.ofMinutes(3)).toSeconds());
                 spec.put("cache",env.get("VIMIX_MEDIA_DOWNLOAD_CACHE"));spec.put("curl",env.getOrDefault("VIMIX_CURL",System.getProperty("os.name").startsWith("Windows")?"curl.exe":"curl"));
                 spec.put("method",request.method());spec.put("bodyFile",Files.exists(payload)?payload.toString():null);
+                if(imagePromptProof){spec.put("requiredImagePromptStart",requiredPromptStart);spec.put("requestBodyBytes",declaredBodyBytes);}
                 spec.put("interfaceIndex",NetworkInterface.getByInetAddress(InetAddress.getByName(bind)).getIndex());
                 if(nativeScript!=null)spec.put("nativeScript",nativeScript);
                 transport=JsonMapper.builder().build().writeValueAsString(spec);
@@ -100,7 +107,11 @@ final class DirectCurlClient extends HttpClient {
                 error=error.replaceAll("(?i)(https?://[^\\s?]+)\\?\\S+","$1?[redacted]");
                 log.warn("媒体直连传输中断 code={} detail={}",child.exitValue(),error.substring(0,Math.min(error.length(),240)));
                 if(child.exitValue()==72 && nativeScript!=null && "POST".equals(request.method()))
-                    throw new MediaAdapter.RejectedException("REQUEST_NOT_SENT","连接或TLS握手失败，HTTP请求尚未发出；本单位未提交、未扣生成积分");
+                    throw new MediaAdapter.RejectedException("MEDIA_NOT_SUBMITTED",
+                            "连接或TLS握手失败，HTTP请求尚未发出，本次未扣生成积分",true);
+                if(child.exitValue()==73 && imagePromptProof && "POST".equals(request.method()))
+                    throw new MediaAdapter.RejectedException("MEDIA_NOT_SUBMITTED",
+                            "上传中断时图片编辑所需的提示词尚未发出，本次未扣生成积分",true);
                 throw new IOException("媒体直连传输未完成，传输进程退出码="+child.exitValue());
             }
             String raw=Files.readString(headers,StandardCharsets.ISO_8859_1);int status=0;Map<String,List<String>> fields=new LinkedHashMap<>();
@@ -126,7 +137,7 @@ final class DirectCurlClient extends HttpClient {
     }
     @Override public <T> CompletableFuture<HttpResponse<T>> sendAsync(HttpRequest r,HttpResponse.BodyHandler<T> h){
         var process=new AtomicReference<Process>();var result=new CompletableFuture<HttpResponse<T>>();
-        Thread.ofVirtual().start(()->{try{result.complete(exchange(r,h,process));}catch(Throwable e){result.completeExceptionally(e);}});
+        Thread.ofVirtual().start(()->{try{result.complete(exchange(r,h,process,-1));}catch(Throwable e){result.completeExceptionally(e);}});
         result.whenComplete((v,e)->{if(result.isCancelled()&&process.get()!=null)terminate(process.get());});return result;
     }
     @Override public <T> CompletableFuture<HttpResponse<T>> sendAsync(HttpRequest r,HttpResponse.BodyHandler<T> h,HttpResponse.PushPromiseHandler<T> p){return sendAsync(r,h);}

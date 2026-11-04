@@ -23,6 +23,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class MediaTaskCompletionService {
     private static final Set<String> CLOSED = Set.of("SETTLED", "RELEASED");
     private static final Set<String> ACTIVE = Set.of("QUEUED", "RUNNING", "UNKNOWN");
+    private static final String SUBMISSION_RETRY = "MEDIA_SUBMISSION_RETRY";
     private final TaskMapper tasks;
     private final ProjectMapper projects;
     private final BillingService billing;
@@ -81,6 +82,19 @@ public class MediaTaskCompletionService {
             boolean saved=tasks.updateStep(stepId,"RUNNING",providerTaskId,null,null,clock.instant())==1;
             if (expired(state)) { expireLocked(state); return false; }
             return saved;
+        }));
+    }
+
+    /** The adapter has proved that the first submission could not be accepted. Keep its unit and deadline. */
+    public boolean claimUnsubmittedRetry(long taskId, long stepId) {
+        var context=context(taskId,stepId);
+        return Boolean.TRUE.equals(transactions.execute(tx -> {
+            var state=lock(context);
+            if (!open(state) || !Set.of("RUNNING","UNKNOWN").contains(state.task.status())
+                    || !"RUNNING".equals(state.step.status()) || state.step.providerTaskId()!=null
+                    || state.step.errorCode()!=null || expired(state)) return false;
+            return tasks.updateStep(stepId,"RUNNING",null,SUBMISSION_RETRY,
+                    "首次提交确认未受理，正在按原单位重试",clock.instant())==1;
         }));
     }
 

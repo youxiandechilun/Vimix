@@ -179,6 +179,7 @@ public class UserTaskService {
             case "CONTENT_REJECTED" -> "上游内容审核未通过，本次未交付，未扣积分；请调整素材或描述后重试";
             case "PROVIDER_REJECTED" -> "上游拒绝了本次生成，未交付单位未扣积分";
             case "PROVIDER_UNAVAILABLE" -> "上游暂时不可用，有限重试后仍未受理，未扣积分";
+            case "MEDIA_UPSTREAM_UNAVAILABLE" -> "上游没有可用生成账号，同一单位有限重试后仍未受理；未交付、未扣生成积分，可稍后手动重试";
             case "MEDIA_RECONCILIATION_EXPIRED" -> "超过核实期限仍未交付，已自动结束并释放未交付单位的积分";
             case "MEDIA_NOT_SUBMITTED" -> "执行已中断，本单位尚未提交，未扣积分";
             case "PREPARATION_INTERRUPTED" -> "服务重启中断了准备过程，文字模型未启动，已释放文字预算，请重新提交";
@@ -198,7 +199,7 @@ public class UserTaskService {
                 "UNIT_CANCELLED", "WAITING_STOPPED", "PLAN_NOT_SAVED", "OUTLINE_NOT_SAVED", "CHAT_PREPARATION_FAILED",
                 "STUDIO_MODEL_FAILED", "STUDIO_MODEL_TIMEOUT", "STUDIO_NOT_STARTED", "STUDIO_START_UNKNOWN", "STUDIO_RESULT_INVALID", "RUNNER_ERROR", "GENERATION_FAILED",
                 "COMPOSE_FAILED", "PLAN_CHANGED", "ADAPTER_MISSING", "RESULT_UNKNOWN", "RESULT_DOWNLOAD_PENDING", "RESULT_DOWNLOAD_FAILED", "CONTENT_REJECTED",
-                "PROVIDER_REJECTED", "PROVIDER_UNAVAILABLE", "MEDIA_RECONCILIATION_EXPIRED", "MEDIA_NOT_SUBMITTED", "VIDEO_QUALITY_BLOCKED", "AUDIO_TIMING_BLOCKED").contains(code)) return code;
+                "PROVIDER_REJECTED", "PROVIDER_UNAVAILABLE", "MEDIA_UPSTREAM_UNAVAILABLE", "MEDIA_RECONCILIATION_EXPIRED", "MEDIA_NOT_SUBMITTED", "VIDEO_QUALITY_BLOCKED", "AUDIO_TIMING_BLOCKED").contains(code)) return code;
         if (AnalysisPreparationError.messageForCode(code) != null) return code;
         try { return AnalysisExecutionError.valueOf(code).name(); }
         catch (IllegalArgumentException ignored) { /* 检查业务错误白名单。 */ }

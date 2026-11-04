@@ -2,12 +2,14 @@ import { computed, onBeforeUnmount, ref, watch, type Ref } from "vue";
 import { ApiError, errorMessage, getToken, http } from "@/api/http";
 import { assetApi } from "@/api/modules";
 import { emptyStudio, readStudio, type StudioDocument } from "@/creation/studio-document";
+import { getStudioDraftStore } from "@/utils/studio-draft-store";
 
 interface StudioRecord { projectId: number; revision: number; document: unknown; updatedAt: string | null }
 interface LocalDraft { baseRevision: number; dirty: boolean; document: StudioDocument }
 interface Context {
   owner: number | null; project: number | null; name: string | null; token: string | null;
-  edits: number; inFlight: boolean; corrupt: string | null; unreadable: boolean;
+  edits: number; inFlight: boolean; corrupt: string | null; unreadable: boolean; readRaw: string | null;
+  sequence:number; pending:number; failed:boolean; readBaseRevision:number; readDone?:Promise<void>; tail?:Promise<boolean>;
 }
 
 function checkedRecord(record: StudioRecord, projectId: number): StudioRecord {
@@ -17,63 +19,115 @@ function checkedRecord(record: StudioRecord, projectId: number): StudioRecord {
 }
 
 /** Account/project-scoped journal and one revision-checked save loop per context. */
-export function useStudioDocument(projectId: Ref<number | null>, ownerId: Ref<number | null>) {
+type DraftStore = ReturnType<typeof getStudioDraftStore>;
+type JournalResult = boolean | Promise<boolean>;
+const promised = <T>(value:T|Promise<T>):value is Promise<T> => !!value && typeof (value as Promise<T>).then === "function";
+// A new component/context also waits for snapshots still queued by the old
+// component, before those snapshots have reached the store's own write queue.
+const draftWrites=new WeakMap<DraftStore,Map<string,Promise<boolean>>>();
+const retiredDraftWaiters=new WeakMap<DraftStore,Map<string,Set<()=>void>>>();
+
+export function useStudioDocument(projectId: Ref<number | null>, ownerId: Ref<number | null>, store:DraftStore = getStudioDraftStore()) {
   const document = ref<StudioDocument>(emptyStudio());
   const revision = ref(0), loading = ref(false), saving = ref(false), error = ref("");
   const updatedAt = ref<string | null>(null);
-  const dirty = ref(false), ready = ref(false), conflict = ref<StudioRecord | null>(null);
+  const dirty = ref(false), ready = ref(false), conflict = ref<StudioRecord | null>(null), localSaving=ref(false);
   const status = computed(() => !ownerId.value ? "等待账号加载" : loading.value ? "正在读取" : saving.value ? "正在保存"
     : conflict.value ? "存在版本冲突" : error.value ? localError ? "本机草稿需处理" : "等待同步"
-      : dirty.value ? "本机已保存" : projectId.value ? "已同步" : "本机草稿");
+      : localSaving.value ? "本机保存中" : dirty.value ? "本机已保存" : projectId.value ? "已同步" : "本机草稿");
   let active: Context | null = null, suppress = false, localError = "";
+  let retired=false,unsubscribeQuit:(()=>void)|undefined;
+  const retiredListeners=new Map<string,()=>void>();
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let activeSave: { context: Context; promise: Promise<boolean> } | null = null;
+  const contexts=new Map<string,Context>(), pendingJournals=new Set<Promise<boolean>>();
   const current = (context: Context) => active === context;
   const authenticated = (context: Context) => current(context) && context.token === getToken();
-
-  function journal(archiveCorrupt = false): boolean {
-    const context = active; if (!context?.name) return false;
-    try {
-      const checked = readStudio(document.value);
-      if (context.unreadable && context.corrupt === null) {
-        if (!archiveCorrupt) return false;
-        // A previous getItem may have failed. Re-read before writing, rather than
-        // assuming an inaccessible original record did not exist.
-        context.corrupt = localStorage.getItem(context.name);
-        context.unreadable = false;
-      }
-      if (context.corrupt !== null) {
-        if (!archiveCorrupt) return false;
-        // Never silently replace an unreadable draft. Preserve its exact bytes first.
-        localStorage.setItem(`${context.name}:unreadable:${Date.now()}:${Math.random().toString(36).slice(2)}`, context.corrupt);
-        context.corrupt = null;
-        context.unreadable = false;
-      }
-      localStorage.setItem(context.name, JSON.stringify({ baseRevision: revision.value,
-        dirty: dirty.value || context.inFlight, document: checked }));
-      if (localError && error.value === localError) error.value = "";
-      localError = ""; return true;
-    } catch (cause) {
-      localError = cause instanceof Error && /创作项目|素材|分镜/u.test(cause.message)
-        ? cause.message : "本机存储空间不足或不可用，请导出项目备份后重试";
-      error.value = localError; return false;
-    }
+  function releaseRetiredQuit():void {
+    if(!retired||pendingJournals.size||[...contexts.values()].some(context=>context.failed||context.pending))return;
+    unsubscribeQuit?.();unsubscribeQuit=undefined;
+    const waiters=retiredDraftWaiters.get(store);
+    for(const [name,listener]of retiredListeners){waiters?.get(name)?.delete(listener);if(!waiters?.get(name)?.size)waiters?.delete(name);}
+    retiredListeners.clear();
   }
 
-  function readLocal(context: Context): LocalDraft | null {
-    if (!context.name) return null;
-    let raw: string | null = null;
-    try {
-      raw = localStorage.getItem(context.name); if (raw === null) return null;
-      const parsed = JSON.parse(raw) as LocalDraft;
-      if (!Number.isSafeInteger(parsed.baseRevision) || parsed.baseRevision < 0 || typeof parsed.dirty !== "boolean") throw Error();
-      return { baseRevision: parsed.baseRevision, dirty: parsed.dirty, document: readStudio(parsed.document) };
-    } catch {
-      context.corrupt = raw;
-      context.unreadable = true;
-      localError = "本机草稿无法读取，原记录已保留；编辑或保存前会先备份原记录";
-      error.value = localError; return null;
-    }
+  function storageMessage(cause:unknown):string {
+    const name=cause&&typeof cause==="object"&&"name" in cause?cause.name:"";
+    if(name==="QuotaExceededError")return "本机草稿存储配额不足，请导出项目备份后重试";
+    if(name==="SecurityError"||name==="NotAllowedError")return "本机草稿存储访问被拒绝，请检查应用存储权限后重试";
+    if(name==="StudioDraftConflictError")return "本机草稿在读取后发生变化，原记录已保留，请重新读取后再保存";
+    if(cause instanceof Error&&(name==="VersionError"||/^(本机创作草稿|创作草稿数据库|无效的创作草稿|创作草稿必须)/u.test(cause.message)))return cause.message;
+    return cause instanceof Error&&/创作项目|素材|分镜|本机草稿无法读取/u.test(cause.message)?cause.message:"本机草稿存储不可用，请导出项目备份后重试";
+  }
+  function localFailure(context:Context,message:string,sequence=context.sequence):void {
+    if(sequence!==context.sequence)return;
+    context.failed=true;
+    if(authenticated(context)){localError=message;error.value=message;}
+  }
+  function journal(archiveCorrupt = false): JournalResult {
+    const context=active;if(!context?.name)return false;
+    // Before the first read, the visible empty document is only a placeholder.
+    // Leaving or flushing an untouched context must never persist that placeholder.
+    if(context.readDone&&context.edits===0)return context.readDone.then(()=>!context.unreadable&&!context.failed);
+    const name=context.name,sequence=++context.sequence,reading=!!context.readDone;
+    let raw:string;
+    try {raw=JSON.stringify({baseRevision:revision.value,dirty:dirty.value||context.inFlight,document:readStudio(document.value)});}
+    catch(cause){localFailure(context,cause instanceof Error?cause.message:"创作项目数据无法序列化，原草稿已保留",sequence);return false;}
+    const complete=(success:boolean)=>{
+      if(sequence===context.sequence){
+        context.failed=!success;
+        if(success&&authenticated(context)){if(localError&&error.value===localError)error.value="";localError="";}
+        if(success&&archiveCorrupt)for(const listener of [...(retiredDraftWaiters.get(store)?.get(name)??[])])listener();
+      }
+      return success;
+    };
+    const write=():void|Promise<void>=>{
+      if(context.unreadable&&context.corrupt===null){
+        if(!archiveCorrupt)throw Error("本机草稿无法读取，原记录已保留；编辑或保存前会先备份原记录");
+        const reread=store.read(name);
+        const restore=(previous:string|null)=>{context.corrupt=previous;context.unreadable=false;return write();};
+        return promised(reread)?reread.then(restore):restore(reread);
+      }
+      const previous=context.corrupt;
+      if(previous!==null&&!archiveCorrupt)throw Error("本机草稿无法读取，原记录已保留；编辑或保存前会先备份原记录");
+      const saved=reading?JSON.stringify({...JSON.parse(raw),baseRevision:context.readBaseRevision}):raw;
+      const result=store.write(name,saved,previous===null?undefined:{key:`${name}:unreadable:${Date.now()}:${Math.random().toString(36).slice(2)}`,raw:previous});
+      const written=()=>{if(previous!==null&&context.corrupt===previous){context.corrupt=null;context.unreadable=false;}};
+      if(promised(result))return result.then(written);written();
+    };
+    const attempt=():JournalResult=>{
+      if(!archiveCorrupt&&(context.unreadable||context.corrupt!==null))return complete(false);
+      try {const result=write();return promised(result)?result.then(()=>complete(true),cause=>{localFailure(context,storageMessage(cause),sequence);return complete(false);}):complete(true);}
+      catch(cause){localFailure(context,storageMessage(cause),sequence);return complete(false);}
+    };
+    // Reads finish before the first write. Each captured snapshot then follows
+    // its own context's prior write, even after the author switches projects.
+    const waiting=context.tail??context.readDone;
+    const result=waiting?waiting.then(attempt,attempt):attempt();
+    if(!promised(result))return result;
+    context.pending++;if(current(context))localSaving.value=true;
+    let byName=draftWrites.get(store);if(!byName){byName=new Map();draftWrites.set(store,byName);}
+    const pending=result.finally(()=>{context.pending--;pendingJournals.delete(pending);if(context.tail===pending)context.tail=undefined;if(byName.get(name)===pending)byName.delete(name);if(current(context))localSaving.value=context.pending>0;releaseRetiredQuit();});
+    byName.set(name,pending);
+    context.tail=pending;pendingJournals.add(pending);return pending;
+  }
+
+  function readLocal(context: Context): LocalDraft | null | Promise<LocalDraft|null> {
+    if(!context.name)return null;
+    const parse=(raw:string|null):LocalDraft|null=>{
+      context.readRaw=raw;if(raw===null)return null;
+      try {
+        const parsed=JSON.parse(raw) as LocalDraft;
+        if(!Number.isSafeInteger(parsed.baseRevision)||parsed.baseRevision<0||typeof parsed.dirty!=="boolean")throw Error();
+        return{baseRevision:parsed.baseRevision,dirty:parsed.dirty,document:readStudio(parsed.document)};
+      }catch{context.corrupt=raw;context.unreadable=true;localFailure(context,"本机草稿无法读取，原记录已保留；编辑或保存前会先备份原记录");return null;}
+    };
+    const failed=(cause:unknown)=>{context.unreadable=true;localFailure(context,storageMessage(cause));return null;};
+    try{
+      const pending=draftWrites.get(store)?.get(context.name),name=context.name;
+      const raw=pending?pending.then(()=>store.read(name)):store.read(name);
+      return promised(raw)?raw.then(parse,failed):parse(raw);
+    }catch(cause){return failed(cause);}
   }
 
   function assign(value: StudioDocument): void {
@@ -144,13 +198,26 @@ export function useStudioDocument(projectId: Ref<number | null>, ownerId: Ref<nu
     }
     if (active) journal();
     const context: Context = { owner, project: id, name: owner ? `vimix.studio.v1:${owner}:${id ?? "new"}` : null,
-      token: getToken(), edits: 0, inFlight: false, corrupt: null, unreadable: false };
-    active = context; activeSave = null; saving.value = false; loading.value = false;
-    ready.value = false; error.value = ""; localError = ""; conflict.value = null; dirty.value = false; revision.value = 0; updatedAt.value = null;
-    const local = readLocal(context);
-    assign(local?.document ?? anonymous ?? emptyStudio()); dirty.value = !!local?.dirty || !!anonymous;
-    revision.value = local?.baseRevision ?? 0;
-    if (!id || !owner) { ready.value = true; if (anonymous && owner) journal(); return; }
+      token: getToken(), edits:0,inFlight:false,corrupt:null,unreadable:false,readRaw:null,sequence:0,pending:0,failed:false,readBaseRevision:0 };
+    active=context;if(context.name)contexts.set(context.name,context);activeSave=null;saving.value=false;loading.value=false;localSaving.value=false;
+    ready.value=false;error.value="";localError="";conflict.value=null;dirty.value=false;revision.value=0;updatedAt.value=null;
+    assign(anonymous??emptyStudio());dirty.value=!!anonymous;
+    const adopt=(local:LocalDraft|null)=>{
+      context.readBaseRevision=local?.baseRevision??0;
+      if(context.edits&&context.readRaw!==null)context.corrupt=context.readRaw;
+      if(!authenticated(context))return;
+      if(!context.edits){assign(local?.document??anonymous??emptyStudio());dirty.value=!!local?.dirty||!!anonymous;}
+      revision.value=local?.baseRevision??0;
+    };
+    const local=readLocal(context);
+    if(promised(local)){
+      loading.value=true;
+      const reading=local.then(adopt);context.readDone=reading;
+      try{await reading;}finally{if(context.readDone===reading)context.readDone=undefined;}
+      if(!current(context))return;
+      if(!authenticated(context)){changedAuthentication(context);loading.value=false;return;}
+    }else adopt(local);
+    if(!id||!owner){loading.value=false;ready.value=true;if(anonymous&&owner)journal();return;}
     loading.value = true;
     try {
       const server = checkedRecord(await http.get<StudioRecord>(`/api/v1/projects/${id}/studio`), id);
@@ -174,7 +241,8 @@ export function useStudioDocument(projectId: Ref<number | null>, ownerId: Ref<nu
   async function save(): Promise<boolean> {
     const context = active;
     if (!context || !authenticated(context)) { if (context) changedAuthentication(context); return false; }
-    if (!journal(true)) return false;
+    const initial=journal(true);if(promised(initial)?!await initial:!initial)return false;
+    if(!authenticated(context))return false;
     if (!context.project) return true;
     if (activeSave?.context === context) return activeSave.promise;
     if (!ready.value || conflict.value || !context.owner) return false;
@@ -184,8 +252,10 @@ export function useStudioDocument(projectId: Ref<number | null>, ownerId: Ref<nu
     activeSave = operation;
     operation.promise = (async () => {
       while (dirty.value && authenticated(context)) {
-        if (!journal()) return false;
-        const body = JSON.stringify(readStudio(document.value));
+        const edits=context.edits,body=JSON.stringify(readStudio(document.value));
+        const durable=journal();if(promised(durable)?!await durable:!durable)return false;
+        if(!authenticated(context))return false;
+        if(edits!==context.edits)continue;
         dirty.value = false; context.inFlight = true;
         try {
           const server = checkedRecord(await http.put<StudioRecord>(`/api/v1/projects/${id}/studio`,
@@ -193,11 +263,13 @@ export function useStudioDocument(projectId: Ref<number | null>, ownerId: Ref<nu
           if (!current(context)) return false;
           if (!authenticated(context)) { changedAuthentication(context); return false; }
           context.inFlight = false;
-          revision.value = server.revision; updatedAt.value = server.updatedAt; error.value = ""; journal();
+          revision.value = server.revision; updatedAt.value = server.updatedAt; error.value = "";
+          const ack=journal();if(promised(ack)?!await ack:!ack)return false;
         } catch (cause) {
           if (!current(context)) return false;
           if (!authenticated(context)) { changedAuthentication(context); return false; }
-          context.inFlight = false; dirty.value = true; error.value = errorMessage(cause); journal();
+          context.inFlight = false; dirty.value = true; error.value = errorMessage(cause);
+          const retained=journal();if(promised(retained))await retained;
           if (cause instanceof ApiError && cause.status === 409) {
             try {
               const server = checkedRecord(await http.get<StudioRecord>(`/api/v1/projects/${id}/studio`), id);
@@ -230,6 +302,28 @@ export function useStudioDocument(projectId: Ref<number | null>, ownerId: Ref<nu
     if (ready.value && !conflict.value) schedule();
   }, { deep: true, flush: "sync" });
   watch([projectId, ownerId], () => { void load(); }, { immediate: true, flush: "sync" });
-  onBeforeUnmount(() => { journal(); clearTimeout(saveTimer); active = null; activeSave = null; });
-  return { document, revision, updatedAt, loading, saving, dirty, ready, error, conflict, status, save, replace, load, resolveConflict };
+  async function flushLocal():Promise<boolean>{
+    const context=active;
+    if(context?.name){const result=journal();if(promised(result)?!await result:!result)return false;}
+    const pending=[...pendingJournals];if((await Promise.all(pending)).some(result=>!result))return false;
+    try{await Promise.all([...contexts.keys()].map(name=>store.flush(name)));return ![...contexts.values()].some(item=>item.failed);}
+    catch(cause){if(context)localFailure(context,storageMessage(cause));return false;}
+  }
+  unsubscribeQuit=typeof window!=="undefined"?window.vimixDesktop?.onBeforeLocalProjectQuit?.(async()=>{if(!await flushLocal())throw Error("本机草稿未能保存，请检查应用存储后重试");}):undefined;
+  onBeforeUnmount(() => {
+    journal();clearTimeout(saveTimer);retired=true;active=null;activeSave=null;
+    // Keep the old page's quit guard while its captured writes are outstanding.
+    // A later successful write of the same draft can recover a retired failure;
+    // the retired page never rewrites its old snapshot over that newer draft.
+    if(unsubscribeQuit){
+      let waiters=retiredDraftWaiters.get(store);if(!waiters){waiters=new Map();retiredDraftWaiters.set(store,waiters);}
+      for(const [name,context]of contexts){
+        const recovered=()=>{context.failed=false;releaseRetiredQuit();};retiredListeners.set(name,recovered);
+        let listeners=waiters.get(name);if(!listeners){listeners=new Set();waiters.set(name,listeners);}listeners.add(recovered);
+      }
+    }
+    releaseRetiredQuit();
+  });
+  return { document, revision, updatedAt, loading, saving, dirty, ready, error, conflict, status, localSaving,save,replace,load,resolveConflict,flushLocal };
+
 }

@@ -10,9 +10,10 @@ import type { CreationAssetKind } from "@/creation/types";
 import { interruptedTask, interruptionTitle } from "@/utils/task-interruption";
 
 const props = defineProps<{ ai: StudioAiController; pipelineRunning: boolean; pipelineStatus: string; flowStatus: string;
+  timingEditable?:boolean; resolvedStoryboard?:boolean; continuePrompts?:boolean;
   pipelineRecoverable?: boolean; pipelineRecovering?: boolean; pipelinePending?: boolean; pipelineStatusDetails?: string;
-  activity: { id: string; kind: CreationAssetKind; name: string; description: string; state: string }[] }>();
-const emit = defineEmits<{ retryStoryboard: []; recoverAssets: []; verifyAssets: []; retryAssets: [] }>();
+  activity: { id: string; kind: CreationAssetKind; name: string; description: string; state: string;detail?:string }[] }>();
+const emit = defineEmits<{ retryStoryboard: []; recoverAssets: []; verifyAssets: []; retryAssets: []; editTiming: []; resumePrompts: [] }>();
 const job = computed(() => props.ai.activeJob.value);
 const failedJob = computed(() => !!job.value && ["FAILED","CANCELLED"].includes(job.value.status));
 const interrupted = computed(() => interruptedTask(job.value));
@@ -68,7 +69,7 @@ const visible = computed(() => (!props.ai.open?.value || pipelineFocus.value) &&
 
 <template>
   <section v-if="visible" class="studio-task-progress" aria-label="创作任务与制作进度">
-    <StudioTaskFailure v-if="failedJob && !pipelineFocus" :controller="ai" :can-retry="canRetryStoryboard || ai.canRetryFailed?.value" :retry-label="canRetryStoryboard ? '重试生成分镜' : undefined" @retry="canRetryStoryboard ? retryStoryboard() : ai.retryFailed()" />
+    <StudioTaskFailure v-if="failedJob && !pipelineFocus" :controller="ai" :can-retry="canRetryStoryboard || ai.canRetryFailed?.value" :retry-label="canRetryStoryboard ? '重试生成分镜' : undefined" :timing-editable="timingEditable" :resolved-storyboard="resolvedStoryboard" :continue-prompts="continuePrompts" @retry="canRetryStoryboard ? retryStoryboard() : ai.retryFailed()" @edit-timing="emit('editTiming')" @resume-prompts="emit('resumePrompts')" />
     <template v-else>
     <div class="progress-heading">
       <span v-if="active || ai.preparingResult.value" class="task-spinner" aria-hidden="true" />
@@ -78,7 +79,8 @@ const visible = computed(() => (!props.ai.open?.value || pipelineFocus.value) &&
       <span v-else-if="job && active" class="subject">{{ studioTaskSubject(job) }}<template v-if="elapsed"> · 已等待 {{ elapsed }}</template></span>
       <span v-else-if="job" class="subject">{{ studioTaskSubject(job) }} · {{ studioTaskStatus(job,ai.appliedTaskIds.value.has(job.taskId)) }}</span>
       <span v-else-if="activity.length" class="subject">已完成 {{ done }} / {{ activity.length }}</span>
-      <button v-if="canRetryStoryboard" type="button" class="btn primary sm" @click="retryStoryboard"><VIcon name="refresh" :size="14" />重试生成分镜</button>
+      <button v-if="continuePrompts && !active && !pipelineFocus" type="button" class="btn primary sm" @click="emit('resumePrompts')">继续生成视频提示词</button>
+      <button v-else-if="canRetryStoryboard" type="button" class="btn primary sm" @click="retryStoryboard"><VIcon name="refresh" :size="14" />重试生成分镜</button>
       <button v-else-if="ai.canRetryFailed?.value" type="button" class="btn sm" @click="ai.retryFailed()">按当前草稿重试</button>
       <button v-if="pipelineRecoverable || pipelineRecovering" type="button" class="btn sm" :disabled="pipelineRunning || pipelineRecovering" @click="recoverAssets"><VIcon name="refresh" :size="14" />{{ pipelineRecovering ? '正在找回设定图…' : '核实并找回设定图' }}</button>
       <button v-else-if="canVerifyAssets" type="button" class="btn sm" @click="verifyAssets"><VIcon name="refresh" :size="14" />核实原设定任务</button>
@@ -109,7 +111,7 @@ const visible = computed(() => (!props.ai.open?.value || pipelineFocus.value) &&
       <ol v-if="activity.length && (pipelineFocus || !job)" class="asset-activity" aria-label="设定图制作明细">
         <li v-for="item in activity" :key="item.id" :data-state="item.state">
           <VIcon :name="item.state==='DONE' ? 'check-circle' : item.state==='FAILED' ? 'alert' : item.kind==='character' ? 'users' : item.kind==='scene' ? 'image' : 'layers'" :size="16" />
-          <div><strong>{{ kindLabel[item.kind] }} · {{ item.name }}</strong><p>{{ item.description || '根据当前剧本设定制作' }}</p></div><span>{{ stateLabel[item.state] || item.state }}</span>
+          <div><strong>{{ kindLabel[item.kind] }} · {{ item.name }}</strong><p>{{ item.description || '根据当前剧本设定制作' }}</p><p v-if="item.detail" class="asset-status-detail">{{ item.detail }}</p></div><span>{{ stateLabel[item.state] || item.state }}</span>
         </li>
       </ol>
     </div>
@@ -132,6 +134,7 @@ const visible = computed(() => (!props.ai.open?.value || pipelineFocus.value) &&
 .asset-activity li{display:flex;align-items:flex-start;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)}.asset-activity li>svg{margin-top:2px;flex:none}
 .asset-activity li>div{flex:1;min-width:0}.asset-activity strong{font-weight:500;font-size:12px}.asset-activity p{font-size:11px;color:var(--muted);margin:5px 0 0;line-height:1.7;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .asset-activity li>span{font-size:10px;color:var(--muted);flex:none;padding-top:2px}.asset-activity [data-state=FAILED]>span,.task-error{color:var(--danger)!important}
+.asset-activity p.asset-status-detail{display:block;overflow:visible;color:var(--text-2);overflow-wrap:anywhere}.asset-activity [data-state=FAILED] .asset-status-detail{color:var(--danger)}
 .task-spinner{width:14px;height:14px;border:2px solid var(--border);border-top-color:var(--text);border-radius:50%;animation:task-spin 1s linear infinite;flex:none}@keyframes task-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.task-spinner{animation:none}}
 @media(max-width:750px){.studio-task-progress{padding:0 16px}.progress-heading .subject{flex-basis:70%}.task-meta{align-items:flex-start;flex-direction:column;gap:2px}}
 </style>

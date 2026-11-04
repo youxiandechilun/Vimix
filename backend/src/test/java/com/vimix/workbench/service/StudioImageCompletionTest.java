@@ -36,6 +36,31 @@ class StudioImageCompletionTest {
         assertTrue(f.completion.expire(2,101)); assertEquals("QUEUED",f.steps.get(102L).status());
         verify(f.billing).waiveMediaUnit(99,"task:2:step:1",101L);
     }
+    @Test void retryClaimIsOneTimeAndPreservesTheOriginalDeadlineAndReservation() {
+        var f=new Fixture(true);
+        var now=Instant.parse("2026-10-27T00:00:00Z");
+        var started=now.minusSeconds(25);
+        f.steps.put(101L,new StepRow(101,2,1,"IMAGE",21L,"RUNNING","model:66",null,null,null,started,null));
+
+        assertTrue(f.completion.claimUnsubmittedRetry(2,101));
+        assertFalse(f.completion.claimUnsubmittedRetry(2,101));
+
+        assertEquals("RUNNING",f.steps.get(101L).status());
+        assertEquals(started,f.steps.get(101L).startedAt());
+        verify(f.billing,never()).recordMediaUnit(anyLong(),anyString(),anyLong(),anyString());
+        verify(f.billing,never()).waiveMediaUnit(anyLong(),anyString(),anyLong());
+    }
+    @Test void retryClaimRejectsExpiredAcceptedAndUnknownSteps() {
+        var f=new Fixture(true);
+        var started=Instant.parse("2026-10-27T00:00:00Z").minusSeconds(1);
+
+        assertFalse(f.completion.claimUnsubmittedRetry(2,101)); // original fixture is past its deadline
+        f.steps.put(101L,new StepRow(101,2,1,"IMAGE",21L,"RUNNING","model:66","provider-original",null,null,started,null));
+        assertFalse(f.completion.claimUnsubmittedRetry(2,101));
+        f.steps.put(101L,new StepRow(101,2,1,"IMAGE",21L,"UNKNOWN","model:66",null,null,null,started,null));
+        assertFalse(f.completion.claimUnsubmittedRetry(2,101));
+        verify(f.tasks,never()).updateStep(anyLong(),anyString(),any(),any(),any(),any());
+    }
     @Test void studioVideoAcceptedFailureKeepsOtherQueuedSubmissionsButSubmissionFailureStopsThem() {
         var accepted=new Fixture(true,"VIDEO");
         accepted.completion.finish(2,101,"FAILED","accepted-original","PROVIDER_FAILED","later failure");

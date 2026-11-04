@@ -14,8 +14,9 @@ transport=importlib.util.module_from_spec(loader);loader.loader.exec_module(tran
 
 
 class FakeSocket:
-    def __init__(self,connect_error=None,send_error=None):
+    def __init__(self,connect_error=None,send_error=None,fail_on=2):
         self.connect_error=connect_error;self.send_error=send_error;self.sends=0;self.prefix=bytearray(b'HTTP/1.1 100 Continue\r\n\r\n')
+        self.fail_on=fail_on
     def setsockopt(self,*_):pass
     def bind(self,*_):pass
     def settimeout(self,*_):pass
@@ -23,7 +24,7 @@ class FakeSocket:
         if self.connect_error:raise self.connect_error
     def sendall(self,*_):
         self.sends+=1
-        if self.send_error and self.sends==2:raise self.send_error
+        if self.send_error and self.sends==self.fail_on:raise self.send_error
     def recv(self,*_):
         if self.prefix:return bytes((self.prefix.pop(0),))
         return b''
@@ -39,7 +40,7 @@ class NativeDiagnosticTest(unittest.TestCase):
     def assert_safe(self,error,phase,kind,attempts):
         value=transport.failure_diagnostic(error)
         self.assertEqual(phase,value['phase']);self.assertEqual(kind,value['kind']);self.assertEqual(attempts,value['attempts'])
-        self.assertEqual({'phase','kind','attempts','elapsedMs','uploadedBytes','receivedBytes'},set(value))
+        self.assertEqual({'phase','kind','attempts','elapsedMs','uploadedBytes','offeredBytes','requestBodyBytes','receivedBytes'},set(value))
         self.assertTrue(all(type(value[k]) is int and value[k]>=0 for k in ('attempts','elapsedMs','uploadedBytes','receivedBytes')))
         text=json.dumps(value)
         for secret in ('private','127.0.0.1','https:','Bearer'):
@@ -89,6 +90,28 @@ class NativeDiagnosticTest(unittest.TestCase):
         self.assert_safe(caught.exception,'send-body','broken-pipe',1)
         self.assertEqual(1,factory.call_count);self.assertEqual(2,sock.sends)
 
+    def test_edit_upload_rejects_only_when_required_prompt_could_not_have_been_sent(self):
+        # Header + two successful 8 KiB chunks, then reset in the third chunk.
+        # A sendall error does not establish how much of the third chunk left the socket.
+        with tempfile.TemporaryDirectory() as folder:
+            body=Path(folder)/'request';body.write_bytes(b'x'*32768)
+            for prompt_start,declared_size,expected in (
+                (24576,32768,transport.RequiredImagePromptNotSent),
+                (24575,32768,ConnectionResetError),
+                (24576,32767,ConnectionResetError),
+            ):
+                with self.subTest(prompt_start=prompt_start,declared_size=declared_size):
+                    sock=FakeSocket(send_error=ConnectionResetError('private-body'),fail_on=4)
+                    spec=self.spec();spec.update(url='http://private-host.example/private-path',method='POST',
+                        bodyFile=str(body),requiredImagePromptStart=prompt_start,requestBodyBytes=declared_size)
+                    with patch.object(transport.socket,'socket',return_value=sock) as factory:
+                        with self.assertRaises(expected) as caught:transport.exchange(spec)
+                    value=self.assert_safe(caught.exception,'send-body','connection-reset',1)
+                    self.assertEqual(16384,value['uploadedBytes'])
+                    self.assertEqual(24576,value['offeredBytes'])
+                    self.assertEqual(32768,value['requestBodyBytes'])
+                    self.assertEqual(1,factory.call_count);self.assertEqual(4,sock.sends)
+
     def test_cli_invalid_setup_only_emits_safe_json_and_keeps_exit_one(self):
         spec=self.spec();spec['url']='private-scheme://private-host/private-path?private-token'
         result=subprocess.run([sys.executable,'-I',str(SCRIPT)],input=json.dumps(spec).encode(),capture_output=True)
@@ -103,7 +126,8 @@ class NativeDiagnosticTest(unittest.TestCase):
         error._vimix_transport_diagnostic=dict(phase='private-url',kind='private-key',attempts=True,elapsedMs=-2,
                                                uploadedBytes=2**60,receivedBytes='private-body')
         value=transport.failure_diagnostic(error)
-        self.assertEqual(dict(phase='setup',kind='unknown',attempts=0,elapsedMs=0,uploadedBytes=0,receivedBytes=0),value)
+        self.assertEqual(dict(phase='setup',kind='unknown',attempts=0,elapsedMs=0,uploadedBytes=0,
+                              offeredBytes=0,requestBodyBytes=0,receivedBytes=0),value)
 
 
 if __name__=='__main__':unittest.main()

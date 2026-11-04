@@ -149,26 +149,34 @@ test("新风格的材质镜头与避免项进入实际提示词，旧风格与�
   for (const value of [...LEGACY_SCRIPT_STYLE_PRESETS.map(item => item.value), "  用户自己的水彩描述与时代要求  "]) assert.equal(resolveScriptStylePrompt(value), value);
 });
 
-test("人物场景道具示例封面只用于展示，不伪造用户素材或进入真实引用", async context => {
+test("未绑定的角色、场景与道具用空状态，分类和列表不借用示例照片", async context => {
   const assets = [
     { id: "lin", kind: "character", name: "林夏", description: "短发青年" },
+    { id: "chen", kind: "character", name: "陈默", description: "穿深色外套" },
     { id: "cafe", kind: "scene", name: "咖啡店", description: "临街咖啡店" },
     { id: "cup", kind: "prop", name: "杯子", description: "白色瓷杯" },
   ];
   const original = structuredClone(assets), updates = [], generated = [];
   const host = await mountComponent(context, CastStudio, { modelValue: assets, visualStyle: "电影写实",
     "onUpdate:modelValue": value => updates.push(value), onGenerate: value => generated.push(value) });
-  const frameImage = () => host.nodes().find(node => hasClass(node, "reference-frame")).children.find(node => node.tag === "img");
-  assert.equal(frameImage().props.src, CHARACTER_SHEET_COVER);
-  assert.match(textOf(host.host), /示例封面 · 未关联素材/);
+  const checkEmpty = expected => {
+    assert.equal(host.nodes().filter(node => hasClass(node, "asset-placeholder")).length, expected);
+    assert.equal(host.nodes().some(node => node.tag === "img"), false);
+    assert.match(textOf(host.host), /尚未关联参考图/);
+    assert.match(textOf(host.host), /尚未生成/);
+    assert.equal(button(host, "放大查看").props.disabled, true);
+  };
+  checkEmpty(2);
+  assert.equal(await click(button(host, "放大查看")), false);
+  assert.equal(host.nodes().some(node => node.props.role === "dialog"), false);
   await click(button(host, "创作设定图"));
   assert.equal(generated[0].id, "lin");
   assert.equal(generated[0].assetId, undefined);
   assert.equal(generated[0].imageUrl, undefined);
   await click(button(host, "场景1"));
-  assert.equal(frameImage().props.src, CATEGORY_COVERS.scene);
+  checkEmpty(1);
   await click(button(host, "物品1"));
-  assert.equal(frameImage().props.src, CATEGORY_COVERS.prop);
+  checkEmpty(1);
   assert.deepEqual(updates, []);
   assert.deepEqual(assets, original);
   const parsed = parseScreenplay("场景：咖啡店\n林夏：你好。\n林夏拿起杯子。");
@@ -176,35 +184,13 @@ test("人物场景道具示例封面只用于展示，不伪造用户素材或�
   assert.deepEqual(resolveShotAssets(shots[0], assets), []);
 });
 
-test("人物三视图示例使用完整设计图，小头像保持人物封面，放大与切换不修改素材", async context => {
-  const updates = [];
-  const host = await mountComponent(context, CastStudio, { modelValue: [
-    { id: "lin", kind: "character", name: "林夏", description: "短发青年" },
-    { id: "cafe", kind: "scene", name: "咖啡店", description: "" },
-  ], visualStyle: "电影写实", "onUpdate:modelValue": value => updates.push(value) });
-  assert.ok(host.nodes().some(node => hasClass(node, "detail-grid") && hasClass(node, "character-layout")));
-  assert.equal(host.nodes().find(node => hasClass(node, "asset-select")).children.find(node => node.tag === "img").props.src, CATEGORY_COVERS.character);
-  assert.match(textOf(host.host), /头肩特写 \+ 正面 \/ 侧面 \/ 背面全身/);
-  await click(button(host, "放大查看"));
-  const dialog = host.nodes().find(node => node.props.role === "dialog");
-  assert.equal(dialog.props["aria-label"], "林夏 · 人物三视图示例");
-  assert.equal(host.nodes().find(node => hasClass(node, "expanded-reference")).props.src, CHARACTER_SHEET_COVER);
-  assert.match(textOf(dialog), /同一角色：头肩特写 \+ 正面 \/ 侧面 \/ 背面全身/);
-  assert.match(textOf(dialog), /示例封面 · 未关联素材/);
-  host.key("Escape"); await settle(); await settle();
-  assert.equal(host.nodes().some(node => node.props.role === "dialog"), false);
-  await click(button(host, "放大查看"));
-  await click(button(host, "场景1")); await settle();
-  assert.equal(host.nodes().some(node => node.props.role === "dialog"), false);
-  assert.equal(host.nodes().some(node => hasClass(node, "character-layout")), false);
-  assert.deepEqual(updates, []);
-});
-
-test("已关联图片替代示例封面，用户真实素材信息不被封面配置覆盖", async context => {
+test("只展示已关联的真实参考图，放大和切换不修改素材", async context => {
   const host = await mountComponent(context, CastStudio, { modelValue: [
     { id: "lin", kind: "character", name: "林夏", description: "", assetId: 101, imageUrl: "/owned/lin.png" },
+    { id: "cafe", kind: "scene", name: "咖啡店", description: "临街" },
   ], visualStyle: "电影写实" });
   const frame = host.nodes().find(node => hasClass(node, "reference-frame"));
+  assert.ok(host.nodes().some(node => hasClass(node, "detail-grid") && hasClass(node, "character-layout")));
   assert.equal(frame.children.find(node => node.tag === "img").props.src, "/owned/lin.png");
   assert.match(textOf(frame), /主参考素材 · 用于后续生成/);
   assert.doesNotMatch(textOf(frame), /未关联素材/);
@@ -215,8 +201,10 @@ test("已关联图片替代示例封面，用户真实素材信息不被封面�
   assert.equal(dialog.props["aria-label"], "林夏 · 参考图");
   assert.equal(host.nodes().find(node => hasClass(node, "expanded-reference")).props.src, "/owned/lin.png");
   assert.doesNotMatch(textOf(dialog), /三视图|头肩特写|示例封面/);
-  await click(host.nodes().find(node => node.props["aria-label"] === "关闭")); await settle();
+  await click(button(host, "场景1")); await settle();
   assert.equal(host.nodes().some(node => node.props.role === "dialog"), false);
+  assert.equal(host.nodes().some(node => hasClass(node, "character-layout")), false);
+  assert.match(textOf(host.host), /尚未关联参考图/);
 });
 
 test("导入剧本读取期间和等待替换确认时不能下一步，确认后使用新文本", async context => {

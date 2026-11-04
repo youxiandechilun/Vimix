@@ -8,6 +8,20 @@ export const hasAssetImage = (asset: CreationAsset): boolean => Number.isSafeInt
 export const hasFinishedAssetImage = (asset: CreationAsset): boolean => hasAssetImage(asset)
   && (asset.imageSource !== undefined || asset.identityLocked === true);
 
+export function isUnnamedAssetDraft(asset: CreationAsset): boolean {
+  const name = asset.name.normalize("NFKC").trim();
+  return !name || /^未命名(?:人物|角色|场景|道具|物品)(?:\s*[-#]?\s*\d+|\s*\(\d+\))?$/u.test(name);
+}
+
+export function assetImageInputIssue(asset: CreationAsset): string | undefined {
+  if (isUnnamedAssetDraft(asset)) return "请先填写正式设定名称";
+  if (!asset.description.trim() && !asset.imagePrompt?.trim()) return `请先为“${asset.name}”填写设定描述或图片提示词`;
+}
+
+export function missingAssetImages(assets: CreationAsset[]): CreationAsset[] {
+  return assets.filter(asset => !isUnnamedAssetDraft(asset) && !hasFinishedAssetImage(asset));
+}
+
 /** Authored setting inputs, including uploaded files; generated results are updated explicitly after adoption. */
 export function assetWorkflowSignature(asset: CreationAsset): string {
   const bound=(id:number|undefined)=>Number.isSafeInteger(id)&&id!>0;
@@ -52,7 +66,7 @@ export function assetWorkflowGeneratedResultMatches(asset:CreationAsset,saved:st
 /** Missing parents are included so a new look never runs before its real identity image exists. */
 export function missingAssetGenerationOrder(assets: CreationAsset[], selectedIds?: string[]): CreationAsset[] {
   const ordered = assetGenerationOrder(assets), byId = new Map(assets.map(asset => [asset.id, asset]));
-  const selected = selectedIds ?? assets.filter(asset => !hasFinishedAssetImage(asset)).map(asset => asset.id);
+  const selected = selectedIds ?? missingAssetImages(assets).map(asset => asset.id);
   if (new Set(selected).size !== selected.length) throw Error("设定选择重复，请重新选择");
   const requested = new Set<string>();
   const include = (id: string) => {
@@ -60,10 +74,12 @@ export function missingAssetGenerationOrder(assets: CreationAsset[], selectedIds
     const asset = byId.get(id); if (!asset) throw Error("部分设定已不存在，请重新选择");
     if (hasFinishedAssetImage(asset)) return;
     if (assetIsLocked(asset)) throw Error(`“${asset.name}”已固定但缺少可用设定图，请先解锁并核实图片`);
-    if (!asset.name.trim()) throw Error("请先填写设定名称");
+    const issue = assetImageInputIssue(asset);
+    if (issue) throw Error(issue);
     requested.add(id);
     if (asset.identityId) {
       const parent = byId.get(asset.identityId);
+      if (parent && isUnnamedAssetDraft(parent)) throw Error(`请先填写“${asset.name}”关联的主角色名称`);
       if (!parent || !hasAssetImage(parent)) include(asset.identityId);
     }
   };

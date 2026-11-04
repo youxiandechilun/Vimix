@@ -31,6 +31,17 @@ test('全片生成完成后平台按真实顺序合成，展示真实成片且�
   assert.deepEqual(state.calls.compose[0].input.items,[{shotId:'s1',candidateId:51}]);assert.equal(state.calls.compose[0].input.expectedRevision,4);
   assert.equal(state.film.result.value.id,91);assert.equal(await state.film.start(),true);assert.equal(state.calls.generate,1);assert.equal(state.calls.compose.length,1);
 });
+test('一键出片在独立镜自动生成首帧后继续合成',async context=>{
+  const state=setup(context,{generate:async({document,videos})=>{
+    Object.assign(document.value.shots[0],{firstFrameAssetId:73,firstFrameSource:'GENERATED',firstFrameUrl:'/generated.png'});
+    videos.value.s1=video();
+    return true;
+  }});
+  assert.equal(await state.film.start(),true,state.film.error.value);
+  assert.equal(state.calls.generate,1);
+  assert.deepEqual(state.calls.compose[0].input.items,[{shotId:'s1',candidateId:51}]);
+  assert.equal(state.film.result.value.id,91);
+});
 test('部分镜头未交付不会拼不完整的视频，原生成进度保留',async context=>{
   const state=setup(context,{generate:async()=>false});assert.equal(await state.film.start(),false);
   assert.equal(state.calls.compose.length,0);assert.equal(state.film.result.value==null,true);
@@ -69,9 +80,12 @@ test('完成后更换实际首帧使原成片失效，继续按当前首帧生�
   assert.equal(state.film.result.value==null,true);assert.equal(await state.film.start(),true);
   assert.equal(state.calls.generate,2);assert.equal(state.calls.compose.length,2);assert.equal(state.calls.compose[1].input.items[0].candidateId,52);
 });
-test('文本模式忽略首帧，连续镜头自动生成末帧不改变整片来源',context=>{
+test('旧纯文本设置也区分手动首帧与自动产物，尾帧绑定不改变整片来源',context=>{
   const state=setup(context),document=state.document.value;
-  document.settings.video={referenceMode:'text'};const text=studioFilmSource(document);document.shots[0].firstFrameAssetId=73;assert.equal(studioFilmSource(document),text);
+  document.settings.video={referenceMode:'text'};const text=studioFilmSource(document);
+  Object.assign(document.shots[0],{firstFrameAssetId:73,firstFrameSource:'GENERATED'});
+  assert.equal(studioFilmSource(document),text);
+  document.shots[0].firstFrameSource='MANUAL';assert.notEqual(studioFilmSource(document),text);
   document.settings.video={referenceMode:'all',carryTail:true};Object.assign(document.shots[0],{sceneName:'修表店',characters:['沈知'],characterLooks:{},transition:'rebuild'});
   document.shots.push({...plain(document.shots[0]),id:'s2',order:2,transition:'continue',firstFrameAssetId:undefined});
   const before=studioFilmSource(document);document.shots[1].firstFrameAssetId=90;document.shots[1].firstFrameSource='PREVIOUS_TAIL';assert.equal(studioFilmSource(document),before);
@@ -87,8 +101,11 @@ test('已完成成片刷新只读任务并获取新签名，绝不重新生成�
 test('后端重排对象字段后重开旧v1成片，仍显示原候选且不重新生成或合成',async context=>{
   const original=setup(context);assert.equal(await original.film.start(),true);original.scope.stop();
   const key='vimix.studio.film.v1:1:8',saved=JSON.parse(original.storage.get(key));
-  saved.source=JSON.stringify(reversedKeys(JSON.parse(saved.source)));original.storage.set(key,JSON.stringify(saved));
-  const state=setup(context,{storage:original.storage,ready:false});state.ready.value=true;
+  const source=JSON.parse(saved.source);delete source.firstFramePolicy;source.firstFrames=[73];
+  saved.source=JSON.stringify(reversedKeys(source));original.storage.set(key,JSON.stringify(saved));
+  const state=setup(context,{storage:original.storage,ready:false});
+  Object.assign(state.document.value.shots[0],{firstFrameAssetId:73,firstFrameSource:'GENERATED'});
+  state.ready.value=true;
   for(let i=0;i<12;i++)await settle();
   assert.equal(state.film.result.value.id,91);assert.deepEqual(state.calls.task,[70]);
   assert.equal(await state.film.start(),true);assert.equal(state.calls.generate,0);assert.equal(state.calls.compose.length,0);
@@ -98,7 +115,8 @@ test('后端重排对象字段后重开旧v1成片，仍显示原候选且不重
 test('旧v1待核合成遇字段顺序变化仍只读原任务，冻结请求键和输入不变',async context=>{
   const original=setup(context,{compose:()=>{throw Error('response lost');}});assert.equal(await original.film.start(),false);original.scope.stop();
   const key='vimix.studio.film.v1:1:8',saved=JSON.parse(original.storage.get(key)),request=plain(saved.request);
-  saved.source=JSON.stringify(reversedKeys(JSON.parse(saved.source)));saved.taskId=70;original.storage.set(key,JSON.stringify(saved));
+  const source=JSON.parse(saved.source);delete source.firstFramePolicy;
+  saved.source=JSON.stringify(reversedKeys(source));saved.taskId=70;original.storage.set(key,JSON.stringify(saved));
   const state=setup(context,{storage:original.storage,ready:false});state.ready.value=true;
   for(let i=0;i<12;i++)await settle();
   assert.equal(state.film.result.value.id,91);assert.deepEqual(state.calls.task,[70]);
@@ -116,4 +134,21 @@ test('已有素材片段直接合成，保留真实assetId且不触发付费生�
  assert.deepEqual(state.calls.compose[0].input.items,[{shotId:'s1',assetId:77}]);
  state.document.value.shots[0].videoAssetId=78;assert.equal(state.film.result.value,null);
  assert.equal(await state.film.composeOnly(),true);assert.deepEqual(state.calls.compose[1].input.items,[{shotId:'s1',assetId:78}]);
+});
+
+test('全片目标不匹配时单独合成和整片生成均不提交，也不覆盖原日志',async context=>{
+ const state=setup(context,{videos:{s1:video()}});state.document.value.settings.targetDurationSeconds=12;
+ const before=state.storage.get('vimix.studio.film.v1:1:8');
+ assert.equal(await state.film.composeOnly(),false);assert.match(state.film.error.value,/12 秒.*6 秒/);
+ assert.equal(await state.film.start(),false);assert.equal(state.calls.generate,0);assert.equal(state.calls.compose.length,0);
+ assert.equal(state.storage.get('vimix.studio.film.v1:1:8'),before);
+ state.document.value.settings.targetDurationSeconds=6;assert.equal(await state.film.composeOnly(),true);
+});
+
+test('旧已完成成片可继续只读观看，即使当前全片目标已改也不自动重做',async context=>{
+ const original=setup(context);assert.equal(await original.film.start(),true);original.scope.stop();
+ const state=setup(context,{storage:original.storage,ready:false});state.document.value.settings.targetDurationSeconds=12;
+ state.ready.value=true;for(let i=0;i<12;i++)await settle();
+ assert.equal(state.film.result.value.id,91);assert.equal(await state.film.start(),true);
+ assert.equal(state.calls.generate,0);assert.equal(state.calls.compose.length,0);assert.deepEqual(state.calls.task,[70,70]);
 });

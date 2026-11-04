@@ -28,6 +28,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 public class StudioComposeService {
     private static final org.slf4j.Logger log=org.slf4j.LoggerFactory.getLogger(StudioComposeService.class);
+    private static final int LOSSLESS_RGB_SNAPSHOT = 3;
     public record Item(String shotId,Long candidateId,Long assetId) { public Item(String shotId,Long candidateId){this(shotId,candidateId,null);} }
     public record Request(long expectedRevision,String idempotencyKey,List<Item> items) { }
     public record FrozenClip(String studioShotId,Long candidateId,Long assetId,long objectId,ShotRow shot) { }
@@ -72,7 +73,7 @@ public class StudioComposeService {
         }
         var row=documents.lock(projectId).orElseThrow(()->bad("请先保存当前分镜"));
         if(row.revision()!=request.expectedRevision())throw new BusinessException(ErrorCode.VERSION_CONFLICT,"创作空间已更新，请同步当前分镜后重试合成");
-        var document=bindings.read(row.documentJson());var authored=bindings.shots(document);String ratio=bindings.ratio(document);
+        var document=bindings.read(row.documentJson());var authored=bindings.shots(document);StudioTargetDuration.validateAuthored(document);String ratio=bindings.ratio(document);
         if(authored.size()!=request.items().size())throw bad("合成必须包含当前全部分镜");
         var ordered=new ArrayList<ComposeService.MediaClip>();var shots=new ArrayList<ShotRow>();var frozen=new ArrayList<FrozenClip>();
         for(int index=0;index<authored.size();index++){
@@ -101,7 +102,7 @@ public class StudioComposeService {
             ordered.add(ComposeService.MediaClip.candidate(resolved));shots.add(shot);frozen.add(new FrozenClip(item.shotId(),candidate.id(),null,object.id(),shot));
         }
         var prepared=compose.prepareStudioSources(userId,projectId,"studio-compose:"+projectId+":"+request.idempotencyKey(),ordered,shots,ratio);
-        var snapshot=new FrozenInput(2,List.copyOf(frozen),freezeMix(prepared.task().id(),prepared.mix()));
+        var snapshot=new FrozenInput(LOSSLESS_RGB_SNAPSHOT,List.copyOf(frozen),freezeMix(prepared.task().id(),prepared.mix()));
         if(inputs.insert(new StudioCompositionMapper.Input(prepared.task().id(),userId,projectId,request.idempotencyKey(),fingerprint,row.revision(),ratio,json.writeValueAsString(snapshot)),clock.instant())!=1)
             throw new IllegalStateException("合成输入快照未保存");
         return prepared;
@@ -136,7 +137,7 @@ public class StudioComposeService {
         }
         FrozenInput snapshot;
         try{snapshot=json.readValue(input.clipsJson(),FrozenInput.class);}catch(RuntimeException malformed){throw bad("原合成快照不可读取");}
-        if(snapshot==null||(snapshot.version()!=1&&snapshot.version()!=2)||snapshot.clips()==null||snapshot.clips().isEmpty()||snapshot.clips().size()>300||snapshot.mix()==null)throw bad("原合成快照不完整");
+        if(snapshot==null||snapshot.version()<1||snapshot.version()>LOSSLESS_RGB_SNAPSHOT||snapshot.clips()==null||snapshot.clips().isEmpty()||snapshot.clips().size()>300||snapshot.mix()==null)throw bad("原合成快照不完整");
         var requested=snapshot.clips().stream().map(c->new Item(c.studioShotId(),c.candidateId(),c.assetId())).toList();
         if(!input.requestFingerprint().equals(requestFingerprint(input.sourceRevision(),requested)))throw bad("原合成顺序快照不匹配");
         var pinned=new HashSet<>(inputs.pinned(task.id()));var ordered=new ArrayList<ComposeService.MediaClip>();var shots=new ArrayList<ShotRow>();
@@ -164,7 +165,9 @@ public class StudioComposeService {
             if(reference&&!"REFERENCE".equals(object.scope()))throw bad("原参考音轨快照关联无效");
             tracks.add(new MixTrack(storage.path(object),track.kind(),track.sourceStartMs(),track.sourceEndMs(),track.projectStartMs(),track.projectEndMs(),track.volume(),track.loop(),track.fadeInMs(),track.fadeOutMs()));
         }
-        return new ComposeService.Prepared(task,List.copyOf(ordered),List.copyOf(shots),false,new Mix(frozen.originalVolume(),List.copyOf(tracks),frozen.subtitles(),frozen.replacePlanSubtitles()),input.aspectRatio());
+        return new ComposeService.Prepared(task,List.copyOf(ordered),List.copyOf(shots),false,
+                new Mix(frozen.originalVolume(),List.copyOf(tracks),frozen.subtitles(),frozen.replacePlanSubtitles()),input.aspectRatio(),
+                snapshot.version()==LOSSLESS_RGB_SNAPSHOT);
     }
     private FrozenMix freezeMix(long taskId,Mix mix){
         var objects=inputs.pinned(taskId).stream().map(storage::object).collect(java.util.stream.Collectors.toMap(o->storage.path(o).toAbsolutePath().normalize(),o->o));

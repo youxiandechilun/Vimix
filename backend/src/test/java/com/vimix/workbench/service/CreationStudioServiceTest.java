@@ -8,10 +8,14 @@ import com.vimix.asset.model.AssetRows.AssetRow;
 import com.vimix.asset.service.AssetService;
 import com.vimix.common.web.BusinessException;
 import com.vimix.common.web.ErrorCode;
+import com.vimix.credit.service.BillingService;
 import com.vimix.workbench.mapper.CreationStudioMapper;
 import com.vimix.workbench.mapper.ProjectMapper;
+import com.vimix.workbench.mapper.TaskMapper;
 import com.vimix.workbench.model.CreationStudioModels.*;
 import com.vimix.workbench.model.WorkbenchRows.ProjectRow;
+import com.vimix.workbench.model.WorkbenchRows.PlanRow;
+import com.vimix.workbench.model.WorkbenchRows.TaskRow;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -21,6 +25,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.json.JsonMapper;
 
 class CreationStudioServiceTest {
@@ -107,6 +112,21 @@ class CreationStudioServiceTest {
         assertEquals(first,restored.get("firstFramePrompt"));assertEquals("随后拿起信",restored.get("visual"));
         verifyNoInteractions(plans,assets);
     }
+    @Test void optionalAiVideoPromptRoundTripsExactlyAndMalformedBodiesDoNotWriteADocument() {
+        String body=" \r\n[0–4秒] 林夏在桌前拿起信，镜末保持持信状态。\t";
+        var document=new java.util.LinkedHashMap<String,Object>(doc("林夏拿起信。"));
+        document.put("shots",List.of(Map.of("id","one","visual","拿信","videoPrompt",body,"prompt","原手写补充","promptOverride",true)));
+        var saved=service.save(7,4,new SaveDocument(0,document));
+        when(rows.find(4)).thenReturn(Optional.of(new Row(4,saved.revision(),json.writeValueAsString(saved.document()),now)));
+        var shot=(Map<?,?>)((List<?>)service.get(7,4).document().get("shots")).getFirst();
+        assertEquals(body,shot.get("videoPrompt"));assertEquals("原手写补充",shot.get("prompt"));assertEquals(true,shot.get("promptOverride"));
+        clearInvocations(rows);
+        for(Object invalid:List.of(123,true," ","文".repeat(16001))){
+            var changed=new java.util.LinkedHashMap<String,Object>(document);changed.put("shots",List.of(Map.of("id","one","videoPrompt",invalid)));
+            assertThrows(BusinessException.class,()->service.save(7,4,new SaveDocument(0,changed)));
+        }
+        verify(rows,never()).insert(anyLong(),anyString(),any());verify(rows,never()).update(anyLong(),anyLong(),anyString(),any());
+    }
     @Test void documentRejectsMalformedStaticFrameButKeepsHistoricalShotsWithoutIt() {
         for(Object invalid:List.of("图".repeat(2001),123)) {
             var document=new java.util.LinkedHashMap<String,Object>(doc("林夏拿起信。"));
@@ -184,8 +204,9 @@ class CreationStudioServiceTest {
     }
 
     @Test void batchAssetPreparationCreatesOneImagePlanInRequestedOrderWithoutStartingExecution() {
+        savedAssetDefinitions(List.of("hero","other"));
         for(long id:List.of(91L,12L,58L)) when(assets.get(7,id)).thenReturn(new AssetRow(id,7,"IMAGE","参考图",null,null,null,"UPLOAD",null,now,now));
-        service.assetPlans(7,4,new AssetPlans(0,"角色设定图","16:9",List.of(
+        service.assetPlans(7,4,new AssetPlans(3,"角色设定图","16:9",List.of(
                 new AssetPlanItem("hero","同一角色的正侧背全身",List.of(91L,12L,91L,58L)),
                 new AssetPlanItem("other","另一独立角色三视图",List.of()))));
         var draft=ArgumentCaptor.forClass(PlanService.PlanDraft.class);
@@ -200,14 +221,15 @@ class CreationStudioServiceTest {
 
     @Test void batchAssetCountAcceptsAllThreeCategoriesInOneBatchButRejectsOverThreeHundred() {
         var hundred=java.util.stream.IntStream.range(0,300).mapToObj(i->new AssetPlanItem("asset-"+i,"静态主体"+i,List.<Long>of())).toList();
-        service.assetPlans(7,4,new AssetPlans(0,null,"1:1",hundred));
-        service.assetPlans(7,4,new AssetPlans(0,null,"16:9",List.of(hundred.getFirst())));
+        savedAssetDefinitions(hundred.stream().map(AssetPlanItem::assetKey).toList());
+        service.assetPlans(7,4,new AssetPlans(3,null,"1:1",hundred));
+        service.assetPlans(7,4,new AssetPlans(3,null,"16:9",List.of(hundred.getFirst())));
         var draft=ArgumentCaptor.forClass(PlanService.PlanDraft.class);
         verify(plans,times(2)).saveStudio(eq(7L),eq(4L),draft.capture(),eq("IMAGE"));
         assertEquals(300,draft.getAllValues().getFirst().shots().size());assertEquals(1,draft.getAllValues().getLast().shots().size());
-        assertThrows(BusinessException.class,()->service.assetPlans(7,4,new AssetPlans(0,null,"1:1",List.of())));
+        assertThrows(BusinessException.class,()->service.assetPlans(7,4,new AssetPlans(3,null,"1:1",List.of())));
         var tooMany=new java.util.ArrayList<>(hundred);tooMany.add(new AssetPlanItem("asset-300","主体",List.of()));
-        assertThrows(BusinessException.class,()->service.assetPlans(7,4,new AssetPlans(0,null,"1:1",tooMany)));
+        assertThrows(BusinessException.class,()->service.assetPlans(7,4,new AssetPlans(3,null,"1:1",tooMany)));
         verifyNoMoreInteractions(plans);
     }
 
@@ -220,12 +242,13 @@ class CreationStudioServiceTest {
     }
 
     @Test void batchAssetRejectsDuplicateKeysUnsupportedRatioAndUnownedOrExcessiveReferences() {
+        savedAssetDefinitions(List.of("hero"));
         var one=new AssetPlanItem("hero","人物三视图",List.<Long>of());
-        assertThrows(BusinessException.class,()->service.assetPlans(7,4,new AssetPlans(0,null,"5:4",List.of(one))));
-        assertThrows(BusinessException.class,()->service.assetPlans(7,4,new AssetPlans(0,null,"16:9",List.of(one,one))));
-        assertThrows(BusinessException.class,()->service.assetPlans(7,4,new AssetPlans(0,null,"16:9",List.of(new AssetPlanItem("hero","人物三视图",List.of(1L,2L,3L,4L,5L,6L,7L,8L))))));
+        assertThrows(BusinessException.class,()->service.assetPlans(7,4,new AssetPlans(3,null,"5:4",List.of(one))));
+        assertThrows(BusinessException.class,()->service.assetPlans(7,4,new AssetPlans(3,null,"16:9",List.of(one,one))));
+        assertThrows(BusinessException.class,()->service.assetPlans(7,4,new AssetPlans(3,null,"16:9",List.of(new AssetPlanItem("hero","人物三视图",List.of(1L,2L,3L,4L,5L,6L,7L,8L))))));
         when(assets.get(7,91)).thenThrow(BusinessException.notFound());
-        assertEquals(ErrorCode.NOT_FOUND,assertThrows(BusinessException.class,()->service.assetPlans(7,4,new AssetPlans(0,null,"16:9",List.of(new AssetPlanItem("hero","人物三视图",List.of(91L)))))).code());
+        assertEquals(ErrorCode.NOT_FOUND,assertThrows(BusinessException.class,()->service.assetPlans(7,4,new AssetPlans(3,null,"16:9",List.of(new AssetPlanItem("hero","人物三视图",List.of(91L)))))).code());
         verifyNoInteractions(plans);
     }
     @Test void lockedSettingCannotPrepareAnotherImageBeforeReferenceOrBillingWork() {
@@ -236,9 +259,63 @@ class CreationStudioServiceTest {
         verifyNoInteractions(plans,assets);
     }
 
+    @Test void settingsRequireACurrentNamedAuthoredDefinitionRatherThanJustAClientPrompt() {
+        var item=new AssetPlanItem("hero","通用图板模板生成的非空提示词",List.of(91L));
+        var request=new AssetPlans(3,null,"16:9",List.of(item));
+        savedAssetRows(List.of(Map.of("id","another","kind","character","name","现有角色","description","蓝衣")));
+        assertTrue(assertThrows(BusinessException.class,()->service.assetPlans(7,4,request)).getMessage().contains("不在当前项目"));
+        savedAssetRows(List.of(Map.of("id","hero","kind","character","name","　\u00a0","description","蓝衣")));
+        assertTrue(assertThrows(BusinessException.class,()->service.assetPlans(7,4,request)).getMessage().contains("名称"));
+        savedAssetRows(List.of(Map.of("id","hero","kind","character","name"," 未命名角色（３） ","description","蓝衣")));
+        assertTrue(assertThrows(BusinessException.class,()->service.assetPlans(7,4,request)).getMessage().contains("名称"));
+        savedAssetRows(List.of(Map.of("id","hero","kind","character","name","主角","description","　","imagePrompt","\u200b")));
+        assertTrue(assertThrows(BusinessException.class,()->service.assetPlans(7,4,request)).getMessage().contains("描述或自定义"));
+        savedAssetRows(List.of(Map.of("id","hero","kind","character","name","主角","description","蓝衣","identityId","deleted")));
+        assertTrue(assertThrows(BusinessException.class,()->service.assetPlans(7,4,request)).getMessage().contains("主角色已删除"));
+        verifyNoInteractions(plans,assets);
+
+        savedAssetRows(List.of(Map.of("id","hero","kind","character","name","主角","description","","imagePrompt","短黑发，蓝色外套")));
+        when(assets.get(7,91)).thenReturn(new AssetRow(91,7,"IMAGE","本人参考图",null,null,null,"UPLOAD",null,now,now));
+        var plan=service.assetPlans(7,4,request);
+        assertEquals("hero",plan.studioAssetItems().get(1000L).assetKey());
+        var draft=ArgumentCaptor.forClass(PlanService.PlanDraft.class);
+        verify(plans).saveStudio(eq(7L),eq(4L),draft.capture(),eq("IMAGE"));
+        assertEquals(List.of(91L),draft.getValue().shots().getFirst().assetIds());
+    }
+
+    @Test void unsubmittedAssetPlanRechecksDeletedTargetsBeforeBillingAndKnownReceiptsReturnFirst() {
+        var tasks=mock(TaskMapper.class);var billing=mock(BillingService.class);var planner=mock(GenerationPlanner.class);
+        var plan=mock(PlanRow.class);
+        when(plan.id()).thenReturn(50L);when(plan.projectId()).thenReturn(4L);
+        when(plan.status()).thenReturn("DRAFT");when(plan.outputKind()).thenReturn("IMAGE");
+        var detail=new PlanService.PlanDetail(plan,List.of(),Map.of());
+        when(plans.detail(7,50)).thenReturn(detail);
+        var unit=new GenerationPlanner.UnitPlan(1,"IMAGE",61,1,"TEXT_TO_IMAGE",null,false,"冻结图片提示词",1000,List.of(),null);
+        when(rows.assetPlanItems(50)).thenReturn(List.of(new AssetPlanRow(61,"hero",null,"16:9")));
+        when(planner.quote(7,detail,detail.shots(),3L,null,"IMAGES",Map.of())).thenReturn(new GenerationPlanner.Quote(50,
+                List.of(new GenerationPlanner.QuoteLine("IMAGE",3,"图片",8,10,1,10,false,"EXPLICIT")),
+                10,100,0,List.of(),List.of(unit),"IMAGES"));
+        var generation=new GenerationService(plans,planner,billing,tasks,projects,null,null,json,Clock.systemUTC(),null,null,null,null,null);
+        ReflectionTestUtils.setField(generation,"studioAssetPlans",service);
+        var request=new GenerationService.ConfirmRequest("setting-image-key",3L,null,10L,"IMAGES",null);
+
+        savedAssetDefinitions(List.of("hero"));
+        assertDoesNotThrow(()->service.validateAssetPlanConfirmation(4,50,List.of(unit),true));
+        savedAssetRows(List.of());
+        assertTrue(assertThrows(BusinessException.class,()->generation.confirm(7,50,request)).getMessage().contains("已删除"));
+        verifyNoInteractions(billing);
+
+        var accepted=mock(TaskRow.class);
+        when(tasks.findByKey(7,"generate:50:setting-image-key")).thenReturn(Optional.of(accepted));
+        clearInvocations(rows,plans);
+        assertSame(accepted,generation.confirm(7,50,request));
+        verifyNoInteractions(rows,plans,billing);
+    }
+
     @Test void twoToOneIsOnlyAnImageAspectAndIsPreservedInSingleAndBatchPlans() {
+        savedAssetDefinitions(List.of("hero"));
         service.mediaPlan(7,4,new MediaPlan("IMAGE","人物三视图",null,"2:1",List.of(),1,null));
-        service.assetPlans(7,4,new AssetPlans(0,null,"2:1",List.of(new AssetPlanItem("hero","人物三视图",List.of()))));
+        service.assetPlans(7,4,new AssetPlans(3,null,"2:1",List.of(new AssetPlanItem("hero","人物三视图",List.of()))));
         var draft=ArgumentCaptor.forClass(PlanService.PlanDraft.class);
         verify(plans,times(2)).saveStudio(eq(7L),eq(4L),draft.capture(),eq("IMAGE"));
         assertTrue(draft.getAllValues().stream().allMatch(item->"2:1".equals(item.aspectRatio())));
@@ -247,8 +324,9 @@ class CreationStudioServiceTest {
 
     @Test void identityEdgesAndEachItemAspectArePersistedFromSavedRelationshipInOnePlan() {
         var document=new java.util.LinkedHashMap<String,Object>(doc("林夏穿上雨衣，走进咖啡店。"));
-        document.put("assets",List.of(Map.of("id","hero","kind","character","name","林夏"),
-                Map.of("id","look","kind","character","name","雨衣","identityId","hero"),Map.of("id","scene","kind","scene","name","咖啡店")));
+        document.put("assets",List.of(Map.of("id","hero","kind","character","name","林夏","description","长发成年女子"),
+                Map.of("id","look","kind","character","name","雨衣","identityId","hero","description","穿蓝色雨衣"),
+                Map.of("id","scene","kind","scene","name","咖啡店","description","安静的咖啡店")));
         when(rows.lock(4)).thenReturn(Optional.of(new Row(4,3,json.writeValueAsString(document),now)));
         var input=List.of(new AssetPlanItem("hero","人物",List.of(),null,"2:1"),new AssetPlanItem("look","雨衣",List.of(),"hero","2:1"),
                 new AssetPlanItem("scene","咖啡店",List.of(),null,"1:1"));
@@ -263,6 +341,19 @@ class CreationStudioServiceTest {
 
     private static Map<String,Object> doc(String script) {
         return Map.of("schemaVersion",1,"script",script,"assets",List.of(),"shots",List.of(),"settings",Map.of());
+    }
+
+    private void savedAssetDefinitions(List<String> keys) {
+        var definitions=java.util.stream.IntStream.range(0,keys.size()).mapToObj(index->Map.<String,Object>of(
+                "id",keys.get(index),"kind",List.of("character","scene","prop").get(index/100),
+                "name",keys.get(index),"description","有作者填写的设定描述")).toList();
+        savedAssetRows(definitions);
+    }
+
+    private void savedAssetRows(List<Map<String,Object>> definitions) {
+        var document=new java.util.LinkedHashMap<>(doc("原文"));document.put("assets",definitions);
+        var row=new Row(4,3,json.writeValueAsString(document),now);
+        when(rows.lock(4)).thenReturn(Optional.of(row));when(rows.find(4)).thenReturn(Optional.of(row));
     }
 
     @Test void mediaOriginIsPersistedWhileSettingPlansRemainCreative() {

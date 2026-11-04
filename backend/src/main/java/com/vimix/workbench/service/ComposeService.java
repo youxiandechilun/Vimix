@@ -81,7 +81,11 @@ public class ComposeService {
     record MediaClip(long objectId,Long sourceTaskId) {
         static MediaClip candidate(CandidateRow row){return new MediaClip(row.objectId(),row.taskId());}
     }
-    record Prepared(TaskRow task,List<MediaClip> ordered,List<ShotRow> shots,boolean isDev,Mix mix,String aspectRatio) { }
+    record Prepared(TaskRow task,List<MediaClip> ordered,List<ShotRow> shots,boolean isDev,Mix mix,String aspectRatio,boolean studioLossless) {
+        Prepared(TaskRow task,List<MediaClip> ordered,List<ShotRow> shots,boolean isDev,Mix mix,String aspectRatio) {
+            this(task,ordered,shots,isDev,mix,aspectRatio,false);
+        }
+    }
 
     public ComposeService(PlanService plans, CandidateService candidates, TaskMapper tasks, ProjectMapper projectMapper,
             StorageService storage, VimixProperties properties, @Qualifier("jobExecutor") Executor executor,
@@ -119,7 +123,7 @@ public class ComposeService {
         if (prepared.ordered() == null || !running.add(prepared.task().id())) return;
         if (prepared.ordered()!=null) {
             try { executor.execute(() -> {
-                try { run(userId,projectId,prepared.task().id(),prepared.ordered(),prepared.shots(),prepared.isDev(),prepared.mix(),prepared.aspectRatio()); }
+                try { run(userId,projectId,prepared.task().id(),prepared.ordered(),prepared.shots(),prepared.isDev(),prepared.mix(),prepared.aspectRatio(),prepared.studioLossless()); }
                 finally { running.remove(prepared.task().id()); }
             }); }
             catch (RuntimeException ex) {
@@ -147,7 +151,7 @@ public class ComposeService {
         Mix mix=audio.configured(projectId)?audio.snapshot(userId,projectId,taskId.value()):soundtrack(userId,projectId,taskId.value(),shots);
         mix=generatedVoice(userId,projectId,null,taskId.value(),shots,ordered,mix);
         for(var candidate:ordered)audio.pin(taskId.value(),candidate.objectId());
-        return new Prepared(tasks.find(taskId.value()).orElseThrow(),List.copyOf(ordered),List.copyOf(shots),false,mix,aspectRatio);
+        return new Prepared(tasks.find(taskId.value()).orElseThrow(),List.copyOf(ordered),List.copyOf(shots),false,mix,aspectRatio,true);
     }
 
     private Prepared prepare(long userId,long projectId,String idempotencyKey) {
@@ -215,7 +219,7 @@ public class ComposeService {
     }
 
     private void run(long userId, long projectId, long taskId, List<MediaClip> ordered, List<ShotRow> shots,
-            boolean isDev, Mix mix,String aspectRatio) {
+            boolean isDev, Mix mix,String aspectRatio,boolean studioLossless) {
         Path dir = properties.dataPath().resolve("temporary").resolve("compose").resolve(String.valueOf(taskId));
         Process process=null;
         try {
@@ -252,7 +256,7 @@ public class ComposeService {
                 Files.writeString(dir.resolve(ComposeCommand.SUBTITLE_FILE), ComposeCommand.ass(clips,mix,aspectRatio), StandardCharsets.UTF_8);
             }
             Path out = dir.resolve("composed.mp4");
-            List<String> cmd = ComposeCommand.build(properties.ffmpegTool("ffmpeg"), clips, mix, out,aspectRatio);
+            List<String> cmd = ComposeCommand.build(properties.ffmpegTool("ffmpeg"), clips, mix, out,aspectRatio,studioLossless);
             Path error=dir.resolve("ffmpeg.log");
             process = new ProcessBuilder(cmd).directory(dir.toFile()).redirectOutput(ProcessBuilder.Redirect.DISCARD)
                     .redirectError(error.toFile()).start();

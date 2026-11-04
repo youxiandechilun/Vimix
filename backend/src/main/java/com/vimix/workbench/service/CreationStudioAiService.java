@@ -102,6 +102,8 @@ public class CreationStudioAiService implements CompletionHandler {
                     price.rateUncachedInput(),price.rateOutput(),price.rateCacheRead(),price.rateCacheWrite(),selected.model().isDev(),
                     task.id(),OriginalReorderContinuationBudgetPolicy.requestKey(request.operation(),task.id()),continuation.remainingMicro());
         });
+        if(fullStoryboard(request.operation()))documents.find(projectId).ifPresent(document->
+                StudioScriptTimingPolicy.preflightStoryboard(json.readValue(document.documentJson(),MAP)));
         long points=points(request.maxPoints());
         Resolved selected=selection(userId,request.textModelId(),request.reasoningEffort());
         var price=selected.price();
@@ -119,7 +121,7 @@ public class CreationStudioAiService implements CompletionHandler {
             if(request.targetAssetId()==null||request.targetAssetId().isBlank()||request.targetAssetId().length()>100)
                 throw bad("请选择需要优化描述的设定");
         } else if(request.targetAssetId()!=null)throw bad("当前操作不支持指定单项设定");
-        if("STORYBOARD_REFINE".equals(request.operation())) {
+        if("STORYBOARD_REFINE".equals(request.operation())||promptWriting(request.operation())) {
             if(request.targetShotIds()==null||request.targetShotIds().isEmpty()||request.targetShotIds().size()>300
                     ||request.targetShotIds().stream().anyMatch(id->id==null||id.isBlank()||id.length()>100)
                     ||new java.util.HashSet<>(request.targetShotIds()).size()!=request.targetShotIds().size())
@@ -156,7 +158,10 @@ public class CreationStudioAiService implements CompletionHandler {
         sourceDocument.remove("targetShots");
         if(scriptCreation(request.operation())) {
             sourceDocument.putIfAbsent("script","");
-            sourceDocument.put("scriptBrief",CreationStudioScriptPolicy.brief(sourceDocument.get("scriptBrief"),true));
+            var brief=CreationStudioScriptPolicy.brief(sourceDocument.get("scriptBrief"),true);
+            sourceDocument.put("scriptBrief",brief);
+            if("SCRIPT_CREATE".equals(request.operation()))sourceDocument.put(StudioScriptTimingPolicy.AUTHORING_BUDGET,
+                    StudioScriptTimingPolicy.authoringBudget((int)brief.get("durationSeconds"),videoDurationLimit(userId)));
         }
         sourceDocument.remove("originalRequest");
         sourceDocument.remove("continuation");
@@ -196,14 +201,16 @@ public class CreationStudioAiService implements CompletionHandler {
             Integer videoLimit=videoDurationLimit(userId);
             if(videoLimit!=null)sourceDocument.put("storyboardVideoLimitSeconds",videoLimit);
         }
-        if(refinement(request.operation()))sourceDocument.put("targetShots",refinementTargets(sourceDocument,request.targetShotIds()));
-        if(storyboard(request.operation()))sourceDocument.put(CompatibleStoryboardPolicy.contextKey(),CompatibleStoryboardPolicy.freeze(request.operation(),sourceDocument,
+        if(targeted(request.operation()))sourceDocument.put("targetShots",refinementTargets(sourceDocument,request.targetShotIds()));
+        if(promptWriting(request.operation()))sourceDocument.remove("storyboardVideoLimitSeconds");
+        if(storyboard(request.operation())||promptWriting(request.operation()))sourceDocument.put(CompatibleStoryboardPolicy.contextKey(),CompatibleStoryboardPolicy.freeze(request.operation(),sourceDocument,
                 sourceDocument.get("storyboardVideoLimitSeconds") instanceof Number limit?limit.intValue():null));
+        if(fullStoryboard(request.operation()))StudioScriptTimingPolicy.preflightStoryboard(sourceDocument);
         String input=original(request.operation())?(String)request.originalRequest().get("content"):input(request.operation(),sourceDocument);
         var outputSchema=original(request.operation())?null:CreationStudioOutputSchema.forOperation(request.operation());
         String system=original(request.operation())?OriginalStoryboardStaticFrames.instructions(request.operation(),request.originalRequest()):CreationStudioOutputSchema.instructions(request.operation());
         if(original(request.operation())&&!system.equals(request.originalRequest().get("system")))sourceDocument.put("resolvedOriginalSystem",system);
-        String sourceSnapshot=original(request.operation())||scriptCreation(request.operation())||"ASSET_DESCRIPTION".equals(request.operation())||storyboard(request.operation())
+        String sourceSnapshot=original(request.operation())||scriptCreation(request.operation())||"ASSET_DESCRIPTION".equals(request.operation())||storyboard(request.operation())||promptWriting(request.operation())
                 ?json.writeValueAsString(sourceDocument):source.documentJson();
         if(((long)input.length()+system.length()+(outputSchema==null?0:json.writeValueAsString(outputSchema).length()))*2+2000>selected.model().contextWindow())
             throw new BusinessException(ErrorCode.CAPABILITY_UNSUPPORTED,"当前模型上下文不足以处理完整剧本，请分集处理或选择更大上下文模型");
@@ -299,6 +306,8 @@ public class CreationStudioAiService implements CompletionHandler {
         if(result!=null) {
             result.remove("validatedRecoveredResult");result.remove("recoveryCandidate");
             if("STUDIO".equals(task.taskType())&&"FAILED".equals(task.status())&&"STUDIO_RESULT_INVALID".equals(task.errorCode())) {
+                if((storyboard(row.operation())||promptWriting(row.operation()))&&CompatibleStoryboardPolicy.enabled(source)||"SCRIPT_CREATE".equals(row.operation()))
+                    CompatibleStoryboardPolicy.diagnose(row.operation(),row.sourceDocument(),result);
                 var unit=task.sdkUnitId()==null?tasks.unitByTask(task.id()):tasks.unit(task.sdkUnitId());
                 if(unit.filter(value->value.taskId()==task.id()&&value.userId()==userId&&java.util.Objects.equals(value.projectId(),task.projectId())
                         &&(task.sdkUnitId()==null||task.sdkUnitId().equals(value.unitId()))
@@ -313,9 +322,9 @@ public class CreationStudioAiService implements CompletionHandler {
         }
         return new Job(task.id(),projectId,clientRequestId,row.operation(),row.sourceRevision(),(String)source.get("script"),task.status(),
                 task.modelConfigId(),task.priceVersionId(),task.isDev(),result,
-                task.errorCode(),safeError(task),row.createdAt(),task.updatedAt(),
+                task.errorCode(),safeError(task,result),row.createdAt(),task.updatedAt(),
                 descriptionOperation(row.operation())?snapshotTarget(source.get("targetAsset")):null,
-                refinement(row.operation())?maps(source.get("targetShots")):null,
+                targeted(row.operation())?maps(source.get("targetShots")):null,
                 "ASSET_AUDIT".equals(row.operation())?maps(source.getOrDefault("assets",List.of())):null,
                 original(row.operation())?originalRequest(source):null,
                 source.get("continuation") instanceof Map<?,?> metadata&&metadata.get("parentTaskId") instanceof Number parent?parent.longValue():null,
@@ -475,10 +484,14 @@ public class CreationStudioAiService implements CompletionHandler {
         if(scriptCreation(operation)) {
             var input=new java.util.LinkedHashMap<String,Object>();input.put("operation",operation);
             input.put("scriptBrief",CreationStudioScriptPolicy.brief(document.get("scriptBrief"),true));
-            if("SCRIPT_CREATE".equals(operation))input.put("script",value instanceof String script?script:"");
+            if("SCRIPT_CREATE".equals(operation)){
+                input.put("script",value instanceof String script?script:"");
+                input.put(StudioScriptTimingPolicy.AUTHORING_BUDGET,document.get(StudioScriptTimingPolicy.AUTHORING_BUDGET));
+            }
             return json.writeValueAsString(input);
         }
         if(!(value instanceof String script)||script.isBlank()||script.length()>50000)throw bad("请提供1至50000字的剧本");
+        if(promptWriting(operation))return videoPromptInput(document);
         if(storyboard(operation) && (!script.equals(document.get("analysedScript"))
                 || !(document.get("beats") instanceof List<?> beats)||beats.isEmpty()))
             throw bad("请先识别当前剧本的原文段落并保存，再生成分镜");
@@ -488,7 +501,15 @@ public class CreationStudioAiService implements CompletionHandler {
         input.put("settings",document.getOrDefault("settings",Map.of()));
         if(storyboard(operation)) {
             input.put("assets",CompatibleStoryboardPolicy.providerAssets(document.getOrDefault("assets",List.of())));
-            input.put("settings",CompatibleStoryboardPolicy.providerSettings(document.getOrDefault("settings",Map.of())));
+            var providerSettings=CompatibleStoryboardPolicy.providerSettings(document.getOrDefault("settings",Map.of()));
+            Double target=StudioTargetDuration.resolve(document);
+            if(target!=null){input.put("targetDurationSeconds",target);providerSettings.put("targetDurationSeconds",target);}
+            else providerSettings.remove("targetDurationSeconds");
+            input.put("settings",providerSettings);
+            if(target!=null&&!refinement(operation))input.put("dialogueBudget",StudioScriptTimingPolicy.dialogueBudget(script,target));
+            if(refinement(operation)) {
+                Double local=StudioTargetDuration.scope(operation,document);if(local!=null)input.put("scopeDurationSeconds",local);
+            }
             input.put("beats",CompatibleStoryboardPolicy.providerBeats(document.get("beats")));
             input.put("compatibility",document.get(CompatibleStoryboardPolicy.contextKey()));
             input.put("currentStoryboards",CompatibleStoryboardPolicy.providerShots(document.getOrDefault("shots",List.of())));
@@ -541,6 +562,54 @@ public class CreationStudioAiService implements CompletionHandler {
     private static boolean scriptCreation(String operation){return "SCRIPT_CREATE".equals(operation)||"SCRIPT_RECOMMEND".equals(operation);}
     static boolean storyboard(String operation){return Set.of("STORYBOARD","STORYBOARD_SPLIT","STORYBOARD_DETAIL","STORYBOARD_REFINE","STORYBOARD_REGENERATE").contains(java.util.Objects.toString(operation,""));}
     static boolean refinement(String operation){return "STORYBOARD_DETAIL".equals(operation)||"STORYBOARD_REFINE".equals(operation);}
+    static boolean promptWriting(String operation){return "VIDEO_PROMPT".equals(operation);}
+    static boolean targeted(String operation){return refinement(operation)||promptWriting(operation);}
+    private String videoPromptInput(Map<String,Object> document){
+        StudioVideoPrompt.frozenTargets(document);
+        var input=new java.util.LinkedHashMap<String,Object>();input.put("operation","VIDEO_PROMPT");input.put("script",document.get("script"));
+        input.put("assets",CompatibleStoryboardPolicy.providerAssets(document.getOrDefault("assets",List.of())));
+        var settings=CompatibleStoryboardPolicy.providerSettings(document.getOrDefault("settings",Map.of()));
+        Double target=StudioTargetDuration.resolve(document);if(target!=null){input.put("targetDurationSeconds",target);settings.put("targetDurationSeconds",target);}else settings.remove("targetDurationSeconds");
+        Double scope=StudioTargetDuration.scope("VIDEO_PROMPT",document);if(scope!=null)input.put("scopeDurationSeconds",scope);input.put("settings",settings);
+        input.put("beats",CompatibleStoryboardPolicy.providerBeats(document.get("beats")));
+        var targets = CompatibleStoryboardPolicy.providerShots(document.get("targetShots"));
+        String referenceMode=StudioFirstFrameDecision.referenceMode(document);
+        input.put("referenceMode", "text".equals(referenceMode) ? "first" : referenceMode);
+        var predecessorById = StudioFirstFrameDecision.predecessors(document);
+        var allowedModes = StudioFirstFrameDecision.allowedForTargets(document);
+        var authoredTargets = maps(document.get("targetShots"));
+        var manualFrames = new java.util.HashSet<Object>();
+        for (var shot : authoredTargets) {
+            if (StudioFirstFrameDecision.hasManualFrame(shot)) manualFrames.add(shot.get("id"));
+        }
+        for (var shot : targets) {
+            // A fresh rewrite uses the author's direction, not the old generated prose.
+            shot.remove("videoPrompt");
+            var modes=allowedModes.get(shot.get("id"));
+            shot.put("allowedFirstFrameModes", modes);
+            if (!modes.contains("PREVIOUS_TAIL")) {
+                if (manualFrames.contains(shot.get("id"))) shot.put("hasManualFirstFrame", true);
+                continue;
+            }
+            var previous = predecessorById.get(shot.get("id"));
+            if (previous == null) continue;
+            var endState = new java.util.LinkedHashMap<String,Object>();
+            for (String field : List.of("id", "sceneName", "episodeId", "characters", "characterLooks", "endState")) {
+                if (previous.containsKey(field)) endState.put(field, previous.get(field));
+            }
+            shot.put("previousShotEndState", endState);
+        }
+        input.put("targetShots", targets);
+        input.put("compatibility",document.get(CompatibleStoryboardPolicy.contextKey()));
+        var references=new java.util.ArrayList<Map<String,Object>>();
+        for(var asset:maps(document.getOrDefault("assets",List.of()))){
+            var metadata=new java.util.LinkedHashMap<String,Object>();
+            for(String field:List.of("id","kind","name","identityId","lookStage","assetId","mainReferenceAssetId","referenceAssetIds"))if(asset.containsKey(field))metadata.put(field,asset.get(field));
+            references.add(metadata);
+        }
+        input.put("referenceImageMetadata",references);
+        String serialized=json.writeValueAsString(input);if(serialized.length()>95000)throw bad("选中镜头和设定过长，请缩小视频正文编写范围");return serialized;
+    }
     private Integer videoDurationLimit(long userId) {
         // Reading a configured video model's capability never authorizes or starts video generation.
         try {
@@ -573,9 +642,10 @@ public class CreationStudioAiService implements CompletionHandler {
                 normalized=CreationStudioAiResult.validate(json,row.operation(),row.sourceDocument(),result.finalText());
             } catch(RuntimeException invalid) {
                 var source=json.readValue(row.sourceDocument(),MAP);String reason="模型结果未通过结构或原文校验";
-                if(storyboard(row.operation())&&CompatibleStoryboardPolicy.enabled(source)) {
-                    if(invalid instanceof BusinessException&&invalid.getMessage()!=null&&!invalid.getMessage().isBlank())reason=invalid.getMessage();
-                    rows.result(task.id(),json.writeValueAsString(CompatibleStoryboardPolicy.failure(source,result.finalText(),reason)),clock.instant());
+                if((storyboard(row.operation())||promptWriting(row.operation()))&&CompatibleStoryboardPolicy.enabled(source)||"SCRIPT_CREATE".equals(row.operation())) {
+                    var retained=CompatibleStoryboardPolicy.failure(source,result.finalText(),invalid);
+                    String controlled=CompatibleStoryboardPolicy.diagnosticMessage(retained);if(controlled!=null)reason=controlled;
+                    rows.result(task.id(),json.writeValueAsString(retained),clock.instant());
                 }
                 tasks.updateStatus(task.id(),"FAILED","STUDIO_RESULT_INVALID",reason+"，原草稿未修改；本轮已产生的文字用量按实际结算",clock.instant());
                 return;
@@ -606,8 +676,12 @@ public class CreationStudioAiService implements CompletionHandler {
         }
     }
 
-    private static String safeError(TaskRow task) {
+    private static String safeError(TaskRow task,Map<String,Object> result) {
         if(task.errorCode()==null)return null;
+        if("STUDIO_RESULT_INVALID".equals(task.errorCode())) {
+            String controlled=CompatibleStoryboardPolicy.diagnosticMessage(result);
+            if(controlled!=null)return controlled+"；原草稿未修改，已产生的文字用量按实际结算";
+        }
         var upstream=com.vimix.agent.model.TextModelFailure.from(task.errorCode());
         if(upstream!=null)return upstream.message();
         return switch(task.errorCode()) {
@@ -620,7 +694,8 @@ public class CreationStudioAiService implements CompletionHandler {
         };
     }
     private static boolean descriptionOperation(String operation) {return "ASSET_DESCRIPTION".equals(operation)||"ORIGINAL_ASSET_DESCRIPTION".equals(operation);}
-    private static void checkOperation(String value){if(!Set.of("SCRIPT_CREATE","SCRIPT_RECOMMEND","ASSETS","ASSET_AUDIT","ASSET_DESCRIPTION","ORIGINAL_ASSET_DESCRIPTION","ORIGINAL_STORYBOARD","ORIGINAL_STORYBOARD_REORDER","ORIGINAL_STORYBOARD_CALIBRATION","ORIGINAL_ASSETS","ORIGINAL_ASSET_COVERAGE").contains(java.util.Objects.toString(value,""))&&!storyboard(value))throw bad("请选择剧本创作、设定识别、素材校对、描述优化或分镜操作");}
+    private static boolean fullStoryboard(String operation){return Set.of("STORYBOARD","STORYBOARD_SPLIT","STORYBOARD_REGENERATE").contains(operation);}
+    private static void checkOperation(String value){if(!Set.of("SCRIPT_CREATE","SCRIPT_RECOMMEND","ASSETS","ASSET_AUDIT","ASSET_DESCRIPTION","VIDEO_PROMPT","ORIGINAL_ASSET_DESCRIPTION","ORIGINAL_STORYBOARD","ORIGINAL_STORYBOARD_REORDER","ORIGINAL_STORYBOARD_CALIBRATION","ORIGINAL_ASSETS","ORIGINAL_ASSET_COVERAGE").contains(java.util.Objects.toString(value,""))&&!storyboard(value))throw bad("请选择剧本创作、设定识别、素材校对、描述优化、分镜或视频正文操作");}
     private static boolean original(String operation) { return "ORIGINAL_ASSET_DESCRIPTION".equals(operation)||"ORIGINAL_STORYBOARD".equals(operation)||"ORIGINAL_STORYBOARD_REORDER".equals(operation)||"ORIGINAL_STORYBOARD_CALIBRATION".equals(operation)||"ORIGINAL_ASSETS".equals(operation)||"ORIGINAL_ASSET_COVERAGE".equals(operation); }
     @SuppressWarnings("unchecked")
     private static Map<String,Object> originalRequest(Map<String,Object> source) {

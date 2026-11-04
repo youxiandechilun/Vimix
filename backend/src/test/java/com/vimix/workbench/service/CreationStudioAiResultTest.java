@@ -15,6 +15,20 @@ class CreationStudioAiResultTest {
             Map.of("id","b1","kind","dialogue","text","你好😀。","speaker","林夏"),
             Map.of("id","b2","kind","action","text","林夏拿起信。")),"assets",List.of());
 
+    @Test void directorDetailPreservesExactSourceRangesStaticFrameAndProvidedCameraWithoutExtraPromptFields() {
+        var pieces=List.of(piece("b1",0,5,0,2),piece("b2",0,6,2,5));var proposal=shot(pieces);
+        String first="林夏在咖啡店桌前，信留在桌上尚未被拿起，保持已有角色与场景设定。";
+        String dynamic="林夏先说出原句，随后伸手接触桌上的信，将信从桌面拿起；镜末保持持信状态。";
+        proposal.put("visual",dynamic);proposal.put("firstFramePrompt",first);proposal.put("shotSize","中景");
+        proposal.put("cameraPosition","平视");proposal.put("camera","保持同一机位，完整观察说话及拿信动作");
+        var source=new LinkedHashMap<String,Object>(document);source.put("settings",Map.of("targetDurationSeconds",5,"targetDurationSourceScript",document.get("script")));
+        var result=CreationStudioAiResult.validate(json,"STORYBOARD",json.writeValueAsString(source),json.writeValueAsString(Map.of("shots",List.of(proposal))));
+        var output=(Map<?,?>)((List<?>)result.get("shots")).getFirst();
+        assertEquals(dynamic,output.get("visual"));assertEquals(first,output.get("firstFramePrompt"));assertEquals(pieces,output.get("sources"));
+        assertEquals(proposal.get("camera"),output.get("camera"));assertEquals("林夏拿起信",output.get("endState"));
+        assertFalse(output.containsKey("dialogue"));assertFalse(output.containsKey("prompt"));assertEquals(5.0,output.get("durationSeconds"));
+    }
+
     @Test void assetEvidenceAndIdentityAreVerifiedAndUnknownAssetIdsCannotBeInjected() {
         var asset=new LinkedHashMap<String,Object>(Map.of("kind","character","name","林夏","description","原文未说明年龄与服装", "sourceText","林夏：你好😀。","assetId",999,"imageUrl","https://foreign.invalid/person.png"));
         var result=validate("ASSETS",Map.of("assets",List.of(asset),"warnings",List.of("外观未说明")));

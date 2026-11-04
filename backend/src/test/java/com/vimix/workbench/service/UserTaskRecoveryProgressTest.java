@@ -63,6 +63,26 @@ class UserTaskRecoveryProgressTest {
         }
     }
 
+    @Test void exhaustedImageAdmissionRetryExposesAStableControlledFailureWithoutProviderDetails() {
+        var mapper = mock(UserTaskMapper.class);
+        var row = mock(UserTaskRow.class);
+        var step = mock(com.vimix.workbench.model.UserTaskModels.UserTaskStepRow.class);
+        when(row.id()).thenReturn(4L); when(row.taskType()).thenReturn("GENERATE");
+        when(row.status()).thenReturn("FAILED"); when(row.errorCode()).thenReturn("MEDIA_UPSTREAM_UNAVAILABLE");
+        when(row.internalErrorMessage()).thenReturn("private provider account and url");
+        when(step.stepType()).thenReturn("IMAGE"); when(step.status()).thenReturn("FAILED");
+        when(step.errorCode()).thenReturn("MEDIA_UPSTREAM_UNAVAILABLE");
+        when(step.internalErrorMessage()).thenReturn("private provider account and url");
+        when(mapper.findOwned(2, 4)).thenReturn(Optional.of(row));
+        when(mapper.stepsOwned(2, 4)).thenReturn(List.of(step));
+        var result = new UserTaskService(mapper).activity(2, 4);
+        assertEquals("MEDIA_UPSTREAM_UNAVAILABLE", result.errorCode());
+        assertEquals("MEDIA_UPSTREAM_UNAVAILABLE", result.task().errorCode());
+        assertTrue(result.task().errorMessage().contains("同一单位有限重试"));
+        assertTrue(result.steps().getFirst().errorMessage().contains("手动重试"));
+        assertFalse(result.steps().getFirst().errorMessage().contains("private provider"));
+    }
+
     private String progress(String status, String text) {
         var mapper = mock(UserTaskMapper.class);
         var row = mock(UserTaskRow.class);

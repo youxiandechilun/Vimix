@@ -77,6 +77,8 @@ test("新增同角色造型只关联主身份，不复制真实图片或素材�
   assert.equal(created.identityId, "root"); assert.equal(created.voiceDescription, "温和");
   assert.equal(created.assetId, undefined); assert.equal(created.imageUrl, undefined);
   assert.equal(labelled(view, "设定名称").value, created.name);
+  assert.equal(await click(button(view, "创作设定图")), false);
+  labelled(view, "设定描述").props.onInput({ target: { value: "雨天穿深色风衣" } }); await settle();
   await click(button(view, "创作设定图")); assert.equal(generated[0].id, created.id);
   assert.equal(modelValue.length, 1);
 });
@@ -84,7 +86,7 @@ test("新增同角色造型只关联主身份，不复制真实图片或素材�
 test("参考图不冒充成品，成品标签只展示父级提供的真实生成结果", async context => {
   const { view, updates } = await cast(context, { modelValue: [assets()[1]] });
   await click(button(view, "成品图 0"));
-  assert.match(textOf(view.host), /暂无成品图/);
+  assert.match(textOf(view.host), /尚未生成设定图/);
   assert.equal(view.nodes().find(node => classed(node, "reference-frame")).children.some(node => node.tag === "img"), false);
   assert.equal(button(view, "放大查看").props.disabled, true);
   view.props.value = { ...view.props.value, generatedImages: { owned: "/real-result.webp" } }; await settle();
@@ -243,6 +245,7 @@ test("分镜图视频分开预览，模板、原文、参考入口与单镜生�
   Object.assign(Object.getPrototypeOf(view.host), { pause() {}, load() {}, removeAttribute(name) { delete this.props[name]; } });
   const first = view.props.value.shots[0];
   view.props.value = { ...view.props.value, shots: [{ ...first, imageUrl: "/real-shot.webp", videoUrl: "/real-shot.mp4" }, ...view.props.value.shots.slice(1)] }; await settle();
+  await click(labelled(view, "显示分镜图"));
   assert.equal(view.nodes().find(node => classed(node, "shot-preview")).children.find(node => node.tag === "img").props.src, "/real-shot.webp");
   await click(labelled(view, "显示分镜视频"));
   assert.match(textOf(view.host), /本镜生成视频/);

@@ -1,14 +1,18 @@
 import { canCarryPreviousTail, parseScreenplay, validateDialogueCoverage } from "./algorithms";
 import { readStudio, type StudioDocument } from "./studio-document";
-import type { CreationAsset, CreationAssetKind, CreationShot, ScriptBeat } from "./types";
+import type { CreationAsset, CreationAssetKind, CreationShot, ScriptBeat, StudioFirstFrameDecision } from "./types";
 import type { FrozenOriginalStudioRequest } from "./studio-original-operation";
-import type { OriginalStoryboardState } from "./original-storyboard-state";
+import { originalProjectionCurrent, type OriginalStoryboardState } from "./original-storyboard-state";
 import type { CalibrationResult } from "./original-storyboard-calibration";
 import { attachCompatibleStoryboardState } from "./compatible-storyboard";
 import { flatShotEditConflict } from "./shot-edit-conflict";
 import { validatedScriptCreationBrief, type ScriptCreationBrief } from "./script-creation";
+import { assertStudioDurationTotal, assertStudioTargetDuration, studioTargetDurationSeconds } from "./studio-target-duration";
+import { bindStudioVideoPrompts, videoPromptSourceKey } from "./studio-video-prompt-source";
+import { canUseStudioPreviousTail, isStudioFirstFrameDecision } from "./studio-first-frame-decision";
+import { videoSettings } from "./laoma-video-settings";
 
-export const STUDIO_AI_OPERATIONS = ["SCRIPT_RECOMMEND", "SCRIPT_CREATE", "ASSETS", "ORIGINAL_ASSETS", "ORIGINAL_ASSET_COVERAGE", "ORIGINAL_ASSET_DESCRIPTION", "STORYBOARD", "ORIGINAL_STORYBOARD", "ORIGINAL_STORYBOARD_REORDER", "ORIGINAL_STORYBOARD_CALIBRATION", "ASSET_DESCRIPTION", "ASSET_AUDIT", "STORYBOARD_SPLIT", "STORYBOARD_DETAIL", "STORYBOARD_REFINE", "STORYBOARD_REGENERATE"] as const;
+export const STUDIO_AI_OPERATIONS = ["SCRIPT_RECOMMEND", "SCRIPT_CREATE", "ASSETS", "ORIGINAL_ASSETS", "ORIGINAL_ASSET_COVERAGE", "ORIGINAL_ASSET_DESCRIPTION", "STORYBOARD", "ORIGINAL_STORYBOARD", "ORIGINAL_STORYBOARD_REORDER", "ORIGINAL_STORYBOARD_CALIBRATION", "ASSET_DESCRIPTION", "ASSET_AUDIT", "STORYBOARD_SPLIT", "STORYBOARD_DETAIL", "STORYBOARD_REFINE", "STORYBOARD_REGENERATE", "VIDEO_PROMPT"] as const;
 export type StudioAiOperation = typeof STUDIO_AI_OPERATIONS[number];
 export interface StudioAiQuoteRequest { operation: StudioAiOperation; textModelId: number | null; reasoningEffort: string | null; maxPoints: number | null; parentTaskId?: number }
 export interface StudioAiRunRequest extends StudioAiQuoteRequest { textModelId: number; maxPoints: number; expectedRevision: number; clientRequestId: string; priceVersionId: number; targetAssetId?: string; targetShotIds?: string[]; originalRequest?: FrozenOriginalStudioRequest }
@@ -28,20 +32,29 @@ export interface StudioAiShot {
   id?: string;
   title: string; scene: string; visual: string; durationSeconds: number; characters: string[];
   firstFramePrompt?: string;
+  videoPrompt?: string;
+  firstFrameDecision?: never;
   shotSize?: string; camera?: string; cameraPosition?: string;
   props?: string[]; linkedAssetIds?: string[]; characterLooks?: Record<string,string>;
   startState: string; endState: string; transition: "rebuild" | "continue"; sources: StudioAiSource[];
+}
+export interface StudioAiVideoPromptShot {
+  id: string; videoPrompt: string;
+  firstFrameDecision?: StudioFirstFrameDecision;
+  title?: never; scene?: never; visual?: never; durationSeconds?: never; sources?: never;
 }
 export interface StudioAiJob {
   taskId: number; projectId: number; operation: StudioAiOperation; sourceRevision: number; sourceScript: string;
   status: "RUNNING" | "UNKNOWN" | "CANCEL_REQUESTED" | "SUCCEEDED" | "FAILED" | "CANCELLED";
   textModelId: number | null; priceVersionId: number | null; isDev: boolean;
-  result: { scriptRecommendation?: ScriptCreationBrief; screenplay?: string; originalResponse?: string; assets?: StudioAiAsset[]; shots?: StudioAiShot[]; assetDescription?: StudioAiDescriptionTarget; warnings?: string[];
+  result: { scriptRecommendation?: ScriptCreationBrief; screenplay?: string; originalResponse?: string; assets?: StudioAiAsset[]; shots?: (StudioAiShot | StudioAiVideoPromptShot)[]; assetDescription?: StudioAiDescriptionTarget; warnings?: string[];
     validatedRecoveredResult?: StudioAiJob["result"];
     recoveryCandidate?: { kind:"legacy-single-json-v1"; taskId:number; sourceRevision:number; sourceFingerprint:string; modelResponseSha256:string; message:string };
     compatibility?: { version:1;origin:"VIMIX_COMPAT";operation:string;stage:string;planningDurationSeconds:number;maxShotDurationSeconds:number;videoCapabilityKnown:boolean;
-      sourceScope:{assets:CreationAsset[];settings:StudioDocument["settings"];shots:CreationShot[]}};
-    diagnostics?: {severity:"info"|"error"|"warning";code?:string;message:string;shot?:number}[];
+      targetDurationSeconds?:number;scopeDurationSeconds?:number;
+      videoPromptVersion?:1;frameDecisionVersion?:1|2;
+      sourceScope:{assets:CreationAsset[];settings:StudioDocument["settings"];shots:CreationShot[];targetDurationSeconds?:number}};
+    diagnostics?: {severity:"info"|"error"|"warning";code?:string;reasonCode?:string;message:string;shot?:number}[];
     modelResponse?: string;modelResponseTruncated?: boolean;
     additions?: (StudioAiAsset & { sourceQuote: string })[];
     corrections?: { id: string; kind: CreationAssetKind; name: string; originalDescription: string; description: string; sourceQuote: string }[];
@@ -62,6 +75,8 @@ export interface StudioAiJob {
 export interface StudioAiApplication {
   operation: StudioAiOperation; sourceScript: string; assets: CreationAsset[]; beats: ScriptBeat[];
   shots?: CreationShot[]; warnings: string[]; addedAssets: number; updatedAssets: number;
+  /** Independent prompt edits: applying these must retain the entire authored/native storyboard. */
+  videoPrompts?: (StudioAiVideoPromptShot & { videoPromptSourceKey: string })[];
   originalStoryboard?: OriginalStoryboardState;
   storyboardGroups?: StudioDocument["storyboardGroups"];
   assetDescription?: StudioAiDescriptionTarget;
@@ -163,6 +178,7 @@ export function mapStudioAiShots(incoming: StudioAiShot[], beats: ScriptBeat[], 
       title: plainText(item.title, "镜头标题", 100), sceneName: plainText(item.scene, "场景", 100),
       visual: plainText(item.visual, "画面描述", 1000), durationSeconds: item.durationSeconds, characters: [...new Set(item.characters)],
       ...(item.firstFramePrompt !== undefined ? { firstFramePrompt: plainText(item.firstFramePrompt, "静态首帧提示词", 2000) } : {}),
+      ...(item.videoPrompt !== undefined ? { videoPrompt: plainText(item.videoPrompt, "分镜视频提示词", 16000) } : {}),
       ...(item.shotSize !== undefined ? { shotSize: plainText(item.shotSize, "景别", 160) } : {}),
       ...(item.camera !== undefined ? { camera: plainText(item.camera, "运镜", 160) } : {}),
       ...(item.cameraPosition !== undefined ? { cameraPosition: plainText(item.cameraPosition, "机位", 160) } : {}),
@@ -182,10 +198,10 @@ export function mapStudioAiShots(incoming: StudioAiShot[], beats: ScriptBeat[], 
 
 const authoringSnapshotKey=(value:unknown)=>JSON.stringify(value,(_key,item)=>item&&typeof item==="object"&&!Array.isArray(item)
   ?Object.fromEntries(Object.keys(item).sort().map(key=>[key,item[key]])):item);
-const authoringShots=(shots:CreationShot[])=>shots.map(({imageUrl,videoUrl,imageAssetId,videoAssetId,imageCandidateId,videoCandidateId,firstFrameAssetId,firstFrameUrl,firstFrameSignature,firstFrameSignatureVersion,firstFrameSource,firstFrameSourceCandidateId,...shot})=>shot);
+const authoringShots=(shots:CreationShot[])=>shots.map(({videoPrompt,videoPromptSourceKey,firstFrameDecision,imageUrl,videoUrl,imageAssetId,videoAssetId,imageCandidateId,videoCandidateId,firstFrameAssetId,firstFrameUrl,firstFrameSignature,firstFrameSignatureVersion,firstFrameSource,firstFrameSourceCandidateId,...shot})=>shot);
 const authoringAssets=(assets:CreationAsset[])=>assets.map(({id,kind,name,description,identityId,lookStage,lookEvidence,voiceDescription})=>({id,kind,name,description,identityId,lookStage,lookEvidence,voiceDescription}));
 const authoringSettings=(settings:StudioDocument["settings"])=>{const {video,...value}=settings;return value;};
-export const studioAiAuthoringKey=(document:StudioDocument)=>authoringSnapshotKey({script:document.script,assets:authoringAssets(document.assets),settings:authoringSettings(document.settings),shots:authoringShots(document.shots)});
+export const studioAiAuthoringKey=(document:StudioDocument)=>authoringSnapshotKey({script:document.script,targetDurationSeconds:studioTargetDurationSeconds(document),assets:authoringAssets(document.assets),settings:authoringSettings(document.settings),shots:authoringShots(document.shots)});
 /** An applied receipt alone cannot prove that these are still the current authored shots. */
 export function appliedStudioAiStoryboardMatches(job:StudioAiJob,document:StudioDocument):boolean {
   if(job.status!=="SUCCEEDED"||job.isDev||!["STORYBOARD","STORYBOARD_REGENERATE"].includes(job.operation)||job.sourceScript!==document.script
@@ -197,12 +213,40 @@ export function appliedStudioAiStoryboardMatches(job:StudioAiJob,document:Studio
     return !!prepared.shots&&studioAiAuthoringKey({...source,assets:prepared.assets,shots:prepared.shots})===studioAiAuthoringKey(document);
   }catch{return false;}
 }
+
+/** An applied repair can complete the local stage while the original task remains failed in history. */
+export function resolvedFailedStudioStoryboard(job:StudioAiJob|null|undefined,document:StudioDocument):boolean {
+  if(job?.status!=="FAILED"||job.errorCode!=="STUDIO_RESULT_INVALID"||job.isDev
+    ||!["STORYBOARD","STORYBOARD_REGENERATE","ORIGINAL_STORYBOARD"].includes(job.operation)
+    ||job.sourceScript!==document.script||document.storyboardSourceScript!==document.script||!document.shots.length)return false;
+  const records=document.calibrationRecords??[];
+  const recovered=recoveredStudioAiValidationJob(job);
+  if(recovered&&records.some(record=>record.taskId===job.taskId&&record.applicationSource==="RECOVERED_RESULT")
+    &&appliedStudioAiStoryboardMatches(recovered,document))return true;
+  const snapshot=document.originalStoryboard;
+  if(snapshot?.provenance!=="VIMIX_COMPAT"||snapshot.sourceRevision!==job.sourceRevision
+    ||!records.some(record=>record.taskId===job.taskId&&record.operation==="LOCAL_REPAIR"&&record.sourceScript===document.script)
+    ||!originalProjectionCurrent(document))return false;
+  try {
+    if(studioTargetDurationSeconds(document)===null)return false;
+    assertStudioTargetDuration(document);
+    return validateDialogueCoverage(document.beats,document.shots).valid;
+  } catch { return false; }
+}
 /** A retained response no longer matches the author's current draft. This is
  * separate from a failed model task and must never overwrite the new draft. */
 export class StudioAiSourceConflictError extends Error {
   constructor(message: string) { super(message); this.name = "StudioAiSourceConflictError"; }
 }
 function compatibleApplication(job:StudioAiJob,document:StudioDocument,application:StudioAiApplication):StudioAiApplication {
+  if(application.shots){
+    const supplied=new Set(job.targetShots?job.result?.shots?.filter(shot=>shot.videoPrompt!==undefined).map(shot=>shot.id)
+      :application.shots.filter(shot=>shot.videoPrompt!==undefined).map(shot=>shot.id));
+    const authored=application.shots.filter(shot=>supplied.has(shot.id)&&!shot.promptOverride);
+    const finalDocument={...document,assets:application.assets,beats:application.beats,shots:application.shots};
+    const bound=new Map(bindStudioVideoPrompts(finalDocument,authored).map(shot=>[shot.id,shot]));
+    application={...application,shots:application.shots.map(shot=>bound.get(shot.id)??shot)};
+  }
   if(!application.shots||!job.result?.compatibility)return application;
   const context=job.result?.compatibility;
   const result=attachCompatibleStoryboardState(document,application.shots,{sourceRevision:Math.max(1,job.sourceRevision),taskId:job.taskId,operation:job.operation,
@@ -229,6 +273,61 @@ export function prepareStudioAiApplication(job: StudioAiJob, document: StudioDoc
       assets: document.assets, beats: document.beats, warnings: Array.isArray(job.result.warnings) ? job.result.warnings.filter((value): value is string => typeof value === "string") : [], addedAssets: 0, updatedAssets: 0 };
   }
   const context=job.result.compatibility;
+  if(context?.videoPromptVersion!==undefined&&context.videoPromptVersion!==1)throw Error("AI视频提示词版本不受支持，原结果已保留");
+  if(context?.videoPromptVersion===1&&["STORYBOARD","STORYBOARD_DETAIL","STORYBOARD_REFINE","STORYBOARD_REGENERATE"].includes(job.operation)
+    &&(!Array.isArray(job.result.shots)||job.result.shots.some(shot=>typeof shot.videoPrompt!=="string"||!shot.videoPrompt.trim()||shot.videoPrompt.length>16000)))
+    throw Error("AI分镜缺少有效的专属视频提示词，原结果已保留");
+  if(job.operation==="VIDEO_PROMPT") {
+    if(!context||context.version!==1||context.origin!=="VIMIX_COMPAT"||context.operation!==job.operation||context.stage!=="VIDEO_PROMPT"
+      ||context.videoPromptVersion!==1||!context.sourceScope||!Array.isArray(context.sourceScope.assets)||!Array.isArray(context.sourceScope.shots)
+      ||!context.sourceScope.settings||typeof context.sourceScope.settings!=="object"||Array.isArray(context.sourceScope.settings)
+      ||!Array.isArray(job.targetShots)||!job.targetShots.length||job.targetShots.length>300||!Array.isArray(job.result.shots)
+      ||job.result.shots.length!==job.targetShots.length)throw Error("AI视频提示词缺少完整目标或来源快照，原结果已保留");
+    const scope=context.sourceScope,source={...document,script:job.sourceScript,assets:scope.assets,settings:scope.settings,shots:scope.shots};
+    const frameVersion=context.frameDecisionVersion;
+    if(frameVersion!==undefined&&frameVersion!==1&&frameVersion!==2)throw Error("AI首帧策略版本不受支持，原结果已保留");
+    const hasFrameDecisions=frameVersion!==undefined,referenceMode=videoSettings(scope.settings.video).referenceMode;
+    if(hasFrameDecisions&&referenceMode!==videoSettings(document.settings.video).referenceMode)
+      throw new StudioAiSourceConflictError("视频参考模式已变化，原首帧策略已保留，请按当前设置重新生成视频提示词");
+    const targetIds=job.targetShots.map(shot=>shot.id),ordered=scope.shots.filter(shot=>targetIds.includes(shot.id));
+    if(new Set(targetIds).size!==targetIds.length||ordered.length!==targetIds.length||ordered.some((shot,index)=>shot.id!==targetIds[index]))
+      throw Error("AI视频提示词目标编号或顺序无效，原结果已保留");
+    const seen=new Set<string>();
+    const videoPrompts=job.result.shots.map((result,index)=>{
+      if(!result||typeof result.id!=="string"||result.id!==targetIds[index]||seen.has(result.id)
+        ||Object.keys(result).some(key=>key!=="id"&&key!=="videoPrompt"&&key!=="firstFrameDecision")||!nonempty(result.videoPrompt)||result.videoPrompt.length>16000)
+        throw Error("AI视频提示词结果须逐镜提供完整正文，原文未截断");
+      const decision=result.firstFrameDecision;
+      if(hasFrameDecisions?!isStudioFirstFrameDecision(decision):decision!==undefined)
+        throw Error("AI视频提示词缺少有效的逐镜首帧策略，原结果已保留");
+      const incompatibleMode = frameVersion===2 ? decision?.mode==="DIRECT"
+        : decision&&(referenceMode==="text"&&decision.mode!=="DIRECT"||referenceMode==="first"&&decision.mode==="DIRECT");
+      if(incompatibleMode)
+        throw Error("AI首帧策略与参考模式不一致，原结果已保留");
+      seen.add(result.id);
+      const frozen=job.targetShots![index]!,scopeShot=ordered[index]!;
+      const currentIndex=document.shots.findIndex(shot=>shot.id===result.id),current=document.shots[currentIndex];
+      if(!current||authoringSnapshotKey(authoringShots([frozen]))!==authoringSnapshotKey(authoringShots([scopeShot]))
+        ||frozen.videoPrompt!==scopeShot.videoPrompt||frozen.videoPromptSourceKey!==scopeShot.videoPromptSourceKey
+        ||videoPromptSourceKey(source,frozen)!==videoPromptSourceKey(document,current)
+        ||frozen.videoPrompt!==current.videoPrompt||frozen.videoPromptSourceKey!==current.videoPromptSourceKey
+        ||authoringSnapshotKey(frozen.firstFrameDecision)!==authoringSnapshotKey(scopeShot.firstFrameDecision)
+        ||authoringSnapshotKey(frozen.firstFrameDecision)!==authoringSnapshotKey(current.firstFrameDecision))
+        throw new StudioAiSourceConflictError("所选镜头结构、素材来源或视频提示词已变化，原结果已保留，请按当前内容重新生成视频提示词");
+      if(decision?.mode==="PREVIOUS_TAIL"){
+        const sourceIndex=scope.shots.indexOf(scopeShot);
+        if(!canUseStudioPreviousTail(scope.shots[sourceIndex-1],frozen))throw Error("AI指定的前镜尾帧不符合连续条件，原结果已保留");
+        if(!canUseStudioPreviousTail(document.shots[currentIndex-1],current))
+          throw new StudioAiSourceConflictError("前一镜已变化，原首帧策略已保留，请重新生成视频提示词");
+      }
+      const firstFrameDecision=decision?{mode:decision.mode,reason:decision.reason.trim()}:undefined;
+      const bound=bindStudioVideoPrompts(document,[{...current,videoPrompt:result.videoPrompt,firstFrameDecision}])[0]!;
+      return{id:current.id,videoPrompt:bound.videoPrompt!,videoPromptSourceKey:bound.videoPromptSourceKey!,
+        ...(firstFrameDecision?{firstFrameDecision}:{})};
+    });
+    return{operation:job.operation,sourceScript:job.sourceScript,assets:document.assets,beats:document.beats,videoPrompts,
+      warnings:Array.isArray(job.result.warnings)?job.result.warnings.filter((warning):warning is string=>typeof warning==="string"):[],addedAssets:0,updatedAssets:0};
+  }
   if(context){
     if(context.version!==1||context.origin!=="VIMIX_COMPAT"||context.operation!==job.operation||!context.sourceScope
       ||!Array.isArray(context.sourceScope.assets)||!Array.isArray(context.sourceScope.shots)
@@ -236,8 +335,9 @@ export function prepareStudioAiApplication(job: StudioAiJob, document: StudioDoc
       throw Error("AI分镜结果的来源快照无效，原草稿已保留");
     if(authoringSnapshotKey(authoringAssets(context.sourceScope.assets))!==authoringSnapshotKey(authoringAssets(document.assets))
       ||authoringSnapshotKey(authoringSettings(context.sourceScope.settings))!==authoringSnapshotKey(authoringSettings(document.settings))
+      ||(context.sourceScope.targetDurationSeconds??studioTargetDurationSeconds({script:job.sourceScript,settings:context.sourceScope.settings}))!==studioTargetDurationSeconds(document)
       ||!["STORYBOARD_DETAIL","STORYBOARD_REFINE"].includes(job.operation)&&authoringSnapshotKey(authoringShots(context.sourceScope.shots))!==authoringSnapshotKey(authoringShots(document.shots)))
-      throw new StudioAiSourceConflictError("分镜生成期间剧本、设定、模板或镜头已变化，原结果已保留");
+      throw new StudioAiSourceConflictError("分镜生成期间剧本、全片目标时长、设定、模板或镜头已变化，原结果已保留");
   }
   if (job.operation === "ASSET_DESCRIPTION") {
     const target = job.targetAsset, result = job.result.assetDescription;
@@ -292,7 +392,7 @@ export function prepareStudioAiApplication(job: StudioAiJob, document: StudioDoc
     const sourceById = new Map(job.targetShots.map(shot => [shot.id, shot])), updates = new Map<string, StudioAiShot>();
     const authored = (shot: CreationShot) => { const { imageUrl: _i, videoUrl: _v, imageAssetId: _ia, videoAssetId: _va, imageCandidateId: _ic, videoCandidateId: _vc,
       firstFrameAssetId: _fa, firstFrameUrl: _fu, firstFrameSignature: _fs,firstFrameSignatureVersion:_fv,firstFrameSource:_fsource,firstFrameSourceCandidateId:_fromCandidate, ...rest } = shot; return rest; };
-    for (const proposed of job.result.shots) {
+    for (const proposed of job.result.shots as StudioAiShot[]) {
       const frozen = proposed.id ? sourceById.get(proposed.id) : undefined, current = document.shots.find(shot => shot.id === proposed.id);
       let result=proposed;
       if(context&&job.operation==="STORYBOARD_DETAIL"&&frozen){
@@ -312,6 +412,7 @@ export function prepareStudioAiApplication(job: StudioAiJob, document: StudioDoc
           || index > 0 && source.startSeconds < result.sources[index - 1]!.endSeconds) throw Error("AI优化改变了原文区间或时间轴无效"); });
       updates.set(frozen.id, result);
     }
+    assertStudioDurationTotal([...updates.values()],job.targetShots.reduce((sum,shot)=>sum+shot.durationSeconds,0),"所选分镜原总时长");
     let dependent = false;
     const shots = document.shots.map(shot => {
       const result = updates.get(shot.id);
@@ -320,6 +421,7 @@ export function prepareStudioAiApplication(job: StudioAiJob, document: StudioDoc
         durationSeconds: result.durationSeconds, timeline: shot.timeline.map((beat, index) => ({ ...beat, startSeconds: result.sources[index]!.startSeconds, endSeconds: result.sources[index]!.endSeconds })),
         visual: plainText(result.visual, "画面描述", 1000), characters: [...new Set(result.characters)], transition: result.transition,
         ...(result.firstFramePrompt !== undefined ? { firstFramePrompt: plainText(result.firstFramePrompt, "静态首帧提示词", 2000) } : {}),
+        ...(!shot.promptOverride&&result.videoPrompt!==undefined?{videoPrompt:plainText(result.videoPrompt,"分镜视频提示词",16000),videoPromptSourceKey:undefined,firstFrameDecision:undefined}:{}),
         startState: plainText(result.startState, "起始状态", 500), endState: plainText(result.endState, "结束状态", 500),
         ...(result.shotSize !== undefined ? { shotSize: plainText(result.shotSize, "景别", 160) } : {}),
         ...(result.camera !== undefined ? { camera: plainText(result.camera, "运镜", 160) } : {}),
@@ -344,7 +446,8 @@ export function prepareStudioAiApplication(job: StudioAiJob, document: StudioDoc
   const merged = job.operation === "ASSETS" ? mergeStudioAiAssets(document.assets, job.result.assets!, job.taskId, job.sourceScript)
     : { assets: document.assets.map(asset => ({ ...asset, ...(asset.referenceImages ? { referenceImages: [...asset.referenceImages] } : {}),
       ...(asset.referenceAssetIds ? { referenceAssetIds: [...asset.referenceAssetIds] } : {}) })), warnings: [], addedAssets: 0, updatedAssets: 0 };
-  let shots = ["STORYBOARD", "STORYBOARD_SPLIT", "STORYBOARD_REGENERATE"].includes(job.operation) ? mapStudioAiShots(job.result.shots!, beats, job.taskId) : undefined;
+  let shots = ["STORYBOARD", "STORYBOARD_SPLIT", "STORYBOARD_REGENERATE"].includes(job.operation) ? mapStudioAiShots(job.result.shots! as StudioAiShot[], beats, job.taskId) : undefined;
+  if(shots)assertStudioTargetDuration(document,shots);
   if(shots&&context){
     const ranges=(shot:CreationShot)=>authoringSnapshotKey(shot.timeline.map(beat=>[beat.sourceBeatId,beat.sourceStart,beat.sourceEnd]));
     const protectedShots=document.shots.filter(shot=>shot.promptOverride),used=new Set<string>();
@@ -353,6 +456,7 @@ export function prepareStudioAiApplication(job: StudioAiJob, document: StudioDoc
       const old=matches[0]!;used.add(old.id);return {...old,order:shot.order};});
     if(used.size!==protectedShots.length)throw Error("新拆镜无法无损保留手写完整提示词，请先核对对应镜头；原分镜和生成回复已保留");
   }
+  if(shots)assertStudioTargetDuration(document,shots);
   // Reuse the persisted document validator before presenting an application callback.
   if(!context)readStudio({ ...document, assets: merged.assets, beats, ...(shots ? { shots, storyboardSourceScript: job.sourceScript } : {}) });
   return compatibleApplication(job,document,{ operation: job.operation, sourceScript: job.sourceScript, assets: merged.assets, beats, ...(shots ? { shots } : {}),
